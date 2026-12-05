@@ -118,9 +118,12 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js`);
+  const appJs = await fetch(`${base}/app.js?v=1.2.1`);
   assert.equal(appJs.status, 200);
-  assert.match(await appJs.text(), /initializeApp\(\)/);
+  const appSource = await appJs.text();
+  assert.match(appSource, /initializeApp\(\)/);
+  assert.match(appSource, /function isoDaysOffset\(/, 'local date helper must exist for New Job defaults');
+  assert.match(appSource, /closest\('#new-job-btn'\)/, 'New Job click handler must use delegated event handling');
 
   const unauth = await send(base, '/api/state');
   assert.equal(unauth.response.status, 401);
@@ -141,6 +144,42 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
     method: 'POST', body: { setupKey: SETUP_KEY, employeeId: 'ADM-002', name: 'Second Admin', password: ADMIN_PASSWORD, initialState: seedState() }
   });
   assert.equal(repeatedSetup.response.status, 409);
+
+  // Regression: the New Job form must be able to persist a complete 48-task job.
+  const newJobId = 'job-created-through-ui';
+  const newJob = {
+    id: newJobId, state: 'Texas', cityName: 'Houston', projectNumber: 'PRJ-NEW-001',
+    hubId: 'HUB-HOU-01', infiniumId: 'INF-NEW-001', clliCode: 'HOUSTTX01DS0',
+    receivedDate: '2026-12-05', dueDate: '2026-12-12', inputDataPath: '/input/new-project',
+    outputFilePath: '', status: 'Not Started', archivedAt: null, createdBy: 'Test Admin',
+    createdAt: new Date().toISOString(),
+    tasks: Array.from({ length: 48 }, (_, index) => ({
+      id: `${newJobId}-t-${index + 1}`, category: 'Test Category', subgroup: 'Test Subgroup',
+      name: `Test Task ${index + 1}`, status: 'Not Started', filePath: '', note: '',
+      updatedBy: '', updatedAt: '', locked: false, assignedTo: ''
+    }))
+  };
+  const createJobPayload = statePayload(setup.data.state);
+  createJobPayload.jobs.push(newJob);
+  createJobPayload.activityLogs.unshift(activity(setup.data.user, 'Job Created', newJob.projectNumber, 'All 48 Tasks', '—', newJob.status, 'Created by Test Admin'));
+  const createJob = await send(base, '/api/state', {
+    method: 'POST', cookie: adminCookie,
+    body: { state: createJobPayload, baseRevision: setup.data.state.revision }
+  });
+  assert.equal(createJob.response.status, 200, JSON.stringify(createJob.data));
+  const createdJob = createJob.data.state.jobs.find(job => job.id === newJobId);
+  assert.ok(createdJob, 'new job should be returned by the authoritative server state');
+  assert.equal(createdJob.tasks.length, 48, 'new job should contain all 48 standard task slots');
+  assert.equal(createJob.data.state.activityLogs[0].action, 'Job Created');
+
+  const duplicateJobPayload = statePayload(createJob.data.state);
+  duplicateJobPayload.jobs.push({ ...structuredClone(newJob), id: 'job-duplicate-project' });
+  duplicateJobPayload.activityLogs.unshift(activity(setup.data.user, 'Job Created', newJob.projectNumber, 'All 48 Tasks', '—', newJob.status, 'Duplicate attempt'));
+  const duplicateJob = await send(base, '/api/state', {
+    method: 'POST', cookie: adminCookie,
+    body: { state: duplicateJobPayload, baseRevision: createJob.data.state.revision }
+  });
+  assert.equal(duplicateJob.response.status, 403, 'duplicate project numbers must be rejected');
 
   const createUser = await send(base, '/api/users', {
     method: 'POST', cookie: adminCookie,

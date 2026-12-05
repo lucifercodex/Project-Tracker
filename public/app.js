@@ -206,12 +206,20 @@
     }
 
     function applyServerState(serverState, preserveView = true) {
-      const view = preserveView ? {
-        activeTab: state.activeTab || 'jobs', selectedJobId: state.selectedJobId || 'job-101',
-        jobViewMode: state.jobViewMode || 'list', jobSearchQuery: state.jobSearchQuery || '',
-        jobStatusFilter: state.jobStatusFilter || 'All', dashboardMode: state.dashboardMode || 'job',
-        searchQuery: state.searchQuery || '', statusFilter: state.statusFilter || 'All', categoryFilter: state.categoryFilter || 'All'
-      } : {};
+      // Server state contains business records only. Always restore the client-side view
+      // defaults after login/setup so the user lands on Jobs & Tasks instead of a blank page.
+      const viewSource = preserveView ? state : createInitialState();
+      const view = {
+        activeTab: viewSource.activeTab || 'jobs',
+        selectedJobId: viewSource.selectedJobId || null,
+        jobViewMode: viewSource.jobViewMode || 'list',
+        jobSearchQuery: viewSource.jobSearchQuery || '',
+        jobStatusFilter: viewSource.jobStatusFilter || 'All',
+        dashboardMode: viewSource.dashboardMode || 'job',
+        searchQuery: viewSource.searchQuery || '',
+        statusFilter: viewSource.statusFilter || 'All',
+        categoryFilter: viewSource.categoryFilter || 'All'
+      };
       state = { ...serverState, ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
     }
 
@@ -239,8 +247,9 @@
     }
 
     async function saveState(broadcast = true) {
-      if (!broadcast || !currentSessionUser) return;
+      if (!broadcast || !currentSessionUser) return true;
       const snapshot = JSON.parse(JSON.stringify({ jobs: state.jobs, activityLogs: state.activityLogs, attendanceLogs: state.attendanceLogs }));
+      let saved = false;
       savesPending += 1;
       updateSyncIndicator();
       saveQueue = saveQueue.then(async () => {
@@ -254,6 +263,7 @@
             // Retain newer local view state; the revision is the server's concurrency token.
             state.revision = data.state.revision;
           }
+          saved = true;
         } catch (error) {
           // Every rejected write is rolled back to the authoritative server snapshot.
           try {
@@ -268,7 +278,8 @@
           updateSyncIndicator();
         }
       });
-      return saveQueue;
+      await saveQueue;
+      return saved;
     }
 
     async function initializeApp() {
@@ -328,6 +339,19 @@
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+    }
+
+    // Return a YYYY-MM-DD value using the browser's local calendar, not UTC.
+    // This helper is used by New Job defaults, attendance punch-in and delivery monitoring.
+    function isoDaysOffset(offset = 0) {
+      const days = Number.isFinite(Number(offset)) ? Math.trunc(Number(offset)) : 0;
+      const date = new Date();
+      date.setHours(12, 0, 0, 0);
+      date.setDate(date.getDate() + days);
+      const year = date.getFullYear();
+      const month = String(date.getMonth() + 1).padStart(2, '0');
+      const day = String(date.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
     }
 
     function formatHours(hours) { const total = Math.round(Number(hours || 0) * 60); return `${Math.floor(total / 60)}h ${total % 60}m`; }
@@ -525,23 +549,27 @@
       `);
       document.getElementById('close-modal-btn').onclick = closeModal;
       document.getElementById('cancel-job-btn').onclick = closeModal;
-      document.getElementById('create-job-form').onsubmit = (e) => {
+      const createJobForm = document.getElementById('create-job-form');
+      createJobForm.onsubmit = async (e) => {
         e.preventDefault();
-        const fd = new FormData(e.target);
+        const submitButton = createJobForm.querySelector('button[type="submit"]');
+        if (submitButton?.disabled) return;
+        if (submitButton) { submitButton.disabled = true; submitButton.textContent = 'Saving job…'; }
+        const fd = new FormData(createJobForm);
         const newId = 'job-' + Date.now();
         const job = {
           id: newId,
-          state: fd.get('state').trim(),
-          cityName: fd.get('cityName').trim(),
-          projectNumber: fd.get('projectNumber').trim(),
-          hubId: fd.get('hubId').trim(),
-          infiniumId: fd.get('infiniumId').trim(),
-          clliCode: fd.get('clliCode').trim(),
-          receivedDate: fd.get('receivedDate'),
-          dueDate: fd.get('dueDate'),
-          inputDataPath: fd.get('inputDataPath').trim(),
-          outputFilePath: fd.get('outputFilePath').trim(),
-          status: fd.get('status'),
+          state: String(fd.get('state') || '').trim(),
+          cityName: String(fd.get('cityName') || '').trim(),
+          projectNumber: String(fd.get('projectNumber') || '').trim(),
+          hubId: String(fd.get('hubId') || '').trim(),
+          infiniumId: String(fd.get('infiniumId') || '').trim(),
+          clliCode: String(fd.get('clliCode') || '').trim(),
+          receivedDate: String(fd.get('receivedDate') || ''),
+          dueDate: String(fd.get('dueDate') || ''),
+          inputDataPath: String(fd.get('inputDataPath') || '').trim(),
+          outputFilePath: String(fd.get('outputFilePath') || '').trim(),
+          status: String(fd.get('status') || 'Not Started'),
           archivedAt: null,
           createdBy: u.name,
           createdAt: new Date().toISOString(),
@@ -551,7 +579,14 @@
         state.selectedJobId = newId;
         state.jobViewMode = 'detail';
         logActivity('Job Created', job.projectNumber, 'All 48 Tasks', '—', job.status, job.inputDataPath, `Created by ${u.name}`);
-        saveState();
+        const saved = await saveState();
+        if (!saved) {
+          if (submitButton?.isConnected) {
+            submitButton.disabled = false;
+            submitButton.textContent = 'Create Job (48 Tasks)';
+          }
+          return;
+        }
         closeModal();
         render();
         showToast(`Created ${job.projectNumber} with 48 tasks`);
@@ -1093,7 +1128,7 @@
               <div class="flex items-center gap-2">
                 <button id="toggle-archived-jobs" class="px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold">${showArchived ? 'View Active Jobs' : 'View Archived'}</button>
               ${canCreateJob && !showArchived ? `
-                <button id="new-job-btn" class="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs">
+                <button type="button" id="new-job-btn" class="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs">
                   <i data-lucide="plus" class="w-4 h-4"></i> New Job
                 </button>
               ` : ''}
@@ -1769,9 +1804,6 @@
       const punchBtn = document.getElementById('punch-btn');
       if (punchBtn) punchBtn.onclick = togglePunch;
 
-      const newJobBtn = document.getElementById('new-job-btn');
-      if (newJobBtn) newJobBtn.onclick = openCreateJobModal;
-
       document.querySelectorAll('[data-open-job]').forEach(b => {
         b.onclick = () => { state.selectedJobId = b.dataset.openJob; state.jobViewMode = 'detail'; saveState(false); render(); };
       });
@@ -1973,5 +2005,14 @@
         };
       });
     }
+
+    // Keep the New Job action resilient to complete app re-renders. A document-level
+    // delegated listener survives DOM replacement and also catches clicks on the icon/text.
+    document.addEventListener('click', event => {
+      const target = event.target instanceof Element ? event.target.closest('#new-job-btn') : null;
+      if (!target) return;
+      event.preventDefault();
+      openCreateJobModal();
+    }, true);
 
     initializeApp();

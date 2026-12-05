@@ -1,4 +1,4 @@
-# FiberOps Task Logger — v1.2.0
+# FiberOps Task Logger — v1.2.1
 
 A secure multi-user task, job, attendance and monitoring application. This release supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development.
 
@@ -57,7 +57,7 @@ Render currently offers Oregon, Ohio, Virginia, Frankfurt and Singapore. For use
 
 ## Job and task workflow
 
-1. Open **Jobs & Tasks** and choose **New Job**.
+1. Open **Jobs & Tasks** and choose **New Job**. The action is delegated at the document level so it remains active after page re-renders. The creation form remains open until the server confirms that the new job and its 48 tasks have been saved to Neon.
 2. Enter state, city, project number, HUB ID, Infinium ID, CLLI code, received/due dates and input folder. FiberOps creates its standard task list.
 3. Open the job details. Admins and Moderators assign tasks to employees.
 4. Employees update only tasks assigned to them. They can record task status, file paths, doubts and queries.
