@@ -1,3 +1,16 @@
+    function passwordValidationMessage(password) {
+      if (typeof password !== 'string' || password.trim().length === 0) return 'Password cannot be empty.';
+      if (password.length > 256) return 'Password cannot exceed 256 characters.';
+      if (/^\d{2,}$/.test(password)) {
+        const digits = [...password].map(Number);
+        const step = (digits[1] - digits[0] + 10) % 10;
+        const isConsecutive = (step === 1 || step === 9)
+          && digits.every((digit, index) => index === 0 || (digit - digits[index - 1] + 10) % 10 === step);
+        if (isConsecutive) return 'Password cannot consist only of consecutive numbers (for example, 12345 or 54321).';
+      }
+      return null;
+    }
+
     // =========================================================================
     // 1. CONSTANTS: SHIFTS, STATUSES, 48-TASK HIERARCHY
     // =========================================================================
@@ -991,8 +1004,9 @@
               <div><label class="block text-xs font-semibold mb-1">One-time Setup Key *</label><input name="setupKey" required type="password" autocomplete="off" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>
               <div><label class="block text-xs font-semibold mb-1">Administrator Name *</label><input name="name" required minlength="2" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>
               <div><label class="block text-xs font-semibold mb-1">Employee ID *</label><input name="employeeId" required pattern="[A-Za-z0-9_-]{3,40}" placeholder="e.g. EMP-001" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase" /></div>
-              <div><label class="block text-xs font-semibold mb-1">Password * (minimum 12 characters)</label><input name="password" type="password" minlength="12" required autocomplete="new-password" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>
-              <div><label class="block text-xs font-semibold mb-1">Confirm Password *</label><input name="confirmPassword" type="password" minlength="12" required autocomplete="new-password" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>
+              <div><label class="block text-xs font-semibold mb-1">Password *</label><input name="password" type="password" required autocomplete="new-password" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>
+              <div><label class="block text-xs font-semibold mb-1">Confirm Password *</label><input name="confirmPassword" type="password" required autocomplete="new-password" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>
+              <p class="text-[11px] text-slate-500">Any length is accepted. Password cannot be blank or consist only of consecutive numbers (such as 12345 or 54321).</p>
               <button class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold">Create Administrator & Start</button>
             </form>
             <p class="text-[11px] text-slate-400 mt-4">No sample passwords or quick-login accounts are installed.</p>
@@ -1002,6 +1016,8 @@
       document.getElementById('first-admin-form').onsubmit = async e => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        const passwordError = passwordValidationMessage(fd.get('password'));
+        if (passwordError) return showToast(passwordError, 'error');
         if (fd.get('password') !== fd.get('confirmPassword')) return showToast('Passwords do not match.', 'error');
         try {
           const data = await apiRequest('/api/setup', { method: 'POST', body: JSON.stringify({ setupKey: fd.get('setupKey'), name: fd.get('name'), employeeId: fd.get('employeeId'), password: fd.get('password'), initialState: { jobs: [], activityLogs: [], attendanceLogs: [] } }) });
@@ -1059,11 +1075,12 @@
             <form id="set-own-password-form" class="space-y-4">
               <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">New Password *</label>
-                <input name="newPassword" type="password" required minlength="12" placeholder="At least 12 characters" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+                <input name="newPassword" type="password" required placeholder="Enter a new password" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+                <p class="text-[11px] text-slate-500 mt-1">Any length is accepted. It cannot be blank or consist only of consecutive numbers.</p>
               </div>
               <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Confirm New Password *</label>
-                <input name="confirmPassword" type="password" required minlength="12" placeholder="Confirm your new password" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+                <input name="confirmPassword" type="password" required placeholder="Confirm your new password" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
               </div>
               <div class="flex gap-2">
                 <button type="button" id="cancel-set-pw-btn" class="px-4 py-2.5 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50">Sign Out</button>
@@ -1086,6 +1103,11 @@
         const fd = new FormData(e.target);
         const np = fd.get('newPassword');
         const cp = fd.get('confirmPassword');
+        const passwordError = passwordValidationMessage(np);
+        if (passwordError) {
+          showToast(passwordError, 'error');
+          return;
+        }
         if (np !== cp) {
           showToast('Passwords do not match', 'error');
           return;

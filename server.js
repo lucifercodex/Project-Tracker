@@ -5,6 +5,8 @@ const http = require('http');
 const { Server } = require('socket.io');
 const { createStorage, emptyDB } = require('./storage');
 const { same, mergeNewEntries } = require('./activity-history');
+const { passwordValidationError } = require('./password-policy');
+const { requiredTaskAuditActions } = require('./task-audit');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
@@ -19,7 +21,6 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data
 let storage = null;
 const SESSION_COOKIE = 'fiberops_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const PASSWORD_MIN_LENGTH = 12;
 const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed']);
 const ROLES = new Set(['Admin', 'Moderator', 'User']);
@@ -103,10 +104,6 @@ async function verifyPassword(password, user) {
   const a = Buffer.from(candidate.passwordHash, 'hex');
   const b = Buffer.from(user.passwordHash, 'hex');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
-function validatePassword(password) {
-  return typeof password === 'string' && password.length >= PASSWORD_MIN_LENGTH && password.length <= 256;
 }
 
 function requireAuth(req, res, next) {
@@ -270,14 +267,11 @@ function validateIncomingState(db, incoming, actor) {
           const hasReason = incoming.activityLogs.some(log => log.action === 'Task Reverted' && log.projectNumber === old.projectNumber && log.taskName === task.name && safeString(log.note, 4000) && log.note.trim().length >= 5);
           if (!manager || !hasReason) return 'Reopening a completed task requires Admin/Moderator permission and a reason.';
         }
-        let requiredAction = 'Task Status Updated';
-        if (previous.status === 'Completed' && task.status !== 'Completed') requiredAction = 'Task Reverted';
-        else if (['Have Doubt', 'Need Query Raise'].includes(previous.status) && !['Have Doubt', 'Need Query Raise'].includes(task.status)) requiredAction = 'Query Resolved';
-        else if (task.status === 'Completed' && previous.status !== 'Completed') requiredAction = 'Task Completed';
-        else if (previous.assignedTo !== task.assignedTo) requiredAction = 'Task Assigned';
-        else if (previous.filePath !== task.filePath && previous.status === task.status && previous.note === task.note) requiredAction = 'Task File Path Updated';
-        const hasAuditLog = incoming.activityLogs.some(log => log && log.action === requiredAction && log.projectNumber === old.projectNumber && log.taskName === task.name && log.userName === actor.name && log.userRole === actor.role);
-        if (!hasAuditLog) return `This task change requires an activity log: ${requiredAction}.`;
+        const requiredActions = requiredTaskAuditActions(previous, task, actor.id);
+        for (const requiredAction of requiredActions) {
+          const hasAuditLog = incoming.activityLogs.some(log => log && log.action === requiredAction && log.projectNumber === old.projectNumber && log.taskName === task.name && log.userName === actor.name && log.userRole === actor.role);
+          if (!hasAuditLog) return `This task change requires an activity log: ${requiredAction}.`;
+        }
         // Do not trust client-provided attribution or timestamps.
         task.updatedBy = actor.name;
         task.updatedAt = new Date().toISOString();
@@ -457,7 +451,8 @@ app.post('/api/setup', rateLimit(8, 15 * 60 * 1000), asyncRoute(async (req, res)
     if (!crypto.timingSafeEqual(suppliedKeyHash, configuredKeyHash)) return res.status(403).json({ ok: false, error: 'Invalid setup key.' });
     if (!safeString(employeeId, 40) || !/^[A-Za-z0-9_-]{3,40}$/.test(employeeId.trim())) return res.status(400).json({ ok: false, error: 'Employee ID must be 3–40 letters, numbers, _ or -.' });
     if (!safeString(name, 100) || name.trim().length < 2) return res.status(400).json({ ok: false, error: 'Please enter the administrator name.' });
-    if (!validatePassword(password)) return res.status(400).json({ ok: false, error: `Password must be at least ${PASSWORD_MIN_LENGTH} characters.` });
+    const passwordError = passwordValidationError(password);
+    if (passwordError) return res.status(400).json({ ok: false, error: passwordError });
     if (!initialState || !Array.isArray(initialState.jobs) || !Array.isArray(initialState.activityLogs) || !Array.isArray(initialState.attendanceLogs) || initialState.jobs.length > 1000 || initialState.activityLogs.length > 5000) return res.status(400).json({ ok: false, error: 'Initial application data is invalid or too large.' });
     const id = 'usr-' + crypto.randomUUID();
     const hashes = await makePasswordHash(password);
@@ -528,7 +523,8 @@ app.post('/api/auth/logout', requireAuth, asyncRoute(async (req, res) => {
 app.post('/api/auth/password', requireAuth, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body || {};
-    if (!validatePassword(newPassword)) return res.status(400).json({ ok: false, error: `New password must be at least ${PASSWORD_MIN_LENGTH} characters.` });
+    const passwordError = passwordValidationError(newPassword);
+    if (passwordError) return res.status(400).json({ ok: false, error: `New ${passwordError[0].toLowerCase()}${passwordError.slice(1)}` });
     let db = req.auth.db;
     let user = findUserById(db, req.auth.user.id);
     if (!user.mustChangePassword && !await verifyPassword(String(currentPassword || ''), user)) return res.status(400).json({ ok: false, error: 'Current password is incorrect.' });

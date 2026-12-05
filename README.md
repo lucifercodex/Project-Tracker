@@ -41,11 +41,19 @@ Render currently offers Oregon, Ohio, Virginia, Frankfurt and Singapore. For use
 
 **Free-plan limits:** Render Free web services spin down after 15 minutes without inbound traffic and can take about a minute to wake up. They have an ephemeral filesystem, so FiberOps must use Neon rather than local files in production. Render documents 750 free instance-hours per workspace per calendar month; limits and availability can change. This is appropriate for a trial or low-traffic internal pilot, not a service with guaranteed uptime.
 
+## Password rules
+
+- Passwords no longer have a 12-character minimum. Short passwords are accepted.
+- Passwords must not be empty or whitespace-only.
+- Numeric-only consecutive sequences such as `12345`, `54321` or `0123` are rejected.
+- Digits are allowed when combined with letters or symbols (for example, `Road123!`).
+- Passwords are limited to 256 characters as a technical safety limit.
+
 ## First-time administrator setup
 
 1. Open the deployed HTTPS URL. The first-run page appears while no administrator exists.
 2. Copy `SETUP_KEY` from Render's Environment settings and enter it on the setup page.
-3. Enter the administrator's name, employee ID and a unique password of at least 12 characters. Keep credentials private.
+3. Enter the administrator's name, employee ID and a non-empty password that is not only a consecutive-number sequence (for example, 12345 or 54321). Keep credentials private.
 4. Sign in. The setup key is only for claiming the first Admin account; it is not an employee login password.
 
 ## Create employees and assign access

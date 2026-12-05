@@ -14,8 +14,8 @@ const TEST_DATABASE_URL = process.env.FIBEROPS_TEST_DATABASE_URL || '';
 if (TEST_DATABASE_URL && process.env.FIBEROPS_ALLOW_TEST_DB_RESET !== 'true') {
   throw new Error('FIBEROPS_TEST_DATABASE_URL is destructive: set FIBEROPS_ALLOW_TEST_DB_RESET=true only for a disposable test database.');
 }
-const ADMIN_PASSWORD = 'AdminPassword#2026';
-const EMPLOYEE_PASSWORD = 'EmployeePassword#2026';
+const ADMIN_PASSWORD = 'A7!'; // Short passwords are allowed when non-empty and not numeric-only sequences.
+const EMPLOYEE_PASSWORD = 'B2#';
 
 async function freePort() {
   const listener = net.createServer();
@@ -122,7 +122,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=1.2.4`);
+  const appJs = await fetch(`${base}/app.js?v=1.2.6`);
   assert.equal(appJs.status, 200);
   const appSource = await appJs.text();
   assert.match(appSource, /initializeApp\(\)/);
@@ -140,6 +140,24 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const unauth = await send(base, '/api/state');
   assert.equal(unauth.response.status, 401);
 
+  const emptyPasswordSetup = await send(base, '/api/setup', {
+    method: 'POST', body: {
+      setupKey: SETUP_KEY, employeeId: 'ADM-EMPTY', name: 'Empty Password Admin',
+      password: '   ', initialState: seedState()
+    }
+  });
+  assert.equal(emptyPasswordSetup.response.status, 400);
+  assert.match(emptyPasswordSetup.data.error, /cannot be empty/i);
+
+  const sequentialPasswordSetup = await send(base, '/api/setup', {
+    method: 'POST', body: {
+      setupKey: SETUP_KEY, employeeId: 'ADM-SEQUENCE', name: 'Sequential Password Admin',
+      password: '123456', initialState: seedState()
+    }
+  });
+  assert.equal(sequentialPasswordSetup.response.status, 400);
+  assert.match(sequentialPasswordSetup.data.error, /consecutive numbers/i);
+
   const setup = await send(base, '/api/setup', {
     method: 'POST', body: {
       setupKey: SETUP_KEY, employeeId: 'ADM-001', name: 'Test Admin',
@@ -147,6 +165,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
     }
   });
   assert.equal(setup.response.status, 200, JSON.stringify(setup.data));
+  assert.equal(ADMIN_PASSWORD.length, 3, 'integration setup deliberately verifies a short password');
   const adminCookie = cookieFrom(setup.response);
   assert.equal(setup.data.user.role, 'Admin');
   assert.ok(!('passwordHash' in setup.data.user));
@@ -218,6 +237,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
     method: 'POST', cookie: employeeCookie, body: { newPassword: EMPLOYEE_PASSWORD }
   });
   assert.equal(setPassword.response.status, 200, JSON.stringify(setPassword.data));
+  assert.equal(EMPLOYEE_PASSWORD.length, 3, 'integration password change deliberately verifies a short password');
   assert.equal(setPassword.data.user.mustChangePassword, false);
   const employeeStateResult = await send(base, '/api/state', { cookie: employeeCookie });
   assert.equal(employeeStateResult.response.status, 200);
@@ -273,6 +293,29 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.equal(employeeState.jobs[0].tasks[0].updatedBy, 'Test Employee');
   assert.equal(employeeState.jobs[0].tasks[0].assignedTo, employee.id, 'first status update must automatically assign the task to the acting user');
   assert.ok(employeeState.activityLogs.some(log => log.action === 'Task Auto-Assigned' && log.taskName === 'EOP Line' && log.userName === employee.name), 'automatic task claim must be recorded in server audit history');
+
+  // Regression: each supported first-status transition must auto-claim the task
+  // without demanding a manual Task Assigned log from the browser.
+  const firstClaimStatuses = ['In Progress', 'Have Doubt', 'QC Required', 'Need Query Raise'];
+  for (let index = 0; index < firstClaimStatuses.length; index++) {
+    const status = firstClaimStatuses[index];
+    const payloadForStatus = statePayload(employeeState);
+    const targetJob = payloadForStatus.jobs.find(job => job.projectNumber === 'PRJ-NEW-001');
+    const targetTask = targetJob.tasks[index];
+    targetTask.status = status;
+    targetTask.assignedTo = employee.id;
+    if (status === 'Have Doubt' || status === 'Need Query Raise') targetTask.note = `Test note for ${status}`;
+    payloadForStatus.activityLogs.unshift(activity(employee, 'Task Status Updated', targetJob.projectNumber, targetTask.name, 'Not Started', status, targetTask.note));
+    const responseForStatus = await send(base, '/api/state', {
+      method: 'POST', cookie: employeeCookie,
+      body: { state: payloadForStatus, baseRevision: employeeState.revision }
+    });
+    assert.equal(responseForStatus.response.status, 200, `${status} first update should save: ${JSON.stringify(responseForStatus.data)}`);
+    const savedTarget = responseForStatus.data.state.jobs.find(job => job.projectNumber === 'PRJ-NEW-001').tasks[index];
+    assert.equal(savedTarget.assignedTo, employee.id, `${status} should automatically assign the task to the first updater`);
+    assert.ok(responseForStatus.data.state.activityLogs.some(log => log.action === 'Task Auto-Assigned' && log.projectNumber === 'PRJ-NEW-001' && log.taskName === targetTask.name), `${status} should append a server-owned auto-assignment audit record`);
+    employeeState = responseForStatus.data.state;
+  }
 
   // A second employee can claim a different unassigned task, but cannot take over the first employee's task.
   const createSecondUser = await send(base, '/api/users', {

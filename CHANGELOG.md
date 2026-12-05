@@ -1,3 +1,16 @@
+## 1.2.6 — First status update and automatic assignment audit fix
+- Fixed task status updates for unassigned tasks: the first employee status change now requires the proper status audit action (Task Status Updated / Task Completed), while the server separately appends Task Auto-Assigned.
+- Manual assignment-only changes still require Task Assigned; combined status changes and manual reassignment require both audit events.
+- Kept the specialized audit requirements for query resolution, completion, reversion and file-path-only updates.
+- Updated the app asset cache-buster and added focused regression tests for In Progress, Have Doubt, QC Required, Need Query Raise and other task transitions.
+
+## 1.2.5 — Flexible password rules
+- Removed the 12-character minimum from initial Admin setup and password changes.
+- Passwords must be non-empty and cannot consist only of consecutive ascending/descending digits.
+- Kept the existing 256-character technical maximum.
+- Added matching browser-side feedback and server-side enforcement.
+- Added dedicated unit tests for empty values, numeric sequences, short passwords and mixed alphanumeric passwords.
+
 ## 1.2.4 — Automatic task assignment on first status update
 - Enabled status changes on unassigned tasks for ordinary employees.
 - The first user to change an unassigned task's status automatically becomes its assignee.
