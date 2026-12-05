@@ -162,6 +162,8 @@
         revision: 0,
         currentUserId: null,
         activeTab: 'jobs',
+        todoFilter: 'active',
+        todoSearchQuery: '',
         selectedJobId: null,
         jobViewMode: 'list',
         jobSearchQuery: '',
@@ -178,11 +180,16 @@
     let currentSessionUser = null;
     let saveQueue = Promise.resolve();
     let savesPending = 0;
+    let requestsPending = 0;
     let connectionState = 'connecting';
+    let assignmentNotificationQueue = [];
+    let assignmentPopupTimer = null;
 
     function updateSyncIndicator() {
       const label = document.getElementById('sync-status-text');
       const dot = document.getElementById('sync-status-dot');
+      const globalProgress = document.querySelector('.fiber-global-progress');
+      if (globalProgress) globalProgress.classList.toggle('is-active', savesPending > 0 || requestsPending > 0);
       if (!label || !dot) return;
       if (savesPending > 0) {
         label.textContent = 'Saving changes…';
@@ -200,22 +207,30 @@
     }
 
     async function apiRequest(url, options = {}) {
-      const response = await fetch(url, {
-        credentials: 'same-origin',
-        ...options,
-        headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        if (response.status === 401 && currentSessionUser) {
-          currentSessionUser = null;
-          if (socket) { socket.disconnect(); socket = null; }
-          state.currentUserId = null;
-          renderLoginPage();
+      requestsPending += 1;
+      updateSyncIndicator();
+      try {
+        const response = await fetch(url, {
+          credentials: 'same-origin',
+          ...options,
+          headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          if (response.status === 401 && currentSessionUser) {
+            currentSessionUser = null;
+            assignmentNotificationQueue = [];
+            if (socket) { socket.disconnect(); socket = null; }
+            state.currentUserId = null;
+            renderLoginPage();
+          }
+          throw new Error(data.error || `Request failed (${response.status})`);
         }
-        throw new Error(data.error || `Request failed (${response.status})`);
+        return data;
+      } finally {
+        requestsPending = Math.max(0, requestsPending - 1);
+        updateSyncIndicator();
       }
-      return data;
     }
 
     function applyServerState(serverState, preserveView = true) {
@@ -224,6 +239,8 @@
       const viewSource = preserveView ? state : createInitialState();
       const view = {
         activeTab: viewSource.activeTab || 'jobs',
+        todoFilter: viewSource.todoFilter || 'active',
+        todoSearchQuery: viewSource.todoSearchQuery || '',
         selectedJobId: viewSource.selectedJobId || null,
         jobViewMode: viewSource.jobViewMode || 'list',
         jobSearchQuery: viewSource.jobSearchQuery || '',
@@ -242,6 +259,8 @@
       socket = io({ withCredentials: true, reconnection: true, reconnectionAttempts: Infinity, reconnectionDelayMax: 5000 });
       socket.on('connect', () => { connectionState = 'connected'; updateSyncIndicator(); });
       socket.on('disconnect', () => { connectionState = 'connecting'; updateSyncIndicator(); });
+      socket.on('assignment:notifications', notifications => receiveAssignmentNotifications(notifications));
+      socket.on('assignment:notifications:acknowledged', ids => removeAssignmentNotifications(ids));
       socket.on('state:sync', serverState => {
         if (!serverState || !Array.isArray(serverState.jobs) || savesPending > 0) return;
         if (Number(serverState.revision || 0) <= Number(state.revision || 0)) return;
@@ -255,6 +274,7 @@
     function setAuthenticated(data) {
       if (socket) { socket.disconnect(); socket = null; }
       currentSessionUser = data.user;
+      assignmentNotificationQueue = [];
       applyServerState(data.state, false);
       startSocket();
     }
@@ -298,6 +318,7 @@
     }
 
     async function initializeApp() {
+      renderBootSplash();
       try {
         const response = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
         const session = await response.json();
@@ -1018,6 +1039,173 @@
       chartInstances = [];
     }
 
+
+    function renderBootSplash() {
+      const app = document.getElementById('app');
+      app.innerHTML = `
+        <section class="fiber-boot-screen">
+          <div class="fiber-boot-grid"></div>
+          <div class="fiber-boot-orbit orbit-one"></div><div class="fiber-boot-orbit orbit-two"></div>
+          <div class="fiber-boot-content">
+            <div class="fiber-boot-logo"><img src="/assets/fiberops-logo.png" alt="FiberOps" /></div>
+            <p class="fiber-brand-kicker">FIBEROPS WORKSPACE</p>
+            <h1>Everything connected.</h1>
+            <p class="fiber-boot-caption">Preparing your workspace and synchronizing task data</p>
+            <div class="fiber-boot-progress"><span></span></div>
+            <p class="fiber-boot-status"><i></i> Establishing secure connection</p>
+          </div>
+        </section>`;
+    }
+
+    function removeAssignmentNotifications(ids) {
+      const removed = new Set(Array.isArray(ids) ? ids : []);
+      assignmentNotificationQueue = assignmentNotificationQueue.filter(item => !removed.has(item.id));
+      const root = document.getElementById('modal-root');
+      if (!assignmentNotificationQueue.length && root && root.querySelector('.fiber-assignment-modal')) closeModal();
+      else if (assignmentNotificationQueue.length && root && root.querySelector('.fiber-assignment-modal')) {
+        closeModal();
+        clearTimeout(assignmentPopupTimer);
+        assignmentPopupTimer = setTimeout(showAssignmentPopup, 250);
+      }
+    }
+
+    function receiveAssignmentNotifications(notifications) {
+      if (!Array.isArray(notifications) || !currentSessionUser) return;
+      const known = new Set(assignmentNotificationQueue.map(item => item.id));
+      for (const item of notifications) {
+        if (item && item.id && item.userId === currentSessionUser.id && !item.acknowledgedAt && !known.has(item.id)) {
+          assignmentNotificationQueue.push(item);
+          known.add(item.id);
+        }
+      }
+      if (assignmentNotificationQueue.length) {
+        const modalRoot = document.getElementById('modal-root');
+        if (modalRoot && !modalRoot.classList.contains('hidden') && modalRoot.querySelector('.fiber-assignment-modal')) return;
+        clearTimeout(assignmentPopupTimer);
+        assignmentPopupTimer = setTimeout(showAssignmentPopup, 650);
+      }
+    }
+
+    function showAssignmentPopup() {
+      if (!currentSessionUser || !assignmentNotificationQueue.length) return;
+      const root = document.getElementById('modal-root');
+      if (!root || !root.classList.contains('hidden')) {
+        assignmentPopupTimer = setTimeout(showAssignmentPopup, 900);
+        return;
+      }
+      const items = assignmentNotificationQueue.slice(0, 12);
+      const extra = Math.max(0, assignmentNotificationQueue.length - items.length);
+      openModal(`
+        <div class="fiber-assignment-modal bg-white rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden">
+          <div class="fiber-assignment-hero px-6 py-6 text-white relative overflow-hidden">
+            <div class="absolute -right-8 -top-12 w-48 h-48 rounded-full border border-white/20"></div>
+            <div class="absolute -right-2 -top-6 w-36 h-36 rounded-full border border-white/20"></div>
+            <div class="relative flex items-start gap-4">
+              <div class="w-14 h-14 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0"><i data-lucide="inbox" class="w-7 h-7"></i></div>
+              <div><p class="text-[10px] font-bold tracking-[.22em] text-cyan-100">YOUR WORK QUEUE</p><h2 class="text-2xl font-bold mt-1">New tasks assigned to you</h2><p class="text-sm text-blue-100 mt-1">These tasks are already waiting in your personal To-Do list.</p></div>
+            </div>
+          </div>
+          <div class="p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-3"><p class="text-xs font-bold uppercase tracking-wider text-slate-500">New assignments</p><span class="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold">${assignmentNotificationQueue.length} new</span></div>
+            <div class="space-y-2 max-h-[45vh] overflow-y-auto custom-scroll">
+              ${items.map(item => `
+                <div class="fiber-assignment-item flex items-center gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50/80">
+                  <div class="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0"><i data-lucide="clipboard-list" class="w-4 h-4"></i></div>
+                  <div class="min-w-0 flex-1"><p class="text-sm font-bold text-slate-900 truncate">${esc(item.taskName)}</p><p class="text-[11px] text-slate-500 truncate">${esc(item.projectNumber)} · ${esc(item.assignedByName || 'Assigned to you')}</p></div>
+                  <span class="text-[10px] font-semibold px-2 py-1 rounded-full bg-blue-100 text-blue-700">${esc(item.taskStatus || 'Assigned')}</span>
+                </div>`).join('')}
+            </div>
+            ${extra ? `<p class="text-xs text-slate-500 mt-2">And ${extra} more assignment${extra === 1 ? '' : 's'} in your To-Do list.</p>` : ''}
+            <div class="flex flex-col sm:flex-row justify-end gap-2 mt-5">
+              <button type="button" id="assignment-got-it" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50">Got it</button>
+              <button type="button" id="assignment-open-todo" class="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold shadow-lg shadow-blue-600/20 hover:bg-blue-700"><i data-lucide="list-checks" class="w-4 h-4 inline mr-1"></i> Open My To-Do</button>
+            </div>
+          </div>
+        </div>`);
+      const acknowledge = async openTodo => {
+        const ids = items.map(item => item.id);
+        const gotIds = new Set(ids);
+        try {
+          const ackResult = await apiRequest('/api/my/assignment-notifications/ack', { method: 'POST', body: JSON.stringify({ ids }) });
+          if (Number.isFinite(Number(ackResult.revision))) state.revision = Math.max(Number(state.revision || 0), Number(ackResult.revision));
+          assignmentNotificationQueue = assignmentNotificationQueue.filter(item => !gotIds.has(item.id));
+          closeModal();
+          if (openTodo) { state.activeTab = 'todo'; render(); }
+          if (assignmentNotificationQueue.length) assignmentPopupTimer = setTimeout(showAssignmentPopup, 350);
+        } catch (error) { showToast(error.message, 'error'); }
+      };
+      document.getElementById('assignment-got-it').onclick = () => acknowledge(false);
+      document.getElementById('assignment-open-todo').onclick = () => acknowledge(true);
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function getMyTodoTasks() {
+      const user = getCurrentUser();
+      if (!user) return [];
+      const items = [];
+      for (const job of state.jobs || []) {
+        for (const task of job.tasks || []) {
+          if (task.assignedTo === user.id) items.push({ job, task });
+        }
+      }
+      return items.sort((a, b) => {
+        const aDone = a.task.status === 'Completed' ? 1 : 0;
+        const bDone = b.task.status === 'Completed' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return String(a.job.dueDate || '9999-12-31').localeCompare(String(b.job.dueDate || '9999-12-31'))
+          || String(a.job.projectNumber).localeCompare(String(b.job.projectNumber))
+          || String(a.task.name).localeCompare(String(b.task.name));
+      });
+    }
+
+    function renderTodoTab() {
+      const user = getCurrentUser();
+      const all = getMyTodoTasks();
+      const active = all.filter(item => item.task.status !== 'Completed');
+      const completed = all.filter(item => item.task.status === 'Completed');
+      const q = (state.todoSearchQuery || '').trim().toLowerCase();
+      const filtered = all.filter(item => {
+        const matchFilter = state.todoFilter === 'all' || (state.todoFilter === 'completed' ? item.task.status === 'Completed' : item.task.status !== 'Completed');
+        const matchQuery = !q || [item.job.projectNumber, item.job.cityName, item.job.state, item.task.name, item.task.category, item.task.subgroup, item.task.note].some(value => String(value || '').toLowerCase().includes(q));
+        return matchFilter && matchQuery;
+      });
+      const completion = all.length ? Math.round((completed.length / all.length) * 100) : 0;
+      const statusClass = status => status === 'Completed' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : status === 'Have Doubt' || status === 'Need Query Raise' ? 'bg-amber-50 text-amber-700 border-amber-200' : status === 'QC Required' ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-blue-50 text-blue-700 border-blue-200';
+      return `
+        <section class="fiber-todo-page space-y-5">
+          <div class="fiber-todo-hero rounded-3xl p-5 sm:p-7 text-white overflow-hidden relative">
+            <div class="absolute -right-12 -top-16 w-72 h-72 rounded-full border border-white/15"></div><div class="absolute right-10 -bottom-28 w-64 h-64 rounded-full border border-white/10"></div>
+            <div class="relative flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+              <div><p class="text-[10px] tracking-[.24em] font-bold text-cyan-100">PERSONAL WORKSPACE</p><h2 class="text-2xl sm:text-3xl font-bold mt-1">My To-Do List</h2><p class="text-sm text-blue-100 mt-2">Your assigned tasks, in one place. Welcome back, ${esc(user.name)}.</p></div>
+              <div class="grid grid-cols-3 gap-2 sm:gap-3 min-w-0 lg:min-w-[360px]">
+                <div class="rounded-2xl bg-white/10 border border-white/15 px-3 py-3"><p class="text-[10px] text-blue-100">Active</p><p class="text-2xl font-bold">${active.length}</p></div>
+                <div class="rounded-2xl bg-white/10 border border-white/15 px-3 py-3"><p class="text-[10px] text-blue-100">Completed</p><p class="text-2xl font-bold">${completed.length}</p></div>
+                <div class="rounded-2xl bg-white/10 border border-white/15 px-3 py-3"><p class="text-[10px] text-blue-100">Progress</p><p class="text-2xl font-bold">${completion}%</p></div>
+              </div>
+            </div>
+            <div class="relative mt-5"><div class="flex items-center justify-between text-[11px] text-blue-100 mb-1.5"><span>Personal completion</span><span>${completed.length} of ${all.length} tasks</span></div><div class="h-2.5 rounded-full bg-white/15 overflow-hidden"><div class="fiber-todo-progress h-full rounded-full" style="width:${completion}%"></div></div></div>
+          </div>
+          <div class="flex flex-col lg:flex-row gap-3 lg:items-center lg:justify-between">
+            <div class="flex flex-wrap gap-2">
+              ${[['active',`Active (${active.length})`],['completed',`Completed (${completed.length})`],['all',`All (${all.length})`]].map(([key,label]) => `<button type="button" data-todo-filter="${key}" class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${state.todoFilter === key ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/15' : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'}">${label}</button>`).join('')}
+            </div>
+            <div class="relative w-full lg:max-w-sm"><i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i><input id="todo-search-input" value="${esc(state.todoSearchQuery || '')}" placeholder="Search your tasks or projects..." class="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm" /></div>
+          </div>
+          ${filtered.length ? `<div class="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-3">${filtered.map(({job,task}) => `
+            <article class="fiber-todo-card bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+              <div class="flex items-start justify-between gap-3"><div class="min-w-0"><p class="text-[10px] uppercase tracking-wider font-bold text-blue-600">${esc(job.projectNumber)}</p><h3 class="text-sm sm:text-base font-bold text-slate-900 mt-1">${esc(task.name)}</h3><p class="text-xs text-slate-500 mt-1">${esc(task.category)} · ${esc(task.subgroup)}</p></div><span class="shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border ${statusClass(task.status)}">${esc(task.status)}</span></div>
+              <div class="grid grid-cols-2 gap-3 mt-4 py-3 border-y border-slate-100"><div><p class="text-[10px] uppercase tracking-wide text-slate-400">Location</p><p class="text-xs font-semibold text-slate-700 mt-1 truncate">${esc(job.cityName)}, ${esc(job.state)}</p></div><div><p class="text-[10px] uppercase tracking-wide text-slate-400">Due date</p><p class="text-xs font-semibold text-slate-700 mt-1">${esc(job.dueDate || 'Not set')}</p></div></div>
+              ${task.note ? `<p class="text-xs text-slate-600 mt-3 line-clamp-2"><span class="font-semibold">Latest note:</span> ${esc(task.note)}</p>` : '<p class="text-xs text-slate-400 mt-3">No additional notes.</p>'}
+              <div class="flex justify-between items-center mt-4"><span class="text-[10px] text-slate-400">${task.updatedAt ? `Updated ${esc(new Date(task.updatedAt).toLocaleString())}` : 'Awaiting first update'}</span><button type="button" data-open-todo-task data-job-id="${esc(job.id)}" data-task-name="${esc(task.name)}" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-blue-600 text-white text-xs font-semibold">Open task <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i></button></div>
+            </article>`).join('')}</div>` : `
+            <div class="bg-white rounded-3xl border border-dashed border-slate-300 p-10 sm:p-14 text-center">
+              <div class="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 mx-auto flex items-center justify-center"><i data-lucide="clipboard-check" class="w-8 h-8"></i></div>
+              <h3 class="text-lg font-bold text-slate-900 mt-4">${q ? 'No matching tasks' : state.todoFilter === 'completed' ? 'No completed tasks yet' : 'Your task list is clear'}</h3>
+              <p class="text-sm text-slate-500 mt-1">${q ? 'Try another search term.' : 'Tasks assigned to you will appear here automatically.'}</p>
+            </div>`}
+        </section>`;
+    }
+
     function renderSetupPage() {
       const app = document.getElementById('app');
       app.innerHTML = `
@@ -1056,27 +1244,67 @@
     function renderLoginPage() {
       const app = document.getElementById('app');
       app.innerHTML = `
-        <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 via-blue-50 to-slate-100 p-4">
-          <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 sm:p-8">
-            <div class="flex items-center gap-3 mb-6"><div class="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center"><i data-lucide="layers" class="w-6 h-6"></i></div><div><h1 class="text-xl font-bold text-slate-900">FiberOps Task Logger</h1><p class="text-xs text-slate-500">Secure employee sign in</p></div></div>
-            <form id="page-login-form" class="space-y-4">
-              <div><label class="block text-xs font-semibold text-slate-700 mb-1">Employee ID *</label><input name="employeeId" required autocomplete="username" placeholder="e.g. EMP-001" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm font-mono uppercase" /></div>
-              <div><label class="block text-xs font-semibold text-slate-700 mb-1">Password *</label><input name="password" type="password" required autocomplete="current-password" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm" /></div>
-              <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold shadow-xs">Sign In</button>
-              <p class="text-[11px] text-center text-slate-500">Forgot your password? Contact an Administrator for a one-time temporary password.</p>
-            </form>
+        <section class="fiber-login-shell min-h-screen relative flex items-center justify-center p-4 sm:p-6 overflow-hidden">
+          <div class="fiber-login-grid"></div><div class="fiber-login-glow glow-a"></div><div class="fiber-login-glow glow-b"></div>
+          <div class="fiber-login-particle particle-a"></div><div class="fiber-login-particle particle-b"></div><div class="fiber-login-particle particle-c"></div>
+          <div class="fiber-login-layout relative z-10 w-full max-w-6xl grid grid-cols-1 lg:grid-cols-[1.15fr_.85fr] gap-5 lg:gap-8 items-stretch">
+            <div class="fiber-login-brand hidden lg:flex flex-col justify-between rounded-[2rem] p-9 xl:p-12 text-white relative overflow-hidden min-h-[640px]">
+              <div class="absolute inset-0 fiber-brand-lines"></div>
+              <div class="relative z-10 flex items-center gap-3"><div class="w-14 h-14 rounded-2xl bg-white/10 border border-white/20 p-1.5 backdrop-blur-sm"><img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-full h-full object-contain" /></div><div><p class="text-lg font-bold tracking-tight">FiberOps</p><p class="text-[10px] tracking-[.2em] uppercase text-cyan-100">Task & Delivery Intelligence</p></div></div>
+              <div class="relative z-10"><p class="text-xs uppercase tracking-[.28em] font-bold text-cyan-200">Connected operations</p><h1 class="text-4xl xl:text-5xl font-bold leading-[1.08] mt-4">Your work.<br/><span class="fiber-gradient-text">In perfect sync.</span></h1><p class="text-sm xl:text-base text-blue-100/90 mt-5 max-w-md leading-relaxed">One workspace for task ownership, delivery progress, team activity and shift visibility.</p><div class="mt-9 flex gap-3 flex-wrap"><div class="fiber-login-feature"><i data-lucide="workflow" class="w-4 h-4"></i> Live task flow</div><div class="fiber-login-feature"><i data-lucide="bell-ring" class="w-4 h-4"></i> Assignment alerts</div><div class="fiber-login-feature"><i data-lucide="chart-no-axes-combined" class="w-4 h-4"></i> Delivery insights</div></div></div>
+              <div class="relative z-10 flex items-center justify-between text-[10px] text-blue-200/80"><span>SECURE TEAM WORKSPACE</span><span class="inline-flex items-center gap-2"><i class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_12px_#34d399]"></i> READY WHEN YOU ARE</span></div>
+              <div class="fiber-login-orbit orbit-a"></div><div class="fiber-login-orbit orbit-b"></div>
+            </div>
+            <div class="fiber-login-panel rounded-[2rem] bg-white/95 backdrop-blur-xl border border-white/70 shadow-2xl shadow-blue-950/15 p-6 sm:p-9 xl:p-11 flex flex-col justify-center">
+              <div class="flex items-center gap-3 mb-8 lg:hidden"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" class="w-14 h-14 object-contain"/><div><p class="font-bold text-slate-900 text-lg">FiberOps</p><p class="text-[10px] tracking-[.18em] text-blue-600 font-bold uppercase">Task & Delivery Intelligence</p></div></div>
+              <div class="mb-7"><p class="text-[10px] font-bold tracking-[.22em] uppercase text-blue-600">Welcome back</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-950 mt-2">Sign in to your workspace</h2><p class="text-sm text-slate-500 mt-2">Use your employee credentials to continue.</p></div>
+              <form id="page-login-form" class="space-y-5">
+                <div><label class="block text-xs font-bold text-slate-700 mb-2">Employee ID</label><div class="fiber-login-input-wrap"><i data-lucide="user-round" class="w-4 h-4"></i><input name="employeeId" required autocomplete="username" placeholder="e.g. EMP-001" class="w-full px-3.5 py-3 rounded-xl text-sm font-mono uppercase" /></div></div>
+                <div><label class="block text-xs font-bold text-slate-700 mb-2">Password</label><div class="fiber-login-input-wrap"><i data-lucide="lock-keyhole" class="w-4 h-4"></i><input name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" class="w-full px-3.5 py-3 rounded-xl text-sm" /></div></div>
+                <button id="login-submit-btn" type="submit" class="fiber-login-submit w-full py-3.5 rounded-xl text-white text-sm font-bold shadow-lg shadow-blue-600/20"><span class="login-btn-label">Sign In Securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                <div id="login-progress-panel" class="hidden rounded-xl border border-blue-100 bg-blue-50/80 p-3"><div class="flex justify-between text-[11px] font-semibold text-blue-800 mb-2"><span id="login-progress-label">Verifying credentials...</span><span class="login-progress-dots">● ● ●</span></div><div class="fiber-login-progress"><span id="login-progress-fill"></span></div></div>
+                <p class="text-[11px] text-center text-slate-500 leading-relaxed">Forgot your password? Contact an Administrator for a one-time temporary password.</p>
+              </form>
+              <div class="mt-8 pt-5 border-t border-slate-100 flex items-center justify-between gap-3"><span class="inline-flex items-center gap-2 text-[10px] font-semibold text-slate-400"><i class="w-1.5 h-1.5 rounded-full bg-emerald-500"></i> SECURE AUTHENTICATED ACCESS</span><span class="text-[10px] text-slate-400">FIBEROPS WORKSPACE</span></div>
+            </div>
           </div>
-        </div>`;
+        </section>`;
       if (window.lucide) lucide.createIcons();
       document.getElementById('page-login-form').onsubmit = async e => {
         e.preventDefault();
-        const fd = new FormData(e.target);
+        const form = e.currentTarget;
+        const fd = new FormData(form);
+        const button = document.getElementById('login-submit-btn');
+        const panel = document.getElementById('login-progress-panel');
+        const fill = document.getElementById('login-progress-fill');
+        const label = document.getElementById('login-progress-label');
+        const buttonLabel = button.querySelector('.login-btn-label');
+        let progress = 10;
+        button.disabled = true;
+        buttonLabel.textContent = 'Connecting...';
+        panel.classList.remove('hidden');
+        fill.style.width = `${progress}%`;
+        const progressTimer = setInterval(() => {
+          progress = Math.min(91, progress + Math.max(2, (92 - progress) * .14));
+          fill.style.width = `${progress}%`;
+          if (label) label.textContent = progress < 45 ? 'Verifying credentials...' : progress < 75 ? 'Opening secure session...' : 'Preparing your workspace...';
+        }, 180);
         try {
           const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ employeeId: String(fd.get('employeeId')).trim(), password: fd.get('password') }) });
+          clearInterval(progressTimer);
+          fill.style.width = '100%';
+          if (label) label.textContent = 'Workspace ready';
+          buttonLabel.textContent = 'Welcome';
           setAuthenticated(data);
           render();
           showToast(`Welcome, ${data.user.name}`);
-        } catch (error) { showToast(error.message, 'error'); }
+        } catch (error) {
+          clearInterval(progressTimer);
+          panel.classList.add('hidden');
+          button.disabled = false;
+          buttonLabel.textContent = 'Sign In Securely';
+          showToast(error.message, 'error');
+        }
       };
     }
 
@@ -1119,6 +1347,8 @@
       document.getElementById('cancel-set-pw-btn').onclick = async () => {
         try { await apiRequest('/api/auth/logout', { method: 'POST' }); } catch (_) {}
         currentSessionUser = null;
+        assignmentNotificationQueue = [];
+        clearTimeout(assignmentPopupTimer);
         state.currentUserId = null;
         if (socket) { socket.disconnect(); socket = null; }
         renderLoginPage();
@@ -1169,9 +1399,7 @@
         <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
           <div class="w-full px-4 sm:px-6 xl:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center gap-3">
-              <div class="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shadow-xs">
-                <i data-lucide="layers" class="w-5 h-5"></i>
-              </div>
+              <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-50 to-cyan-50 border border-blue-100 flex items-center justify-center overflow-hidden shadow-sm"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" class="w-full h-full object-contain" /></div>
               <div>
                 <h1 class="text-base font-bold text-slate-900 leading-tight">FiberOps Task Logger</h1>
                 <p class="text-xs text-slate-500 flex items-center gap-1.5">
@@ -1185,6 +1413,7 @@
             <nav class="flex items-center gap-1 bg-slate-100 p-1 rounded-lg overflow-x-auto">
               ${[
                 { id: 'jobs', label: 'Jobs & Tasks', icon: 'folder-kanban' },
+                { id: 'todo', label: 'My To-Do', icon: 'list-checks' },
                 { id: 'dashboard', label: 'Monitoring', icon: 'bar-chart-3' },
                 { id: 'activity', label: 'Activity Log', icon: 'history' },
                 { id: 'attendance', label: 'Shifts & OT', icon: 'clock' },
@@ -1193,6 +1422,7 @@
                 <button data-tab="${t.id}" class="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition ${state.activeTab === t.id ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
                   <i data-lucide="${t.icon}" class="w-3.5 h-3.5"></i>
                   ${t.label}
+                  ${t.id === 'todo' ? `<span class="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] ${state.activeTab === 'todo' ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'}">${getMyTodoTasks().filter(item => item.task.status !== 'Completed').length}</span>` : ''}
                 </button>
               `).join('')}
             </nav>
@@ -1215,10 +1445,12 @@
               </button>
             </div>
           </div>
+          <div class="fiber-global-progress ${savesPending > 0 ? 'is-active' : ''}"><span></span></div>
         </header>
 
         <main class="flex-1 w-full max-w-none min-w-0 px-3 sm:px-5 xl:px-8 2xl:px-10 py-4 sm:py-6">
           ${state.activeTab === 'jobs' ? renderJobsTab(canCreateJob) : ''}
+          ${state.activeTab === 'todo' ? renderTodoTab() : ''}
           ${state.activeTab === 'dashboard' ? renderDashboardTab() : ''}
           ${state.activeTab === 'activity' ? renderActivityTab() : ''}
           ${state.activeTab === 'attendance' ? renderAttendanceTab() : ''}
@@ -2016,6 +2248,23 @@
       const backBtn = document.getElementById('back-to-jobs-btn');
       if (backBtn) backBtn.onclick = () => { state.jobViewMode = 'list'; saveState(false); render(); };
 
+      document.querySelectorAll('[data-open-todo-task]').forEach(button => {
+        button.onclick = () => {
+          state.selectedJobId = button.dataset.jobId;
+          state.jobViewMode = 'detail';
+          state.activeTab = 'jobs';
+          state.searchQuery = button.dataset.taskName || '';
+          state.statusFilter = 'All';
+          state.categoryFilter = 'All';
+          render();
+        };
+      });
+      document.querySelectorAll('[data-todo-filter]').forEach(button => {
+        button.onclick = () => { state.todoFilter = button.dataset.todoFilter; render(); };
+      });
+      const todoSearch = document.getElementById('todo-search-input');
+      if (todoSearch) todoSearch.oninput = event => { state.todoSearchQuery = event.target.value; render(); };
+
       const jobSearchInp = document.getElementById('job-search-input');
       if (jobSearchInp) jobSearchInp.oninput = (e) => { state.jobSearchQuery = e.target.value; render(); };
 
@@ -2130,6 +2379,8 @@
         signoutBtn.onclick = async () => {
           try { await apiRequest('/api/auth/logout', { method: 'POST' }); } catch (_) {}
           currentSessionUser = null;
+          assignmentNotificationQueue = [];
+          clearTimeout(assignmentPopupTimer);
           state.currentUserId = null;
           if (socket) { socket.disconnect(); socket = null; }
           renderLoginPage();

@@ -122,13 +122,16 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=1.2.9`);
+  const appJs = await fetch(`${base}/app.js?v=1.3.0`);
   assert.equal(appJs.status, 200);
   const appSource = await appJs.text();
   assert.match(appSource, /initializeApp\(\)/);
   assert.match(appSource, /function isoDaysOffset\(/, 'local date helper must exist for New Job defaults');
   assert.match(appSource, /closest\('#new-job-btn'\)/, 'New Job click handler must use delegated event handling');
   assert.match(appSource, /function openDeleteJobModal\(/, 'Admin job deletion confirmation modal should exist');
+  assert.match(appSource, /function renderTodoTab\(/, 'employees should have a personal To-Do page');
+  assert.match(appSource, /function renderBootSplash\(/, 'application should show an animated boot splash');
+  assert.match(appSource, /function renderTodoTab\(/, 'employees should have a personal To-Do page');
   assert.match(appSource, /data-delete-job/, 'Admin should have a delete action in the jobs list');
   assert.match(appSource, /Permanently Delete Job\?/, 'Delete must warn about permanent removal');
   assert.match(appSource, /first user to update the status will automatically own this task/, 'unassigned tasks must explain automatic ownership');
@@ -136,6 +139,10 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const indexHtml = await (await fetch(`${base}/`)).text();
   assert.match(indexHtml, /fiber-modal-in/, 'modal transition styles should be served');
   assert.match(indexHtml, /prefers-reduced-motion/, 'animations must respect reduced-motion preferences');
+  assert.match(indexHtml, /fiberops-logo\.png/, 'application should serve its branded logo');
+  const logoResponse = await fetch(`${base}/assets/fiberops-logo.png`);
+  assert.equal(logoResponse.status, 200, 'the generated FiberOps logo should be served');
+  assert.match(logoResponse.headers.get('content-type') || '', /image\/png/);
 
   const unauth = await send(base, '/api/state');
   assert.equal(unauth.response.status, 401);
@@ -253,6 +260,34 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const employeeStateResult = await send(base, '/api/state', { cookie: employeeCookie });
   assert.equal(employeeStateResult.response.status, 200);
   let employeeState = employeeStateResult.data.state;
+
+  // Manager assignments generate a persistent, employee-scoped notification.
+  const adminBeforeAssign = await send(base, '/api/state', { cookie: adminCookie });
+  assert.equal(adminBeforeAssign.response.status, 200);
+  const assignmentPayload = statePayload(adminBeforeAssign.data.state);
+  const assignmentJob = assignmentPayload.jobs.find(job => job.projectNumber === 'PRJ-NEW-001');
+  const assignmentTask = assignmentJob.tasks[47];
+  assignmentTask.assignedTo = employee.id;
+  assignmentPayload.activityLogs.unshift(activity(setup.data.user, 'Task Assigned', assignmentJob.projectNumber, assignmentTask.name, 'Unassigned', employee.name, 'Assigned for testing online notification.'));
+  const assignmentSave = await send(base, '/api/state', {
+    method: 'POST', cookie: adminCookie,
+    body: { state: assignmentPayload, baseRevision: adminBeforeAssign.data.state.revision }
+  });
+  assert.equal(assignmentSave.response.status, 200, JSON.stringify(assignmentSave.data));
+  const pendingAssignments = await send(base, '/api/my/assignment-notifications', { cookie: employeeCookie });
+  assert.equal(pendingAssignments.response.status, 200);
+  assert.ok(pendingAssignments.data.notifications.some(item => item.taskId === assignmentTask.id && item.userId === employee.id), 'assigned employee should receive a pending assignment notification');
+  const notificationId = pendingAssignments.data.notifications.find(item => item.taskId === assignmentTask.id).id;
+  const acknowledgeAssignment = await send(base, '/api/my/assignment-notifications/ack', {
+    method: 'POST', cookie: employeeCookie, body: { ids: [notificationId] }
+  });
+  assert.equal(acknowledgeAssignment.response.status, 200);
+  assert.equal(acknowledgeAssignment.data.acknowledged, 1);
+  const unrelatedEmployeeNotification = await send(base, '/api/my/assignment-notifications/ack', {
+    method: 'POST', cookie: employeeCookie, body: { ids: ['notification-for-another-user'] }
+  });
+  assert.equal(unrelatedEmployeeNotification.response.status, 200);
+  employeeState = (await send(base, '/api/state', { cookie: employeeCookie })).data.state;
 
   const forbiddenExcelExport = await fetch(`${base}/api/export.xlsx`, { headers: { Cookie: employeeCookie } });
   assert.equal(forbiddenExcelExport.status, 403, 'full workspace Excel export is restricted to Admin');

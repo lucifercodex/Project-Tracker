@@ -1,6 +1,26 @@
-# FiberOps Task Logger — v1.2.9
+# FiberOps Task Logger — v1.3.0
 
 A secure multi-user task, job, attendance and monitoring application. This release supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development.
+
+## v1.3.0 — Animated workspace, employee To-Do and assignment notifications
+
+- Added a custom FiberOps geospatial/fiber-optic logo used as the app icon, favicon, login brand and startup identity.
+- Added an animated full-screen boot splash and redesigned sign-in page with an animated background, branded hero, secure-login progress feedback and progress-bar motion.
+- Added reusable animated save progress feedback in the authenticated header and motion-enhanced personal To-Do cards and assignment dialogs. All motion respects `prefers-reduced-motion`.
+- Added **My To-Do**, a separate employee page showing only tasks assigned to the signed-in employee, with Active / Completed / All filters, search, workload summary and task navigation.
+- Added persistent employee-scoped assignment notifications. When an employee signs in or reconnects, outstanding assignment alerts are delivered; assignments made while the employee is online are pushed immediately through authenticated Socket.IO.
+- Added notification acknowledgement endpoints. Notifications persist in the Neon JSONB workspace and can only be acknowledged by their intended employee.
+- Added a first-login backfill for existing open assigned tasks, so employees can see pre-existing assignments after upgrading.
+- Reassignment or unassignment clears the previous assignee's pending popup; deleting a job removes its pending assignment notifications.
+- Added unit/static tests for assignment notification creation, self-claim exclusion, reassignment, existing assignment backfill, employee-scoped acknowledgement, branded assets, login progress and personal To-Do rendering.
+
+### My To-Do and assignment notifications
+
+- Every signed-in employee (including Admin and Moderator accounts) has a private **My To-Do** page. It is derived from tasks whose `assignedTo` matches the signed-in user's stable internal account ID.
+- Admins/Moderators assign tasks in Job Details. The assigned employee receives a popup immediately if connected, or the popup appears when they next sign in/reconnect.
+- The employee can open a task from the To-Do page to jump to its job and filtered task row. Existing task status rules and assignment ownership restrictions remain in force.
+- Acknowledging the popup only dismisses the notification; it does not remove the task from My To-Do. The task remains there until unassigned or completed (completed items remain visible under Completed / All).
+- Existing active assignments are backfilled once on the employee's first connection after this release. This may show multiple existing assigned tasks in the first notification popup.
 
 ## Cloud architecture
 

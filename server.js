@@ -7,6 +7,7 @@ const { createStorage, emptyDB } = require('./storage');
 const { same, mergeNewEntries } = require('./activity-history');
 const { passwordValidationError } = require('./password-policy');
 const { requiredTaskAuditActions } = require('./task-audit');
+const { createAssignmentNotifications, backfillExistingAssignments, pendingAssignmentNotifications, acknowledgeAssignmentNotifications } = require('./assignment-notifications');
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const path = require('path');
 const crypto = require('crypto');
@@ -189,6 +190,16 @@ function activeSessionUser(db, tokenHash) {
 function disconnectUserSockets(userId, exceptTokenHash = null) {
   for (const socket of io.sockets.sockets.values()) {
     if (socket.data.user && socket.data.user.id === userId && socket.data.sessionTokenHash !== exceptTokenHash) socket.disconnect(true);
+  }
+}
+
+function emitAssignmentNotifications(notifications) {
+  for (const notification of notifications || []) {
+    for (const socket of io.sockets.sockets.values()) {
+      if (socket.data.user && socket.data.user.id === notification.userId) {
+        socket.emit('assignment:notifications', [notification]);
+      }
+    }
   }
 }
 
@@ -722,6 +733,7 @@ app.delete('/api/users/:id', requireAuth, requireRole('Admin'), asyncRoute(async
   }
   appendActivity(db, req.auth.user, 'User Removed', 'Admin', `${target.name} (${target.employeeId})`, target.role, 'Removed', '', 'Account removed; historical activity retained.');
   db.users = db.users.filter(u => u.id !== target.id);
+  db.assignmentNotifications = (db.assignmentNotifications || []).filter(item => item.userId !== target.id);
   db.sessions = db.sessions.filter(s => s.userId !== target.id);
   disconnectUserSockets(target.id);
   db.revision += 1;
@@ -741,6 +753,7 @@ app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async 
     return res.status(400).json({ ok: false, error: 'Type the exact project number to confirm permanent deletion.' });
   }
 
+  const removedPendingNotifications = (db.assignmentNotifications || []).filter(item => item.jobId === job.id && !item.acknowledgedAt);
   // Keep the audit trail even though the job and its task records are permanently removed.
   appendActivity(
     db,
@@ -754,6 +767,7 @@ app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async 
     `Permanently deleted by ${req.auth.user.name}; ${Array.isArray(job.tasks) ? job.tasks.length : 0} task records removed. Historical activity retained.`
   );
   db.jobs.splice(jobIndex, 1);
+  db.assignmentNotifications = (db.assignmentNotifications || []).filter(item => item.jobId !== job.id);
   db.revision += 1;
 
   try {
@@ -769,6 +783,11 @@ app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async 
 
   const next = publicState(db);
   io.emit('state:sync', next);
+  for (const notification of removedPendingNotifications) {
+    for (const socket of io.sockets.sockets.values()) {
+      if (socket.data.user && socket.data.user.id === notification.userId) socket.emit('assignment:notifications:acknowledged', [notification.id]);
+    }
+  }
   res.json({ ok: true, deletedJobId: job.id, deletedProjectNumber: job.projectNumber, state: next });
 }));
 
@@ -800,6 +819,35 @@ app.get('/api/export.xlsx', requireAuth, requireRole('Admin'), asyncRoute(async 
   res.send(workbook);
 }));
 
+app.get('/api/my/assignment-notifications', requireAuth, asyncRoute(async (req, res) => {
+  const db = req.auth.db;
+  const created = backfillExistingAssignments(db, req.auth.user.id);
+  if (created.length) {
+    db.revision += 1;
+    await writeDB(db);
+    io.emit('state:sync', publicState(db));
+  }
+  res.json({ ok: true, notifications: pendingAssignmentNotifications(db, req.auth.user.id) });
+}));
+
+app.post('/api/my/assignment-notifications/ack', requireAuth, asyncRoute(async (req, res) => {
+  const db = req.auth.db;
+  const ids = req.body && Array.isArray(req.body.ids) ? req.body.ids : [];
+  if (ids.length > 500) return res.status(400).json({ ok: false, error: 'Too many notification IDs were submitted.' });
+  const pendingBefore = pendingAssignmentNotifications(db, req.auth.user.id);
+  const acknowledgedIds = ids.length ? pendingBefore.filter(item => ids.includes(item.id)).map(item => item.id) : pendingBefore.map(item => item.id);
+  const acknowledged = acknowledgeAssignmentNotifications(db, req.auth.user.id, ids);
+  if (acknowledged) {
+    db.revision += 1;
+    await writeDB(db);
+    io.emit('state:sync', publicState(db));
+    for (const socket of io.sockets.sockets.values()) {
+      if (socket.data.user && socket.data.user.id === req.auth.user.id) socket.emit('assignment:notifications:acknowledged', acknowledgedIds);
+    }
+  }
+  res.json({ ok: true, acknowledged, revision: db.revision, notifications: pendingAssignmentNotifications(db, req.auth.user.id) });
+}));
+
 app.get('/api/state', requireAuth, (req, res) => res.json({ ok: true, state: publicState(req.auth.db) }));
 
 app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
@@ -809,6 +857,26 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     if (Number(baseRevision) !== Number(db.revision)) return res.status(409).json({ ok: false, error: 'Another user has updated the workspace. Latest data has been loaded.', state: publicState(db) });
     const validationError = validateIncomingState(db, state, req.auth.user);
     if (validationError) return res.status(403).json({ ok: false, error: validationError, state: publicState(db) });
+    const newAssignmentNotifications = createAssignmentNotifications(db.jobs, state.jobs, req.auth.user);
+    // If ownership moves away from an employee, remove the old pending popup so
+    // their personal queue does not contain a task they no longer own.
+    const nextTaskAssignments = new Map();
+    const revokedAssignmentNotifications = [];
+    for (const job of state.jobs) for (const task of job.tasks || []) nextTaskAssignments.set(`${job.id}:${task.id}`, task);
+    for (const previousJob of db.jobs) for (const previousTask of previousJob.tasks || []) {
+      const oldAssignee = previousTask.assignedTo || '';
+      const nextTask = nextTaskAssignments.get(`${previousJob.id}:${previousTask.id}`);
+      const newAssignee = nextTask?.assignedTo || '';
+      const noLongerNeedsAssignmentAlert = oldAssignee && (oldAssignee !== newAssignee || nextTask?.status === 'Completed');
+      if (noLongerNeedsAssignmentAlert) {
+        for (const notification of db.assignmentNotifications || []) {
+          if (notification.userId === oldAssignee && notification.jobId === previousJob.id && notification.taskId === previousTask.id && !notification.acknowledgedAt) {
+            notification.acknowledgedAt = new Date().toISOString();
+            revokedAssignmentNotifications.push({ userId: oldAssignee, id: notification.id });
+          }
+        }
+      }
+    }
     const automaticClaims = [];
     for (const previousJob of db.jobs) {
       const nextJob = state.jobs.find(item => item.id === previousJob.id);
@@ -821,6 +889,10 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
       }
     }
     db.jobs = clone(state.jobs);
+    db.assignmentNotifications = [...newAssignmentNotifications, ...(Array.isArray(db.assignmentNotifications) ? db.assignmentNotifications : [])];
+    if (db.assignmentNotifications.length > 20000) {
+      db.assignmentNotifications = db.assignmentNotifications.filter(item => !item.acknowledgedAt).concat(db.assignmentNotifications.filter(item => item.acknowledgedAt).slice(0, 5000));
+    }
     // Activity history is server-owned and append-only. Merge only new entries;
     // never replace the authoritative history with a potentially stale browser copy.
     db.activityLogs = clone(mergeNewEntries(db.activityLogs, state.activityLogs));
@@ -833,6 +905,12 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     await writeDB(db);
     const next = publicState(db);
     io.emit('state:sync', next);
+    emitAssignmentNotifications(newAssignmentNotifications);
+    for (const revoked of revokedAssignmentNotifications) {
+      for (const socket of io.sockets.sockets.values()) {
+        if (socket.data.user && socket.data.user.id === revoked.userId) socket.emit('assignment:notifications:acknowledged', [revoked.id]);
+      }
+    }
     res.json({ ok: true, state: next });
   } catch (error) {
     console.error('State update error:', error);
@@ -859,14 +937,29 @@ io.use((socket, next) => {
 });
 
 io.on('connection', socket => {
-  try { socket.emit('state:sync', publicState(readDB())); } catch (_) { socket.disconnect(true); }
+  (async () => {
+    try {
+      let db = readDB();
+      socket.emit('state:sync', publicState(db));
+      const created = backfillExistingAssignments(db, socket.data.user.id);
+      if (created.length) {
+        db.revision += 1;
+        await writeDB(db);
+        io.emit('state:sync', publicState(db));
+      }
+      socket.emit('assignment:notifications', pendingAssignmentNotifications(db, socket.data.user.id));
+    } catch (error) {
+      console.error('Assignment notification delivery error:', error.message);
+      socket.disconnect(true);
+    }
+  })();
 });
 
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
   maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0,
   setHeaders(res, filePath) {
-    if (filePath.endsWith('index.html') || filePath.endsWith('app.js') || filePath.endsWith('output-path.js')) res.setHeader('Cache-Control', 'no-cache');
+    if (filePath.endsWith('index.html') || filePath.endsWith('app.js') || filePath.endsWith('output-path.js') || filePath.endsWith('app-logo.png') || filePath.endsWith('fiberops-logo.png')) res.setHeader('Cache-Control', 'no-cache');
   }
 }));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));

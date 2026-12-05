@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createStorage, emptyDB, PostgresStorage } = require('../storage');
+const { createStorage, emptyDB, normalizeDB, PostgresStorage } = require('../storage');
 
 class FakePgBackend {
   static row = null;
@@ -62,6 +62,12 @@ class FakePgClient {
 function temporaryDirectory() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'fiberops-storage-'));
 }
+
+
+test('workspace storage initializes persistent assignment notifications for existing Neon payloads', () => {
+  assert.deepEqual(emptyDB().assignmentNotifications, []);
+  assert.deepEqual(normalizeDB({ schemaVersion: 2 }).assignmentNotifications, []);
+});
 
 test('local file storage keeps state across initialization and creates a backup', async t => {
   const dataDir = temporaryDirectory();

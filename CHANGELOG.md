@@ -1,4 +1,16 @@
-## 1.2.7 — Full-width responsive workspace and chart-based monitoring
+# Changelog
+
+## 1.3.0 — Animated login, FiberOps branding and employee To-Do
+
+- Created a new FiberOps logo and integrated it as the favicon, startup mark, login identity and authenticated app brand.
+- Added a dynamic full-screen boot splash with animated orbital rings, map grid, logo motion and loading progress.
+- Redesigned login with animated aurora/grid elements, floating connection points, responsive brand panel and secure sign-in progress bar.
+- Added global save progress animation and enhanced motion for assignment dialogs and To-Do task cards, respecting reduced-motion preferences.
+- Added a private My To-Do page for every employee, showing only tasks assigned to the signed-in user's stable ID with filters, search and progress summary.
+- Added persisted assignment notifications. Employees receive a popup immediately when assigned while online, or on next sign-in/reconnect when offline.
+- Added server-owned notification creation, employee-only acknowledgement, existing-assignment backfill, and stale notification cleanup on reassignment/job deletion.
+- Added tests for assignment notification lifecycle, branding/login assets and personal To-Do scoping.
+
 - Removed the fixed max-width shell from the authenticated workspace so the application uses the available browser width.
 - Added responsive header/navigation behavior and tighter layouts for tablet and mobile windows.
 - Rebuilt Monitoring with responsive Chart.js visualizations for Job Wise, Task Wise, Delivery Wise, Employee Wise, Weekly and Monthly views.
