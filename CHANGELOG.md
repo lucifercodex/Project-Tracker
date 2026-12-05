@@ -1,3 +1,13 @@
+## 1.2.7 — Full-width responsive workspace and chart-based monitoring
+- Removed the fixed max-width shell from the authenticated workspace so the application uses the available browser width.
+- Added responsive header/navigation behavior and tighter layouts for tablet and mobile windows.
+- Rebuilt Monitoring with responsive Chart.js visualizations for Job Wise, Task Wise, Delivery Wise, Employee Wise, Weekly and Monthly views.
+- Added a dedicated Delivery Pipeline chart (Delivered / Overdue / Due Today / Upcoming / Unscheduled) and delivery-readiness chart by project due date.
+- Kept supporting detail tables below charts so users can inspect exact job, task and employee records.
+- Charts use synchronized jobs, task statuses, due dates and append-only activity history; no sample chart data is inserted.
+- Added empty-state messaging, chart CDN failure messaging, accessible chart labels and chart animations.
+- Added static regression coverage for responsive layout and all monitoring chart modes.
+
 ## 1.2.6 — First status update and automatic assignment audit fix
 - Fixed task status updates for unassigned tasks: the first employee status change now requires the proper status audit action (Task Status Updated / Task Completed), while the server separately appends Task Auto-Assigned.
 - Manual assignment-only changes still require Task Assigned; combined status changes and manual reassignment require both audit events.

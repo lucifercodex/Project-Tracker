@@ -1142,7 +1142,7 @@
       const app = document.getElementById('app');
       app.innerHTML = `
         <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
-          <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div class="w-full px-4 sm:px-6 xl:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center gap-3">
               <div class="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shadow-xs">
                 <i data-lucide="layers" class="w-5 h-5"></i>
@@ -1191,7 +1191,7 @@
           </div>
         </header>
 
-        <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-5">
+        <main class="flex-1 w-full max-w-none min-w-0 px-3 sm:px-5 xl:px-8 2xl:px-10 py-4 sm:py-6">
           ${state.activeTab === 'jobs' ? renderJobsTab(canCreateJob) : ''}
           ${state.activeTab === 'dashboard' ? renderDashboardTab() : ''}
           ${state.activeTab === 'activity' ? renderActivityTab() : ''}
@@ -1441,226 +1441,277 @@
       `;
     }
 
+    function dashboardChartPanel(title, subtitle, canvasId, heightClass = 'h-72 sm:h-80') {
+      return `
+        <section class="fiber-chart-panel bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 min-w-0">
+          <div class="flex items-start justify-between gap-3 mb-4">
+            <div class="min-w-0">
+              <h3 class="text-sm sm:text-base font-bold text-slate-900">${title}</h3>
+              <p class="text-[11px] sm:text-xs text-slate-500 mt-1">${subtitle}</p>
+            </div>
+            <span class="shrink-0 inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-full px-2.5 py-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live data
+            </span>
+          </div>
+          <div class="relative ${heightClass} min-w-0">
+            <canvas id="${canvasId}" role="img" aria-label="${title}"></canvas>
+          </div>
+        </section>
+      `;
+    }
+
+    function deliveryBucketForJob(job, today = isoDaysOffset(0)) {
+      if (job.status === 'Completed') return 'Delivered';
+      if (!job.dueDate) return 'Unscheduled';
+      if (job.dueDate < today) return 'Overdue';
+      if (job.dueDate === today) return 'Due Today';
+      return 'Upcoming';
+    }
+
     function renderDashboardTab() {
       const modes = [
-        { id: 'job', label: 'Job Wise' },
-        { id: 'task', label: 'Task Wise' },
-        { id: 'delivery', label: 'Delivery Wise' },
-        { id: 'employee', label: 'Employee Wise' },
-        { id: 'weekly', label: 'Weekly' },
-        { id: 'monthly', label: 'Monthly' }
+        { id: 'job', label: 'Job Wise', icon: 'briefcase-business' },
+        { id: 'task', label: 'Task Wise', icon: 'list-checks' },
+        { id: 'delivery', label: 'Delivery Wise', icon: 'truck' },
+        { id: 'employee', label: 'Employee Wise', icon: 'users' },
+        { id: 'weekly', label: 'Weekly', icon: 'calendar-days' },
+        { id: 'monthly', label: 'Monthly', icon: 'calendar-range' }
       ];
+      if (!modes.some(mode => mode.id === state.dashboardMode)) state.dashboardMode = 'job';
 
-      const totalJobs = state.jobs.length;
-      const totalTasks = state.jobs.reduce((acc, j) => acc + j.tasks.length, 0);
-      const completedTasks = state.jobs.reduce((acc, j) => acc + j.tasks.filter(t => t.status === 'Completed').length, 0);
-      const doubtTasks = state.jobs.reduce((acc, j) => acc + j.tasks.filter(t => t.status === 'Have Doubt' || t.status === 'Need Query Raise').length, 0);
+      const jobs = state.jobs;
+      const allTasks = jobs.flatMap(job => (job.tasks || []).map(task => ({ ...task, projectNumber: job.projectNumber, dueDate: job.dueDate })));
+      const totalJobs = jobs.length;
+      const totalTasks = allTasks.length;
+      const completedTasks = allTasks.filter(task => task.status === 'Completed').length;
+      const doubtTasks = allTasks.filter(task => ['Have Doubt', 'Need Query Raise'].includes(task.status)).length;
+      const deliveredJobs = jobs.filter(job => job.status === 'Completed').length;
+      const completionPct = totalTasks ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
       let contentHtml = '';
       if (state.dashboardMode === 'job') {
         contentHtml = `
-          <div class="overflow-x-auto bg-white rounded-xl border border-slate-200">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
-                <tr>
-                  <th class="px-4 py-3">Project #</th>
-                  <th class="px-4 py-3">Location</th>
-                  <th class="px-4 py-3">Job Status</th>
-                  <th class="px-4 py-3">Due Date</th>
-                  <th class="px-4 py-3">Completed</th>
-                  <th class="px-4 py-3">In Progress</th>
-                  <th class="px-4 py-3">Doubt / Query</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100">
-                ${state.jobs.map(j => {
-                  const done = j.tasks.filter(t => t.status === 'Completed').length;
-                  const ip = j.tasks.filter(t => t.status === 'In Progress').length;
-                  const dq = j.tasks.filter(t => t.status === 'Have Doubt' || t.status === 'Need Query Raise').length;
-                  return `
-                    <tr class="hover:bg-slate-50">
-                      <td class="px-4 py-3 font-bold text-slate-900">${esc(j.projectNumber)}</td>
-                      <td class="px-4 py-3">${esc(j.cityName)}, ${esc(j.state)}</td>
-                      <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full border font-semibold ${statusBadgeClass(j.status)}">${esc(j.status)}</span></td>
-                      <td class="px-4 py-3 font-medium">${esc(j.dueDate)}</td>
-                      <td class="px-4 py-3 font-semibold text-emerald-700">${done}/${j.tasks.length}</td>
-                      <td class="px-4 py-3 text-blue-700 font-semibold">${ip}</td>
-                      <td class="px-4 py-3 text-amber-700 font-semibold">${dq}</td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
+          <div class="grid grid-cols-1 2xl:grid-cols-2 gap-4 min-w-0">
+            ${dashboardChartPanel('Job Progress by Project', 'Completed, in-progress, attention-needed and not-started tasks for each job', 'dash-job-progress', 'h-80 sm:h-96')}
+            ${dashboardChartPanel('Job Status Distribution', 'Current status of all active and archived job records', 'dash-job-status', 'h-80 sm:h-96')}
           </div>
+          <section class="fiber-data-panel bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0">
+            <div class="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2"><div><h3 class="text-sm font-bold text-slate-900">Job Detail Report</h3><p class="text-xs text-slate-500 mt-1">Exact task counts and due dates for each project</p></div><span class="text-xs text-slate-500">${jobs.length} jobs</span></div>
+            <div class="overflow-x-auto custom-scroll"><table class="w-full min-w-[820px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Project #</th><th class="px-4 py-3">Location</th><th class="px-4 py-3">Job Status</th><th class="px-4 py-3">Due Date</th><th class="px-4 py-3">Completed</th><th class="px-4 py-3">In Progress</th><th class="px-4 py-3">Doubt / Query</th></tr></thead><tbody class="divide-y divide-slate-100">
+              ${jobs.map(job => { const tasks = job.tasks || []; const done = tasks.filter(task => task.status === 'Completed').length; const inProgress = tasks.filter(task => task.status === 'In Progress').length; const attention = tasks.filter(task => ['Have Doubt', 'Need Query Raise'].includes(task.status)).length; return `<tr class="hover:bg-blue-50/50"><td class="px-4 py-3 font-bold text-slate-900">${esc(job.projectNumber)}</td><td class="px-4 py-3">${esc(job.cityName)}, ${esc(job.state)}</td><td class="px-4 py-3"><span class="px-2 py-1 rounded-full border text-[11px] font-semibold ${statusBadgeClass(job.status)}">${esc(job.status)}</span></td><td class="px-4 py-3">${esc(job.dueDate || '—')}</td><td class="px-4 py-3 text-emerald-700 font-bold">${done}/${tasks.length}</td><td class="px-4 py-3 text-blue-700 font-semibold">${inProgress}</td><td class="px-4 py-3 text-amber-700 font-semibold">${attention}</td></tr>`; }).join('')}
+              ${jobs.length === 0 ? '<tr><td colspan="7" class="px-4 py-10 text-center text-slate-500">No job data available yet. Create a job to populate monitoring.</td></tr>' : ''}
+            </tbody></table></div>
+          </section>
         `;
       } else if (state.dashboardMode === 'task') {
         const taskAgg = {};
-        state.jobs.forEach(j => j.tasks.forEach(t => {
-          if (!taskAgg[t.name]) taskAgg[t.name] = { category: t.category, total: 0, Completed: 0, 'In Progress': 0, 'Not Started': 0, 'Have Doubt': 0, 'Need Query Raise': 0, 'QC Required': 0 };
-          taskAgg[t.name].total++;
-          taskAgg[t.name][t.status] = (taskAgg[t.name][t.status] || 0) + 1;
-        }));
+        const categoryAgg = {};
+        allTasks.forEach(task => {
+          if (!taskAgg[task.name]) taskAgg[task.name] = { category: task.category, total: 0, Completed: 0, 'In Progress': 0, 'Not Started': 0, 'Have Doubt': 0, 'Need Query Raise': 0, 'QC Required': 0 };
+          taskAgg[task.name].total += 1;
+          taskAgg[task.name][task.status] = (taskAgg[task.name][task.status] || 0) + 1;
+          const category = task.category || 'Other';
+          if (!categoryAgg[category]) categoryAgg[category] = { total: 0, completed: 0, attention: 0 };
+          categoryAgg[category].total += 1;
+          if (task.status === 'Completed') categoryAgg[category].completed += 1;
+          if (['Have Doubt', 'Need Query Raise'].includes(task.status)) categoryAgg[category].attention += 1;
+        });
         contentHtml = `
-          <div class="overflow-x-auto bg-white rounded-xl border border-slate-200 max-h-[55vh] overflow-y-auto">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase sticky top-0">
-                <tr>
-                  <th class="px-4 py-3">Task Name</th>
-                  <th class="px-4 py-3">Category</th>
-                  <th class="px-4 py-3">Completed</th>
-                  <th class="px-4 py-3">In Progress</th>
-                  <th class="px-4 py-3">QC Req</th>
-                  <th class="px-4 py-3">Doubt/Query</th>
-                  <th class="px-4 py-3">Not Started</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100">
-                ${Object.entries(taskAgg).map(([name, c]) => `
-                  <tr class="hover:bg-slate-50">
-                    <td class="px-4 py-2.5 font-semibold text-slate-800">${esc(name)}</td>
-                    <td class="px-4 py-2.5 text-slate-500">${esc(c.category)}</td>
-                    <td class="px-4 py-2.5 text-emerald-700 font-bold">${c.Completed}</td>
-                    <td class="px-4 py-2.5 text-blue-700 font-semibold">${c['In Progress']}</td>
-                    <td class="px-4 py-2.5 text-indigo-700 font-semibold">${c['QC Required']}</td>
-                    <td class="px-4 py-2.5 text-amber-700 font-semibold">${c['Have Doubt'] + c['Need Query Raise']}</td>
-                    <td class="px-4 py-2.5 text-slate-500">${c['Not Started']}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
+          <div class="grid grid-cols-1 2xl:grid-cols-2 gap-4 min-w-0">
+            ${dashboardChartPanel('Task Status Breakdown', 'Live distribution across all task records', 'dash-task-status')}
+            ${dashboardChartPanel('Completion by Work Category', 'Completed task percentage and items needing attention by category', 'dash-task-category')}
           </div>
+          <section class="fiber-data-panel bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0">
+            <div class="px-4 sm:px-5 py-4 border-b border-slate-100"><h3 class="text-sm font-bold text-slate-900">Task Wise Detail Report</h3><p class="text-xs text-slate-500 mt-1">Aggregated task status across every job</p></div>
+            <div class="overflow-x-auto custom-scroll"><table class="w-full min-w-[760px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Task Name</th><th class="px-4 py-3">Category</th><th class="px-4 py-3">Total</th><th class="px-4 py-3">Completed</th><th class="px-4 py-3">In Progress</th><th class="px-4 py-3">QC Req</th><th class="px-4 py-3">Doubt / Query</th><th class="px-4 py-3">Not Started</th></tr></thead><tbody class="divide-y divide-slate-100">
+              ${Object.entries(taskAgg).map(([name, item]) => `<tr class="hover:bg-blue-50/50"><td class="px-4 py-2.5 font-semibold text-slate-800">${esc(name)}</td><td class="px-4 py-2.5 text-slate-500">${esc(item.category)}</td><td class="px-4 py-2.5 font-semibold">${item.total}</td><td class="px-4 py-2.5 text-emerald-700 font-bold">${item.Completed}</td><td class="px-4 py-2.5 text-blue-700 font-semibold">${item['In Progress']}</td><td class="px-4 py-2.5 text-indigo-700 font-semibold">${item['QC Required']}</td><td class="px-4 py-2.5 text-amber-700 font-semibold">${item['Have Doubt'] + item['Need Query Raise']}</td><td class="px-4 py-2.5 text-slate-500">${item['Not Started']}</td></tr>`).join('')}
+              ${Object.keys(taskAgg).length === 0 ? '<tr><td colspan="8" class="px-4 py-10 text-center text-slate-500">No task data available yet.</td></tr>' : ''}
+            </tbody></table></div>
+          </section>
         `;
       } else if (state.dashboardMode === 'delivery') {
         const today = isoDaysOffset(0);
-        const sorted = [...state.jobs].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+        const sorted = [...jobs].sort((a, b) => String(a.dueDate || '9999-99-99').localeCompare(String(b.dueDate || '9999-99-99')));
+        const bucketOrder = ['Delivered', 'Overdue', 'Due Today', 'Upcoming', 'Unscheduled'];
+        const deliveryCounts = bucketOrder.map(bucket => ({ bucket, count: jobs.filter(job => deliveryBucketForJob(job, today) === bucket).length })).filter(item => item.count > 0);
+        const deliveryCards = [
+          { label: 'Delivered', count: deliveryCounts.find(x => x.bucket === 'Delivered')?.count || 0, style: 'text-emerald-700 bg-emerald-50 border-emerald-100', icon: 'package-check' },
+          { label: 'Overdue', count: deliveryCounts.find(x => x.bucket === 'Overdue')?.count || 0, style: 'text-rose-700 bg-rose-50 border-rose-100', icon: 'alarm-clock' },
+          { label: 'Due Today', count: deliveryCounts.find(x => x.bucket === 'Due Today')?.count || 0, style: 'text-violet-700 bg-violet-50 border-violet-100', icon: 'calendar-clock' },
+          { label: 'Upcoming', count: deliveryCounts.find(x => x.bucket === 'Upcoming')?.count || 0, style: 'text-blue-700 bg-blue-50 border-blue-100', icon: 'calendar-check' }
+        ];
         contentHtml = `
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            ${sorted.map(j => {
-              const bucket = j.status === 'Completed' ? 'Delivered' : j.dueDate < today ? 'Overdue' : j.dueDate === today ? 'Delivery Today' : 'Upcoming';
-              const bClass = bucket === 'Overdue' ? 'bg-rose-100 text-rose-800' : bucket === 'Delivery Today' ? 'bg-purple-100 text-purple-800' : bucket === 'Delivered' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800';
-              const done = j.tasks.filter(t => t.status === 'Completed').length;
-              return `
-                <div class="bg-white rounded-xl border border-slate-200 p-4">
-                  <div class="flex items-center justify-between mb-2">
-                    <span class="font-bold text-sm text-slate-900">${esc(j.projectNumber)}</span>
-                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${bClass}">${bucket}</span>
-                  </div>
-                  <p class="text-xs text-slate-600 mb-2">${esc(j.cityName)}, ${esc(j.state)} • Due: <strong>${esc(j.dueDate)}</strong></p>
-                  <p class="text-xs text-slate-700">Progress: <strong>${done}/${j.tasks.length}</strong> tasks completed</p>
-                </div>
-              `;
-            }).join('')}
+          <div class="grid grid-cols-2 xl:grid-cols-4 gap-3">
+            ${deliveryCards.map(card => `<div class="rounded-xl border ${card.style} p-3 sm:p-4"><div class="flex items-center justify-between gap-2"><span class="text-xs font-semibold">${card.label}</span><i data-lucide="${card.icon}" class="w-4 h-4 opacity-70"></i></div><p class="text-2xl sm:text-3xl font-bold mt-2">${card.count}</p></div>`).join('')}
           </div>
+          <div class="grid grid-cols-1 2xl:grid-cols-2 gap-4 min-w-0">
+            ${dashboardChartPanel('Delivery Pipeline', 'Jobs grouped by current delivery position using job status and due date', 'dash-delivery-status')}
+            ${dashboardChartPanel('Task Readiness by Delivery', 'Task completion percentage for jobs ordered by their due date', 'dash-delivery-readiness', 'h-80 sm:h-96')}
+          </div>
+          <section class="fiber-data-panel bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0">
+            <div class="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap justify-between items-center gap-2"><div><h3 class="text-sm font-bold text-slate-900">Delivery Monitoring</h3><p class="text-xs text-slate-500 mt-1">Delivery classification and completion progress for each job</p></div><span class="text-xs text-slate-500">As of ${esc(today)}</span></div>
+            <div class="overflow-x-auto custom-scroll"><table class="w-full min-w-[780px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Project #</th><th class="px-4 py-3">Location</th><th class="px-4 py-3">Due Date</th><th class="px-4 py-3">Delivery Stage</th><th class="px-4 py-3">Task Progress</th><th class="px-4 py-3">Progress</th></tr></thead><tbody class="divide-y divide-slate-100">
+              ${sorted.map(job => { const tasks = job.tasks || []; const done = tasks.filter(task => task.status === 'Completed').length; const pct = tasks.length ? Math.round(done / tasks.length * 100) : 0; const bucket = deliveryBucketForJob(job, today); const stageClass = bucket === 'Delivered' ? 'bg-emerald-50 text-emerald-700' : bucket === 'Overdue' ? 'bg-rose-50 text-rose-700' : bucket === 'Due Today' ? 'bg-violet-50 text-violet-700' : bucket === 'Upcoming' ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-600'; return `<tr class="hover:bg-blue-50/50"><td class="px-4 py-3 font-bold text-slate-900">${esc(job.projectNumber)}</td><td class="px-4 py-3">${esc(job.cityName)}, ${esc(job.state)}</td><td class="px-4 py-3">${esc(job.dueDate || 'Unscheduled')}</td><td class="px-4 py-3"><span class="px-2 py-1 rounded-full text-[11px] font-bold ${stageClass}">${bucket}</span></td><td class="px-4 py-3 font-semibold">${done}/${tasks.length}</td><td class="px-4 py-3 min-w-[150px]"><div class="flex items-center gap-2"><div class="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-emerald-500" style="width:${pct}%"></div></div><span class="font-bold text-slate-700 w-10 text-right">${pct}%</span></div></td></tr>`; }).join('')}
+              ${sorted.length === 0 ? '<tr><td colspan="6" class="px-4 py-10 text-center text-slate-500">No deliveries to monitor yet. Create jobs with due dates to populate this report.</td></tr>' : ''}
+            </tbody></table></div>
+          </section>
         `;
       } else if (state.dashboardMode === 'employee') {
         const employees = buildEmployeeMetrics();
         contentHtml = `
-          <div class="overflow-x-auto bg-white rounded-xl border border-slate-200">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Employee</th><th class="px-4 py-3">Employee ID</th><th class="px-4 py-3">Role</th><th class="px-4 py-3">Tracked Updates</th><th class="px-4 py-3">Tasks Completed</th><th class="px-4 py-3">Doubts / Queries</th><th class="px-4 py-3">Last Activity</th></tr></thead>
-              <tbody class="divide-y divide-slate-100">
-                ${employees.map(employee => `<tr><td class="px-4 py-3 font-semibold text-slate-800">${esc(employee.name)}</td><td class="px-4 py-3 font-mono">${esc(employee.employeeId || '—')}</td><td class="px-4 py-3">${esc(employee.role || 'Historical')}</td><td class="px-4 py-3">${employee.updates}</td><td class="px-4 py-3 text-emerald-700 font-bold">${employee.completed}</td><td class="px-4 py-3 text-amber-700">${employee.queries}</td><td class="px-4 py-3">${employee.lastActive ? formatDT(employee.lastActive) : '—'}</td></tr>`).join('')}
-                ${employees.length === 0 ? '<tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">No employee activity recorded yet.</td></tr>' : ''}
-              </tbody>
-            </table>
+          <div class="grid grid-cols-1 2xl:grid-cols-2 gap-4 min-w-0">
+            ${dashboardChartPanel('Employee Productivity', 'Task completions and recorded work updates by employee', 'dash-employee-productivity', 'h-80 sm:h-96')}
+            ${dashboardChartPanel('Doubts & Queries by Employee', 'Doubt and query status events recorded in the activity history', 'dash-employee-queries', 'h-80 sm:h-96')}
           </div>
-          <p class="text-[11px] text-slate-500">Counts are based on recorded activity events; historical names remain visible even if an account has since been removed.</p>
+          <section class="fiber-data-panel bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0">
+            <div class="px-4 sm:px-5 py-4 border-b border-slate-100"><h3 class="text-sm font-bold text-slate-900">Employee Performance Detail</h3><p class="text-xs text-slate-500 mt-1">Metrics are calculated from recorded activity events</p></div>
+            <div class="overflow-x-auto custom-scroll"><table class="w-full min-w-[820px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Employee</th><th class="px-4 py-3">Employee ID</th><th class="px-4 py-3">Role</th><th class="px-4 py-3">Tracked Updates</th><th class="px-4 py-3">Tasks Completed</th><th class="px-4 py-3">Doubts / Queries</th><th class="px-4 py-3">Last Activity</th></tr></thead><tbody class="divide-y divide-slate-100">
+              ${employees.map(employee => `<tr class="hover:bg-blue-50/50"><td class="px-4 py-3 font-semibold text-slate-800">${esc(employee.name)}</td><td class="px-4 py-3 font-mono">${esc(employee.employeeId || '—')}</td><td class="px-4 py-3">${esc(employee.role || 'Historical')}</td><td class="px-4 py-3">${employee.updates}</td><td class="px-4 py-3 text-emerald-700 font-bold">${employee.completed}</td><td class="px-4 py-3 text-amber-700">${employee.queries}</td><td class="px-4 py-3">${employee.lastActive ? formatDT(employee.lastActive) : '—'}</td></tr>`).join('')}
+              ${employees.length === 0 ? '<tr><td colspan="7" class="px-4 py-10 text-center text-slate-500">No employee activity recorded yet.</td></tr>' : ''}
+            </tbody></table></div>
+            <p class="px-4 sm:px-5 py-3 text-[11px] text-slate-500 border-t border-slate-100">Historical names remain visible even if an account has since been removed.</p>
+          </section>
         `;
       } else {
+        const label = state.dashboardMode === 'weekly' ? 'Weekly' : 'Monthly';
         contentHtml = `
-          <div class="bg-white rounded-xl border border-slate-200 p-5">
-            <h3 class="text-sm font-bold text-slate-800 mb-3">${state.dashboardMode === 'weekly' ? 'Weekly' : 'Monthly'} Task & Job Completion Trend</h3>
-            <div class="relative h-72">
-              <canvas id="trend-chart"></canvas>
-            </div>
+          <div class="grid grid-cols-1 2xl:grid-cols-2 gap-4 min-w-0">
+            ${dashboardChartPanel(`${label} Work Trend`, 'Task completions, doubts/queries and jobs delivered from recorded activity history', 'dash-period-trend', 'h-80 sm:h-96')}
+            ${dashboardChartPanel(`${label} Workload Snapshot`, 'Tasks touched and completion activity by time period', 'dash-period-workload', 'h-80 sm:h-96')}
           </div>
+          <section class="fiber-data-panel bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0"><div class="px-4 sm:px-5 py-4 border-b border-slate-100"><h3 class="text-sm font-bold text-slate-900">${label} Activity Detail</h3><p class="text-xs text-slate-500 mt-1">Underlying events used to calculate the charts</p></div><div class="overflow-x-auto custom-scroll"><table class="w-full min-w-[760px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Timestamp</th><th class="px-4 py-3">Employee</th><th class="px-4 py-3">Action</th><th class="px-4 py-3">Project #</th><th class="px-4 py-3">Task</th><th class="px-4 py-3">Change</th></tr></thead><tbody class="divide-y divide-slate-100">
+            ${state.activityLogs.filter(log => { const stamp = Date.parse(log.timestamp || ''); const cutoff = state.dashboardMode === 'weekly' ? Date.now() - 7 * 86400000 : Date.now() - 183 * 86400000; return Number.isFinite(stamp) && stamp >= cutoff; }).slice(0, 250).map(log => `<tr class="hover:bg-blue-50/50"><td class="px-4 py-2.5 whitespace-nowrap text-slate-500">${formatDT(log.timestamp)}</td><td class="px-4 py-2.5 font-semibold">${esc(log.userName)}</td><td class="px-4 py-2.5">${esc(log.action)}</td><td class="px-4 py-2.5 font-semibold">${esc(log.projectNumber)}</td><td class="px-4 py-2.5">${esc(log.taskName)}</td><td class="px-4 py-2.5">${esc(log.oldStatus)} → ${esc(log.newStatus)}</td></tr>`).join('')}
+            ${state.activityLogs.length === 0 ? '<tr><td colspan="6" class="px-4 py-10 text-center text-slate-500">No activity has been recorded yet.</td></tr>' : ''}
+          </tbody></table></div></section>
         `;
       }
 
+      const selectedMode = modes.find(mode => mode.id === state.dashboardMode);
       return `
-        <div class="space-y-5">
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="bg-white rounded-xl border border-slate-200 p-4">
-              <span class="text-xs text-slate-500 font-medium">Total Jobs</span>
-              <p class="text-2xl font-bold text-slate-900 mt-1">${totalJobs}</p>
-            </div>
-            <div class="bg-white rounded-xl border border-slate-200 p-4">
-              <span class="text-xs text-slate-500 font-medium">Total Tasks Tracked</span>
-              <p class="text-2xl font-bold text-slate-900 mt-1">${totalTasks}</p>
-            </div>
-            <div class="bg-white rounded-xl border border-slate-200 p-4">
-              <span class="text-xs text-slate-500 font-medium">Completed Tasks</span>
-              <p class="text-2xl font-bold text-emerald-600 mt-1">${completedTasks}</p>
-            </div>
-            <div class="bg-white rounded-xl border border-slate-200 p-4">
-              <span class="text-xs text-slate-500 font-medium">Open Doubts / Queries</span>
-              <p class="text-2xl font-bold text-amber-600 mt-1">${doubtTasks}</p>
-            </div>
+        <div class="fiber-monitoring space-y-5 sm:space-y-6 min-w-0">
+          <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
+            <div><div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-500"></span><span class="text-[10px] font-bold uppercase tracking-[.16em] text-emerald-700">Live analytics</span></div><h2 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-950 mt-1">Monitoring & Performance</h2><p class="text-xs sm:text-sm text-slate-500 mt-1">Operational overview across jobs, delivery, task execution and employee activity.</p></div>
+            <button id="export-dashboard-csv" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-sm"><i data-lucide="download" class="w-4 h-4"></i> Export ${selectedMode.label} CSV</button>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="flex flex-wrap gap-1 bg-white border border-slate-200 p-1 rounded-lg">
-              ${modes.map(m => `
-                <button data-dash-mode="${m.id}" class="px-3 py-1.5 rounded-md text-xs font-semibold ${state.dashboardMode === m.id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50'}">${m.label}</button>
-              `).join('')}
-            </div>
-            <button id="export-dashboard-csv" class="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold">
-              <i data-lucide="download" class="w-3.5 h-3.5"></i> Export ${modes.find(m => m.id === state.dashboardMode).label} CSV
-            </button>
+          <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+            <div class="fiber-kpi-card rounded-2xl border border-blue-100 bg-gradient-to-br from-white to-blue-50 p-4 sm:p-5"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Total Jobs</span><span class="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center"><i data-lucide="briefcase-business" class="w-4 h-4"></i></span></div><p class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${totalJobs}</p><p class="text-[10px] text-slate-500 mt-1">All recorded projects</p></div>
+            <div class="fiber-kpi-card rounded-2xl border border-emerald-100 bg-gradient-to-br from-white to-emerald-50 p-4 sm:p-5"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Delivered Jobs</span><span class="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center"><i data-lucide="package-check" class="w-4 h-4"></i></span></div><p class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${deliveredJobs}</p><p class="text-[10px] text-slate-500 mt-1">${totalJobs ? Math.round(deliveredJobs / totalJobs * 100) : 0}% of all jobs</p></div>
+            <div class="fiber-kpi-card rounded-2xl border border-violet-100 bg-gradient-to-br from-white to-violet-50 p-4 sm:p-5"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Task Completion</span><span class="w-8 h-8 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center"><i data-lucide="chart-no-axes-combined" class="w-4 h-4"></i></span></div><p class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${completionPct}%</p><p class="text-[10px] text-slate-500 mt-1">${completedTasks.toLocaleString()} of ${totalTasks.toLocaleString()} tasks</p></div>
+            <div class="fiber-kpi-card rounded-2xl border border-amber-100 bg-gradient-to-br from-white to-amber-50 p-4 sm:p-5"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Open Doubts / Queries</span><span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center"><i data-lucide="message-circle-warning" class="w-4 h-4"></i></span></div><p class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${doubtTasks}</p><p class="text-[10px] text-slate-500 mt-1">Tasks needing attention</p></div>
           </div>
 
+          <div class="fiber-monitor-tabs flex items-center gap-1.5 overflow-x-auto custom-scroll p-1.5 bg-white border border-slate-200 rounded-2xl shadow-sm w-full">
+            ${modes.map(mode => `<button data-dash-mode="${mode.id}" class="inline-flex shrink-0 items-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition ${state.dashboardMode === mode.id ? 'bg-blue-600 text-white shadow-md shadow-blue-600/15' : 'text-slate-600 hover:bg-slate-100'}"><i data-lucide="${mode.icon}" class="w-3.5 h-3.5"></i>${mode.label}</button>`).join('')}
+          </div>
           ${contentHtml}
+          <p class="text-[10px] text-slate-400 text-right">Charts reflect the latest synchronized workspace data. Values are calculated from current records and append-only activity history.</p>
         </div>
       `;
     }
 
     function initDashboardCharts() {
-      const canvas = document.getElementById('trend-chart');
-      if (!canvas || !window.Chart) return;
-      const now = new Date();
-      let buckets = [];
-      if (state.dashboardMode === 'weekly') {
-        for (let i = 6; i >= 0; i--) {
-          const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-          const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-          buckets.push({ key, label: d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), start: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), end: new Date(d.getFullYear(), d.getMonth(), d.getDate()+1).getTime() });
-        }
-      } else {
-        for (let i = 5; i >= 0; i--) {
-          const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-          buckets.push({ key: `${d.getFullYear()}-${d.getMonth()+1}`, label: d.toLocaleDateString(undefined, { month: 'short', year: '2-digit' }), start: d.getTime(), end: new Date(d.getFullYear(), d.getMonth()+1, 1).getTime() });
-        }
+      if (!window.Chart) {
+        document.querySelectorAll('.fiber-chart-panel').forEach(panel => {
+          const note = document.createElement('p');
+          note.className = 'text-xs text-amber-700 mt-2';
+          note.textContent = 'Charts could not load. Check access to the Chart.js CDN and refresh this page.';
+          panel.appendChild(note);
+        });
+        return;
       }
-      const completed = buckets.map(() => 0);
-      const queries = buckets.map(() => 0);
-      const indexed = new Set();
-      state.activityLogs.forEach(log => {
-        const stamp = Date.parse(log.timestamp || '');
-        const bucketIndex = buckets.findIndex(b => stamp >= b.start && stamp < b.end);
-        if (bucketIndex < 0) return;
-        const key = `${log.projectNumber}|${log.taskName}|${log.timestamp}`;
-        indexed.add(`${log.projectNumber}|${log.taskName}`);
-        if (log.action === 'Task Completed' || log.newStatus === 'Completed') completed[bucketIndex] += 1;
-        if (['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || ['Doubt Raised', 'Query Raised'].includes(log.action)) queries[bucketIndex] += 1;
-      });
-      // Legacy/sample records did not have completion events. Count their latest timestamp once.
-      state.jobs.forEach(job => job.tasks.forEach(task => {
-        const stamp = Date.parse(task.updatedAt || '');
-        const bucketIndex = buckets.findIndex(b => stamp >= b.start && stamp < b.end);
-        const key = `${job.projectNumber}|${task.name}`;
-        if (bucketIndex < 0 || indexed.has(key)) return;
-        if (task.status === 'Completed') completed[bucketIndex] += 1;
-        if (['Have Doubt', 'Need Query Raise'].includes(task.status)) queries[bucketIndex] += 1;
-      }));
-      const chart = new Chart(canvas, {
-        type: 'bar',
-        data: { labels: buckets.map(b => b.label), datasets: [
-          { label: 'Tasks Completed', data: completed, backgroundColor: '#10b981', borderRadius: 6 },
-          { label: 'Doubts / Queries Raised', data: queries, backgroundColor: '#f59e0b', borderRadius: 6 }
-        ] },
-        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }, plugins: { tooltip: { mode: 'index', intersect: false } } }
-      });
-      chartInstances.push(chart);
+      Chart.defaults.font.family = "Inter, system-ui, -apple-system, sans-serif";
+      Chart.defaults.color = '#64748b';
+      Chart.defaults.plugins.legend.labels.usePointStyle = true;
+      const palette = { blue: '#3b82f6', green: '#10b981', amber: '#f59e0b', violet: '#8b5cf6', rose: '#f43f5e', slate: '#94a3b8', cyan: '#06b6d4', indigo: '#6366f1' };
+      const common = {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? false : { duration: 650, easing: 'easeOutQuart' },
+        interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 9, boxHeight: 9, padding: 16, font: { size: 10, weight: '600' } } }, tooltip: { backgroundColor: '#0f172a', padding: 11, cornerRadius: 9, titleFont: { weight: '700' }, bodyFont: { size: 11 } } }
+      };
+      const mount = (id, type, data, options = {}) => {
+        const canvas = document.getElementById(id);
+        if (!canvas) return;
+        const hasValues = (data.labels || []).length > 0 && (data.datasets || []).some(dataset =>
+          (dataset.data || []).some(value => Number(value) > 0)
+        );
+        if (!hasValues) {
+          const note = document.createElement('div');
+          note.className = 'absolute inset-0 flex items-center justify-center text-center text-xs text-slate-400 px-5';
+          note.textContent = 'Not enough recorded data to draw this chart yet.';
+          canvas.parentElement.appendChild(note);
+          return;
+        }
+        const chart = new Chart(canvas, { type, data, options: { ...common, ...options, plugins: { ...common.plugins, ...(options.plugins || {}) } } });
+        chartInstances.push(chart);
+      };
+      const doughnutOptions = { cutout: '68%', plugins: { legend: { position: 'bottom' } } };
+      const today = isoDaysOffset(0);
+
+      if (state.dashboardMode === 'job') {
+        const jobs = [...state.jobs].sort((a, b) => String(a.projectNumber).localeCompare(String(b.projectNumber))).slice(0, 30);
+        mount('dash-job-progress', 'bar', {
+          labels: jobs.map(job => job.projectNumber),
+          datasets: [
+            { label: 'Completed', data: jobs.map(job => (job.tasks || []).filter(task => task.status === 'Completed').length), backgroundColor: palette.green, borderRadius: 4 },
+            { label: 'In Progress', data: jobs.map(job => (job.tasks || []).filter(task => task.status === 'In Progress').length), backgroundColor: palette.blue, borderRadius: 4 },
+            { label: 'QC Required', data: jobs.map(job => (job.tasks || []).filter(task => task.status === 'QC Required').length), backgroundColor: palette.violet, borderRadius: 4 },
+            { label: 'Doubt / Query', data: jobs.map(job => (job.tasks || []).filter(task => ['Have Doubt', 'Need Query Raise'].includes(task.status)).length), backgroundColor: palette.amber, borderRadius: 4 },
+            { label: 'Not Started / Other', data: jobs.map(job => (job.tasks || []).filter(task => !['Completed', 'In Progress', 'QC Required', 'Have Doubt', 'Need Query Raise'].includes(task.status)).length), backgroundColor: palette.slate, borderRadius: 4 }
+          ]
+        }, { indexAxis: 'y', scales: { x: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { stacked: true, grid: { display: false } } }, plugins: { legend: { position: 'bottom' } } });
+        mount('dash-job-status', 'doughnut', { labels: JOB_STATUSES, datasets: [{ data: JOB_STATUSES.map(status => state.jobs.filter(job => job.status === status).length), backgroundColor: [palette.slate, palette.blue, palette.indigo, palette.violet, palette.amber, palette.rose, palette.green], borderWidth: 0, hoverOffset: 7 }] }, doughnutOptions);
+      } else if (state.dashboardMode === 'task') {
+        mount('dash-task-status', 'doughnut', { labels: TASK_STATUSES, datasets: [{ data: TASK_STATUSES.map(status => state.jobs.reduce((sum, job) => sum + (job.tasks || []).filter(task => task.status === status).length, 0)), backgroundColor: [palette.slate, palette.blue, palette.green, palette.violet, palette.amber, palette.rose], borderWidth: 0, hoverOffset: 7 }] }, doughnutOptions);
+        const categories = {};
+        state.jobs.forEach(job => (job.tasks || []).forEach(task => { const key = task.category || 'Other'; if (!categories[key]) categories[key] = { total: 0, complete: 0, attention: 0 }; categories[key].total++; if (task.status === 'Completed') categories[key].complete++; if (['Have Doubt', 'Need Query Raise'].includes(task.status)) categories[key].attention++; }));
+        const entries = Object.entries(categories).sort((a, b) => b[1].total - a[1].total);
+        mount('dash-task-category', 'bar', { labels: entries.map(([name]) => name), datasets: [ { label: 'Completed (%)', data: entries.map(([, item]) => item.total ? Math.round(item.complete / item.total * 100) : 0), backgroundColor: palette.green, borderRadius: 5 }, { label: 'Needs Attention (%)', data: entries.map(([, item]) => item.total ? Math.round(item.attention / item.total * 100) : 0), backgroundColor: palette.amber, borderRadius: 5 } ] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, max: 100, ticks: { callback: value => `${value}%` }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } } });
+      } else if (state.dashboardMode === 'delivery') {
+        const order = ['Delivered', 'Overdue', 'Due Today', 'Upcoming', 'Unscheduled'];
+        const counts = order.map(bucket => state.jobs.filter(job => deliveryBucketForJob(job, today) === bucket).length);
+        mount('dash-delivery-status', 'doughnut', { labels: order, datasets: [{ data: counts, backgroundColor: [palette.green, palette.rose, palette.violet, palette.blue, palette.slate], borderWidth: 0, hoverOffset: 7 }] }, doughnutOptions);
+        const jobs = [...state.jobs].sort((a, b) => String(a.dueDate || '9999-99-99').localeCompare(String(b.dueDate || '9999-99-99'))).slice(0, 30);
+        mount('dash-delivery-readiness', 'bar', { labels: jobs.map(job => `${job.projectNumber}${job.dueDate ? ` · ${job.dueDate}` : ''}`), datasets: [{ label: 'Task completion %', data: jobs.map(job => { const tasks = job.tasks || []; return tasks.length ? Math.round(tasks.filter(task => task.status === 'Completed').length / tasks.length * 100) : 0; }), backgroundColor: jobs.map(job => { const bucket = deliveryBucketForJob(job, today); return bucket === 'Delivered' ? palette.green : bucket === 'Overdue' ? palette.rose : bucket === 'Due Today' ? palette.violet : palette.blue; }), borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, max: 100, ticks: { callback: value => `${value}%` }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: context => ` ${context.parsed.x}% complete` } } } });
+      } else if (state.dashboardMode === 'employee') {
+        const employees = buildEmployeeMetrics().slice(0, 25);
+        mount('dash-employee-productivity', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Tasks Completed', data: employees.map(employee => employee.completed), backgroundColor: palette.green, borderRadius: 4 }, { label: 'Tracked Updates', data: employees.map(employee => employee.updates), backgroundColor: palette.blue, borderRadius: 4 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } } });
+        mount('dash-employee-queries', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Doubts / Queries', data: employees.map(employee => employee.queries), backgroundColor: palette.amber, borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, plugins: { legend: { display: false } } });
+      } else {
+        const weekly = state.dashboardMode === 'weekly';
+        const now = new Date();
+        const buckets = [];
+        if (weekly) {
+          for (let i = 6; i >= 0; i--) {
+            const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+            const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+            buckets.push({ key, label: date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), start: new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(), end: new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime() });
+          }
+        } else {
+          for (let i = 5; i >= 0; i--) {
+            const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
+            buckets.push({ key: `${date.getFullYear()}-${date.getMonth() + 1}`, label: date.toLocaleDateString(undefined, { month: 'short', year: '2-digit' }), start: date.getTime(), end: new Date(date.getFullYear(), date.getMonth() + 1, 1).getTime() });
+          }
+        }
+        const completed = buckets.map(() => 0), queries = buckets.map(() => 0), delivered = buckets.map(() => 0), updates = buckets.map(() => 0);
+        const completedKeys = new Set();
+        state.activityLogs.forEach(log => {
+          const stamp = Date.parse(log.timestamp || '');
+          const index = buckets.findIndex(bucket => stamp >= bucket.start && stamp < bucket.end);
+          if (index < 0) return;
+          if (/Task|Query|Doubt|Job Status|File Path/i.test(log.action || '')) updates[index]++;
+          if (log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level' && /Task|Query/i.test(log.action || ''))) {
+            const key = `${log.projectNumber}|${log.taskName}|${buckets[index].key}`;
+            if (!completedKeys.has(key)) { completed[index]++; completedKeys.add(key); }
+          }
+          if (['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || ['Doubt Raised', 'Query Raised'].includes(log.action)) queries[index]++;
+          if (log.action === 'Job Status Updated' && log.newStatus === 'Completed') delivered[index]++;
+        });
+        mount('dash-period-trend', 'line', { labels: buckets.map(bucket => bucket.label), datasets: [ { label: 'Tasks Completed', data: completed, borderColor: palette.green, backgroundColor: 'rgba(16,185,129,.12)', fill: true, tension: .35, pointRadius: 3, pointHoverRadius: 5 }, { label: 'Doubts / Queries', data: queries, borderColor: palette.amber, backgroundColor: 'rgba(245,158,11,.08)', fill: false, tension: .35, pointRadius: 3 }, { label: 'Jobs Delivered', data: delivered, borderColor: palette.violet, backgroundColor: 'rgba(139,92,246,.08)', fill: false, tension: .35, pointRadius: 3 } ] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } } });
+        mount('dash-period-workload', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'Tracked work updates', data: updates, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Tasks completed', data: completed, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } } });
+      }
     }
 
     function renderActivityTab() {

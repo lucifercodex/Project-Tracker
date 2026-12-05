@@ -1,6 +1,6 @@
 {
   "name": "fiberops-task-logger",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "private": true,
   "description": "Secure real-time FiberOps task logger with Neon PostgreSQL cloud storage",
   "main": "server.js",

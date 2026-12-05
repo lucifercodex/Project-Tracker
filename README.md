@@ -158,3 +158,7 @@ Run the dependency-free unit/static checks with `npm run test:unit`; run the ful
 - Admins and Moderators can still manually assign or reassign tasks.
 - Task status dropdowns remain enabled for unassigned tasks, and the UI displays current ownership or the automatic-claim rule.
 - Added integration coverage for first-user auto-claim, a second employee claiming a separate task, and rejection of cross-employee task takeovers.
+
+
+## v1.2.7 Monitoring and responsive layout
+The authenticated application now expands to the available browser width and adjusts the header, navigation, cards, tables and charts for desktop, tablet and mobile windows. Monitoring includes live charts for Job Wise, Task Wise, Delivery Wise, Employee Wise, Weekly and Monthly views. Delivery charts classify jobs using current job status and due dates. Supporting detail tables remain available under each chart view. Chart values are calculated from stored workspace records and activity history; no sample metrics are used.

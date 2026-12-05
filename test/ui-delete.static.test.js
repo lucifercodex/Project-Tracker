@@ -34,7 +34,7 @@ test('visual transitions are accessible and the page cache version is updated', 
   assert.match(html, /fiber-modal-in/);
   assert.match(html, /fiber-toast-in/);
   assert.match(html, /prefers-reduced-motion:\s*reduce/);
-  assert.match(html, /app\.js\?v=1\.2\.6/);
+  assert.match(html, /app\.js\?v=1\.2\.7/);
 });
 
 
@@ -48,4 +48,22 @@ test('rapid task dropdown saves keep audit history append-only and only confirm 
   assert.match(app, /if \(savesPending === 1\) applyServerState\(data\.state, true\)/);
   assert.match(app, /async function handleTaskStatusChange\(/);
   assert.match(app, /const saved = await saveState\(\);\s*if \(!saved\) return;/);
+});
+
+
+test('v1.2.7 uses a fluid full-width layout and live charts across every monitoring mode', () => {
+  assert.match(html, /app\.js\?v=1\.2\.7/);
+  assert.match(html, /#app > main \{ width: 100%; max-width: none; min-width: 0; \}/);
+  assert.match(html, /@media \(max-width: 640px\)/);
+  assert.match(app, /function dashboardChartPanel\(/);
+  assert.match(app, /dash-job-progress/);
+  assert.match(app, /dash-task-status/);
+  assert.match(app, /dash-delivery-status/);
+  assert.match(app, /dash-delivery-readiness/);
+  assert.match(app, /dash-employee-productivity/);
+  assert.match(app, /dash-period-trend/);
+  assert.match(app, /function deliveryBucketForJob\(/);
+  assert.match(app, /responsive: true/);
+  assert.match(app, /maintainAspectRatio: false/);
+  assert.match(app, /new Chart\(canvas/);
 });

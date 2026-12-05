@@ -76,6 +76,40 @@
     #modal-root:not(.hidden) { animation: fiber-backdrop-in .2s ease both; }
     #modal-root:not(.hidden) > div { animation: fiber-modal-in .27s cubic-bezier(.2,.8,.2,1) both; }
     #toast-container > div { animation: fiber-toast-in .24s cubic-bezier(.2,.8,.2,1) both; }
+
+    /* Fluid workspace: use the complete browser width and adapt to available space. */
+    html, body { width: 100%; min-width: 320px; min-height: 100%; }
+    #app { width: 100%; min-height: 100vh; }
+    #app > header > div { width: 100%; max-width: none; }
+    #app > main { width: 100%; max-width: none; min-width: 0; }
+    #app > main > * { min-width: 0; }
+    #app .fiber-monitoring { width: 100%; }
+    #app .fiber-chart-panel { box-shadow: 0 10px 28px rgba(15,23,42,.045); transition: box-shadow .2s ease, transform .2s ease; }
+    #app .fiber-chart-panel:hover { box-shadow: 0 16px 34px rgba(15,23,42,.075); }
+    #app .fiber-kpi-card { box-shadow: 0 8px 24px rgba(15,23,42,.035); transition: transform .2s ease, box-shadow .2s ease; }
+    #app .fiber-kpi-card:hover { transform: translateY(-2px); box-shadow: 0 14px 28px rgba(15,23,42,.075); }
+    #app .fiber-data-panel { box-shadow: 0 10px 28px rgba(15,23,42,.04); }
+    #app .fiber-monitor-tabs { scrollbar-width: thin; }
+    #app canvas { max-width: 100%; }
+    @media (min-width: 1600px) {
+      #app > main { padding-left: clamp(2rem, 3vw, 4rem); padding-right: clamp(2rem, 3vw, 4rem); }
+    }
+    @media (max-width: 1100px) {
+      #app > header > div { gap: .65rem; }
+      #app > header nav { order: 3; flex: 1 1 100%; justify-content: flex-start; max-width: 100%; }
+      #app > header > div > :last-child { margin-left: auto; }
+    }
+    @media (max-width: 640px) {
+      #app > header > div { align-items: center; }
+      #app > header nav { width: 100%; padding: .3rem; }
+      #app > header nav button { padding: .5rem .65rem; }
+      #app > header > div > :last-child { width: 100%; justify-content: flex-start; flex-wrap: wrap; }
+      #app > main { padding-top: .9rem; padding-bottom: 1.25rem; }
+      #app .fiber-chart-panel { padding: .85rem; }
+      #app .fiber-monitor-tabs { border-radius: .9rem; }
+      #app .fiber-monitor-tabs button { padding: .6rem .75rem; }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
       *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
@@ -91,6 +125,6 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/app.js?v=1.2.6" defer></script>
+  <script src="/app.js?v=1.2.7" defer></script>
 </body>
 </html>
