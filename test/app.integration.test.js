@@ -1,0 +1,369 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const SETUP_KEY = 'fiberops-test-setup-key-2026-keep-private';
+const ADMIN_PASSWORD = 'AdminPassword#2026';
+const EMPLOYEE_PASSWORD = 'EmployeePassword#2026';
+
+async function freePort() {
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const { port } = listener.address();
+  await new Promise(resolve => listener.close(resolve));
+  return port;
+}
+
+function cookieFrom(response) {
+  const header = response.headers.get('set-cookie') || '';
+  const match = header.match(/fiberops_session=[^;]+/);
+  assert.ok(match, 'Expected the server to issue an HTTP-only session cookie');
+  return match[0];
+}
+
+function seedState() {
+  return {
+    jobs: [{
+      id: 'job-001', state: 'Texas', cityName: 'Austin', projectNumber: 'PRJ-TEST-001',
+      hubId: 'HUB-AUS-01', infiniumId: 'INF-001', clliCode: 'AUSTTX01DS0',
+      receivedDate: '2026-12-01', dueDate: '2026-12-10', inputDataPath: '/input/project-001',
+      outputFilePath: '', status: 'Not Started', createdBy: 'Test Admin',
+      createdAt: new Date().toISOString(), tasks: [{
+        id: 'task-001', category: 'Basemap', subgroup: 'Basemap Features', name: 'EOP Line',
+        status: 'Not Started', filePath: '', note: '', updatedBy: '', updatedAt: '',
+        locked: false, assignedTo: ''
+      }]
+    }],
+    activityLogs: [],
+    attendanceLogs: []
+  };
+}
+
+async function send(base, route, { method = 'GET', cookie, body } = {}) {
+  const response = await fetch(`${base}${route}`, {
+    method,
+    headers: {
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {})
+    },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({}));
+  return { response, data };
+}
+
+function statePayload(serverState) {
+  return {
+    jobs: structuredClone(serverState.jobs),
+    activityLogs: structuredClone(serverState.activityLogs),
+    attendanceLogs: structuredClone(serverState.attendanceLogs)
+  };
+}
+
+function activity(user, action, projectNumber, taskName, oldStatus, newStatus, note = '') {
+  return {
+    id: `test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    timestamp: new Date().toISOString(), userName: user.name, userRole: user.role,
+    action, projectNumber, taskName, oldStatus, newStatus, filePath: '', note
+  };
+}
+
+test('cloud security, login, roles, audit trail, attendance, revision checks and static assets', async t => {
+  const port = await freePort();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fiberops-test-'));
+  const base = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    cwd: path.join(__dirname, '..'),
+    env: {
+      ...process.env, PORT: String(port), DATA_DIR: dataDir, SETUP_KEY,
+      NODE_ENV: 'test', TRUST_PROXY: '0', APP_TIME_ZONE: 'Asia/Kolkata'
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let childOutput = '';
+  child.stdout.on('data', chunk => { childOutput += chunk.toString(); });
+  child.stderr.on('data', chunk => { childOutput += chunk.toString(); });
+  t.after(() => {
+    child.kill('SIGTERM');
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  let ready = false;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (child.exitCode !== null) break;
+    try {
+      const response = await fetch(`${base}/healthz`);
+      if (response.ok) { ready = true; break; }
+    } catch (_) {}
+    await new Promise(resolve => setTimeout(resolve, 125));
+  }
+  assert.ok(ready, `Server did not become ready. Output: ${childOutput}`);
+
+  const health = await fetch(`${base}/healthz`);
+  assert.equal(health.status, 200);
+  const csp = health.headers.get('content-security-policy') || '';
+  assert.match(csp, /script-src 'self'/);
+  assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
+  const appJs = await fetch(`${base}/app.js`);
+  assert.equal(appJs.status, 200);
+  assert.match(await appJs.text(), /initializeApp\(\)/);
+
+  const unauth = await send(base, '/api/state');
+  assert.equal(unauth.response.status, 401);
+
+  const setup = await send(base, '/api/setup', {
+    method: 'POST', body: {
+      setupKey: SETUP_KEY, employeeId: 'ADM-001', name: 'Test Admin',
+      password: ADMIN_PASSWORD, initialState: seedState()
+    }
+  });
+  assert.equal(setup.response.status, 200, JSON.stringify(setup.data));
+  const adminCookie = cookieFrom(setup.response);
+  assert.equal(setup.data.user.role, 'Admin');
+  assert.ok(!('passwordHash' in setup.data.user));
+  assert.ok(!('passwordSalt' in setup.data.user));
+
+  const repeatedSetup = await send(base, '/api/setup', {
+    method: 'POST', body: { setupKey: SETUP_KEY, employeeId: 'ADM-002', name: 'Second Admin', password: ADMIN_PASSWORD, initialState: seedState() }
+  });
+  assert.equal(repeatedSetup.response.status, 409);
+
+  const createUser = await send(base, '/api/users', {
+    method: 'POST', cookie: adminCookie,
+    body: { name: 'Test Employee', employeeId: 'EMP-001', initials: 'TE', role: 'User', shift: 'General' }
+  });
+  assert.equal(createUser.response.status, 201, JSON.stringify(createUser.data));
+  assert.ok(createUser.data.temporaryPassword);
+  assert.ok(!JSON.stringify(createUser.data.state).includes('passwordHash'));
+  const employee = createUser.data.user;
+  assert.equal(createUser.data.state.activityLogs[0].action, 'User Created', 'account creation is audited by the server');
+
+  // An unassigned task must be explicitly assigned by a manager before an employee can edit it.
+  const assignState = statePayload(createUser.data.state);
+  assignState.jobs[0].tasks[0].assignedTo = employee.id;
+  assignState.activityLogs.unshift(activity(setup.data.user, 'Task Assigned', 'PRJ-TEST-001', 'EOP Line', 'Unassigned', employee.name));
+  const assignment = await send(base, '/api/state', {
+    method: 'POST', cookie: adminCookie, body: { state: assignState, baseRevision: createUser.data.state.revision }
+  });
+  assert.equal(assignment.response.status, 200, JSON.stringify(assignment.data));
+
+  const employeeLogin = await send(base, '/api/auth/login', {
+    method: 'POST', body: { employeeId: 'EMP-001', password: createUser.data.temporaryPassword }
+  });
+  assert.equal(employeeLogin.response.status, 200);
+  const employeeCookie = cookieFrom(employeeLogin.response);
+  assert.equal(employeeLogin.data.user.mustChangePassword, true);
+  const blockedBeforePassword = await send(base, '/api/state', { cookie: employeeCookie });
+  assert.equal(blockedBeforePassword.response.status, 428);
+
+  const setPassword = await send(base, '/api/auth/password', {
+    method: 'POST', cookie: employeeCookie, body: { newPassword: EMPLOYEE_PASSWORD }
+  });
+  assert.equal(setPassword.response.status, 200, JSON.stringify(setPassword.data));
+  assert.equal(setPassword.data.user.mustChangePassword, false);
+  const employeeStateResult = await send(base, '/api/state', { cookie: employeeCookie });
+  assert.equal(employeeStateResult.response.status, 200);
+  let employeeState = employeeStateResult.data.state;
+
+  const roleEscalation = await send(base, `/api/users/${employee.id}`, {
+    method: 'PATCH', cookie: employeeCookie, body: { shift: 'Night' }
+  });
+  assert.equal(roleEscalation.response.status, 403);
+
+  const forgedAdminEvent = statePayload(employeeState);
+  forgedAdminEvent.activityLogs.unshift(activity(employee, 'User Removed', 'Admin', 'Someone Else', 'User', 'Removed'));
+  const fakeAudit = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: forgedAdminEvent, baseRevision: employeeState.revision }
+  });
+  assert.equal(fakeAudit.response.status, 403);
+
+  let payload = statePayload(employeeState);
+  payload.jobs[0].outputFilePath = '/unauthorized/output';
+  payload.activityLogs.unshift(activity(employee, 'Job Output Path Updated', 'PRJ-TEST-001', 'Job Level', 'Not Started', 'Not Started'));
+  const forbiddenOutputPath = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
+  });
+  assert.equal(forbiddenOutputPath.response.status, 403);
+
+  payload = statePayload(employeeState);
+  payload.jobs[0].status = 'Completed';
+  const forbiddenJobStatus = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
+  });
+  assert.equal(forbiddenJobStatus.response.status, 403);
+
+  payload = statePayload(employeeState);
+  payload.jobs[0].tasks[0].status = 'In Progress';
+  payload.jobs[0].tasks[0].updatedBy = employee.name;
+  payload.activityLogs.unshift(activity(employee, 'Task Status Updated', 'PRJ-TEST-001', 'EOP Line', 'Not Started', 'In Progress'));
+  const updateTask = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
+  });
+  assert.equal(updateTask.response.status, 200, JSON.stringify(updateTask.data));
+  employeeState = updateTask.data.state;
+  assert.equal(employeeState.jobs[0].tasks[0].updatedBy, 'Test Employee');
+
+  // A task can be marked as a query and later resolved with a recorded explanation.
+  payload = statePayload(employeeState);
+  payload.jobs[0].tasks[0].status = 'Need Query Raise';
+  payload.jobs[0].tasks[0].note = 'Awaiting clarification from the client';
+  payload.activityLogs.unshift(activity(employee, 'Task Status Updated', 'PRJ-TEST-001', 'EOP Line', 'In Progress', 'Need Query Raise', 'Awaiting clarification from the client'));
+  const raiseQuery = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
+  });
+  assert.equal(raiseQuery.response.status, 200, JSON.stringify(raiseQuery.data));
+  employeeState = raiseQuery.data.state;
+
+  payload = statePayload(employeeState);
+  payload.jobs[0].tasks[0].status = 'In Progress';
+  payload.jobs[0].tasks[0].note = 'Resolved: Client confirmed the pavement edge source';
+  payload.activityLogs.unshift(activity(employee, 'Query Resolved', 'PRJ-TEST-001', 'EOP Line', 'Need Query Raise', 'In Progress', 'Client confirmed the pavement edge source'));
+  const resolveQuery = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
+  });
+  assert.equal(resolveQuery.response.status, 200, JSON.stringify(resolveQuery.data));
+  employeeState = resolveQuery.data.state;
+
+  payload = statePayload(employeeState);
+  payload.jobs[0].tasks[0].assignedTo = '';
+  payload.activityLogs.unshift(activity(employee, 'Task Assigned', 'PRJ-TEST-001', 'EOP Line', 'Test Employee', 'Unassigned'));
+  const selfAssign = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
+  });
+  assert.equal(selfAssign.response.status, 403);
+
+  payload = statePayload(employeeState);
+  payload.jobs[0].tasks[0].name = 'Injected Task Name';
+  const immutableTask = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
+  });
+  assert.equal(immutableTask.response.status, 403);
+
+  payload = statePayload(employeeState);
+  payload.jobs[0].tasks[0].status = 'Completed';
+  payload.jobs[0].tasks[0].locked = true;
+  payload.activityLogs.unshift(activity(employee, 'Task Completed', 'PRJ-TEST-001', 'EOP Line', 'In Progress', 'Completed'));
+  const completeTask = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
+  });
+  assert.equal(completeTask.response.status, 200, JSON.stringify(completeTask.data));
+  employeeState = completeTask.data.state;
+
+  payload = statePayload(employeeState);
+  payload.jobs[0].tasks[0].status = 'In Progress';
+  payload.jobs[0].tasks[0].locked = false;
+  const forbiddenReopen = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
+  });
+  assert.equal(forbiddenReopen.response.status, 403);
+
+  // Archive/restore is a manager-only route and must preserve job data.
+  const archiveJob = await send(base, '/api/jobs/job-001/archive', {
+    method: 'PATCH', cookie: adminCookie, body: { archived: true }
+  });
+  assert.equal(archiveJob.response.status, 200, JSON.stringify(archiveJob.data));
+  assert.ok(archiveJob.data.state.jobs[0].archivedAt);
+  const restoreJob = await send(base, '/api/jobs/job-001/archive', {
+    method: 'PATCH', cookie: adminCookie, body: { archived: false }
+  });
+  assert.equal(restoreJob.response.status, 200, JSON.stringify(restoreJob.data));
+  assert.equal(restoreJob.data.state.jobs[0].archivedAt, null);
+
+  const adminStateResult = await send(base, '/api/state', { cookie: adminCookie });
+  assert.equal(adminStateResult.response.status, 200);
+  let adminState = adminStateResult.data.state;
+  payload = statePayload(adminState);
+  payload.jobs[0].tasks[0].status = 'In Progress';
+  payload.jobs[0].tasks[0].locked = false;
+  payload.activityLogs.unshift(activity(setup.data.user, 'Task Reverted', 'PRJ-TEST-001', 'EOP Line', 'Completed', 'In Progress', 'Reopen after QC review'));
+  const managerReopen = await send(base, '/api/state', {
+    method: 'POST', cookie: adminCookie, body: { state: payload, baseRevision: adminState.revision }
+  });
+  assert.equal(managerReopen.response.status, 200, JSON.stringify(managerReopen.data));
+  adminState = managerReopen.data.state;
+
+  // A stale revision must be rejected rather than overwriting the other user's update.
+  const stale = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: statePayload(employeeState), baseRevision: employeeState.revision }
+  });
+  assert.equal(stale.response.status, 409);
+
+  // Employee attendance dates are calculated on the server's configured time zone.
+  const punchIn = new Date().toISOString();
+  const attendancePayload = statePayload(adminState);
+  attendancePayload.attendanceLogs.push({
+    id: 'att-test-001', userId: employee.id, userName: employee.name, shift: 'General',
+    date: '2000-01-01', punchIn, punchOut: null, workedHours: 0, scheduledHours: 9.5, overtimeHours: 0
+  });
+  attendancePayload.activityLogs.unshift(activity(employee, 'Punch In', 'Attendance', 'General Shift', '—', 'Punched In'));
+  const punch = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: attendancePayload, baseRevision: adminState.revision }
+  });
+  assert.equal(punch.response.status, 200, JSON.stringify(punch.data));
+  const dateParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(punchIn)).map(part => [part.type, part.value]));
+  const expectedDate = `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+  assert.equal(punch.data.state.attendanceLogs[0].date, expectedDate);
+
+  const duplicateAttendancePayload = statePayload(punch.data.state);
+  duplicateAttendancePayload.attendanceLogs.push({
+    id: 'att-test-002', userId: employee.id, userName: employee.name, shift: 'General',
+    date: expectedDate, punchIn: new Date().toISOString(), punchOut: null, workedHours: 0, scheduledHours: 9.5, overtimeHours: 0
+  });
+  const duplicatePunch = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: duplicateAttendancePayload, baseRevision: punch.data.state.revision }
+  });
+  assert.equal(duplicatePunch.response.status, 403);
+
+  const punchOutPayload = statePayload(punch.data.state);
+  punchOutPayload.attendanceLogs[0].punchOut = new Date().toISOString();
+  punchOutPayload.activityLogs.unshift(activity(employee, 'Punch Out', 'Attendance', 'General Shift', 'Punched In', 'Punched Out'));
+  const punchOut = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: punchOutPayload, baseRevision: punch.data.state.revision }
+  });
+  assert.equal(punchOut.response.status, 200, JSON.stringify(punchOut.data));
+  assert.ok(punchOut.data.state.attendanceLogs[0].punchOut);
+
+  const logout = await send(base, '/api/auth/logout', { method: 'POST', cookie: employeeCookie });
+  assert.equal(logout.response.status, 200);
+  const afterLogout = await send(base, '/api/state', { cookie: employeeCookie });
+  assert.equal(afterLogout.response.status, 401);
+
+  const shiftChange = await send(base, `/api/users/${employee.id}`, {
+    method: 'PATCH', cookie: adminCookie, body: { shift: 'Night' }
+  });
+  assert.equal(shiftChange.response.status, 200);
+  assert.equal(shiftChange.data.state.activityLogs[0].action, 'Shift Assigned');
+
+  const passwordReset = await send(base, `/api/users/${employee.id}/reset-password`, {
+    method: 'POST', cookie: adminCookie, body: {}
+  });
+  assert.equal(passwordReset.response.status, 200);
+  assert.equal(passwordReset.data.state.activityLogs[0].action, 'Password Reset');
+
+  const removeUser = await send(base, `/api/users/${employee.id}`, {
+    method: 'DELETE', cookie: adminCookie
+  });
+  assert.equal(removeUser.response.status, 200);
+  assert.equal(removeUser.data.state.activityLogs[0].action, 'User Removed');
+  assert.equal(removeUser.data.state.jobs[0].tasks[0].assignedTo, '');
+
+  // Removing a user must not make retained attendance history block future workspace saves.
+  const afterRemovalPayload = statePayload(removeUser.data.state);
+  afterRemovalPayload.jobs[0].tasks[0].status = 'QC Required';
+  afterRemovalPayload.activityLogs.unshift(activity(setup.data.user, 'Task Status Updated', 'PRJ-TEST-001', 'EOP Line', 'In Progress', 'QC Required'));
+  const saveAfterRemoval = await send(base, '/api/state', {
+    method: 'POST', cookie: adminCookie,
+    body: { state: afterRemovalPayload, baseRevision: removeUser.data.state.revision }
+  });
+  assert.equal(saveAfterRemoval.response.status, 200, JSON.stringify(saveAfterRemoval.data));
+  assert.equal(saveAfterRemoval.data.state.jobs[0].tasks[0].status, 'QC Required');
+  assert.ok(saveAfterRemoval.data.state.attendanceLogs.some(a => a.userId === employee.id && a.punchOut), 'historical attendance should be retained');
+});

@@ -1,0 +1,780 @@
+'use strict';
+
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { promisify } = require('util');
+
+const scrypt = promisify(crypto.scrypt);
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { maxHttpBufferSize: 2e6, serveClient: true });
+
+const PORT = Number(process.env.PORT || 3000);
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
+const DB_PATH = path.join(DATA_DIR, 'db.json');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const SESSION_COOKIE = 'fiberops_session';
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const MAX_BACKUPS = 10;
+const PASSWORD_MIN_LENGTH = 12;
+const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
+const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed']);
+const ROLES = new Set(['Admin', 'Moderator', 'User']);
+const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(BACKUP_DIR, { recursive: true });
+
+function emptyDB() {
+  return {
+    schemaVersion: 2,
+    revision: 0,
+    users: [],
+    jobs: [],
+    activityLogs: [],
+    attendanceLogs: [],
+    sessions: [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function readDB() {
+  if (!fs.existsSync(DB_PATH)) return emptyDB();
+  try {
+    const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+    const db = { ...emptyDB(), ...parsed };
+    for (const key of ['users', 'jobs', 'activityLogs', 'attendanceLogs', 'sessions']) {
+      if (!Array.isArray(db[key])) db[key] = [];
+    }
+    return db;
+  } catch (error) {
+    console.error('Database read failed. Refusing to overwrite possibly recoverable data:', error.message);
+    throw new Error('Database is unreadable. Restore a backup before continuing.');
+  }
+}
+
+function writeDB(db) {
+  db.updatedAt = new Date().toISOString();
+  const tmpPath = `${DB_PATH}.${process.pid}.tmp`;
+  const serialized = JSON.stringify(db, null, 2);
+  const fd = fs.openSync(tmpPath, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, serialized, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (fs.existsSync(DB_PATH)) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    fs.copyFileSync(DB_PATH, path.join(BACKUP_DIR, `db-${stamp}.json`));
+    const backups = fs.readdirSync(BACKUP_DIR).filter(n => n.endsWith('.json')).sort();
+    while (backups.length > MAX_BACKUPS) {
+      const oldest = backups.shift();
+      if (backups.length >= MAX_BACKUPS) fs.unlinkSync(path.join(BACKUP_DIR, oldest));
+    }
+  }
+  fs.renameSync(tmpPath, DB_PATH);
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function parseCookies(header = '') {
+  return Object.fromEntries(header.split(';').map(v => v.trim()).filter(Boolean).map(v => {
+    const idx = v.indexOf('=');
+    if (idx < 0) return [v, ''];
+    try { return [v.slice(0, idx), decodeURIComponent(v.slice(idx + 1))]; }
+    catch (_) { return [v.slice(0, idx), '']; }
+  }));
+}
+
+function appDateFor(instant = new Date()) {
+  const timeZone = process.env.APP_TIME_ZONE || 'Asia/Kolkata';
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(instant);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function getSession(req, db = readDB()) {
+  const token = parseCookies(req.headers.cookie || '')[SESSION_COOKIE];
+  if (!token) return null;
+  const tokenHash = hashToken(token);
+  const session = db.sessions.find(s => s.tokenHash === tokenHash && Date.parse(s.expiresAt) > Date.now());
+  if (!session) return null;
+  const user = db.users.find(u => u.id === session.userId && u.enabled !== false);
+  if (!user) return null;
+  return { session, user, db };
+}
+
+function publicUser(user) {
+  const { passwordHash, passwordSalt, ...safe } = user;
+  return safe;
+}
+
+function publicState(db) {
+  return {
+    revision: db.revision,
+    users: db.users.map(publicUser),
+    jobs: db.jobs,
+    activityLogs: db.activityLogs,
+    attendanceLogs: db.attendanceLogs
+  };
+}
+
+function setSessionCookie(res, token) {
+  const secure = process.env.NODE_ENV === 'production';
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure ? '; Secure' : ''}`);
+}
+
+function clearSessionCookie(res) {
+  const secure = process.env.NODE_ENV === 'production';
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure ? '; Secure' : ''}`);
+}
+
+async function makePasswordHash(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const key = await scrypt(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  return { passwordSalt: salt, passwordHash: key.toString('hex') };
+}
+
+async function verifyPassword(password, user) {
+  if (!user.passwordHash || !user.passwordSalt) return false;
+  const candidate = await makePasswordHash(password, user.passwordSalt);
+  const a = Buffer.from(candidate.passwordHash, 'hex');
+  const b = Buffer.from(user.passwordHash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function validatePassword(password) {
+  return typeof password === 'string' && password.length >= PASSWORD_MIN_LENGTH && password.length <= 256;
+}
+
+function requireAuth(req, res, next) {
+  try {
+    const auth = getSession(req);
+    if (!auth) return res.status(401).json({ ok: false, error: 'Please sign in again.' });
+    if (auth.user.mustChangePassword && !['/api/auth/password', '/api/auth/logout'].includes(req.path)) {
+      return res.status(428).json({ ok: false, error: 'Change your temporary password before using FiberOps.' });
+    }
+    req.auth = auth;
+    next();
+  } catch (error) {
+    return res.status(503).json({ ok: false, error: error.message });
+  }
+}
+
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.auth || !roles.includes(req.auth.user.role)) {
+      return res.status(403).json({ ok: false, error: 'You do not have permission to perform this action.' });
+    }
+    next();
+  };
+}
+
+function checkSameOrigin(req, res, next) {
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.host !== req.headers.host) return res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+    } catch (_) {
+      return res.status(403).json({ ok: false, error: 'Invalid request origin.' });
+    }
+  }
+  next();
+}
+
+function rateLimit(max, windowMs) {
+  const hits = new Map();
+  return (req, res, next) => {
+    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const item = hits.get(key);
+    if (!item || now - item.start >= windowMs) hits.set(key, { start: now, count: 1 });
+    else item.count += 1;
+    const current = hits.get(key);
+    if (current.count > max) return res.status(429).json({ ok: false, error: 'Too many attempts. Please try again later.' });
+    next();
+  };
+}
+
+function safeString(value, max = 2000) {
+  return typeof value === 'string' && value.length <= max;
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function appendActivity(db, actor, action, projectNumber, taskName, oldStatus, newStatus, filePath = '', note = '') {
+  db.activityLogs.unshift({
+    id: 'act-' + crypto.randomUUID(), timestamp: new Date().toISOString(),
+    userName: actor.name, userRole: actor.role, action, projectNumber, taskName,
+    oldStatus, newStatus, filePath, note
+  });
+}
+
+function same(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function findUserById(db, id) {
+  return db.users.find(u => u.id === id);
+}
+
+function activeSessionUser(db, tokenHash) {
+  const session = db.sessions.find(s => s.tokenHash === tokenHash && Date.parse(s.expiresAt) > Date.now());
+  return session ? db.users.find(u => u.id === session.userId && u.enabled !== false) || null : null;
+}
+
+function disconnectUserSockets(userId, exceptTokenHash = null) {
+  for (const socket of io.sockets.sockets.values()) {
+    if (socket.data.user && socket.data.user.id === userId && socket.data.sessionTokenHash !== exceptTokenHash) socket.disconnect(true);
+  }
+}
+
+function validateIncomingState(db, incoming, actor) {
+  if (!incoming || !Array.isArray(incoming.jobs) || !Array.isArray(incoming.activityLogs) || !Array.isArray(incoming.attendanceLogs)) {
+    return 'Invalid state payload.';
+  }
+  if (incoming.jobs.length > 10000 || incoming.activityLogs.length > 50000 || incoming.attendanceLogs.length > 50000) return 'The submitted data exceeds the permitted size.';
+
+  const admin = actor.role === 'Admin';
+  const manager = admin || actor.role === 'Moderator';
+  const jobFields = new Set(['id', 'state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'status', 'createdBy', 'createdAt', 'archivedAt', 'tasks']);
+  const taskFields = new Set(['id', 'category', 'subgroup', 'name', 'status', 'filePath', 'note', 'updatedBy', 'updatedAt', 'locked', 'assignedTo']);
+  const attendanceFields = new Set(['id', 'userId', 'userName', 'shift', 'date', 'punchIn', 'punchOut', 'workedHours', 'scheduledHours', 'overtimeHours']);
+  const oldJobs = new Map(db.jobs.map(j => [j.id, j]));
+  const newJobs = new Map(incoming.jobs.map(j => [j.id, j]));
+  if (newJobs.size !== incoming.jobs.length) return 'Duplicate job IDs are not allowed.';
+  if (!manager && newJobs.size !== oldJobs.size) return 'Only Admin or Moderator can create or remove jobs.';
+  for (const oldJob of db.jobs) if (!newJobs.has(oldJob.id)) return 'Jobs cannot be deleted through this action.';
+
+  for (const job of incoming.jobs) {
+    if (!job || !safeString(job.id, 100) || !/^[A-Za-z0-9_-]+$/.test(job.id) || Object.keys(job).some(k => !jobFields.has(k)) || !safeString(job.projectNumber, 100) || !job.projectNumber.trim() || !Array.isArray(job.tasks)) return 'A job contains invalid or unsupported fields.';
+    for (const field of ['state', 'cityName', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'createdBy', 'createdAt']) {
+      if (!safeString(job[field] || '', field === 'inputDataPath' || field === 'outputFilePath' ? 4000 : 200)) return `Invalid job field: ${field}.`;
+    }
+    const old = oldJobs.get(job.id);
+    if (!old) {
+      if (!manager) return 'Only Admin or Moderator can create jobs.';
+      if (!JOB_STATUSES.has(job.status)) return 'The new job has an invalid status.';
+      if (db.jobs.some(j => j.projectNumber.toLowerCase() === String(job.projectNumber).toLowerCase())) return `Project number ${job.projectNumber} already exists.`;
+      if (!incoming.activityLogs.some(log => log && log.action === 'Job Created' && log.projectNumber === job.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Creating a job requires a Job Created activity log.';
+    } else {
+      const protectedJobKeys = ['state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'createdBy', 'createdAt', 'archivedAt'];
+      const metadataChanged = protectedJobKeys.some(k => !same(old[k], job[k]));
+      if (metadataChanged && !manager) return 'Only Admin or Moderator can edit job details.';
+      if (old.projectNumber.toLowerCase() !== job.projectNumber.toLowerCase() && db.jobs.some(j => j.id !== job.id && j.projectNumber.toLowerCase() === job.projectNumber.toLowerCase())) return `Project number ${job.projectNumber} already exists.`;
+      if (old.status !== job.status && (!manager || !JOB_STATUSES.has(job.status))) return 'Only Admin or Moderator can change job status.';
+      if (old.outputFilePath !== job.outputFilePath && !manager) return 'Only Admin or Moderator can edit the job output path.';
+      if (old.outputFilePath !== job.outputFilePath && !safeString(job.outputFilePath || '', 4000)) return 'Invalid job output path.';
+      if (old.status !== job.status && !incoming.activityLogs.some(log => log && log.action === 'Job Status Updated' && log.projectNumber === old.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Changing job status requires a Job Status Updated activity log.';
+      if (old.outputFilePath !== job.outputFilePath && !incoming.activityLogs.some(log => log && log.action === 'Job Output Path Updated' && log.projectNumber === old.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Changing the output path requires an activity log.';
+      if (protectedJobKeys.some(k => !same(old[k], job[k])) && !incoming.activityLogs.some(log => log && log.action === 'Job Details Updated' && log.projectNumber === job.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Editing job details requires a Job Details Updated activity log.';
+      if (job.archivedAt !== null && job.archivedAt !== undefined && !Number.isFinite(Date.parse(job.archivedAt))) return 'Invalid archive date.';
+      if (old.tasks.length !== job.tasks.length) return 'Task structure cannot be changed after job creation.';
+      const oldTasks = new Map(old.tasks.map(t => [t.id, t]));
+      const newTasks = new Map(job.tasks.map(t => [t.id, t]));
+      if (newTasks.size !== oldTasks.size || job.tasks.some(t => !oldTasks.has(t.id))) return 'Task structure cannot be changed after job creation.';
+      for (const task of job.tasks) {
+        if (!task || Object.keys(task).some(k => !taskFields.has(k)) || !safeString(task.id, 100) || !/^[A-Za-z0-9_-]+$/.test(task.id)) return 'A task contains invalid or unsupported fields.';
+        const previous = oldTasks.get(task.id);
+        const immutableKeys = ['category', 'subgroup', 'name'];
+        if (immutableKeys.some(k => !same(previous[k], task[k]))) return 'Task names and hierarchy are locked after job creation.';
+        const mutableKeys = ['status', 'filePath', 'note', 'locked', 'assignedTo'];
+        const changed = mutableKeys.some(k => !same(previous[k], task[k]));
+        if (!changed) {
+          task.updatedBy = previous.updatedBy || '';
+          task.updatedAt = previous.updatedAt || '';
+          continue;
+        }
+        if (!TASK_STATUSES.has(task.status) || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) || !safeString(task.assignedTo || '', 100)) return 'A task contains invalid status, path, assignment or note data.';
+        if (task.locked !== (task.status === 'Completed')) return 'Task lock must match its completion status.';
+        if (!manager && task.assignedTo !== (previous.assignedTo || '')) return 'Only Admin or Moderator can assign tasks.';
+        if (task.assignedTo && !db.users.some(u => u.id === task.assignedTo)) return 'Task assignment must reference an active employee account.';
+        if (!manager && task.assignedTo !== actor.id) return 'Only the assigned employee can update this task. Ask a manager to assign it first.';
+        if (!manager && (previous.status === 'Completed' || previous.locked)) return 'Completed tasks must be reopened by an Admin or Moderator.';
+        if (['Have Doubt', 'Need Query Raise'].includes(previous.status) && !['Have Doubt', 'Need Query Raise'].includes(task.status)) {
+          const hasResolution = incoming.activityLogs.some(log => log.action === 'Query Resolved' && log.projectNumber === old.projectNumber && log.taskName === task.name && safeString(log.note, 4000) && log.note.trim().length >= 5);
+          if (!hasResolution) return 'Resolving a doubt/query requires a resolution note.';
+        }
+        if (previous.status === 'Completed' && task.status !== 'Completed') {
+          const hasReason = incoming.activityLogs.some(log => log.action === 'Task Reverted' && log.projectNumber === old.projectNumber && log.taskName === task.name && safeString(log.note, 4000) && log.note.trim().length >= 5);
+          if (!manager || !hasReason) return 'Reopening a completed task requires Admin/Moderator permission and a reason.';
+        }
+        let requiredAction = 'Task Status Updated';
+        if (previous.status === 'Completed' && task.status !== 'Completed') requiredAction = 'Task Reverted';
+        else if (['Have Doubt', 'Need Query Raise'].includes(previous.status) && !['Have Doubt', 'Need Query Raise'].includes(task.status)) requiredAction = 'Query Resolved';
+        else if (task.status === 'Completed' && previous.status !== 'Completed') requiredAction = 'Task Completed';
+        else if (previous.assignedTo !== task.assignedTo) requiredAction = 'Task Assigned';
+        else if (previous.filePath !== task.filePath && previous.status === task.status && previous.note === task.note) requiredAction = 'Task File Path Updated';
+        const hasAuditLog = incoming.activityLogs.some(log => log && log.action === requiredAction && log.projectNumber === old.projectNumber && log.taskName === task.name && log.userName === actor.name && log.userRole === actor.role);
+        if (!hasAuditLog) return `This task change requires an activity log: ${requiredAction}.`;
+        // Do not trust client-provided attribution or timestamps.
+        task.updatedBy = actor.name;
+        task.updatedAt = new Date().toISOString();
+      }
+    }
+    for (const task of job.tasks) {
+      if (!task || !Object.keys(task).every(k => taskFields.has(k)) || !safeString(task.id, 100) || !/^[A-Za-z0-9_-]+$/.test(task.id) ||
+          !safeString(task.category || '', 120) || !safeString(task.subgroup || '', 160) || !safeString(task.name || '', 200) ||
+          !TASK_STATUSES.has(task.status) || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) ||
+          !safeString(task.updatedBy || '', 100) || !safeString(task.updatedAt || '', 60) ||
+          task.locked !== (task.status === 'Completed') || !safeString(task.assignedTo || '', 100) ||
+          (task.assignedTo && !db.users.some(u => u.id === task.assignedTo && u.enabled !== false))) {
+        return 'The job contains an invalid task record or an assignment to an unavailable account.';
+      }
+    }
+  }
+
+  const oldAttendanceIdExists = (id) => db.attendanceLogs.some(entry => entry.id === id);
+  const submittedLogIds = new Set(incoming.activityLogs.map(a => a && a.id));
+  if (submittedLogIds.size !== incoming.activityLogs.length) return 'Duplicate activity record IDs are not allowed.';
+  const existingLogs = new Map(db.activityLogs.map(a => [a.id, a]));
+  for (const oldLog of db.activityLogs) {
+    const submitted = incoming.activityLogs.find(a => a.id === oldLog.id);
+    if (!submitted || !same(oldLog, submitted)) return 'Activity history is append-only and cannot be edited or deleted.';
+  }
+  const additions = incoming.activityLogs.filter(a => !existingLogs.has(a.id));
+  if (additions.length > 200) return 'Too many activity records in one request.';
+  const clientActions = new Set([
+    'Job Created', 'Job Details Updated', 'Job Output Path Updated', 'Job Status Updated',
+    'Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated',
+    'Task Reverted', 'Query Resolved', 'Punch In', 'Punch Out'
+  ]);
+  const managerActions = new Set([
+    'Job Created', 'Job Details Updated', 'Job Output Path Updated', 'Job Status Updated',
+    'Task Assigned', 'Task Reverted'
+  ]);
+  for (const log of additions) {
+    if (!log || !safeString(log.id, 100) || !/^[A-Za-z0-9_-]+$/.test(log.id) || log.userName !== actor.name || log.userRole !== actor.role || !safeString(log.action, 120) || !clientActions.has(log.action) || !safeString(log.projectNumber || '', 120) || !safeString(log.taskName || '', 200) || !safeString(log.note || '', 4000)) return 'Activity records must identify the signed-in user and use a supported action.';
+    if (managerActions.has(log.action) && !manager) return 'Only Admin or Moderator can record this management action.';
+    if (log.action === 'Punch In') {
+      const hasPunch = incoming.attendanceLogs.some(entry => !oldAttendanceIdExists(entry.id) && entry.userId === actor.id && !entry.punchOut);
+      if (!hasPunch) return 'Punch In activity must correspond to a new open attendance record.';
+    }
+    if (log.action === 'Punch Out') {
+      const hasPunch = incoming.attendanceLogs.some(entry => {
+        const previous = db.attendanceLogs.find(item => item.id === entry.id);
+        return previous && previous.userId === actor.id && !previous.punchOut && Boolean(entry.punchOut);
+      });
+      if (!hasPunch) return 'Punch Out activity must correspond to closing your open attendance record.';
+    }
+    if (log.action === 'Job Created' && !incoming.jobs.some(job => !oldJobs.has(job.id) && job.projectNumber === log.projectNumber)) return 'Job Created activity must correspond to a new job.';
+    if (['Job Details Updated', 'Job Output Path Updated', 'Job Status Updated'].includes(log.action)) {
+      const matched = [...oldJobs.entries()].some(([id, previous]) => {
+        const next = newJobs.get(id);
+        if (!next || (next.projectNumber !== log.projectNumber && previous.projectNumber !== log.projectNumber)) return false;
+        if (log.action === 'Job Details Updated') return ['state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath'].some(key => !same(previous[key], next[key]));
+        if (log.action === 'Job Output Path Updated') return previous.outputFilePath !== next.outputFilePath;
+        return previous.status !== next.status;
+      });
+      if (!matched) return `${log.action} activity must correspond to a job change.`;
+    }
+    if (['Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated', 'Task Reverted', 'Query Resolved'].includes(log.action)) {
+      const matched = [...oldJobs.entries()].some(([id, previousJob]) => {
+        const nextJob = newJobs.get(id);
+        if (!nextJob || (nextJob.projectNumber !== log.projectNumber && previousJob.projectNumber !== log.projectNumber)) return false;
+        return previousJob.tasks.some(previousTask => {
+          const nextTask = nextJob.tasks.find(task => task.id === previousTask.id);
+          if (!nextTask || nextTask.name !== log.taskName) return false;
+          if (log.action === 'Task Assigned') return previousTask.assignedTo !== nextTask.assignedTo;
+          if (log.action === 'Task Completed') return previousTask.status !== 'Completed' && nextTask.status === 'Completed';
+          if (log.action === 'Task Reverted') return previousTask.status === 'Completed' && nextTask.status !== 'Completed';
+          if (log.action === 'Query Resolved') return ['Have Doubt', 'Need Query Raise'].includes(previousTask.status) && !['Have Doubt', 'Need Query Raise'].includes(nextTask.status);
+          if (log.action === 'Task File Path Updated') return previousTask.filePath !== nextTask.filePath;
+          return previousTask.status !== nextTask.status || previousTask.note !== nextTask.note || previousTask.filePath !== nextTask.filePath || previousTask.assignedTo !== nextTask.assignedTo;
+        });
+      });
+      if (!matched) return `${log.action} activity must correspond to a task change.`;
+    }
+    log.timestamp = new Date().toISOString();
+  }
+
+  const oldAttendance = new Map(db.attendanceLogs.map(a => [a.id, a]));
+  const newAttendance = new Map(incoming.attendanceLogs.map(a => [a.id, a]));
+  if (newAttendance.size !== incoming.attendanceLogs.length) return 'Duplicate attendance record IDs are not allowed.';
+  const shiftHours = { Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 };
+  for (const oldEntry of db.attendanceLogs) {
+    const next = newAttendance.get(oldEntry.id);
+    if (!next) {
+      if (!manager) return 'Only Admin or Moderator can remove attendance records.';
+      continue;
+    }
+    if (Object.keys(next).some(k => !attendanceFields.has(k))) return 'Attendance contains unsupported fields.';
+    if (!same(oldEntry, next) && !manager) {
+      if (oldEntry.userId !== actor.id) return 'You can only edit your own attendance records.';
+      if (oldEntry.punchOut) return 'Closed attendance records cannot be changed by employees.';
+      if (next.userId !== oldEntry.userId || next.punchIn !== oldEntry.punchIn || next.date !== oldEntry.date || next.shift !== oldEntry.shift) return 'Punch-in details are immutable.';
+      const punchOutMs = Date.parse(next.punchOut || '');
+      if (!Number.isFinite(punchOutMs) || Math.abs(Date.now() - punchOutMs) > 5 * 60 * 1000) return 'Punch-out must be recorded at the current time.';
+      if (!incoming.activityLogs.some(log => log.action === 'Punch Out' && log.userName === actor.name && log.userRole === actor.role)) return 'Punch-out requires a Punch Out activity record.';
+      const worked = Math.max(0, (punchOutMs - Date.parse(oldEntry.punchIn)) / 3600000);
+      next.workedHours = Number(worked.toFixed(2));
+      next.scheduledHours = shiftHours[oldEntry.shift] || shiftHours.General;
+      next.overtimeHours = Number(Math.max(0, worked - next.scheduledHours).toFixed(2));
+      next.userName = actor.name;
+    }
+  }
+  for (const entry of incoming.attendanceLogs) {
+    if (!oldAttendance.has(entry.id)) {
+      if (!manager && entry.userId !== actor.id) return 'You can only create your own attendance records.';
+      if (!manager) {
+        const punchInMs = Date.parse(entry.punchIn || '');
+        if (!Number.isFinite(punchInMs) || Math.abs(Date.now() - punchInMs) > 5 * 60 * 1000 || entry.punchOut) return 'Punch-in must be recorded at the current time.';
+        if (!incoming.activityLogs.some(log => log.action === 'Punch In' && log.userName === actor.name && log.userRole === actor.role)) return 'Punch-in requires a Punch In activity record.';
+        if (entry.shift !== actor.shift || !shiftHours[entry.shift]) return 'Attendance shift does not match your assigned shift.';
+        entry.userName = actor.name;
+        entry.date = appDateFor(new Date(punchInMs));
+        entry.scheduledHours = shiftHours[entry.shift];
+        if (db.attendanceLogs.some(a => a.userId === actor.id && !a.punchOut)) return 'You already have an open attendance session.';
+        entry.workedHours = 0;
+        entry.overtimeHours = 0;
+      }
+    }
+    const punchInMs = Date.parse(entry.punchIn || '');
+    const punchOutMs = entry.punchOut ? Date.parse(entry.punchOut) : null;
+    // Historical attendance remains valid after an account is removed. New records must
+    // always belong to an active account, and existing records cannot be reassigned to
+    // a different deleted account.
+    const previousAttendance = oldAttendance.get(entry.id);
+    const userReferenceValid = db.users.some(u => u.id === entry.userId && u.enabled !== false) ||
+      Boolean(previousAttendance && previousAttendance.userId === entry.userId);
+    if (!safeString(entry.id, 100) || !/^[A-Za-z0-9_-]+$/.test(entry.id) || !userReferenceValid || !safeString(entry.userName, 100) || !SHIFTS.has(entry.shift) || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date || '') || !Number.isFinite(punchInMs) || (entry.punchOut && (!Number.isFinite(punchOutMs) || punchOutMs < punchInMs))) return 'Attendance record contains invalid dates or employee details.';
+  }
+  return null;
+}
+
+app.disable('x-powered-by');
+app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : false);
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
+  res.setHeader('Cache-Control', req.path.startsWith('/api/') ? 'no-store' : 'no-cache');
+  next();
+});
+app.use(express.json({ limit: '5mb' }));
+app.use('/api', checkSameOrigin);
+
+app.get('/healthz', (req, res) => res.json({ ok: true, service: 'fiberops', time: new Date().toISOString() }));
+
+app.get('/api/setup/status', (req, res) => {
+  const db = readDB();
+  res.json({ setupRequired: db.users.length === 0, setupKeyConfigured: Boolean(process.env.SETUP_KEY) });
+});
+
+app.post('/api/setup', rateLimit(8, 15 * 60 * 1000), async (req, res) => {
+  try {
+    let db = readDB();
+    if (db.users.length) return res.status(409).json({ ok: false, error: 'Initial setup has already been completed.' });
+    if (!process.env.SETUP_KEY || process.env.SETUP_KEY.length < 24) return res.status(503).json({ ok: false, error: 'Configure a SETUP_KEY of at least 24 characters before first-time setup.' });
+    const { setupKey, employeeId, name, password, initials, initialState } = req.body || {};
+    const suppliedKeyHash = crypto.createHash('sha256').update(String(setupKey || '')).digest();
+    const configuredKeyHash = crypto.createHash('sha256').update(String(process.env.SETUP_KEY)).digest();
+    if (!crypto.timingSafeEqual(suppliedKeyHash, configuredKeyHash)) return res.status(403).json({ ok: false, error: 'Invalid setup key.' });
+    if (!safeString(employeeId, 40) || !/^[A-Za-z0-9_-]{3,40}$/.test(employeeId.trim())) return res.status(400).json({ ok: false, error: 'Employee ID must be 3–40 letters, numbers, _ or -.' });
+    if (!safeString(name, 100) || name.trim().length < 2) return res.status(400).json({ ok: false, error: 'Please enter the administrator name.' });
+    if (!validatePassword(password)) return res.status(400).json({ ok: false, error: `Password must be at least ${PASSWORD_MIN_LENGTH} characters.` });
+    if (!initialState || !Array.isArray(initialState.jobs) || !Array.isArray(initialState.activityLogs) || !Array.isArray(initialState.attendanceLogs) || initialState.jobs.length > 1000 || initialState.activityLogs.length > 5000) return res.status(400).json({ ok: false, error: 'Initial application data is invalid or too large.' });
+    const id = 'usr-' + crypto.randomUUID();
+    const hashes = await makePasswordHash(password);
+    db = readDB();
+    if (db.users.length) return res.status(409).json({ ok: false, error: 'Initial setup has already been completed.' });
+    db = {
+      ...emptyDB(),
+      users: [{ id, employeeId: employeeId.trim().toUpperCase(), name: name.trim(), initials: (initials || name.trim().split(/\s+/).map(s => s[0]).join('').slice(0, 3)).toUpperCase(), role: 'Admin', shift: 'General', enabled: true, mustChangePassword: false, createdAt: new Date().toISOString(), ...hashes }],
+      jobs: initialState.jobs.slice(0, 1000),
+      activityLogs: initialState.activityLogs.slice(0, 5000),
+      attendanceLogs: [],
+      sessions: []
+    };
+    const token = crypto.randomBytes(32).toString('base64url');
+    db.sessions.push({ tokenHash: hashToken(token), userId: id, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString() });
+    db.revision = 1;
+    writeDB(db);
+    setSessionCookie(res, token);
+    return res.json({ ok: true, user: publicUser(db.users[0]), state: publicState(db) });
+  } catch (error) {
+    console.error('Setup error:', error);
+    return res.status(500).json({ ok: false, error: 'Unable to complete initial setup.' });
+  }
+});
+
+app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), async (req, res) => {
+  try {
+    let db = readDB();
+    const { employeeId, password } = req.body || {};
+    const user = db.users.find(u => u.employeeId.toLowerCase() === String(employeeId || '').trim().toLowerCase() && u.enabled !== false);
+    const valid = user ? await verifyPassword(String(password || ''), user) : false;
+    if (!valid) return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+    db = readDB();
+    const currentUser = db.users.find(u => u.id === user.id && u.enabled !== false);
+    if (!currentUser || !await verifyPassword(String(password || ''), currentUser)) return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+    const oldSession = getSession(req, db);
+    const token = crypto.randomBytes(32).toString('base64url');
+    db.sessions = db.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && (!oldSession || s.tokenHash !== oldSession.session.tokenHash));
+    db.sessions.push({ tokenHash: hashToken(token), userId: currentUser.id, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString() });
+    db.revision += 1;
+    writeDB(db);
+    setSessionCookie(res, token);
+    return res.json({ ok: true, user: publicUser(currentUser), state: publicState(db) });
+  } catch (error) {
+    console.error('Login error:', error);
+    return res.status(500).json({ ok: false, error: 'Unable to sign in.' });
+  }
+});
+
+app.get('/api/auth/session', (req, res) => {
+  const db = readDB();
+  if (!db.users.length) return res.json({ authenticated: false, setupRequired: true });
+  const auth = getSession(req, db);
+  if (!auth) return res.json({ authenticated: false, setupRequired: false });
+  res.json({ authenticated: true, user: publicUser(auth.user), state: publicState(db) });
+});
+
+app.post('/api/auth/logout', requireAuth, (req, res) => {
+  const db = req.auth.db;
+  db.sessions = db.sessions.filter(s => s.tokenHash !== req.auth.session.tokenHash);
+  for (const socket of io.sockets.sockets.values()) if (socket.data.sessionTokenHash === req.auth.session.tokenHash) socket.disconnect(true);
+  db.revision += 1;
+  writeDB(db);
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/password', requireAuth, async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    if (!validatePassword(newPassword)) return res.status(400).json({ ok: false, error: `New password must be at least ${PASSWORD_MIN_LENGTH} characters.` });
+    let db = req.auth.db;
+    let user = findUserById(db, req.auth.user.id);
+    if (!user.mustChangePassword && !await verifyPassword(String(currentPassword || ''), user)) return res.status(400).json({ ok: false, error: 'Current password is incorrect.' });
+    const hashes = await makePasswordHash(newPassword);
+    db = readDB();
+    user = activeSessionUser(db, req.auth.session.tokenHash);
+    if (!user) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
+    if (!user.mustChangePassword && !await verifyPassword(String(currentPassword || ''), user)) return res.status(400).json({ ok: false, error: 'Current password is incorrect.' });
+    Object.assign(user, hashes);
+    user.mustChangePassword = false;
+    db.sessions = db.sessions.filter(s => s.userId !== user.id || s.tokenHash === req.auth.session.tokenHash);
+    disconnectUserSockets(user.id, req.auth.session.tokenHash);
+    db.revision += 1;
+    writeDB(db);
+    io.emit('state:sync', publicState(db));
+    res.json({ ok: true, user: publicUser(user), state: publicState(db) });
+  } catch (error) {
+    console.error('Password update error:', error);
+    res.status(500).json({ ok: false, error: 'Unable to update password.' });
+  }
+});
+
+app.post('/api/users', requireAuth, requireRole('Admin'), async (req, res) => {
+  try {
+    const db = req.auth.db;
+    const { name, employeeId, initials, role, shift } = req.body || {};
+    const emp = String(employeeId || '').trim().toUpperCase();
+    if (!safeString(name, 100) || name.trim().length < 2 || !/^[A-Z0-9_-]{3,40}$/.test(emp)) return res.status(400).json({ ok: false, error: 'Please provide a valid name and employee ID.' });
+    if (!ROLES.has(role) || !SHIFTS.has(shift)) return res.status(400).json({ ok: false, error: 'Invalid role or shift.' });
+    if (db.users.some(u => u.employeeId.toLowerCase() === emp.toLowerCase())) return res.status(409).json({ ok: false, error: 'Employee ID already exists.' });
+    const temporaryPassword = crypto.randomBytes(12).toString('base64url');
+    const hashes = await makePasswordHash(temporaryPassword);
+    const latestDB = readDB();
+    const actor = activeSessionUser(latestDB, req.auth.session.tokenHash);
+    if (!actor || actor.role !== 'Admin') return res.status(403).json({ ok: false, error: 'Administrator access is required.' });
+    if (latestDB.users.some(u => u.employeeId.toLowerCase() === emp.toLowerCase())) return res.status(409).json({ ok: false, error: 'Employee ID already exists.' });
+    const user = {
+      id: 'usr-' + crypto.randomUUID(), employeeId: emp, name: name.trim(), initials: String(initials || name.trim().split(/\s+/).map(v => v[0]).join('').slice(0, 3)).toUpperCase(),
+      role, shift, enabled: true, mustChangePassword: true, createdAt: new Date().toISOString(),
+      ...hashes
+    };
+    latestDB.users.push(user);
+    appendActivity(latestDB, actor, 'User Created', 'Admin', `${user.name} (${user.employeeId})`, '—', `${user.role} (${user.shift})`, '', 'Temporary password issued; change required at first sign-in.');
+    latestDB.revision += 1;
+    writeDB(latestDB);
+    io.emit('state:sync', publicState(latestDB));
+    res.status(201).json({ ok: true, user: publicUser(user), temporaryPassword, state: publicState(latestDB) });
+  } catch (error) {
+    console.error('Create user error:', error);
+    res.status(500).json({ ok: false, error: 'Unable to create user.' });
+  }
+});
+
+app.patch('/api/users/:id', requireAuth, (req, res) => {
+  const db = req.auth.db;
+  const target = findUserById(db, req.params.id);
+  if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
+  const { role, shift } = req.body || {};
+  if (Object.keys(req.body || {}).some(key => !['role', 'shift'].includes(key))) return res.status(400).json({ ok: false, error: 'Unsupported user update field.' });
+  const oldRole = target.role;
+  const oldShift = target.shift;
+  if (role !== undefined) {
+    if (req.auth.user.role !== 'Admin' || !ROLES.has(role)) return res.status(403).json({ ok: false, error: 'Only Admin can change roles.' });
+    if (target.id === req.auth.user.id && role !== target.role) return res.status(400).json({ ok: false, error: 'You cannot change your own role.' });
+    if (target.role === 'Admin' && role !== 'Admin' && db.users.filter(u => u.role === 'Admin' && u.enabled !== false).length <= 1) return res.status(400).json({ ok: false, error: 'At least one active Admin account must remain.' });
+    target.role = role;
+  }
+  if (shift !== undefined) {
+    if (!['Admin', 'Moderator'].includes(req.auth.user.role) || !SHIFTS.has(shift)) return res.status(403).json({ ok: false, error: 'Only Admin or Moderator can assign shifts.' });
+    target.shift = shift;
+  }
+  if (oldRole !== target.role) appendActivity(db, req.auth.user, 'User Role Updated', 'Admin', target.name, oldRole, target.role);
+  if (oldShift !== target.shift) appendActivity(db, req.auth.user, 'Shift Assigned', 'Shifts', target.name, oldShift, target.shift);
+  if (oldRole === target.role && oldShift === target.shift) return res.json({ ok: true, user: publicUser(target), state: publicState(db) });
+  db.revision += 1;
+  writeDB(db);
+  io.emit('state:sync', publicState(db));
+  res.json({ ok: true, user: publicUser(target), state: publicState(db) });
+});
+
+app.post('/api/users/:id/reset-password', requireAuth, requireRole('Admin'), async (req, res) => {
+  try {
+    let db = req.auth.db;
+    let target = findUserById(db, req.params.id);
+    if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
+    if (target.id === req.auth.user.id) return res.status(400).json({ ok: false, error: 'Use Change Password to update your own password.' });
+    const temporaryPassword = crypto.randomBytes(12).toString('base64url');
+    const hashes = await makePasswordHash(temporaryPassword);
+    db = readDB();
+    const actor = activeSessionUser(db, req.auth.session.tokenHash);
+    if (!actor || actor.role !== 'Admin') return res.status(403).json({ ok: false, error: 'Administrator access is required.' });
+    target = findUserById(db, req.params.id);
+    if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
+    if (target.id === actor.id) return res.status(400).json({ ok: false, error: 'Use Change Password to update your own password.' });
+    Object.assign(target, hashes);
+    target.mustChangePassword = true;
+    appendActivity(db, actor, 'Password Reset', 'Admin', `${target.name} (${target.employeeId})`, 'Existing Password', 'Temporary Password Issued', '', 'Must be changed at next sign-in.');
+    db.sessions = db.sessions.filter(s => s.userId !== target.id);
+    disconnectUserSockets(target.id);
+    db.revision += 1;
+    writeDB(db);
+    io.emit('state:sync', publicState(db));
+    res.json({ ok: true, temporaryPassword, user: publicUser(target), state: publicState(db) });
+  } catch (error) {
+    console.error('Reset password error:', error);
+    res.status(500).json({ ok: false, error: 'Unable to reset password.' });
+  }
+});
+
+app.delete('/api/users/:id', requireAuth, requireRole('Admin'), (req, res) => {
+  const db = req.auth.db;
+  const target = findUserById(db, req.params.id);
+  if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
+  if (target.id === req.auth.user.id) return res.status(400).json({ ok: false, error: 'You cannot delete your own account.' });
+  if (target.role === 'Admin' && db.users.filter(u => u.role === 'Admin' && u.enabled !== false).length <= 1) return res.status(400).json({ ok: false, error: 'At least one active Admin account must remain.' });
+  if (db.attendanceLogs.some(a => a.userId === target.id && !a.punchOut)) return res.status(409).json({ ok: false, error: 'This user has an open attendance session. Punch out first.' });
+  for (const job of db.jobs) {
+    for (const task of job.tasks) {
+      if (task.assignedTo === target.id) {
+        db.activityLogs.unshift({
+          id: 'act-' + crypto.randomUUID(), timestamp: new Date().toISOString(),
+          userName: req.auth.user.name, userRole: req.auth.user.role, action: 'Task Unassigned',
+          projectNumber: job.projectNumber, taskName: task.name, oldStatus: target.name,
+          newStatus: 'Unassigned', filePath: task.filePath || '', note: 'Account removed; task returned to the unassigned queue.'
+        });
+        task.assignedTo = '';
+        task.updatedBy = req.auth.user.name;
+        task.updatedAt = new Date().toISOString();
+      }
+    }
+  }
+  appendActivity(db, req.auth.user, 'User Removed', 'Admin', `${target.name} (${target.employeeId})`, target.role, 'Removed', '', 'Account removed; historical activity retained.');
+  db.users = db.users.filter(u => u.id !== target.id);
+  db.sessions = db.sessions.filter(s => s.userId !== target.id);
+  disconnectUserSockets(target.id);
+  db.revision += 1;
+  writeDB(db);
+  io.emit('state:sync', publicState(db));
+  res.json({ ok: true, state: publicState(db) });
+});
+
+app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'), (req, res) => {
+  const db = req.auth.db;
+  const job = db.jobs.find(j => j.id === req.params.id);
+  if (!job) return res.status(404).json({ ok: false, error: 'Job not found.' });
+  if (typeof req.body.archived !== 'boolean') return res.status(400).json({ ok: false, error: 'Archived must be true or false.' });
+  const wasArchived = Boolean(job.archivedAt);
+  const willArchive = req.body.archived;
+  if (wasArchived === willArchive) return res.json({ ok: true, state: publicState(db) });
+  job.archivedAt = willArchive ? new Date().toISOString() : null;
+  appendActivity(db, req.auth.user, willArchive ? 'Job Archived' : 'Job Restored', job.projectNumber, 'Job', wasArchived ? 'Archived' : 'Active', willArchive ? 'Archived' : 'Active');
+  db.revision += 1;
+  writeDB(db);
+  const next = publicState(db);
+  io.emit('state:sync', next);
+  res.json({ ok: true, state: next });
+});
+
+app.get('/api/state', requireAuth, (req, res) => res.json({ ok: true, state: publicState(req.auth.db) }));
+
+app.post('/api/state', requireAuth, (req, res) => {
+  try {
+    const db = req.auth.db;
+    const { state, baseRevision } = req.body || {};
+    if (Number(baseRevision) !== Number(db.revision)) return res.status(409).json({ ok: false, error: 'Another user has updated the workspace. Latest data has been loaded.', state: publicState(db) });
+    const validationError = validateIncomingState(db, state, req.auth.user);
+    if (validationError) return res.status(403).json({ ok: false, error: validationError, state: publicState(db) });
+    db.jobs = clone(state.jobs);
+    db.activityLogs = clone(state.activityLogs);
+    db.attendanceLogs = clone(state.attendanceLogs);
+    db.revision += 1;
+    writeDB(db);
+    const next = publicState(db);
+    io.emit('state:sync', next);
+    res.json({ ok: true, state: next });
+  } catch (error) {
+    console.error('State update error:', error);
+    res.status(500).json({ ok: false, error: 'Unable to save changes.' });
+  }
+});
+
+io.use((socket, next) => {
+  try {
+    const req = socket.request;
+    const auth = getSession(req);
+    if (!auth || auth.user.mustChangePassword) return next(new Error('unauthorized'));
+    socket.data.user = publicUser(auth.user);
+    socket.data.sessionTokenHash = auth.session.tokenHash;
+    next();
+  } catch (error) {
+    next(new Error('unauthorized'));
+  }
+});
+
+io.on('connection', socket => {
+  try { socket.emit('state:sync', publicState(readDB())); } catch (_) { socket.disconnect(true); }
+});
+
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: true,
+  maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0,
+  setHeaders(res, filePath) {
+    if (filePath.endsWith('index.html') || filePath.endsWith('app.js')) res.setHeader('Cache-Control', 'no-cache');
+  }
+}));
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`FiberOps running on port ${PORT}`);
+  console.log(`Persistent data directory: ${DATA_DIR}`);
+  if (process.env.NODE_ENV === 'production' && !process.env.SETUP_KEY && readDB().users.length === 0) {
+    console.warn('WARNING: Set SETUP_KEY before exposing the first-run setup page publicly.');
+  }
+});
+
+function shutdown() {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10000).unref();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
