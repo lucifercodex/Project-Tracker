@@ -1,0 +1,131 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createStorage, emptyDB, PostgresStorage } = require('../storage');
+
+class FakePgBackend {
+  static row = null;
+  static tableExists = false;
+
+  constructor() {
+    this.handlers = new Set();
+  }
+  on(event, handler) { this.handlers.add([event, handler]); }
+  async connect() { return new FakePgClient(this); }
+  async query(sql, params = []) {
+    return new FakePgClient(this).query(sql, params);
+  }
+  async end() {}
+}
+
+class FakePgClient {
+  constructor(pool) { this.pool = pool; }
+  async query(sql, params = []) {
+    const q = sql.replace(/\s+/g, ' ').trim().toUpperCase();
+    if (q.startsWith('SELECT PG_ADVISORY_XACT_LOCK')) return { rowCount: 1, rows: [{}] };
+    if (q.startsWith('DROP TABLE IF EXISTS FIBEROPS_STATE')) {
+      FakePgBackend.row = null; FakePgBackend.tableExists = false;
+      return { rowCount: 0, rows: [] };
+    }
+    if (q.startsWith('CREATE TABLE IF NOT EXISTS FIBEROPS_STATE')) {
+      FakePgBackend.tableExists = true;
+      return { rowCount: 0, rows: [] };
+    }
+    if (q.startsWith('SELECT REVISION, PAYLOAD FROM FIBEROPS_STATE WHERE ID = 1 FOR UPDATE')) {
+      return FakePgBackend.row ? { rowCount: 1, rows: [{ ...FakePgBackend.row }] } : { rowCount: 0, rows: [] };
+    }
+    if (q.startsWith('SELECT REVISION, PAYLOAD FROM FIBEROPS_STATE WHERE ID = 1')) {
+      return FakePgBackend.row ? { rowCount: 1, rows: [{ ...FakePgBackend.row }] } : { rowCount: 0, rows: [] };
+    }
+    if (q.startsWith('SELECT REVISION FROM FIBEROPS_STATE WHERE ID = 1 FOR UPDATE')) {
+      return FakePgBackend.row ? { rowCount: 1, rows: [{ revision: FakePgBackend.row.revision }] } : { rowCount: 0, rows: [] };
+    }
+    if (q.startsWith('INSERT INTO FIBEROPS_STATE')) {
+      FakePgBackend.row = { revision: Number(params[0]), payload: JSON.parse(params[1]) };
+      return { rowCount: 1, rows: [] };
+    }
+    if (q.startsWith('UPDATE FIBEROPS_STATE SET REVISION')) {
+      FakePgBackend.row = { revision: Number(params[0]), payload: JSON.parse(params[1]) };
+      return { rowCount: 1, rows: [] };
+    }
+    if (q === 'SELECT 1') return { rowCount: 1, rows: [{ '?COLUMN?': 1 }] };
+    if (q === 'BEGIN' || q === 'COMMIT' || q === 'ROLLBACK') return { rowCount: 0, rows: [] };
+    throw new Error(`Fake PostgreSQL received an unexpected query: ${q}`);
+  }
+  release() {}
+}
+
+function temporaryDirectory() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'fiberops-storage-'));
+}
+
+test('local file storage keeps state across initialization and creates a backup', async t => {
+  const dataDir = temporaryDirectory();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+
+  const first = await createStorage({ dataDir, nodeEnv: 'test' });
+  const db = first.read();
+  assert.equal(db.revision, 0);
+  db.revision = 1;
+  db.users.push({ id: 'usr-1', employeeId: 'ADM-001', name: 'Test Admin' });
+  await first.write(db);
+  db.revision = 2;
+  await first.write(db);
+
+  const restarted = await createStorage({ dataDir, nodeEnv: 'test' });
+  assert.equal(restarted.read().revision, 2);
+  assert.equal(restarted.read().users[0].employeeId, 'ADM-001');
+  const backups = fs.readdirSync(path.join(dataDir, 'backups')).filter(name => name.endsWith('.json'));
+  assert.equal(backups.length, 1);
+});
+
+test('production refuses to start without DATABASE_URL', async () => {
+  await assert.rejects(
+    createStorage({ databaseUrl: '', dataDir: temporaryDirectory(), nodeEnv: 'production' }),
+    /DATABASE_URL is required in production/
+  );
+});
+
+test('Neon store persists state and rejects stale app-instance writes', async t => {
+  FakePgBackend.row = null;
+  FakePgBackend.tableExists = false;
+  const dataDir = temporaryDirectory();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const poolClass = FakePgBackend;
+  const first = new PostgresStorage('postgresql://test', dataDir, { info() {}, error() {} }, poolClass);
+  await first.init();
+  const second = new PostgresStorage('postgresql://test', dataDir, { info() {}, error() {} }, poolClass);
+  await second.init();
+
+  // The first-run setup route replaces the empty state object; the adapter must
+  // swap its in-memory reference only after the database transaction commits.
+  const initialState = { ...emptyDB(), revision: 1, users: [{ id: 'usr-admin', employeeId: 'ADM-001' }] };
+  await first.write(initialState);
+  assert.equal(first.read().revision, 1);
+  assert.equal(first.read().users[0].employeeId, 'ADM-001');
+  assert.equal(FakePgBackend.row.revision, 1);
+
+  // The second instance started before the initial administrator was written,
+  // so its attempted revision 1 write must be rejected as stale.
+  const staleDb = second.read();
+  staleDb.revision = 1;
+  staleDb.jobs.push({ id: 'job-stale', projectNumber: 'PRJ-STALE', tasks: [] });
+  await assert.rejects(second.write(staleDb), error => error.code === 'REVISION_CONFLICT');
+  assert.equal(second.read().revision, 1);
+  assert.equal(second.read().users[0].employeeId, 'ADM-001');
+  assert.equal(second.read().jobs.some(job => job.id === 'job-stale'), false);
+
+  const current = first.read();
+  current.revision = 2;
+  current.jobs.push({ id: 'job-1', projectNumber: 'PRJ-1', tasks: [] });
+  await first.write(current);
+  const restarted = new PostgresStorage('postgresql://test', dataDir, { info() {}, error() {} }, poolClass);
+  await restarted.init();
+  assert.equal(restarted.read().revision, 2);
+  assert.equal(restarted.read().jobs[0].projectNumber, 'PRJ-1');
+  await assert.doesNotReject(first.health());
+});

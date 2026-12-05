@@ -3,7 +3,7 @@
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const fs = require('fs');
+const { createStorage, emptyDB } = require('./storage');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
@@ -15,70 +15,24 @@ const io = new Server(server, { maxHttpBufferSize: 2e6, serveClient: true });
 
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
-const DB_PATH = path.join(DATA_DIR, 'db.json');
-const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+let storage = null;
 const SESSION_COOKIE = 'fiberops_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const MAX_BACKUPS = 10;
 const PASSWORD_MIN_LENGTH = 12;
 const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed']);
 const ROLES = new Set(['Admin', 'Moderator', 'User']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
-fs.mkdirSync(BACKUP_DIR, { recursive: true });
-
-function emptyDB() {
-  return {
-    schemaVersion: 2,
-    revision: 0,
-    users: [],
-    jobs: [],
-    activityLogs: [],
-    attendanceLogs: [],
-    sessions: [],
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  };
-}
 
 function readDB() {
-  if (!fs.existsSync(DB_PATH)) return emptyDB();
-  try {
-    const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
-    const db = { ...emptyDB(), ...parsed };
-    for (const key of ['users', 'jobs', 'activityLogs', 'attendanceLogs', 'sessions']) {
-      if (!Array.isArray(db[key])) db[key] = [];
-    }
-    return db;
-  } catch (error) {
-    console.error('Database read failed. Refusing to overwrite possibly recoverable data:', error.message);
-    throw new Error('Database is unreadable. Restore a backup before continuing.');
-  }
+  if (!storage) throw new Error('Storage is not ready.');
+  return storage.read();
 }
 
-function writeDB(db) {
-  db.updatedAt = new Date().toISOString();
-  const tmpPath = `${DB_PATH}.${process.pid}.tmp`;
-  const serialized = JSON.stringify(db, null, 2);
-  const fd = fs.openSync(tmpPath, 'w', 0o600);
-  try {
-    fs.writeFileSync(fd, serialized, 'utf8');
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  if (fs.existsSync(DB_PATH)) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    fs.copyFileSync(DB_PATH, path.join(BACKUP_DIR, `db-${stamp}.json`));
-    const backups = fs.readdirSync(BACKUP_DIR).filter(n => n.endsWith('.json')).sort();
-    while (backups.length > MAX_BACKUPS) {
-      const oldest = backups.shift();
-      if (backups.length >= MAX_BACKUPS) fs.unlinkSync(path.join(BACKUP_DIR, oldest));
-    }
-  }
-  fs.renameSync(tmpPath, DB_PATH);
+async function writeDB(db) {
+  if (!storage) throw new Error('Storage is not ready.');
+  return storage.write(db);
 }
 
 function hashToken(token) {
@@ -175,6 +129,10 @@ function requireRole(...roles) {
     }
     next();
   };
+}
+
+function asyncRoute(handler) {
+  return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 }
 
 function checkSameOrigin(req, res, next) {
@@ -467,14 +425,21 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '5mb' }));
 app.use('/api', checkSameOrigin);
 
-app.get('/healthz', (req, res) => res.json({ ok: true, service: 'fiberops', time: new Date().toISOString() }));
+app.get('/healthz', asyncRoute(async (req, res) => {
+  try {
+    const storageStatus = await storage.health();
+    res.json({ ok: true, service: 'fiberops', storage: storageStatus.backend, time: new Date().toISOString() });
+  } catch (error) {
+    res.status(503).json({ ok: false, service: 'fiberops', error: 'Database is temporarily unavailable.' });
+  }
+}));
 
 app.get('/api/setup/status', (req, res) => {
   const db = readDB();
   res.json({ setupRequired: db.users.length === 0, setupKeyConfigured: Boolean(process.env.SETUP_KEY) });
 });
 
-app.post('/api/setup', rateLimit(8, 15 * 60 * 1000), async (req, res) => {
+app.post('/api/setup', rateLimit(8, 15 * 60 * 1000), asyncRoute(async (req, res) => {
   try {
     let db = readDB();
     if (db.users.length) return res.status(409).json({ ok: false, error: 'Initial setup has already been completed.' });
@@ -502,16 +467,16 @@ app.post('/api/setup', rateLimit(8, 15 * 60 * 1000), async (req, res) => {
     const token = crypto.randomBytes(32).toString('base64url');
     db.sessions.push({ tokenHash: hashToken(token), userId: id, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString() });
     db.revision = 1;
-    writeDB(db);
+    await writeDB(db);
     setSessionCookie(res, token);
     return res.json({ ok: true, user: publicUser(db.users[0]), state: publicState(db) });
   } catch (error) {
     console.error('Setup error:', error);
     return res.status(500).json({ ok: false, error: 'Unable to complete initial setup.' });
   }
-});
+}));
 
-app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), async (req, res) => {
+app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req, res) => {
   try {
     let db = readDB();
     const { employeeId, password } = req.body || {};
@@ -526,14 +491,14 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), async (req, res) => {
     db.sessions = db.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && (!oldSession || s.tokenHash !== oldSession.session.tokenHash));
     db.sessions.push({ tokenHash: hashToken(token), userId: currentUser.id, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString() });
     db.revision += 1;
-    writeDB(db);
+    await writeDB(db);
     setSessionCookie(res, token);
     return res.json({ ok: true, user: publicUser(currentUser), state: publicState(db) });
   } catch (error) {
     console.error('Login error:', error);
     return res.status(500).json({ ok: false, error: 'Unable to sign in.' });
   }
-});
+}));
 
 app.get('/api/auth/session', (req, res) => {
   const db = readDB();
@@ -543,15 +508,15 @@ app.get('/api/auth/session', (req, res) => {
   res.json({ authenticated: true, user: publicUser(auth.user), state: publicState(db) });
 });
 
-app.post('/api/auth/logout', requireAuth, (req, res) => {
+app.post('/api/auth/logout', requireAuth, asyncRoute(async (req, res) => {
   const db = req.auth.db;
   db.sessions = db.sessions.filter(s => s.tokenHash !== req.auth.session.tokenHash);
   for (const socket of io.sockets.sockets.values()) if (socket.data.sessionTokenHash === req.auth.session.tokenHash) socket.disconnect(true);
   db.revision += 1;
-  writeDB(db);
+  await writeDB(db);
   clearSessionCookie(res);
   res.json({ ok: true });
-});
+}));
 
 app.post('/api/auth/password', requireAuth, async (req, res) => {
   try {
@@ -570,7 +535,7 @@ app.post('/api/auth/password', requireAuth, async (req, res) => {
     db.sessions = db.sessions.filter(s => s.userId !== user.id || s.tokenHash === req.auth.session.tokenHash);
     disconnectUserSockets(user.id, req.auth.session.tokenHash);
     db.revision += 1;
-    writeDB(db);
+    await writeDB(db);
     io.emit('state:sync', publicState(db));
     res.json({ ok: true, user: publicUser(user), state: publicState(db) });
   } catch (error) {
@@ -601,7 +566,7 @@ app.post('/api/users', requireAuth, requireRole('Admin'), async (req, res) => {
     latestDB.users.push(user);
     appendActivity(latestDB, actor, 'User Created', 'Admin', `${user.name} (${user.employeeId})`, '—', `${user.role} (${user.shift})`, '', 'Temporary password issued; change required at first sign-in.');
     latestDB.revision += 1;
-    writeDB(latestDB);
+    await writeDB(latestDB);
     io.emit('state:sync', publicState(latestDB));
     res.status(201).json({ ok: true, user: publicUser(user), temporaryPassword, state: publicState(latestDB) });
   } catch (error) {
@@ -610,7 +575,7 @@ app.post('/api/users', requireAuth, requireRole('Admin'), async (req, res) => {
   }
 });
 
-app.patch('/api/users/:id', requireAuth, (req, res) => {
+app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
   const db = req.auth.db;
   const target = findUserById(db, req.params.id);
   if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
@@ -632,10 +597,10 @@ app.patch('/api/users/:id', requireAuth, (req, res) => {
   if (oldShift !== target.shift) appendActivity(db, req.auth.user, 'Shift Assigned', 'Shifts', target.name, oldShift, target.shift);
   if (oldRole === target.role && oldShift === target.shift) return res.json({ ok: true, user: publicUser(target), state: publicState(db) });
   db.revision += 1;
-  writeDB(db);
+  await writeDB(db);
   io.emit('state:sync', publicState(db));
   res.json({ ok: true, user: publicUser(target), state: publicState(db) });
-});
+}));
 
 app.post('/api/users/:id/reset-password', requireAuth, requireRole('Admin'), async (req, res) => {
   try {
@@ -657,7 +622,7 @@ app.post('/api/users/:id/reset-password', requireAuth, requireRole('Admin'), asy
     db.sessions = db.sessions.filter(s => s.userId !== target.id);
     disconnectUserSockets(target.id);
     db.revision += 1;
-    writeDB(db);
+    await writeDB(db);
     io.emit('state:sync', publicState(db));
     res.json({ ok: true, temporaryPassword, user: publicUser(target), state: publicState(db) });
   } catch (error) {
@@ -666,7 +631,7 @@ app.post('/api/users/:id/reset-password', requireAuth, requireRole('Admin'), asy
   }
 });
 
-app.delete('/api/users/:id', requireAuth, requireRole('Admin'), (req, res) => {
+app.delete('/api/users/:id', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
   const db = req.auth.db;
   const target = findUserById(db, req.params.id);
   if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
@@ -693,12 +658,12 @@ app.delete('/api/users/:id', requireAuth, requireRole('Admin'), (req, res) => {
   db.sessions = db.sessions.filter(s => s.userId !== target.id);
   disconnectUserSockets(target.id);
   db.revision += 1;
-  writeDB(db);
+  await writeDB(db);
   io.emit('state:sync', publicState(db));
   res.json({ ok: true, state: publicState(db) });
-});
+}));
 
-app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'), (req, res) => {
+app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'), asyncRoute(async (req, res) => {
   const db = req.auth.db;
   const job = db.jobs.find(j => j.id === req.params.id);
   if (!job) return res.status(404).json({ ok: false, error: 'Job not found.' });
@@ -709,15 +674,15 @@ app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'
   job.archivedAt = willArchive ? new Date().toISOString() : null;
   appendActivity(db, req.auth.user, willArchive ? 'Job Archived' : 'Job Restored', job.projectNumber, 'Job', wasArchived ? 'Archived' : 'Active', willArchive ? 'Archived' : 'Active');
   db.revision += 1;
-  writeDB(db);
+  await writeDB(db);
   const next = publicState(db);
   io.emit('state:sync', next);
   res.json({ ok: true, state: next });
-});
+}));
 
 app.get('/api/state', requireAuth, (req, res) => res.json({ ok: true, state: publicState(req.auth.db) }));
 
-app.post('/api/state', requireAuth, (req, res) => {
+app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
   try {
     const db = req.auth.db;
     const { state, baseRevision } = req.body || {};
@@ -728,15 +693,20 @@ app.post('/api/state', requireAuth, (req, res) => {
     db.activityLogs = clone(state.activityLogs);
     db.attendanceLogs = clone(state.attendanceLogs);
     db.revision += 1;
-    writeDB(db);
+    await writeDB(db);
     const next = publicState(db);
     io.emit('state:sync', next);
     res.json({ ok: true, state: next });
   } catch (error) {
     console.error('State update error:', error);
-    res.status(500).json({ ok: false, error: 'Unable to save changes.' });
+    const conflict = error.code === 'REVISION_CONFLICT';
+    res.status(conflict ? 409 : 503).json({
+      ok: false,
+      error: conflict ? error.message : 'Unable to save changes because storage is temporarily unavailable.',
+      ...(conflict ? { state: publicState(readDB()) } : {})
+    });
   }
-});
+}));
 
 io.use((socket, next) => {
   try {
@@ -763,18 +733,49 @@ app.use(express.static(path.join(__dirname, 'public'), {
   }
 }));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
-
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`FiberOps running on port ${PORT}`);
-  console.log(`Persistent data directory: ${DATA_DIR}`);
-  if (process.env.NODE_ENV === 'production' && !process.env.SETUP_KEY && readDB().users.length === 0) {
-    console.warn('WARNING: Set SETUP_KEY before exposing the first-run setup page publicly.');
-  }
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  console.error('Request failed:', error.message);
+  const conflict = error.code === 'REVISION_CONFLICT';
+  const status = conflict ? 409 : 503;
+  return res.status(status).json({
+    ok: false,
+    error: conflict ? error.message : 'Storage is temporarily unavailable. Please retry.',
+    ...(conflict && storage ? { state: publicState(readDB()) } : {})
+  });
 });
 
-function shutdown() {
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(1), 10000).unref();
+async function startServer() {
+  storage = await createStorage({
+    databaseUrl: process.env.DATABASE_URL,
+    dataDir: DATA_DIR,
+    nodeEnv: process.env.NODE_ENV,
+    logger: console
+  });
+  server.listen(PORT, '0.0.0.0', () => {
+    const backend = process.env.DATABASE_URL ? 'Neon PostgreSQL' : `local file storage (${DATA_DIR})`;
+    console.log(`FiberOps running on port ${PORT}`);
+    console.log(`Storage backend: ${backend}`);
+    if (process.env.NODE_ENV === 'production' && !process.env.SETUP_KEY && readDB().users.length === 0) {
+      console.warn('WARNING: Set SETUP_KEY before exposing the first-run setup page publicly.');
+    }
+  });
 }
+
+async function shutdown() {
+  const forceExit = setTimeout(() => process.exit(1), 10000);
+  forceExit.unref();
+  server.close(async () => {
+    try { if (storage) await storage.close(); } catch (error) { console.error('Storage shutdown error:', error.message); }
+    clearTimeout(forceExit);
+    process.exit(0);
+  });
+}
+
+startServer().catch(error => {
+  console.error('FiberOps startup failed:', error.message);
+  process.exit(1);
+});
+
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

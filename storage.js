@@ -1,0 +1,243 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const MAX_BACKUPS = 10;
+const POSTGRES_LOCK_KEY = '731948205114';
+
+function emptyDB() {
+  const now = new Date().toISOString();
+  return {
+    schemaVersion: 2,
+    revision: 0,
+    users: [],
+    jobs: [],
+    activityLogs: [],
+    attendanceLogs: [],
+    sessions: [],
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+function normalizeDB(value) {
+  const db = { ...emptyDB(), ...(value && typeof value === 'object' ? value : {}) };
+  for (const key of ['users', 'jobs', 'activityLogs', 'attendanceLogs', 'sessions']) {
+    if (!Array.isArray(db[key])) db[key] = [];
+  }
+  db.revision = Number.isFinite(Number(db.revision)) ? Number(db.revision) : 0;
+  db.schemaVersion = 2;
+  return db;
+}
+
+function cloneDB(db) {
+  return JSON.parse(JSON.stringify(db));
+}
+
+function readLegacyFile(dbPath) {
+  if (!fs.existsSync(dbPath)) return null;
+  try {
+    return normalizeDB(JSON.parse(fs.readFileSync(dbPath, 'utf8')));
+  } catch (error) {
+    error.message = `Legacy database file could not be read; refusing to start: ${error.message}`;
+    throw error;
+  }
+}
+
+class FileStorage {
+  constructor(dataDir, logger = console) {
+    this.dataDir = path.resolve(dataDir);
+    this.dbPath = path.join(this.dataDir, 'db.json');
+    this.backupDir = path.join(this.dataDir, 'backups');
+    this.logger = logger;
+    this.state = null;
+  }
+
+  async init() {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    fs.mkdirSync(this.backupDir, { recursive: true });
+    this.state = readLegacyFile(this.dbPath) || emptyDB();
+    return this;
+  }
+
+  read() {
+    if (!this.state) throw new Error('File storage has not been initialized.');
+    return this.state;
+  }
+
+  async write(db) {
+    db.updatedAt = new Date().toISOString();
+    const snapshot = cloneDB(db);
+    const tmpPath = `${this.dbPath}.${process.pid}.tmp`;
+    const fd = fs.openSync(tmpPath, 'w', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(snapshot, null, 2), 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (fs.existsSync(this.dbPath)) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      fs.copyFileSync(this.dbPath, path.join(this.backupDir, `db-${stamp}.json`));
+      const backups = fs.readdirSync(this.backupDir).filter(name => name.endsWith('.json')).sort();
+      while (backups.length > MAX_BACKUPS) {
+        fs.unlinkSync(path.join(this.backupDir, backups.shift()));
+      }
+    }
+    fs.renameSync(tmpPath, this.dbPath);
+    this.state = db;
+  }
+
+  async health() {
+    return { ok: true, backend: 'file' };
+  }
+
+  async close() {}
+}
+
+class PostgresStorage {
+  constructor(connectionString, dataDir, logger = console, PoolClass = null) {
+    this.connectionString = connectionString;
+    this.PoolClass = PoolClass;
+    this.dataDir = path.resolve(dataDir);
+    this.dbPath = path.join(this.dataDir, 'db.json');
+    this.logger = logger;
+    this.pool = null;
+    this.state = null;
+    this.writeQueue = Promise.resolve();
+  }
+
+  async init() {
+    const Pool = this.PoolClass || require('pg').Pool;
+    this.pool = new Pool({
+      connectionString: this.connectionString,
+      max: 3,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 15000,
+      keepAlive: true,
+      application_name: 'fiberops-task-logger'
+    });
+    this.pool.on('error', error => this.logger.error('Neon PostgreSQL idle client error:', error.message));
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [POSTGRES_LOCK_KEY]);
+      if (process.env.NODE_ENV === 'test' && process.env.FIBEROPS_TEST_RESET_DB === '1') {
+        await client.query('DROP TABLE IF EXISTS fiberops_state');
+      }
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS fiberops_state (
+          id SMALLINT PRIMARY KEY CHECK (id = 1),
+          revision BIGINT NOT NULL,
+          payload JSONB NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      const result = await client.query('SELECT revision, payload FROM fiberops_state WHERE id = 1 FOR UPDATE');
+      if (result.rowCount) {
+        this.state = normalizeDB(result.rows[0].payload);
+        if (Number(this.state.revision) !== Number(result.rows[0].revision)) {
+          throw new Error('Neon database revision metadata does not match the stored workspace payload.');
+        }
+      } else {
+        // One-time migration: if a local JSON database exists beside the app, seed Neon from it.
+        // On Render Free the filesystem is ephemeral, so a new deployment starts with an empty workspace.
+        const legacy = readLegacyFile(this.dbPath);
+        const initial = legacy || emptyDB();
+        await client.query(
+          'INSERT INTO fiberops_state (id, revision, payload, updated_at) VALUES (1, $1, $2::jsonb, NOW())',
+          [initial.revision, JSON.stringify(initial)]
+        );
+        this.state = initial;
+        if (legacy) this.logger.info('Imported existing DATA_DIR/db.json into Neon PostgreSQL.');
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      this.pool = null;
+      throw error;
+    } finally {
+      client.release();
+    }
+    return this;
+  }
+
+  read() {
+    if (!this.state) throw new Error('Neon PostgreSQL storage has not been initialized.');
+    return this.state;
+  }
+
+  async refreshFromDatabase() {
+    const result = await this.pool.query('SELECT revision, payload FROM fiberops_state WHERE id = 1');
+    if (result.rowCount) {
+      const fresh = normalizeDB(result.rows[0].payload);
+      if (Number(fresh.revision) !== Number(result.rows[0].revision)) {
+        throw new Error('Neon database revision metadata does not match the stored workspace payload.');
+      }
+      this.state = fresh;
+    }
+  }
+
+  async write(db) {
+    db.updatedAt = new Date().toISOString();
+    const snapshot = cloneDB(db);
+    const expectedRevision = Number(snapshot.revision) - 1;
+    const persist = async () => {
+      const client = await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const current = await client.query('SELECT revision FROM fiberops_state WHERE id = 1 FOR UPDATE');
+        if (!current.rowCount || Number(current.rows[0].revision) !== expectedRevision) {
+          const latest = await client.query('SELECT revision, payload FROM fiberops_state WHERE id = 1');
+          await client.query('ROLLBACK');
+          if (latest.rowCount) this.state = normalizeDB(latest.rows[0].payload);
+          const conflict = new Error('The Neon workspace was updated by another app instance. Latest data has been reloaded; retry the change.');
+          conflict.code = 'REVISION_CONFLICT';
+          throw conflict;
+        }
+        await client.query(
+          'UPDATE fiberops_state SET revision = $1, payload = $2::jsonb, updated_at = NOW() WHERE id = 1',
+          [snapshot.revision, JSON.stringify(snapshot)]
+        );
+        await client.query('COMMIT');
+        this.state = db;
+      } catch (error) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        if (error.code !== 'REVISION_CONFLICT') {
+          try { await this.refreshFromDatabase(); } catch (refreshError) {
+            this.logger.error('Could not refresh workspace after a database write error:', refreshError.message);
+          }
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    };
+
+    const pending = this.writeQueue.then(persist, persist);
+    this.writeQueue = pending.catch(() => {});
+    await pending;
+  }
+
+  async health() {
+    await this.pool.query('SELECT 1');
+    return { ok: true, backend: 'neon-postgresql' };
+  }
+
+  async close() {
+    await this.writeQueue.catch(() => {});
+    if (this.pool) await this.pool.end();
+  }
+}
+
+async function createStorage({ databaseUrl, dataDir, nodeEnv, logger = console, PoolClass = null }) {
+  if (databaseUrl) return new PostgresStorage(databaseUrl, dataDir, logger, PoolClass).init();
+  if (nodeEnv === 'production') {
+    throw new Error('DATABASE_URL is required in production. Configure the Neon pooled connection string; local file storage is disabled for cloud production.');
+  }
+  return new FileStorage(dataDir, logger).init();
+}
+
+module.exports = { createStorage, emptyDB, normalizeDB, FileStorage, PostgresStorage };

@@ -41,6 +41,6 @@ set "DATA_DIR=%~dp0data"
 if not exist "%DATA_DIR%" mkdir "%DATA_DIR%"
 
 echo Starting FiberOps on http://localhost:3000 ...
-echo For cloud/multi-user access, deploy using render.yaml and keep a persistent disk attached.
+echo Local testing uses JSON file storage. Cloud deployment uses DATABASE_URL for Neon PostgreSQL.
 call npm start
 pause

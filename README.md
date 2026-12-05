@@ -1,136 +1,109 @@
-# FiberOps — File Task Logger & Shift Tracker
+# FiberOps Task Logger — v1.2.0
 
-FiberOps is a real-time, browser-based job/task logger with employee assignment, activity history, attendance/overtime tracking and CSV reporting.
+A secure multi-user task, job, attendance and monitoring application. This release supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development.
 
-## What's changed in v1.1.1
+## Cloud architecture
 
-- Server-enforced authentication and role permissions. The browser is no longer the authority for access control.
-- Passwords are stored as salted scrypt hashes. Password hashes and session tokens are never included in API state responses.
-- HTTP-only, SameSite session cookies; login throttling; same-origin API checks; session revocation on password reset and account deletion.
-- First-run administrator setup protected by a private `SETUP_KEY`. There are no shipped demo accounts or default passwords.
-- Temporary passwords for newly provisioned employees; employees must change them before using the application.
-- Server-side task/job validation, append-only activity history and revision-based conflict detection.
-- Authenticated Socket.IO synchronization.
-- Server-side date calculation in the configured application time zone; default `Asia/Kolkata`.
-- Correct Evening shift duration: 8 hours 10 minutes.
-- Employee task assignment, task ownership restrictions, query-resolution notes and reason-required task reopening.
-- Job detail editing and archive/restore.
-- Actual activity-based weekly/monthly reporting, employee-wise activity reporting and CSV formula-injection protection.
-- Atomic JSON writes and rotating local backups (up to 10 previous database snapshots).
-- Historical attendance remains accessible after an employee account is removed; future workspace saves continue to validate correctly.
-- Task records validate their text fields and active employee assignments.
-- Cloud deployment files: `Dockerfile` and `render.yaml`.
+- **Render Free Web Service** runs the Node.js/Express application.
+- **Neon PostgreSQL** stores the shared workspace in a PostgreSQL `JSONB` row, using transactions and a revision guard.
+- Socket.IO sends live state updates to authenticated users.
+- Do not scale this release to multiple Render instances. Render Free is a single-instance tier, and the application keeps a process-local working copy of the workspace. The PostgreSQL revision check prevents a stale app instance from silently overwriting a newer state.
 
-## Upgrade and legacy browser data
+The database is PostgreSQL-backed but intentionally keeps the current application data model as one JSON document in `fiberops_state`. It is not yet a normalized per-user/per-job relational schema. This keeps the existing UI and API compatible while moving durable storage off Render's temporary filesystem.
 
-The previous release stored its workspace separately in each browser under the local-storage key `fiberops_task_logger_v3`. This secured server-backed release does **not** automatically import that browser data. Before replacing an existing installation, keep the previous app available and export/retain its data. Do not copy its old password fields into the new database: the previous format stored plaintext passwords, while this release requires newly provisioned, salted password hashes. A new cloud workspace starts empty unless data is explicitly migrated.
+## Neon setup
 
-## Important storage and scaling note
+1. Create a Neon project. Select the region closest to the Render service and to most employees. Neon project region cannot be changed after creation.
+2. Open the project and select **Connect**. Choose the `main` branch, database `neondb` (or your selected database), and the intended role.
+3. Leave **Connection pooling** enabled. Copy the pooled connection string; its hostname contains `-pooler`.
+4. Keep the supplied `sslmode=require` and `channel_binding=require` parameters when shown.
+5. Never commit the connection string or paste it into chat. Store it only as the `DATABASE_URL` secret in Render.
 
-The current cloud-ready release uses a **single Node.js instance and a JSON database file** stored under `DATA_DIR`. It is intended for a small team on one application instance. Do not run multiple app instances against the same data file, and do not use ephemeral container storage for production records.
+Neon creates the `fiberops_state` table automatically when FiberOps first starts. No manual SQL query or table creation is required.
 
-For Render, the included Blueprint mounts a 1 GB persistent disk at `/var/data`, sets `DATA_DIR=/var/data`, and pins the service to one instance. Render documents that persistent disks require a paid web service, are attached to one instance, and prevent horizontal scaling. A disk-backed deploy can involve a brief interruption. See [Render Persistent Disks](https://render.com/docs/disks) and [Render Blueprint Reference](https://render.com/docs/blueprint-spec).
+### Region choice
 
-For larger teams, higher availability, or multiple app instances, the next architecture step is a managed PostgreSQL database (and shared Socket.IO adapter); the JSON-file store is not a horizontal-scaling database.
+Render currently offers Oregon, Ohio, Virginia, Frankfurt and Singapore. For users primarily in India, Singapore is usually the sensible Render region. If your Neon project is in another region, the connection still works over TLS, but requests and saves may have higher latency. Prefer a Neon region close to the chosen Render region when creating a future project; Neon does not allow changing a project's region in place.
 
-## Deploy to Render
+## Deploy to Render Free
 
-1. Put this project in a GitHub repository. Do not commit `data/`, `.env` files, credentials or backups.
-2. In Render, create a new Blueprint from that repository and use the included `render.yaml`.
-3. The Blueprint creates a Node web service in Singapore, health check (`/healthz`), a generated `SETUP_KEY`, and a persistent disk mounted at `/var/data`.
-4. Confirm the service has exactly one instance and that the disk is attached. Keep `SETUP_KEY` private; retrieve it from the service's Environment page.
-5. Open the service's HTTPS URL. On first launch, create the first Admin account using the setup key. Use a unique password of at least 12 characters.
-6. Sign in as Admin and create employee accounts in User Management. Share each generated temporary password privately; employees must change it at first sign-in.
+1. Extract the ZIP. Create a **private GitHub repository** and upload the contents of this folder to its root. Ensure `render.yaml`, `package.json`, `server.js`, `storage.js` and `public/` are at repository root.
+2. In Render, choose **New → Blueprint** and connect the repository. Review the Blueprint and select the **Free** web-service plan. The included `render.yaml` requests a Free web service in Singapore and does not request a paid disk.
+3. During Blueprint setup, Render asks for the unsynced `DATABASE_URL` value. Paste the pooled Neon connection string there. If the field is not prompted, create it in the Render service's **Environment** page with the exact key `DATABASE_URL`.
+4. Confirm these environment variables exist:
+   - `NODE_ENV=production`
+   - `APP_TIME_ZONE=Asia/Kolkata`
+   - `TRUST_PROXY=1`
+   - `SETUP_KEY` (generated by Render; keep it private)
+   - `DATABASE_URL` (your Neon pooled connection string; keep it secret)
+5. Deploy. The `/healthz` route tests the database connection and should return HTTP 200 with `storage: neon-postgresql`.
+6. Open the Render HTTPS URL. Use the `SETUP_KEY` from Render's Environment page to create the first Admin account.
 
-Do not remove the persistent disk or change `DATA_DIR` after real records have been saved unless you have first taken and verified a backup. A Render free web service has an ephemeral filesystem and is not suitable for this JSON database.
+**Free-plan limits:** Render Free web services spin down after 15 minutes without inbound traffic and can take about a minute to wake up. They have an ephemeral filesystem, so FiberOps must use Neon rather than local files in production. Render documents 750 free instance-hours per workspace per calendar month; limits and availability can change. This is appropriate for a trial or low-traffic internal pilot, not a service with guaranteed uptime.
 
-## Deploy with Docker
+## First-time administrator setup
 
-Build and run with a mounted persistent directory:
+1. Open the deployed HTTPS URL. The first-run page appears while no administrator exists.
+2. Copy `SETUP_KEY` from Render's Environment settings and enter it on the setup page.
+3. Enter the administrator's name, employee ID and a unique password of at least 12 characters. Keep credentials private.
+4. Sign in. The setup key is only for claiming the first Admin account; it is not an employee login password.
 
-```bash
-docker build -t fiberops-task-logger .
-
-docker run -d \
-  --name fiberops \
-  -p 3000:3000 \
-  -e NODE_ENV=production \
-  -e DATA_DIR=/var/data \
-  -e APP_TIME_ZONE=Asia/Kolkata \
-  -e TRUST_PROXY=0 \
-  -e SETUP_KEY="replace-with-a-random-secret-at-least-24-characters" \
-  -v fiberops-data:/var/data \
-  fiberops-task-logger
-```
-
-Open `http://localhost:3000`. In production, put the container behind an HTTPS reverse proxy and set `TRUST_PROXY=1` only when the app is actually behind a trusted proxy that sets the forwarded headers.
-
-## Run on Windows for local testing
-
-1. Install Node.js 20.18 or newer.
-2. Double-click `START_WINDOWS.bat`.
-3. On first run, the script generates a one-time setup key and prints it in the terminal. Keep the key private and enter it on the setup page.
-4. Create the Admin account and then provision employees from User Management.
-
-The `data` folder is created beside the application. Keep it out of shared public folders and back it up regularly.
-
-## Using FiberOps after deployment
-
-### First-time administrator setup
-
-1. Open the HTTPS service URL from Render. The first-run page appears while no administrator exists.
-2. In Render, open the service's Environment page and copy the generated `SETUP_KEY`. Enter it on the first-run page.
-3. Enter the administrator's name, employee ID, and a unique password with at least 12 characters. Keep the password private.
-4. After setup, sign in with that administrator account. The setup key is only for claiming the first administrator account; it is not an employee login password.
-
-### Create employees and assign access
+## Create employees and assign access
 
 1. Open **Users & Shifts**.
-2. In **Add New User**, enter the employee's name, unique employee ID, initials, role, and assigned shift.
-3. FiberOps displays a generated temporary password once. Copy it and send it to that employee through a private channel. Do not post temporary passwords in a group chat.
-4. The employee opens the same HTTPS URL, signs in with the employee ID and temporary password, and is required to set a private password before accessing the workspace.
+2. In **Add New User**, enter the employee's name, unique employee ID, initials, role and assigned shift.
+3. Copy the generated temporary password once and send it privately to the employee.
+4. The employee signs in using the employee ID and temporary password, then must create a private password.
 
-### Create and manage a job
+## Job and task workflow
 
 1. Open **Jobs & Tasks** and choose **New Job**.
-2. Enter the state, city, project number, HUB ID, Infinium ID, CLLI code, received/due dates, and input folder path. The app adds its 48 standard tasks.
-3. Open the job details. Admins and Moderators can assign individual tasks to employees using the assignment dropdown. Employees can update only tasks assigned to their account.
-4. Employees select the task status and can save task file paths. Choosing **Have Doubt** or **Need Query Raise** requires a note. Moving a task out of a query/doubt state requires a resolution note.
-5. Marking a task **Completed** locks it for regular users. An Admin or Moderator can use **Revert** to reopen it, with a required reason.
-6. Admins and Moderators can edit job details, change job status, and archive/restore jobs. Archiving hides the job from the active-job list; it does not delete its history.
+2. Enter state, city, project number, HUB ID, Infinium ID, CLLI code, received/due dates and input folder. FiberOps creates its standard task list.
+3. Open the job details. Admins and Moderators assign tasks to employees.
+4. Employees update only tasks assigned to them. They can record task status, file paths, doubts and queries.
+5. Moving out of a query/doubt state requires a resolution note.
+6. Completed tasks are locked for regular users. Admins and Moderators can reopen them with a reason.
+7. Admins and Moderators can edit job details, change job status and archive/restore jobs. Archiving preserves the job history.
 
-### Attendance, monitoring, and exports
+## Attendance and monitoring
 
-- Employees use **Punch In** at the start of their shift and **Punch Out** at the end. The server calculates the calendar date in `APP_TIME_ZONE` and computes overtime from the configured shift duration.
-- Admins and Moderators can review attendance records. Admins can export the attendance/overtime CSV. The app does not yet deduct breaks or provide a supervisor correction screen.
-- **Monitoring** includes Job Wise, Task Wise, Delivery Wise, Employee Wise, Weekly, and Monthly views. Use **Export CSV** for the current report view. Weekly and Monthly chart buckets are based on recorded activity timestamps.
-- **Activity Log** shows tracked changes and can be exported. Keep in mind that activity-based metrics count recorded events; they are not a direct measure of time spent on each task.
+- Employees use **Punch In** and **Punch Out**. The server calculates attendance dates using `APP_TIME_ZONE` and overtime from configured shift durations.
+- Attendance currently calculates punch-in to punch-out time and does not deduct breaks. There is no supervisor correction screen yet.
+- Monitoring includes Job Wise, Task Wise, Delivery Wise, Employee Wise, Weekly and Monthly views. CSV export follows the selected report view.
+- Activity-based charts count recorded events; they are not a direct measure of hours spent on each task.
 
-### Access from multiple computers
+## Multiple computers and live sync
 
-Share the single HTTPS Render URL with employees. Each employee should use their own employee ID and password. Do not create separate Render services for each employee: they must all connect to the same service and persistent data directory. The current JSON-file database is designed for one running app instance only.
+Share the same Render HTTPS URL with all employees. Each person signs in with an individual employee ID and password. All browsers connect to the same app and Neon database. Do not create separate Render services per employee.
+
+## Local Windows testing
+
+1. Install Node.js 20.18 or newer.
+2. Double-click `START_WINDOWS.bat`, or run `npm install` then `npm start`.
+3. Local development uses `DATA_DIR` JSON-file storage when `DATABASE_URL` is not set. Do not use file storage for a Render production deployment.
+4. For local Neon testing, copy `.env.example` to `.env` and set `DATABASE_URL` and `SETUP_KEY`. Keep `.env` private and never upload it to GitHub. This app does not automatically load `.env`; set environment variables in PowerShell or configure a local environment loader before running.
+
+## Data persistence and migration
+
+- In Neon mode, the app creates `fiberops_state` on first start and stores the entire workspace in a PostgreSQL `JSONB` payload with a revision number. Writes use SQL transactions and a row lock.
+- If Neon has no `fiberops_state` row and a readable `DATA_DIR/db.json` exists at startup, FiberOps imports that legacy file once. After the row exists, Neon is authoritative.
+- Render Free's filesystem is temporary. Do not rely on local `data/` or backup files in cloud deployment. Use Neon backups/restore features and periodically export business records.
+- A Neon restore or branch reset should be planned while FiberOps is not receiving writes.
+- Keep `DATABASE_URL` private. If it is exposed, reset the Neon role password and update Render's environment variable.
 
 ## Environment variables
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `PORT` | HTTP listening port (provided by most cloud hosts) | `3000` |
-| `DATA_DIR` | Directory for `db.json` and rotating backups | `./data` |
-| `SETUP_KEY` | One-time first-admin setup secret; at least 24 characters | unset (setup disabled) |
-| `APP_TIME_ZONE` | Time zone used for attendance calendar dates | `Asia/Kolkata` |
-| `NODE_ENV` | Set `production` to enable Secure session cookies | development |
-| `TRUST_PROXY` | Set `1` only behind a trusted reverse proxy | `0` |
+| `DATABASE_URL` | Neon pooled PostgreSQL URL. Required in production. | unset |
+| `PORT` | HTTP listening port supplied by host | `3000` |
+| `DATA_DIR` | Local file storage / one-time legacy import directory | `./data` |
+| `SETUP_KEY` | One-time first-admin setup secret, at least 24 characters | unset |
+| `APP_TIME_ZONE` | Attendance calendar time zone | `Asia/Kolkata` |
+| `NODE_ENV` | Enables secure cookies in production | `development` |
+| `TRUST_PROXY` | Set to `1` behind Render's trusted proxy | `0` |
 
-## Data, backups and recovery
-
-- The active database is `DATA_DIR/db.json`.
-- Before replacing the active database, the server copies the previous version to `DATA_DIR/backups/` and keeps up to 10 snapshots.
-- Backups are created when the database is written; they are **not** a substitute for a scheduled off-site backup.
-- Before an upgrade or restore, stop the service and copy the entire data directory to a safe location.
-- To restore a snapshot manually, stop the service, copy the selected `backups/db-*.json` file to `DATA_DIR/db.json`, then restart. Preserve the file permissions and retain a second copy of the pre-restore database.
-- The health endpoint is `GET /healthz`. It does not expose business records.
-
-## Validation commands
+## Testing
 
 ```bash
 npm install
@@ -138,12 +111,13 @@ npm run check
 npm test
 ```
 
-`npm test` starts an isolated server with a temporary data directory and tests first-run setup, private session cookies, password-change gating, server-side role checks, task assignment and locking, query resolution, archive/restore, activity log constraints, revision conflicts, attendance date handling, logout, and continued writes after an employee with historical attendance is removed. Run the suite after dependency installation and before production deployment.
+The default HTTP integration suite uses a temporary local JSON data directory. For PostgreSQL integration and restart-persistence testing, set `FIBEROPS_TEST_DATABASE_URL` to a **disposable test database only** and explicitly set `FIBEROPS_ALLOW_TEST_DB_RESET=true` before running `npm test`. The test suite drops and recreates the `fiberops_state` table in that test database. Never point these variables at production Neon data. GitHub Actions starts an isolated PostgreSQL service and runs the full HTTP suite against it.
 
-## Operational and product limitations
+## Known limitations
 
-- New deployments start with an empty workspace; no fictitious jobs, employee activity or attendance records are inserted.
-- The current attendance model calculates shift time from punch-in to punch-out and does not yet subtract tracked breaks. There is no employee-facing break timer or supervisor attendance-correction screen in this release.
-- User removal is blocked while that account has an open attendance punch; close the punch first.
-- Front-end Tailwind, Chart.js, Lucide and Inter font assets are loaded from CDNs, so the dashboard's full visual styling requires an internet connection. The Node server and data store run locally/in your cloud service.
-- This release was syntax-checked in the build environment. The HTTP integration suite is included, but the dependencies could not be fetched in this environment because the npm registry DNS lookup failed. Run `npm install && npm test` in your deployment/build environment before going live.
+- Render Free may spin down when idle, so the first employee to visit after idle may wait for the service to wake up.
+- This app uses one Render instance and a single JSONB workspace row. It is not currently designed for horizontal scaling or high write throughput.
+- No automated off-site JSON exports, graphical restore control or database audit-history table exists yet.
+- Attendance break deductions and supervisor attendance correction are not implemented.
+- Previous browser-local data from older releases is not auto-imported. A pre-existing server `DATA_DIR/db.json` can be imported once into an empty Neon database; browser `localStorage` cannot.
+- Tailwind, Chart.js, Lucide and Inter font assets load from CDNs, so full styling requires internet access.

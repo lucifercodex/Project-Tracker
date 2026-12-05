@@ -10,6 +10,10 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 const SETUP_KEY = 'fiberops-test-setup-key-2026-keep-private';
+const TEST_DATABASE_URL = process.env.FIBEROPS_TEST_DATABASE_URL || '';
+if (TEST_DATABASE_URL && process.env.FIBEROPS_ALLOW_TEST_DB_RESET !== 'true') {
+  throw new Error('FIBEROPS_TEST_DATABASE_URL is destructive: set FIBEROPS_ALLOW_TEST_DB_RESET=true only for a disposable test database.');
+}
 const ADMIN_PASSWORD = 'AdminPassword#2026';
 const EMPLOYEE_PASSWORD = 'EmployeePassword#2026';
 
@@ -84,6 +88,8 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
     cwd: path.join(__dirname, '..'),
     env: {
       ...process.env, PORT: String(port), DATA_DIR: dataDir, SETUP_KEY,
+      DATABASE_URL: TEST_DATABASE_URL,
+      FIBEROPS_TEST_RESET_DB: TEST_DATABASE_URL ? '1' : '0',
       NODE_ENV: 'test', TRUST_PROXY: '0', APP_TIME_ZONE: 'Asia/Kolkata'
     },
     stdio: ['ignore', 'pipe', 'pipe']
@@ -366,4 +372,46 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.equal(saveAfterRemoval.response.status, 200, JSON.stringify(saveAfterRemoval.data));
   assert.equal(saveAfterRemoval.data.state.jobs[0].tasks[0].status, 'QC Required');
   assert.ok(saveAfterRemoval.data.state.attendanceLogs.some(a => a.userId === employee.id && a.punchOut), 'historical attendance should be retained');
+
+  if (TEST_DATABASE_URL) {
+    // Start a second process against the same isolated PostgreSQL database to prove
+    // the workspace survives a server restart and is not held only in process memory.
+    const secondPort = await freePort();
+    const secondBase = `http://127.0.0.1:${secondPort}`;
+    const secondChild = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+      cwd: path.join(__dirname, '..'),
+      env: {
+        ...process.env, PORT: String(secondPort), DATA_DIR: dataDir, SETUP_KEY,
+        DATABASE_URL: TEST_DATABASE_URL, FIBEROPS_TEST_RESET_DB: '0',
+        NODE_ENV: 'test', TRUST_PROXY: '0', APP_TIME_ZONE: 'Asia/Kolkata'
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let secondOutput = '';
+    secondChild.stdout.on('data', chunk => { secondOutput += chunk.toString(); });
+    secondChild.stderr.on('data', chunk => { secondOutput += chunk.toString(); });
+    try {
+      let secondReady = false;
+      for (let attempt = 0; attempt < 80; attempt++) {
+        if (secondChild.exitCode !== null) break;
+        try {
+          const response = await fetch(`${secondBase}/healthz`);
+          if (response.ok) { secondReady = true; break; }
+        } catch (_) {}
+        await new Promise(resolve => setTimeout(resolve, 125));
+      }
+      assert.ok(secondReady, `Second server did not become ready. Output: ${secondOutput}`);
+      const setupStatus = await send(secondBase, '/api/setup/status');
+      assert.equal(setupStatus.response.status, 200);
+      assert.equal(setupStatus.data.setupRequired, false, 'workspace should remain initialized after restart');
+      const restoredSession = await send(secondBase, '/api/auth/session', { cookie: adminCookie });
+      assert.equal(restoredSession.response.status, 200);
+      assert.equal(restoredSession.data.authenticated, true);
+      assert.equal(restoredSession.data.state.jobs[0].projectNumber, 'PRJ-TEST-001');
+      assert.ok(restoredSession.data.state.attendanceLogs.some(a => a.userId === employee.id), 'attendance history should survive a restart');
+    } finally {
+      secondChild.kill('SIGTERM');
+    }
+  }
+
 });

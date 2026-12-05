@@ -1,19 +1,20 @@
 {
   "name": "fiberops-task-logger",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
-  "description": "Secure real-time multi-user file task logger, employee assignment and shift tracker",
+  "description": "Secure real-time FiberOps task logger with Neon PostgreSQL cloud storage",
   "main": "server.js",
   "engines": {
     "node": ">=20.18.0"
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check public/app.js",
+    "check": "node --check server.js && node --check storage.js && node --check public/app.js && node --check test/app.integration.test.js && node --check test/storage.unit.test.js",
     "test": "node --test"
   },
   "dependencies": {
     "express": "4.22.3",
-    "socket.io": "4.8.4"
+    "socket.io": "4.8.4",
+    "pg": "8.23.1"
   }
 }

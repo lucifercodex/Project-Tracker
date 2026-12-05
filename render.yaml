@@ -3,23 +3,19 @@ services:
     name: fiberops-task-logger
     runtime: node
     region: singapore
-    plan: 0.5c-512mb
-    buildCommand: npm install --no-audit --no-fund
+    plan: free
+    buildCommand: npm install --omit=dev --no-audit --no-fund
     startCommand: npm start
     healthCheckPath: /healthz
     numInstances: 1
     envVars:
       - key: NODE_ENV
         value: production
-      - key: DATA_DIR
-        value: /var/data
       - key: APP_TIME_ZONE
         value: Asia/Kolkata
       - key: TRUST_PROXY
         value: "1"
       - key: SETUP_KEY
         generateValue: true
-    disk:
-      name: fiberops-data
-      mountPath: /var/data
-      sizeGB: 1
+      - key: DATABASE_URL
+        sync: false
