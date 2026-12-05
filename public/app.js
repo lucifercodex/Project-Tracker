@@ -593,6 +593,77 @@
       };
     }
 
+    function openDeleteJobModal(job) {
+      const current = getCurrentUser();
+      if (!current || current.role !== 'Admin') {
+        showToast('Only Admin can permanently delete jobs. Use Archive Job if you only need to hide a job.', 'error');
+        return;
+      }
+      if (!job) return;
+      const projectNumber = String(job.projectNumber || '');
+      openModal(`
+        <div class="bg-white rounded-2xl shadow-2xl border border-rose-100 max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
+          <div class="flex items-start gap-3 mb-4">
+            <div class="w-11 h-11 shrink-0 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+              <i data-lucide="trash-2" class="w-5 h-5"></i>
+            </div>
+            <div class="min-w-0 flex-1">
+              <h3 class="text-lg font-bold text-slate-900">Permanently Delete Job?</h3>
+              <p class="text-xs text-slate-500 mt-1">This action cannot be undone.</p>
+            </div>
+            <button type="button" id="close-modal-btn" aria-label="Close dialog" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <div class="rounded-xl border border-rose-200 bg-rose-50/80 p-4 mb-4">
+            <p class="text-sm font-semibold text-rose-900">${esc(projectNumber)}</p>
+            <p class="text-xs text-rose-800 mt-1">${esc(job.cityName)}, ${esc(job.state)} · ${Array.isArray(job.tasks) ? job.tasks.length : 0} task records</p>
+            <p class="text-xs text-rose-800 mt-2">The job and all its tasks will be removed from the workspace. Existing activity-log history will be retained.</p>
+          </div>
+          <form id="delete-job-form" class="space-y-3">
+            <label for="delete-job-confirmation" class="block text-xs font-semibold text-slate-700">Type <span class="font-mono text-rose-700">${esc(projectNumber)}</span> to confirm</label>
+            <input id="delete-job-confirmation" name="confirmation" required autocomplete="off" spellcheck="false" placeholder="Enter exact project number" class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm font-mono focus:border-rose-400 focus:ring-2 focus:ring-rose-100 outline-none" />
+            <div class="flex flex-wrap justify-end gap-2 pt-1">
+              <button type="button" id="cancel-delete-job-btn" class="px-4 py-2 border border-slate-300 rounded-lg text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button type="submit" id="confirm-delete-job-btn" disabled class="inline-flex items-center gap-2 px-4 py-2 bg-rose-600 text-white rounded-lg text-sm font-semibold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed hover:bg-rose-700">
+                <i data-lucide="trash-2" class="w-4 h-4"></i> Delete Permanently
+              </button>
+            </div>
+          </form>
+        </div>
+      `);
+
+      const form = document.getElementById('delete-job-form');
+      const input = document.getElementById('delete-job-confirmation');
+      const confirmButton = document.getElementById('confirm-delete-job-btn');
+      document.getElementById('close-modal-btn').onclick = closeModal;
+      document.getElementById('cancel-delete-job-btn').onclick = closeModal;
+      input.oninput = () => { confirmButton.disabled = input.value.trim() !== projectNumber; };
+      input.focus();
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (input.value.trim() !== projectNumber || confirmButton.disabled) return;
+        confirmButton.disabled = true;
+        confirmButton.innerHTML = '<span class="inline-block w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin"></span> Deleting…';
+        try {
+          const data = await apiRequest(`/api/jobs/${encodeURIComponent(job.id)}`, {
+            method: 'DELETE',
+            body: JSON.stringify({ confirmation: input.value.trim() })
+          });
+          applyServerState(data.state, true);
+          state.selectedJobId = null;
+          state.jobViewMode = 'list';
+          state.showArchivedJobs = false;
+          closeModal();
+          render();
+          showToast(`Permanently deleted ${data.deletedProjectNumber}. Activity history was retained.`);
+        } catch (error) {
+          confirmButton.disabled = false;
+          confirmButton.innerHTML = '<i data-lucide="trash-2" class="w-4 h-4"></i> Delete Permanently';
+          if (window.lucide) lucide.createIcons();
+          showToast(error.message, 'error');
+        }
+      };
+    }
+
     function openEditJobModal(job) {
       const current = getCurrentUser();
       if (!current || !['Admin', 'Moderator'].includes(current.role)) return showToast('Only Admin or Moderator can edit job details.', 'error');
@@ -1104,6 +1175,7 @@
     function renderJobsTab(canCreateJob) {
       const u = getCurrentUser();
       const canRevert = u.role === 'Admin' || u.role === 'Moderator';
+      const canDeleteJobs = u.role === 'Admin';
       const viewMode = state.jobViewMode || 'list';
 
       // PAGE 1: ALL JOBS & CURRENT STATUS
@@ -1187,9 +1259,12 @@
                           </div>
                         </td>
                         <td class="px-4 py-3 text-right">
-                          <button data-open-job="${j.id}" class="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-blue-600 text-white rounded-lg text-xs font-semibold transition">
-                            Open Details <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
-                          </button>
+                          <div class="inline-flex items-center justify-end gap-1.5">
+                            <button data-open-job="${j.id}" class="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-blue-600 text-white rounded-lg text-xs font-semibold transition">
+                              Open Details <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+                            </button>
+                            ${canDeleteJobs ? `<button type="button" data-delete-job="${esc(j.id)}" title="Permanently delete ${esc(j.projectNumber)}" aria-label="Permanently delete ${esc(j.projectNumber)}" class="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 hover:border-rose-300" ><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}
+                          </div>
                         </td>
                       </tr>
                     `;
@@ -1233,6 +1308,7 @@
             <div class="flex items-center gap-2">
               <span class="text-xs text-slate-500">Job Details • ${esc(selectedJob.projectNumber)}</span>
               ${canRevert ? `<button id="edit-job-details-btn" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold hover:bg-slate-50">Edit Details</button><button id="archive-job-btn" data-archived="${Boolean(selectedJob.archivedAt)}" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold hover:bg-slate-50">${selectedJob.archivedAt ? 'Restore Job' : 'Archive Job'}</button>` : ''}
+              ${canDeleteJobs ? `<button id="delete-job-btn" data-job-id="${esc(selectedJob.id)}" class="inline-flex items-center gap-1 px-3 py-1.5 border border-rose-200 bg-rose-50 text-rose-700 rounded-lg text-xs font-semibold hover:bg-rose-100"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete</button>` : ''}
             </div>
           </div>
 
@@ -1798,6 +1874,18 @@
           showToast(archived ? 'Job archived.' : 'Job restored.');
         } catch (error) { showToast(error.message, 'error'); }
       };
+      const deleteJobBtn = document.getElementById('delete-job-btn');
+      if (deleteJobBtn) deleteJobBtn.onclick = () => {
+        const job = state.jobs.find(item => item.id === deleteJobBtn.dataset.jobId);
+        if (job) openDeleteJobModal(job);
+      };
+      document.querySelectorAll('[data-delete-job]').forEach(button => {
+        button.onclick = () => {
+          const job = state.jobs.find(item => item.id === button.dataset.deleteJob);
+          if (job) openDeleteJobModal(job);
+        };
+      });
+
       const toggleArchived = document.getElementById('toggle-archived-jobs');
       if (toggleArchived) toggleArchived.onclick = () => { state.showArchivedJobs = !state.showArchivedJobs; state.jobSearchQuery = ''; render(); };
 

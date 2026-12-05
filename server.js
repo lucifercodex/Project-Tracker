@@ -663,6 +663,48 @@ app.delete('/api/users/:id', requireAuth, requireRole('Admin'), asyncRoute(async
   res.json({ ok: true, state: publicState(db) });
 }));
 
+app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const db = req.auth.db;
+  const jobIndex = db.jobs.findIndex(job => job.id === req.params.id);
+  if (jobIndex < 0) return res.status(404).json({ ok: false, error: 'Job not found.' });
+
+  const job = db.jobs[jobIndex];
+  const confirmation = typeof req.body?.confirmation === 'string' ? req.body.confirmation.trim() : '';
+  if (confirmation !== job.projectNumber) {
+    return res.status(400).json({ ok: false, error: 'Type the exact project number to confirm permanent deletion.' });
+  }
+
+  // Keep the audit trail even though the job and its task records are permanently removed.
+  appendActivity(
+    db,
+    req.auth.user,
+    'Job Deleted',
+    job.projectNumber,
+    'All Job Tasks',
+    job.status,
+    'Permanently Deleted',
+    job.outputFilePath || job.inputDataPath || '',
+    `Permanently deleted by ${req.auth.user.name}; ${Array.isArray(job.tasks) ? job.tasks.length : 0} task records removed. Historical activity retained.`
+  );
+  db.jobs.splice(jobIndex, 1);
+  db.revision += 1;
+
+  try {
+    await writeDB(db);
+  } catch (error) {
+    const conflict = error.code === 'REVISION_CONFLICT';
+    return res.status(conflict ? 409 : 503).json({
+      ok: false,
+      error: conflict ? error.message : 'Unable to delete this job because storage is temporarily unavailable.',
+      ...(conflict ? { state: publicState(readDB()) } : {})
+    });
+  }
+
+  const next = publicState(db);
+  io.emit('state:sync', next);
+  res.json({ ok: true, deletedJobId: job.id, deletedProjectNumber: job.projectNumber, state: next });
+}));
+
 app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'), asyncRoute(async (req, res) => {
   const db = req.auth.db;
   const job = db.jobs.find(j => j.id === req.params.id);

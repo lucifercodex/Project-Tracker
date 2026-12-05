@@ -1,6 +1,6 @@
 {
   "name": "fiberops-task-logger",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "description": "Secure real-time FiberOps task logger with Neon PostgreSQL cloud storage",
   "main": "server.js",
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check storage.js && node --check public/app.js && node --check test/app.integration.test.js && node --check test/storage.unit.test.js",
+    "check": "node --check server.js && node --check storage.js && node --check public/app.js && node --check test/app.integration.test.js && node --check test/storage.unit.test.js && node --check test/ui-delete.static.test.js",
     "test": "node --test"
   },
   "dependencies": {

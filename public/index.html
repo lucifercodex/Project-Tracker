@@ -12,10 +12,74 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
-    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    :root {
+      color-scheme: light;
+      --fiber-blue: #2563eb;
+      --fiber-ink: #0f172a;
+      --fiber-line: #e2e8f0;
+      --fiber-shadow: 0 10px 30px rgba(15, 23, 42, .055);
+    }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(ellipse at 8% 0%, rgba(219,234,254,.52), transparent 34%), #f7f9fc;
+      color: var(--fiber-ink);
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(37,99,235,.16); }
     .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
     .custom-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
     .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+
+    /* Restrained motion: quick feedback, soft page entrance and reduced-motion support. */
+    @keyframes fiber-header-in { from { opacity: 0; transform: translateY(-9px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes fiber-page-in { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes fiber-row-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes fiber-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes fiber-modal-in { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes fiber-toast-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: translateX(0); } }
+    #app > header {
+      box-shadow: 0 5px 22px rgba(15,23,42,.045);
+      animation: fiber-header-in .38s cubic-bezier(.2,.75,.25,1) both;
+    }
+    #app > main { animation: fiber-page-in .34s cubic-bezier(.2,.75,.25,1) both; }
+    #app > header .bg-blue-600.rounded-lg {
+      background: linear-gradient(145deg, #3b82f6, #1d4ed8);
+      box-shadow: 0 7px 16px rgba(37,99,235,.22);
+    }
+    #app nav button, #app button {
+      transition: color .18s ease, background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+    }
+    #app button:not(:disabled):hover { transform: translateY(-1px); }
+    #app button:not(:disabled):active { transform: translateY(0) scale(.985); }
+    #app button:focus-visible, #modal-root button:focus-visible, #modal-root input:focus-visible {
+      outline: 3px solid rgba(59,130,246,.28);
+      outline-offset: 2px;
+    }
+    #app input:not([type="checkbox"]):not([type="radio"]), #app select, #modal-root input {
+      transition: border-color .18s ease, box-shadow .18s ease;
+    }
+    #app input:focus, #app select:focus, #modal-root input:focus {
+      border-color: #93c5fd;
+      box-shadow: 0 0 0 3px rgba(59,130,246,.11);
+      outline: none;
+    }
+    #app .bg-white.rounded-xl.border, #app .bg-white.rounded-2xl.border {
+      box-shadow: var(--fiber-shadow);
+    }
+    #app tbody tr { animation: fiber-row-in .28s ease both; }
+    #app tbody tr:nth-child(2) { animation-delay: 18ms; }
+    #app tbody tr:nth-child(3) { animation-delay: 36ms; }
+    #app tbody tr:nth-child(4) { animation-delay: 54ms; }
+    #app tbody tr:nth-child(5) { animation-delay: 72ms; }
+    #app tbody tr:nth-child(6) { animation-delay: 90ms; }
+    #modal-root:not(.hidden) { animation: fiber-backdrop-in .2s ease both; }
+    #modal-root:not(.hidden) > div { animation: fiber-modal-in .27s cubic-bezier(.2,.8,.2,1) both; }
+    #toast-container > div { animation: fiber-toast-in .24s cubic-bezier(.2,.8,.2,1) both; }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -27,6 +91,6 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/app.js?v=1.2.1" defer></script>
+  <script src="/app.js?v=1.2.2" defer></script>
 </body>
 </html>

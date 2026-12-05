@@ -1,4 +1,4 @@
-# FiberOps Task Logger — v1.2.1
+# FiberOps Task Logger — v1.2.2
 
 A secure multi-user task, job, attendance and monitoring application. This release supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development.
 
@@ -121,3 +121,10 @@ The default HTTP integration suite uses a temporary local JSON data directory. F
 - Attendance break deductions and supervisor attendance correction are not implemented.
 - Previous browser-local data from older releases is not auto-imported. A pre-existing server `DATA_DIR/db.json` can be imported once into an empty Neon database; browser `localStorage` cannot.
 - Tailwind, Chart.js, Lucide and Inter font assets load from CDNs, so full styling requires internet access.
+
+
+## Version 1.2.2 – Job deletion and visual polish
+
+- Admins can permanently delete a job from the Jobs list or Job Details screen. The confirmation dialog requires the exact project number. The job and its task records are removed from the active workspace; historical activity-log entries are retained.
+- Moderators and employees cannot permanently delete jobs. Admin/Moderator archive and restore remains available separately.
+- The interface includes soft page, modal, toast and table-row animations, improved focus states and hover feedback. Users who enable reduced motion in their operating system receive minimal/no motion.

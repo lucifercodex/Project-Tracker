@@ -118,12 +118,18 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=1.2.1`);
+  const appJs = await fetch(`${base}/app.js?v=1.2.2`);
   assert.equal(appJs.status, 200);
   const appSource = await appJs.text();
   assert.match(appSource, /initializeApp\(\)/);
   assert.match(appSource, /function isoDaysOffset\(/, 'local date helper must exist for New Job defaults');
   assert.match(appSource, /closest\('#new-job-btn'\)/, 'New Job click handler must use delegated event handling');
+  assert.match(appSource, /function openDeleteJobModal\(/, 'Admin job deletion confirmation modal should exist');
+  assert.match(appSource, /data-delete-job/, 'Admin should have a delete action in the jobs list');
+  assert.match(appSource, /Permanently Delete Job\?/, 'Delete must warn about permanent removal');
+  const indexHtml = await (await fetch(`${base}/`)).text();
+  assert.match(indexHtml, /fiber-modal-in/, 'modal transition styles should be served');
+  assert.match(indexHtml, /prefers-reduced-motion/, 'animations must respect reduced-motion preferences');
 
   const unauth = await send(base, '/api/state');
   assert.equal(unauth.response.status, 401);
@@ -222,6 +228,16 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
     method: 'PATCH', cookie: employeeCookie, body: { shift: 'Night' }
   });
   assert.equal(roleEscalation.response.status, 403);
+
+  // Permanent job deletion is restricted to Admin and requires an exact project-number confirmation.
+  const employeeDeleteAttempt = await send(base, '/api/jobs/job-created-through-ui', {
+    method: 'DELETE', cookie: employeeCookie, body: { confirmation: 'PRJ-NEW-001' }
+  });
+  assert.equal(employeeDeleteAttempt.response.status, 403, 'ordinary employees must not delete jobs');
+  const wrongDeleteConfirmation = await send(base, '/api/jobs/job-created-through-ui', {
+    method: 'DELETE', cookie: adminCookie, body: { confirmation: 'WRONG-PROJECT' }
+  });
+  assert.equal(wrongDeleteConfirmation.response.status, 400, 'deletion must require exact project-number confirmation');
 
   const forgedAdminEvent = statePayload(employeeState);
   forgedAdminEvent.activityLogs.unshift(activity(employee, 'User Removed', 'Admin', 'Someone Else', 'User', 'Removed'));
@@ -411,6 +427,17 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.equal(saveAfterRemoval.response.status, 200, JSON.stringify(saveAfterRemoval.data));
   assert.equal(saveAfterRemoval.data.state.jobs[0].tasks[0].status, 'QC Required');
   assert.ok(saveAfterRemoval.data.state.attendanceLogs.some(a => a.userId === employee.id && a.punchOut), 'historical attendance should be retained');
+
+  const deleteJob = await send(base, '/api/jobs/job-created-through-ui', {
+    method: 'DELETE', cookie: adminCookie, body: { confirmation: 'PRJ-NEW-001' }
+  });
+  assert.equal(deleteJob.response.status, 200, JSON.stringify(deleteJob.data));
+  assert.ok(!deleteJob.data.state.jobs.some(job => job.id === 'job-created-through-ui'), 'deleted job must be removed from workspace');
+  assert.ok(deleteJob.data.state.activityLogs.some(log => log.action === 'Job Deleted' && log.projectNumber === 'PRJ-NEW-001'), 'delete audit record must be retained');
+  const deleteAgain = await send(base, '/api/jobs/job-created-through-ui', {
+    method: 'DELETE', cookie: adminCookie, body: { confirmation: 'PRJ-NEW-001' }
+  });
+  assert.equal(deleteAgain.response.status, 404, 'deleting the same job again must return not found');
 
   if (TEST_DATABASE_URL) {
     // Start a second process against the same isolated PostgreSQL database to prove
