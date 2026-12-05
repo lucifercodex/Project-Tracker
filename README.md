@@ -212,3 +212,7 @@ All signed-in users can switch between Day and Night mode using the header contr
 
 ## Android application wrapper
 The `android-app/` folder contains an Android Studio WebView wrapper. It loads the same deployed FiberOps HTTPS site, rather than bundling a separate copy of the web UI. Therefore, normal web app updates deployed to Render are reflected in the Android app without rebuilding the APK. Native wrapper changes (permissions, icons, offline behavior, push integration) still require a new Android build. On first launch, enter the Render HTTPS URL using the app menu. See `android-app/BUILDING.md`.
+
+
+## v1.3.2 Admin data controls
+Only Admin accounts can download or restore full JSON backups and run typed data cleanup. Backups contain sensitive workspace information and must be stored securely. Restore requires a valid backup with at least one enabled Admin, invalidates other sessions, and retains the current Admin session. Project Data cleanup removes jobs/tasks while retaining append-only activity history. User Data cleanup removes all other accounts and attendance data, retains the current Admin and project data, and clears task assignees belonging to removed users. This release is web-only; Android files/workflows are intentionally excluded.

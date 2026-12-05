@@ -3,7 +3,7 @@
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const { createStorage, emptyDB } = require('./storage');
+const { createStorage, emptyDB, normalizeDB } = require('./storage');
 const { same, mergeNewEntries } = require('./activity-history');
 const { passwordValidationError } = require('./password-policy');
 const { requiredTaskAuditActions } = require('./task-audit');
@@ -434,7 +434,7 @@ app.use((req, res, next) => {
   res.setHeader('Cache-Control', req.path.startsWith('/api/') ? 'no-store' : 'no-cache');
   next();
 });
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '25mb' }));
 app.use('/api', checkSameOrigin);
 
 app.get('/healthz', asyncRoute(async (req, res) => {
@@ -806,6 +806,75 @@ app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'
   const next = publicState(db);
   io.emit('state:sync', next);
   res.json({ ok: true, state: next });
+}));
+
+// Admin-only full workspace backup, restore and typed cleanup.
+app.get('/api/admin/backup', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const db = readDB();
+  const backupData = { ...db, sessions: [] }; // Session token hashes are never exported.
+  const backup = { format: 'fiberops-backup', version: 1, exportedAt: new Date().toISOString(), data: backupData };
+  const body = Buffer.from(JSON.stringify(backup, null, 2), 'utf8');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="fiberops-backup-${stamp}.json"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Length', String(body.length));
+  res.send(body);
+}));
+
+app.post('/api/admin/restore', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const payload = req.body && (req.body.data || req.body);
+  if (!payload || typeof payload !== 'object' || (!Array.isArray(payload.users) || !Array.isArray(payload.jobs))) {
+    return res.status(400).json({ ok: false, error: 'Invalid FiberOps backup. Expected users and jobs arrays.' });
+  }
+  const restored = normalizeDB(payload);
+  if (!restored.users.some(user => user.role === 'Admin' && user.enabled !== false)) {
+    return res.status(400).json({ ok: false, error: 'Restore rejected: backup must contain at least one enabled Admin account.' });
+  }
+  if (!restored.users.some(user => user.id === req.auth.user.id && user.role === 'Admin' && user.enabled !== false)) {
+    return res.status(400).json({ ok: false, error: 'Restore rejected: backup must contain the currently signed-in Admin account so this session can remain valid.' });
+  }
+  if (restored.users.length > 5000 || restored.jobs.length > 50000 || restored.activityLogs.length > 500000 || restored.attendanceLogs.length > 500000) {
+    return res.status(413).json({ ok: false, error: 'Backup exceeds supported workspace limits.' });
+  }
+  // Never import sessions from a backup. Keep only the current Admin session so
+  // restoring a backup does not accidentally revive old login tokens.
+  restored.sessions = [req.auth.session];
+  restored.revision = Math.max(Number(readDB().revision) || 0, Number(restored.revision) || 0) + 1;
+  restored.updatedAt = new Date().toISOString();
+  await writeDB(restored);
+  io.emit('state:sync', publicState(restored));
+  res.json({ ok: true, state: publicState(restored), message: 'Workspace restored. Existing sessions except this Admin session were invalidated.' });
+}));
+
+app.post('/api/admin/cleanup', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const type = String(req.body && req.body.type || '');
+  const confirmation = String(req.body && req.body.confirmation || '');
+  const expected = type === 'projects' ? 'DELETE PROJECT DATA' : type === 'users' ? 'DELETE USER DATA' : '';
+  if (!expected || confirmation !== expected) return res.status(400).json({ ok: false, error: `Type ${expected || 'a valid cleanup category'} exactly to confirm.` });
+  const db = readDB();
+  if (type === 'projects') {
+    const count = db.jobs.length;
+    db.jobs = [];
+    db.assignmentNotifications = [];
+    // Activity history is intentionally retained as an append-only audit trail.
+    appendActivity(db, req.auth.user, 'Project Data Cleanup', '', '', '', '', '', `${count} jobs removed`);
+  } else {
+    const admin = db.users.find(user => user.id === req.auth.user.id && user.role === 'Admin');
+    if (!admin) return res.status(403).json({ ok: false, error: 'Current Admin account is required.' });
+    const removedIds = new Set(db.users.filter(user => user.id !== admin.id).map(user => user.id));
+    const removedCount = removedIds.size;
+    db.users = db.users.filter(user => user.id === admin.id);
+    db.attendanceLogs = db.attendanceLogs.filter(log => log.userId === admin.id);
+    db.assignmentNotifications = db.assignmentNotifications.filter(item => item.userId === admin.id);
+    db.sessions = db.sessions.filter(session => session.tokenHash === req.auth.session.tokenHash);
+    for (const job of db.jobs) for (const task of job.tasks || []) if (removedIds.has(task.assignedTo)) task.assignedTo = '';
+    appendActivity(db, admin, 'User Data Cleanup', '', '', '', '', '', `${removedCount} user accounts removed; project records retained`);
+  }
+  db.revision += 1;
+  await writeDB(db);
+  io.emit('state:sync', publicState(db));
+  res.json({ ok: true, type, state: publicState(db), message: type === 'projects' ? 'Project data removed. Activity history retained.' : 'User data removed. Current Admin account and project records retained.' });
 }));
 
 app.get('/api/export.xlsx', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {

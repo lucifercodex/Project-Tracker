@@ -99,3 +99,11 @@
 - Added Android WebView wrapper project which loads the deployed FiberOps web application URL, so web releases automatically appear in the Android app.
 
 - Added Android Studio WebView wrapper project in `android-app/`; the live hosted web app is loaded from the configured Render HTTPS URL.
+
+
+## v1.3.2 — Profile, Admin Data Management & Theme Coverage
+- Added a My Profile landing tab for all authenticated users with account details, shift, punch state and personal task metrics.
+- Expanded dark theme coverage across colored utility surfaces, modals, form controls, tables and status panels.
+- Added Admin-only full JSON backup download and validated restore; restores never import old sessions and retain only the current Admin session.
+- Added typed Admin-only Project Data and User Data cleanup operations. Project cleanup retains append-only activity history; user cleanup retains the signed-in Admin and project records while clearing deleted-user task ownership.
+- Removed Android project and APK workflow as requested; this release is web-only.

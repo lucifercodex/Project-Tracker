@@ -161,7 +161,7 @@
         attendanceLogs: [],
         revision: 0,
         currentUserId: null,
-        activeTab: 'jobs',
+        activeTab: 'profile',
         todoFilter: 'active',
         todoSearchQuery: '',
         selectedJobId: null,
@@ -235,10 +235,10 @@
 
     function applyServerState(serverState, preserveView = true) {
       // Server state contains business records only. Always restore the client-side view
-      // defaults after login/setup so the user lands on Jobs & Tasks instead of a blank page.
+      // defaults after login/setup so every employee lands on their Profile page.
       const viewSource = preserveView ? state : createInitialState();
       const view = {
-        activeTab: viewSource.activeTab || 'jobs',
+        activeTab: viewSource.activeTab || 'profile',
         todoFilter: viewSource.todoFilter || 'active',
         todoSearchQuery: viewSource.todoSearchQuery || '',
         selectedJobId: viewSource.selectedJobId || null,
@@ -1464,6 +1464,7 @@
 
             <nav class="flex items-center gap-1 bg-slate-100 p-1 rounded-lg overflow-x-auto">
               ${[
+                { id: 'profile', label: 'My Profile', icon: 'user-round' },
                 { id: 'jobs', label: 'Jobs & Tasks', icon: 'folder-kanban' },
                 { id: 'todo', label: 'My To-Do', icon: 'list-checks' },
                 { id: 'dashboard', label: 'Monitoring', icon: 'bar-chart-3' },
@@ -1503,6 +1504,7 @@
         </header>
 
         <main class="flex-1 w-full max-w-none min-w-0 px-3 sm:px-5 xl:px-8 2xl:px-10 py-4 sm:py-6">
+          ${state.activeTab === 'profile' ? renderProfileTab() : ''}
           ${state.activeTab === 'jobs' ? renderJobsTab(canCreateJob) : ''}
           ${state.activeTab === 'todo' ? renderTodoTab() : ''}
           ${state.activeTab === 'dashboard' ? renderDashboardTab() : ''}
@@ -2142,6 +2144,31 @@
       `;
     }
 
+    function renderProfileTab() {
+      const u = getCurrentUser();
+      const mine = state.jobs.flatMap(job => (job.tasks || []).filter(task => task.assignedTo === u.id).map(task => ({ job, task })));
+      const done = mine.filter(item => item.task.status === 'Completed').length;
+      const openPunch = getOpenPunch(u.id);
+      return `
+        <section class="max-w-5xl mx-auto space-y-5">
+          <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+            <div class="h-32 sm:h-40 bg-gradient-to-r from-blue-800 via-blue-600 to-cyan-500"></div>
+            <div class="px-5 sm:px-8 pb-7 -mt-12 relative">
+              <div class="w-24 h-24 rounded-2xl bg-blue-600 border-4 border-white text-white text-3xl font-black flex items-center justify-center shadow-xl">${esc(u.initials || u.name.slice(0,1))}</div>
+              <div class="mt-4 flex flex-wrap items-start justify-between gap-3"><div><h2 class="text-2xl font-bold text-slate-900">${esc(u.name)}</h2><p class="text-sm text-slate-500 mt-1">${esc(u.employeeId)} · ${esc(u.role)}</p></div><span class="px-3 py-1.5 rounded-full text-xs font-bold ${openPunch ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${openPunch ? 'Currently punched in' : 'Not punched in'}</span></div>
+              <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6">
+                <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs text-slate-500">Assigned tasks</p><p class="text-2xl font-bold text-slate-900 mt-1">${mine.length}</p></div>
+                <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs text-slate-500">Completed</p><p class="text-2xl font-bold text-emerald-600 mt-1">${done}</p></div>
+                <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs text-slate-500">Completion</p><p class="text-2xl font-bold text-slate-900 mt-1">${mine.length ? Math.round(done / mine.length * 100) : 0}%</p></div>
+                <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs text-slate-500">Shift</p><p class="text-lg font-bold text-slate-900 mt-2">${esc(u.shift || 'Not set')}</p></div>
+              </div>
+              <div class="flex flex-wrap gap-2 mt-6"><button id="profile-password-action" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"><i data-lucide="key-round" class="w-4 h-4 inline mr-1"></i>Change Password</button><button id="profile-todo-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold"><i data-lucide="list-checks" class="w-4 h-4 inline mr-1"></i>Open My To-Do</button></div>
+            </div>
+          </div>
+          <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><h3 class="font-bold text-slate-900">Account information</h3><dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm"><div><dt class="text-xs text-slate-500">Employee name</dt><dd class="font-semibold mt-1">${esc(u.name)}</dd></div><div><dt class="text-xs text-slate-500">Employee ID</dt><dd class="font-semibold font-mono mt-1">${esc(u.employeeId)}</dd></div><div><dt class="text-xs text-slate-500">Account role</dt><dd class="font-semibold mt-1">${esc(u.role)}</dd></div><div><dt class="text-xs text-slate-500">Assigned shift</dt><dd class="font-semibold mt-1">${esc(u.shift || 'Not set')}</dd></div></dl></div>
+        </section>`;
+    }
+
     function renderAdminTab(canManageUsers, canManageShifts) {
       const currentU = getCurrentUser();
       return `
@@ -2248,6 +2275,16 @@
               </table>
             </div>
           </div>
+          ${canManageUsers ? `
+            <section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+              <div><h3 class="text-base font-bold text-slate-900">Workspace Backup & Data Management</h3><p class="text-xs text-slate-500 mt-1">Admin-only controls. Backups contain confidential workspace records; store them securely.</p></div>
+              <div class="flex flex-wrap gap-2"><button id="admin-download-backup" class="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold"><i data-lucide="download" class="w-4 h-4 inline mr-1"></i>Download Full Backup</button><label class="px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold cursor-pointer"> <i data-lucide="upload" class="w-4 h-4 inline mr-1"></i>Restore Backup<input id="admin-restore-file" type="file" accept="application/json,.json" class="hidden"></label></div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div class="rounded-xl border border-amber-200 bg-amber-50 p-4"><h4 class="font-bold text-amber-900 text-sm">Project Data</h4><p class="text-xs text-amber-800 mt-1">Contains Job Data, task records, assignments and output paths. Cleanup removes all jobs. Audit history is retained.</p><button id="cleanup-project-data" class="mt-3 px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">Clean Project Data</button></div>
+                <div class="rounded-xl border border-rose-200 bg-rose-50 p-4"><h4 class="font-bold text-rose-900 text-sm">User Data</h4><p class="text-xs text-rose-800 mt-1">Removes all other user accounts and attendance records. Keeps the currently signed-in Admin and project records; task assignees are cleared.</p><button id="cleanup-user-data" class="mt-3 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Clean User Data</button></div>
+              </div>
+              <p class="text-[11px] text-slate-500">Only Admins can download/restore backups or clean data. Restore invalidates other sessions and requires a valid backup containing an enabled Admin account.</p>
+            </section>` : ''}
         </div>
       `;
     }
@@ -2265,6 +2302,10 @@
       if (themeBtn) { applyTheme(getTheme(), false); themeBtn.onclick = () => applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); }
       const selfPasswordBtn = document.getElementById('self-password-btn');
       if (selfPasswordBtn) selfPasswordBtn.onclick = openSelfPasswordModal;
+      const profilePassword = document.getElementById('profile-password-action');
+      if (profilePassword) profilePassword.onclick = openSelfPasswordModal;
+      const profileTodo = document.getElementById('profile-todo-action');
+      if (profileTodo) profileTodo.onclick = () => { state.activeTab = 'todo'; render(); };
       const editJobDetailsBtn = document.getElementById('edit-job-details-btn');
       if (editJobDetailsBtn) editJobDetailsBtn.onclick = () => {
         const job = state.jobs.find(j => j.id === state.selectedJobId);
@@ -2432,6 +2473,42 @@
           downloadCSV('attendance_overtime_report.csv', ['Date', 'User', 'Shift', 'Punch In', 'Punch Out', 'Worked Hours', 'Scheduled Hours', 'Overtime Hours'], rows);
         };
       }
+
+      const backupBtn = document.getElementById('admin-download-backup');
+      if (backupBtn) backupBtn.onclick = async () => {
+        try {
+          const response = await fetch('/api/admin/backup', { credentials: 'same-origin' });
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Backup download failed.');
+          const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a');
+          a.href = url; a.download = (response.headers.get('content-disposition') || '').match(/filename="?([^";]+)"?/i)?.[1] || 'fiberops-backup.json';
+          document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url); showToast('Full workspace backup downloaded.', 'success');
+        } catch (error) { showToast(error.message, 'error'); }
+      };
+      const restoreInput = document.getElementById('admin-restore-file');
+      if (restoreInput) restoreInput.onchange = async () => {
+        const file = restoreInput.files && restoreInput.files[0]; if (!file) return;
+        if (!confirm(`Restore workspace from ${file.name}? This replaces current workspace records. Download a backup first.`)) { restoreInput.value = ''; return; }
+        try {
+          const backup = JSON.parse(await file.text());
+          const result = await apiRequest('/api/admin/restore', { method: 'POST', body: JSON.stringify(backup) });
+          applyServerState(result.state, true); state.activeTab = 'profile'; render(); showToast(result.message, 'success');
+        } catch (error) { showToast(error.message || 'Restore failed.', 'error'); }
+        finally { restoreInput.value = ''; }
+      };
+      const runCleanup = async (type) => {
+        const title = type === 'projects' ? 'DELETE PROJECT DATA' : 'DELETE USER DATA';
+        const warning = type === 'projects' ? 'This permanently removes every job and task.' : 'This permanently removes every other user account and attendance record. The signed-in Admin remains.';
+        const typed = prompt(`${warning}\n\nType exactly: ${title}`);
+        if (typed === null) return;
+        try {
+          const result = await apiRequest('/api/admin/cleanup', { method: 'POST', body: JSON.stringify({ type, confirmation: typed }) });
+          applyServerState(result.state, true); state.activeTab = 'admin'; render(); showToast(result.message, 'success');
+        } catch (error) { showToast(error.message, 'error'); }
+      };
+      const cleanupProjects = document.getElementById('cleanup-project-data');
+      if (cleanupProjects) cleanupProjects.onclick = () => runCleanup('projects');
+      const cleanupUsers = document.getElementById('cleanup-user-data');
+      if (cleanupUsers) cleanupUsers.onclick = () => runCleanup('users');
 
       const signoutBtn = document.getElementById('signout-btn');
       if (signoutBtn) {
