@@ -243,6 +243,11 @@ function validateIncomingState(db, incoming, actor) {
         const previous = oldTasks.get(task.id);
         const immutableKeys = ['category', 'subgroup', 'name'];
         if (immutableKeys.some(k => !same(previous[k], task[k]))) return 'Task names and hierarchy are locked after job creation.';
+        const previousAssignee = previous.assignedTo || '';
+        const statusChanged = previous.status !== task.status;
+        // First status update claims an unassigned task for the signed-in user.
+        // This is server-enforced so older clients cannot bypass or omit the claim.
+        if (!previousAssignee && statusChanged && !task.assignedTo) task.assignedTo = actor.id;
         const mutableKeys = ['status', 'filePath', 'note', 'locked', 'assignedTo'];
         const changed = mutableKeys.some(k => !same(previous[k], task[k]));
         if (!changed) {
@@ -252,9 +257,10 @@ function validateIncomingState(db, incoming, actor) {
         }
         if (!TASK_STATUSES.has(task.status) || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) || !safeString(task.assignedTo || '', 100)) return 'A task contains invalid status, path, assignment or note data.';
         if (task.locked !== (task.status === 'Completed')) return 'Task lock must match its completion status.';
-        if (!manager && task.assignedTo !== (previous.assignedTo || '')) return 'Only Admin or Moderator can assign tasks.';
-        if (task.assignedTo && !db.users.some(u => u.id === task.assignedTo)) return 'Task assignment must reference an active employee account.';
-        if (!manager && task.assignedTo !== actor.id) return 'Only the assigned employee can update this task. Ask a manager to assign it first.';
+        const automaticSelfClaim = !previousAssignee && statusChanged && task.assignedTo === actor.id;
+        if (!manager && task.assignedTo !== previousAssignee && !automaticSelfClaim) return 'Only Admin or Moderator can manually assign tasks.';
+        if (task.assignedTo && !db.users.some(u => u.id === task.assignedTo && u.enabled !== false)) return 'Task assignment must reference an active employee account.';
+        if (!manager && task.assignedTo !== actor.id) return 'This task is assigned to another employee. Ask a manager if it needs reassignment.';
         if (!manager && (previous.status === 'Completed' || previous.locked)) return 'Completed tasks must be reopened by an Admin or Moderator.';
         if (['Have Doubt', 'Need Query Raise'].includes(previous.status) && !['Have Doubt', 'Need Query Raise'].includes(task.status)) {
           const hasResolution = incoming.activityLogs.some(log => log.action === 'Query Resolved' && log.projectNumber === old.projectNumber && log.taskName === task.name && safeString(log.note, 4000) && log.note.trim().length >= 5);
@@ -732,10 +738,25 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     if (Number(baseRevision) !== Number(db.revision)) return res.status(409).json({ ok: false, error: 'Another user has updated the workspace. Latest data has been loaded.', state: publicState(db) });
     const validationError = validateIncomingState(db, state, req.auth.user);
     if (validationError) return res.status(403).json({ ok: false, error: validationError, state: publicState(db) });
+    const automaticClaims = [];
+    for (const previousJob of db.jobs) {
+      const nextJob = state.jobs.find(item => item.id === previousJob.id);
+      if (!nextJob) continue;
+      for (const previousTask of previousJob.tasks) {
+        const nextTask = nextJob.tasks.find(item => item.id === previousTask.id);
+        if (nextTask && !(previousTask.assignedTo || '') && nextTask.assignedTo === req.auth.user.id && previousTask.status !== nextTask.status) {
+          automaticClaims.push({ projectNumber: nextJob.projectNumber, taskName: nextTask.name });
+        }
+      }
+    }
     db.jobs = clone(state.jobs);
     // Activity history is server-owned and append-only. Merge only new entries;
     // never replace the authoritative history with a potentially stale browser copy.
     db.activityLogs = clone(mergeNewEntries(db.activityLogs, state.activityLogs));
+    for (const claim of automaticClaims) {
+      appendActivity(db, req.auth.user, 'Task Auto-Assigned', claim.projectNumber, claim.taskName,
+        'Unassigned', req.auth.user.name, '', 'Automatically assigned to the first user who updated its status.');
+    }
     db.attendanceLogs = clone(state.attendanceLogs);
     db.revision += 1;
     await writeDB(db);

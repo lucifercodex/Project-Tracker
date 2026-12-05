@@ -25,6 +25,8 @@ test('job deletion is admin-only, explicit, audited and reflected in the UI', ()
   assert.match(app, /method: 'DELETE'/);
   assert.match(app, /confirmation: input\.value\.trim\(\)/);
   assert.match(app, /Activity history was retained/);
+  assert.match(app, /first user to update the status will automatically own this task/);
+  assert.match(app, /Boolean\(t\.assignedTo\) && t\.assignedTo !== u\.id/);
 });
 
 test('visual transitions are accessible and the page cache version is updated', () => {
@@ -32,7 +34,7 @@ test('visual transitions are accessible and the page cache version is updated', 
   assert.match(html, /fiber-modal-in/);
   assert.match(html, /fiber-toast-in/);
   assert.match(html, /prefers-reduced-motion:\s*reduce/);
-  assert.match(html, /app\.js\?v=1\.2\.3/);
+  assert.match(html, /app\.js\?v=1\.2\.4/);
 });
 
 

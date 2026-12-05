@@ -59,8 +59,8 @@ Render currently offers Oregon, Ohio, Virginia, Frankfurt and Singapore. For use
 
 1. Open **Jobs & Tasks** and choose **New Job**. The action is delegated at the document level so it remains active after page re-renders. The creation form remains open until the server confirms that the new job and its 48 tasks have been saved to Neon.
 2. Enter state, city, project number, HUB ID, Infinium ID, CLLI code, received/due dates and input folder. FiberOps creates its standard task list.
-3. Open the job details. Admins and Moderators assign tasks to employees.
-4. Employees update only tasks assigned to them. They can record task status, file paths, doubts and queries.
+3. Open the job details. Admins and Moderators can manually assign or reassign tasks to employees.
+4. Employees can change the status of an unassigned task. The first user who changes its status automatically becomes its assignee, and FiberOps records the claim in the activity history. Once a task is assigned, only that employee or a manager can update it. Employees can record task status, file paths, doubts and queries on tasks assigned to them.
 5. Moving out of a query/doubt state requires a resolution note.
 6. Completed tasks are locked for regular users. Admins and Moderators can reopen them with a reason.
 7. Admins and Moderators can edit job details, change job status and archive/restore jobs. Archiving preserves the job history.
@@ -140,3 +140,13 @@ The server owns the append-only activity history. When a browser submits a stale
 - Wait for server confirmation before showing successful task-status toasts.
 
 Run the dependency-free unit/static checks with `npm run test:unit`; run the full HTTP integration suite with `npm test` after installing the dependencies using `npm install`.
+
+
+## Version 1.2.4 – automatic task claiming
+
+- Employees can change the status of unassigned tasks without waiting for a manager to assign them first.
+- The first user to update an unassigned task's status automatically becomes its assignee. The server enforces the claim and adds a `Task Auto-Assigned` audit event.
+- Once claimed, the task is restricted to its assignee and Admin/Moderator accounts; other employees cannot take it over.
+- Admins and Moderators can still manually assign or reassign tasks.
+- Task status dropdowns remain enabled for unassigned tasks, and the UI displays current ownership or the automatic-claim rule.
+- Added integration coverage for first-user auto-claim, a second employee claiming a separate task, and rejection of cross-employee task takeovers.

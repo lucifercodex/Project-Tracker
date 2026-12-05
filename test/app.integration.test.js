@@ -44,6 +44,10 @@ function seedState() {
         id: 'task-001', category: 'Basemap', subgroup: 'Basemap Features', name: 'EOP Line',
         status: 'Not Started', filePath: '', note: '', updatedBy: '', updatedAt: '',
         locked: false, assignedTo: ''
+      }, {
+        id: 'task-002', category: 'Basemap', subgroup: 'Basemap Features', name: 'Centerline',
+        status: 'Not Started', filePath: '', note: '', updatedBy: '', updatedAt: '',
+        locked: false, assignedTo: ''
       }]
     }],
     activityLogs: [],
@@ -118,7 +122,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=1.2.3`);
+  const appJs = await fetch(`${base}/app.js?v=1.2.4`);
   assert.equal(appJs.status, 200);
   const appSource = await appJs.text();
   assert.match(appSource, /initializeApp\(\)/);
@@ -127,6 +131,8 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.match(appSource, /function openDeleteJobModal\(/, 'Admin job deletion confirmation modal should exist');
   assert.match(appSource, /data-delete-job/, 'Admin should have a delete action in the jobs list');
   assert.match(appSource, /Permanently Delete Job\?/, 'Delete must warn about permanent removal');
+  assert.match(appSource, /first user to update the status will automatically own this task/, 'unassigned tasks must explain automatic ownership');
+  assert.match(appSource, /Boolean\(t\.assignedTo\) && t\.assignedTo !== u\.id/, 'unassigned task status dropdown must remain enabled for employees');
   const indexHtml = await (await fetch(`${base}/`)).text();
   assert.match(indexHtml, /fiber-modal-in/, 'modal transition styles should be served');
   assert.match(indexHtml, /prefers-reduced-motion/, 'animations must respect reduced-motion preferences');
@@ -197,14 +203,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const employee = createUser.data.user;
   assert.equal(createUser.data.state.activityLogs[0].action, 'User Created', 'account creation is audited by the server');
 
-  // An unassigned task must be explicitly assigned by a manager before an employee can edit it.
-  const assignState = statePayload(createUser.data.state);
-  assignState.jobs[0].tasks[0].assignedTo = employee.id;
-  assignState.activityLogs.unshift(activity(setup.data.user, 'Task Assigned', 'PRJ-TEST-001', 'EOP Line', 'Unassigned', employee.name));
-  const assignment = await send(base, '/api/state', {
-    method: 'POST', cookie: adminCookie, body: { state: assignState, baseRevision: createUser.data.state.revision }
-  });
-  assert.equal(assignment.response.status, 200, JSON.stringify(assignment.data));
+  // Unassigned tasks are claimed automatically by the first employee who changes status.
 
   const employeeLogin = await send(base, '/api/auth/login', {
     method: 'POST', body: { employeeId: 'EMP-001', password: createUser.data.temporaryPassword }
@@ -264,6 +263,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   payload = statePayload(employeeState);
   payload.jobs[0].tasks[0].status = 'In Progress';
   payload.jobs[0].tasks[0].updatedBy = employee.name;
+  // Deliberately leave assignedTo empty: the server must claim the task for this user.
   payload.activityLogs.unshift(activity(employee, 'Task Status Updated', 'PRJ-TEST-001', 'EOP Line', 'Not Started', 'In Progress'));
   const updateTask = await send(base, '/api/state', {
     method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
@@ -271,6 +271,48 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.equal(updateTask.response.status, 200, JSON.stringify(updateTask.data));
   employeeState = updateTask.data.state;
   assert.equal(employeeState.jobs[0].tasks[0].updatedBy, 'Test Employee');
+  assert.equal(employeeState.jobs[0].tasks[0].assignedTo, employee.id, 'first status update must automatically assign the task to the acting user');
+  assert.ok(employeeState.activityLogs.some(log => log.action === 'Task Auto-Assigned' && log.taskName === 'EOP Line' && log.userName === employee.name), 'automatic task claim must be recorded in server audit history');
+
+  // A second employee can claim a different unassigned task, but cannot take over the first employee's task.
+  const createSecondUser = await send(base, '/api/users', {
+    method: 'POST', cookie: adminCookie,
+    body: { name: 'Second Employee', employeeId: 'EMP-002', initials: 'SE', role: 'User', shift: 'General' }
+  });
+  assert.equal(createSecondUser.response.status, 201, JSON.stringify(createSecondUser.data));
+  const secondLogin = await send(base, '/api/auth/login', {
+    method: 'POST', body: { employeeId: 'EMP-002', password: createSecondUser.data.temporaryPassword }
+  });
+  assert.equal(secondLogin.response.status, 200);
+  const secondCookie = cookieFrom(secondLogin.response);
+  const secondPassword = await send(base, '/api/auth/password', {
+    method: 'POST', cookie: secondCookie, body: { newPassword: 'SecondEmployee#2026' }
+  });
+  assert.equal(secondPassword.response.status, 200);
+  const secondState = secondPassword.data.state;
+  const secondClaimPayload = statePayload(secondState);
+  secondClaimPayload.jobs[0].tasks[1].status = 'In Progress';
+  secondClaimPayload.activityLogs.unshift(activity(secondLogin.data.user, 'Task Status Updated', 'PRJ-TEST-001', 'Centerline', 'Not Started', 'In Progress'));
+  const secondClaim = await send(base, '/api/state', {
+    method: 'POST', cookie: secondCookie,
+    body: { state: secondClaimPayload, baseRevision: secondState.revision }
+  });
+  assert.equal(secondClaim.response.status, 200, JSON.stringify(secondClaim.data));
+  assert.equal(secondClaim.data.state.jobs[0].tasks[1].assignedTo, secondLogin.data.user.id, 'second user must automatically claim the unassigned task they update');
+
+  const hijackPayload = statePayload(secondClaim.data.state);
+  hijackPayload.jobs[0].tasks[0].status = 'QC Required';
+  hijackPayload.activityLogs.unshift(activity(secondLogin.data.user, 'Task Status Updated', 'PRJ-TEST-001', 'EOP Line', 'In Progress', 'QC Required'));
+  const hijackAttempt = await send(base, '/api/state', {
+    method: 'POST', cookie: secondCookie,
+    body: { state: hijackPayload, baseRevision: secondClaim.data.state.revision }
+  });
+  assert.equal(hijackAttempt.response.status, 403, 'a user cannot update a task already assigned to another employee');
+
+  // Refresh the first employee's view after the other employee claimed a task.
+  const refreshedEmployeeState = await send(base, '/api/state', { cookie: employeeCookie });
+  assert.equal(refreshedEmployeeState.response.status, 200);
+  employeeState = refreshedEmployeeState.data.state;
 
   // A task can be marked as a query and later resolved with a recorded explanation.
   payload = statePayload(employeeState);

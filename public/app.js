@@ -734,6 +734,7 @@
           const fd = new FormData(e.target);
           const resolution = String(fd.get('resolution') || '').trim();
           if (resolution.length < 5) return showToast('Please enter a resolution of at least 5 characters.', 'error');
+          if (!task.assignedTo) task.assignedTo = u.id;
           task.status = newStatus;
           task.note = `Resolved: ${resolution}`;
           if (newStatus === 'Completed') task.filePath = String(fd.get('filePath') || '').trim();
@@ -770,6 +771,7 @@
         document.getElementById('note-form').onsubmit = async (e) => {
           e.preventDefault();
           const note = new FormData(e.target).get('note').trim();
+          if (!task.assignedTo) task.assignedTo = u.id;
           task.status = newStatus;
           task.note = note;
           task.updatedBy = u.name;
@@ -806,6 +808,7 @@
         document.getElementById('complete-form').onsubmit = async (e) => {
           e.preventDefault();
           const fp = new FormData(e.target).get('filePath').trim();
+          if (!task.assignedTo) task.assignedTo = u.id;
           task.status = 'Completed';
           task.filePath = fp;
           task.updatedBy = u.name;
@@ -821,6 +824,7 @@
         return;
       }
 
+      if (!task.assignedTo) task.assignedTo = u.id;
       task.status = newStatus;
       task.updatedBy = u.name;
       task.updatedAt = new Date().toISOString();
@@ -1386,6 +1390,7 @@
                           ${t.locked ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"><i data-lucide="lock" class="w-3 h-3"></i>Locked</span>` : ''}
                         </div>
                         ${t.note ? `<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1 inline-block"><strong>Note:</strong> ${esc(t.note)}</p>` : ''}
+                        ${t.assignedTo ? `<p class="text-[11px] text-blue-700 mt-0.5">Assigned to ${esc((state.users.find(employee => employee.id === t.assignedTo) || {}).name || 'Unavailable employee')}</p>` : `<p class="text-[11px] text-slate-400 mt-0.5">Unassigned · the first user to update the status will automatically own this task</p>`}
                         ${t.updatedBy ? `<p class="text-[11px] text-slate-400 mt-0.5">Last updated by ${esc(t.updatedBy)} • ${formatDT(t.updatedAt)}</p>` : ''}
                       </div>
 
@@ -1396,7 +1401,7 @@
                           ${t.filePath ? `<button data-copy-path="${esc(t.filePath)}" title="Copy Path" class="p-1.5 border border-slate-200 rounded-md hover:bg-slate-100 text-slate-600"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>` : ''}
                         </div>
 
-                        <select data-task-status="${t.id}" data-job-id="${selectedJob.id}" ${t.locked || (!canRevert && t.assignedTo !== u.id) ? 'disabled title="Completed or assigned to another employee"' : ''} class="px-2.5 py-1 rounded-md border text-xs font-semibold ${statusBadgeClass(t.status)} ${t.locked || (!canRevert && t.assignedTo !== u.id) ? 'opacity-75 cursor-not-allowed' : 'cursor-pointer'}">
+                        <select data-task-status="${t.id}" data-job-id="${selectedJob.id}" ${t.locked || (!canRevert && Boolean(t.assignedTo) && t.assignedTo !== u.id) ? 'disabled title="Completed or assigned to another employee"' : ''} class="px-2.5 py-1 rounded-md border text-xs font-semibold ${statusBadgeClass(t.status)} ${t.locked || (!canRevert && Boolean(t.assignedTo) && t.assignedTo !== u.id) ? 'opacity-75 cursor-not-allowed' : 'cursor-pointer'}">
                           ${TASK_STATUSES.map(st => `<option value="${st}" ${t.status === st ? 'selected' : ''}>${st}</option>`).join('')}
                         </select>
 

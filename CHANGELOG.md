@@ -1,3 +1,10 @@
+## 1.2.4 — Automatic task assignment on first status update
+- Enabled status changes on unassigned tasks for ordinary employees.
+- The first user to change an unassigned task's status automatically becomes its assignee.
+- Enforced auto-claim server-side and added a server-generated `Task Auto-Assigned` activity event.
+- Kept assigned tasks restricted to their assignee and managers; other employees cannot take over an assigned task.
+- Added UI ownership/claim hints and integration scenarios for first claim, another employee claiming a separate task, and cross-user takeover rejection.
+
 # Changelog
 
 ## 1.2.3 — Task dropdown save reliability
