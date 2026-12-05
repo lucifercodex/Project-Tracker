@@ -1,6 +1,6 @@
 {
   "name": "fiberops-task-logger",
-  "version": "1.2.8",
+  "version": "1.2.9",
   "private": true,
   "description": "Secure real-time FiberOps task logger with Neon PostgreSQL cloud storage",
   "main": "server.js",
@@ -9,9 +9,9 @@
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check excel-export.js && node --check password-policy.js && node --check storage.js && node --check activity-history.js && node --check task-audit.js && node --check public/app.js && node --check test/app.integration.test.js && node --check test/storage.unit.test.js && node --check test/activity-history.unit.test.js && node --check test/task-audit.unit.test.js && node --check test/ui-delete.static.test.js && node --check test/password-policy.unit.test.js && node --check test/excel-export.unit.test.js && node --check test/user-edit.static.test.js",
+    "check": "node --check server.js && node --check excel-export.js && node --check password-policy.js && node --check storage.js && node --check activity-history.js && node --check task-audit.js && node --check public/output-path.js && node --check public/app.js && node --check test/app.integration.test.js && node --check test/storage.unit.test.js && node --check test/activity-history.unit.test.js && node --check test/task-audit.unit.test.js && node --check test/ui-delete.static.test.js && node --check test/password-policy.unit.test.js && node --check test/excel-export.unit.test.js && node --check test/user-edit.static.test.js && node --check test/output-path.static.test.js && node --check test/output-path.unit.test.js",
     "test": "node --test",
-    "test:unit": "node --test test/activity-history.unit.test.js test/task-audit.unit.test.js test/storage.unit.test.js test/ui-delete.static.test.js test/password-policy.unit.test.js test/excel-export.unit.test.js test/user-edit.static.test.js"
+    "test:unit": "node --test test/activity-history.unit.test.js test/task-audit.unit.test.js test/storage.unit.test.js test/ui-delete.static.test.js test/password-policy.unit.test.js test/excel-export.unit.test.js test/user-edit.static.test.js test/output-path.static.test.js test/output-path.unit.test.js"
   },
   "dependencies": {
     "express": "4.22.3",

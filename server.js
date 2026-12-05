@@ -226,7 +226,6 @@ function validateIncomingState(db, incoming, actor) {
       if (metadataChanged && !manager) return 'Only Admin or Moderator can edit job details.';
       if (old.projectNumber.toLowerCase() !== job.projectNumber.toLowerCase() && db.jobs.some(j => j.id !== job.id && j.projectNumber.toLowerCase() === job.projectNumber.toLowerCase())) return `Project number ${job.projectNumber} already exists.`;
       if (old.status !== job.status && (!manager || !JOB_STATUSES.has(job.status))) return 'Only Admin or Moderator can change job status.';
-      if (old.outputFilePath !== job.outputFilePath && !manager) return 'Only Admin or Moderator can edit the job output path.';
       if (old.outputFilePath !== job.outputFilePath && !safeString(job.outputFilePath || '', 4000)) return 'Invalid job output path.';
       if (old.status !== job.status && !incoming.activityLogs.some(log => log && log.action === 'Job Status Updated' && log.projectNumber === old.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Changing job status requires a Job Status Updated activity log.';
       if (old.outputFilePath !== job.outputFilePath && !incoming.activityLogs.some(log => log && log.action === 'Job Output Path Updated' && log.projectNumber === old.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Changing the output path requires an activity log.';
@@ -310,7 +309,7 @@ function validateIncomingState(db, incoming, actor) {
     'Task Reverted', 'Query Resolved', 'Punch In', 'Punch Out'
   ]);
   const managerActions = new Set([
-    'Job Created', 'Job Details Updated', 'Job Output Path Updated', 'Job Status Updated',
+    'Job Created', 'Job Details Updated', 'Job Status Updated',
     'Task Assigned', 'Task Reverted'
   ]);
   for (const log of additions) {
@@ -867,7 +866,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
   maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0,
   setHeaders(res, filePath) {
-    if (filePath.endsWith('index.html') || filePath.endsWith('app.js')) res.setHeader('Cache-Control', 'no-cache');
+    if (filePath.endsWith('index.html') || filePath.endsWith('app.js') || filePath.endsWith('output-path.js')) res.setHeader('Cache-Control', 'no-cache');
   }
 }));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));

@@ -445,6 +445,29 @@
       ta.remove();
     }
 
+    function openSharedOutputPath(value) {
+      const raw = String(value || '').trim();
+      const target = window.FiberOpsOutputPath ? window.FiberOpsOutputPath.toOpenUrl(raw) : '';
+      if (!target) {
+        if (raw) copyText(raw);
+        showToast('This path is not a web link or supported file path. The path was copied instead.', 'error');
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = target;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (/^file:/i.test(target)) {
+        showToast('Requested to open the shared folder. If your browser blocks file links, use Copy Path or ask IT for a shared web link.');
+      } else {
+        showToast('Opening shared output link…');
+      }
+    }
+
     // =========================================================================
     // 4. CORE BUSINESS LOGIC & ACTIONS
     // =========================================================================
@@ -919,16 +942,18 @@
       showToast('Task file path saved');
     }
 
-    function updateJobFilePath(jobId, newPath) {
+    async function updateJobFilePath(jobId, newPath) {
       const job = state.jobs.find(j => j.id === jobId);
       if (!job) return;
-      const trimmed = newPath.trim();
-      if (trimmed === job.outputFilePath) return;
+      const trimmed = String(newPath || '').trim();
+      if (trimmed.length > 4000) { showToast('Output path must be 4,000 characters or fewer.', 'error'); return; }
+      if (trimmed === job.outputFilePath) { showToast('Output path is already up to date.'); return; }
       job.outputFilePath = trimmed;
-      logActivity('Job Output Path Updated', job.projectNumber, 'Job Level', job.status, job.status, trimmed, '');
-      saveState();
+      logActivity('Job Output Path Updated', job.projectNumber, 'Job Level', job.status, job.status, trimmed, 'Updated by ' + getCurrentUser().name);
+      const saved = await saveState();
+      if (!saved) return;
       render();
-      showToast('Job output file path saved');
+      showToast('Shared job output path saved for all users');
     }
 
     function updateJobStatus(jobId, newStatus) {
@@ -1372,11 +1397,17 @@
               <div><span class="text-slate-500 block">Input Data Path</span><span class="font-mono text-[11px] text-blue-700 break-all">${esc(selectedJob.inputDataPath)}</span></div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2">
-              <label class="text-xs font-semibold text-slate-700 whitespace-nowrap">Job Completed Output Path:</label>
-              <input id="job-output-path-input" data-job-id="${selectedJob.id}" value="${esc(selectedJob.outputFilePath)}" placeholder="Paste or type shared folder path / link (Optional)..." class="flex-1 min-w-[220px] px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-mono bg-white" />
-              <button id="save-job-path-btn" data-job-id="${selectedJob.id}" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold">Save Path</button>
-              ${selectedJob.outputFilePath ? `<button data-copy-path="${esc(selectedJob.outputFilePath)}" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-medium hover:bg-slate-50">Copy</button>` : ''}
+            <div class="rounded-lg border border-blue-100 bg-blue-50/60 p-3 space-y-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="text-xs font-semibold text-slate-700 whitespace-nowrap" for="job-output-path-input">Shared Job Output Path:</label>
+                <span class="text-[11px] text-blue-700">All employees with access to this job can save and open this path.</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <input id="job-output-path-input" data-job-id="${selectedJob.id}" value="${esc(selectedJob.outputFilePath)}" placeholder="Paste a shared folder path or HTTPS link..." class="flex-1 min-w-[220px] px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono bg-white" />
+                <button id="save-job-path-btn" data-job-id="${selectedJob.id}" class="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold">Save Path</button>
+                ${selectedJob.outputFilePath ? `<button data-open-output-path="${esc(selectedJob.outputFilePath)}" class="inline-flex items-center gap-1 px-3 py-2 border border-blue-200 bg-white text-blue-700 rounded-lg text-xs font-semibold hover:bg-blue-50"><i data-lucide="external-link" class="w-3.5 h-3.5"></i> Open</button><button data-copy-path="${esc(selectedJob.outputFilePath)}" class="px-3 py-2 border border-slate-300 bg-white rounded-lg text-xs font-medium hover:bg-slate-50">Copy</button>` : ''}
+              </div>
+              <p class="text-[11px] text-slate-500">Use an HTTPS/HTTP link for reliable browser opening. Windows network paths (\\server\share) can be copied by everyone; the browser may block direct file opening depending on device security settings.</p>
             </div>
           </div>
 
@@ -1996,12 +2027,21 @@
 
       const saveJobPathBtn = document.getElementById('save-job-path-btn');
       if (saveJobPathBtn) {
-        saveJobPathBtn.onclick = () => {
+        saveJobPathBtn.onclick = async () => {
           const inp = document.getElementById('job-output-path-input');
-          if (inp) updateJobFilePath(inp.dataset.jobId, inp.value);
+          if (!inp) return;
+          saveJobPathBtn.disabled = true;
+          saveJobPathBtn.textContent = 'Saving…';
+          try { await updateJobFilePath(inp.dataset.jobId, inp.value); }
+          finally {
+            if (saveJobPathBtn.isConnected) { saveJobPathBtn.disabled = false; saveJobPathBtn.textContent = 'Save Path'; }
+          }
         };
       }
 
+      document.querySelectorAll('[data-open-output-path]').forEach(b => {
+        b.onclick = () => openSharedOutputPath(b.dataset.openOutputPath);
+      });
       document.querySelectorAll('[data-copy-path]').forEach(b => {
         b.onclick = () => copyText(b.dataset.copyPath);
       });

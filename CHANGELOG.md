@@ -68,3 +68,13 @@
 - Added server-generated `.xlsx` export for Summary, Jobs, Tasks, Users, Attendance and Activity Log.
 - Added protected Admin-only `GET /api/export.xlsx` endpoint; credentials, password hashes, salts and session tokens are excluded.
 - Added regression coverage for profile editing, authorization and workbook structure.
+
+
+## 1.2.9 — Shared output paths for all users
+
+- Enabled all authenticated users to save, update or clear a job's shared output path; Admin/Moderator role is no longer required for this field.
+- Kept job metadata, job status, archive and permanent-delete permissions unchanged.
+- Added a shared **Open** action for saved output paths and kept **Copy** available to everyone.
+- HTTPS/HTTP links open in a new tab; UNC, drive and local paths are translated to `file://` requests where possible, with a clear browser-security fallback.
+- Output path changes are saved before success is shown and attributed to the signed-in user in Activity Log.
+- Added integration and static regression coverage for employee-saved output paths and shared open controls.

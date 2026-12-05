@@ -1,4 +1,4 @@
-# FiberOps Task Logger — v1.2.3
+# FiberOps Task Logger — v1.2.9
 
 A secure multi-user task, job, attendance and monitoring application. This release supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development.
 
@@ -68,10 +68,17 @@ Render currently offers Oregon, Ohio, Virginia, Frankfurt and Singapore. For use
 1. Open **Jobs & Tasks** and choose **New Job**. The action is delegated at the document level so it remains active after page re-renders. The creation form remains open until the server confirms that the new job and its 48 tasks have been saved to Neon.
 2. Enter state, city, project number, HUB ID, Infinium ID, CLLI code, received/due dates and input folder. FiberOps creates its standard task list.
 3. Open the job details. Admins and Moderators can manually assign or reassign tasks to employees.
-4. Employees can change the status of an unassigned task. The first user who changes its status automatically becomes its assignee, and FiberOps records the claim in the activity history. Once a task is assigned, only that employee or a manager can update it. Employees can record task status, file paths, doubts and queries on tasks assigned to them.
+4. All employees with access to a job can save or update its shared Job Output Path. They can open HTTPS/HTTP links directly or copy shared Windows network paths; browsers may block direct `file://` opening depending on local security policy. Each path update is recorded in Activity Log. Employees can change the status of an unassigned task. The first user who changes its status automatically becomes its assignee, and FiberOps records the claim in the activity history. Once a task is assigned, only that employee or a manager can update it. Employees can record task status, file paths, doubts and queries on tasks assigned to them.
 5. Moving out of a query/doubt state requires a resolution note.
 6. Completed tasks are locked for regular users. Admins and Moderators can reopen them with a reason.
 7. Admins and Moderators can edit job details, change job status and archive/restore jobs. Archiving preserves the job history.
+
+## Shared job output paths
+
+- Every signed-in employee who can open a job can add, update or clear its shared **Job Output Path**; Admin and Moderator are not required for this field.
+- The path is synchronized through Neon and visible to all users who can access that job. Each change records the acting employee in Activity Log.
+- Use an `https://` or `http://` shared link when you need a reliable one-click **Open** action in the browser.
+- Windows UNC paths such as `\\NAS01\Projects\PRJ-001\Output` and drive paths can be saved and copied by everyone. The app also requests a `file://` open, but modern browsers and operating-system policies may block a remote web page from opening local/network files. If blocked, use **Copy** and paste the path into File Explorer, or provide an authenticated web/SharePoint link.
 
 ## Attendance and monitoring
 
@@ -171,3 +178,10 @@ Admins can use **Users & Shifts → Edit** to update a user's display name, Empl
 
 ### Export the current workspace to Excel
 Admins can select **Export Excel** in the application header. FiberOps downloads a real `.xlsx` workbook with these sheets: Summary, Jobs, Tasks, Users, Attendance and Activity Log. The export represents the current workspace snapshot; archived jobs are included. Permanently deleted jobs are not present as current job/task rows, but their retained activity-history records remain in Activity Log. Password hashes, salts and session tokens are never exported. Access to the full-workspace export is Admin-only.
+
+
+## v1.2.9 — Shared job output paths
+
+- Every authenticated employee who can access a job can add, update or clear its shared Job Output Path. Admin/Moderator role is not required for this field.
+- Output path changes are synchronized to all users and attributed in Activity Log. Other job metadata, job status, archiving and permanent deletion retain their existing role restrictions.
+- HTTPS/HTTP URLs open in a new tab. Windows UNC and drive paths are saved and copied for all users; FiberOps also requests a `file://` open, but browser/OS security may block a remote website from opening a local or network path. Use Copy Path or an authenticated shared web link if blocked.

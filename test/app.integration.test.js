@@ -122,7 +122,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=1.2.8`);
+  const appJs = await fetch(`${base}/app.js?v=1.2.9`);
   assert.equal(appJs.status, 200);
   const appSource = await appJs.text();
   assert.match(appSource, /initializeApp\(\)/);
@@ -290,12 +290,15 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.equal(fakeAudit.response.status, 403);
 
   let payload = statePayload(employeeState);
-  payload.jobs[0].outputFilePath = '/unauthorized/output';
-  payload.activityLogs.unshift(activity(employee, 'Job Output Path Updated', 'PRJ-TEST-001', 'Job Level', 'Not Started', 'Not Started'));
-  const forbiddenOutputPath = await send(base, '/api/state', {
+  payload.jobs[0].outputFilePath = '\\\\NAS01\\Projects\\PRJ-TEST-001\\Output';
+  payload.activityLogs.unshift(activity(employee, 'Job Output Path Updated', 'PRJ-TEST-001', 'Job Level', 'Not Started', 'Not Started', 'Shared output folder saved by employee'));
+  const employeeOutputPath = await send(base, '/api/state', {
     method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
   });
-  assert.equal(forbiddenOutputPath.response.status, 403);
+  assert.equal(employeeOutputPath.response.status, 200, JSON.stringify(employeeOutputPath.data));
+  assert.equal(employeeOutputPath.data.state.jobs[0].outputFilePath, '\\\\NAS01\\Projects\\PRJ-TEST-001\\Output');
+  assert.ok(employeeOutputPath.data.state.activityLogs.some(log => log.action === 'Job Output Path Updated' && log.userName === employee.name), 'employee output path changes must be audited');
+  employeeState = employeeOutputPath.data.state;
 
   payload = statePayload(employeeState);
   payload.jobs[0].status = 'Completed';
@@ -371,12 +374,22 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.equal(secondClaim.response.status, 200, JSON.stringify(secondClaim.data));
   assert.equal(secondClaim.data.state.jobs[0].tasks[1].assignedTo, secondLogin.data.user.id, 'second user must automatically claim the unassigned task they update');
 
-  const hijackPayload = statePayload(secondClaim.data.state);
+  const secondUserOutputPayload = statePayload(secondClaim.data.state);
+  secondUserOutputPayload.jobs[0].outputFilePath = 'https://files.example.test/PRJ-TEST-001/output';
+  secondUserOutputPayload.activityLogs.unshift(activity(secondLogin.data.user, 'Job Output Path Updated', 'PRJ-TEST-001', 'Job Level', 'Not Started', 'Not Started', 'Updated by second employee'));
+  const secondUserOutputUpdate = await send(base, '/api/state', {
+    method: 'POST', cookie: secondCookie,
+    body: { state: secondUserOutputPayload, baseRevision: secondClaim.data.state.revision }
+  });
+  assert.equal(secondUserOutputUpdate.response.status, 200, JSON.stringify(secondUserOutputUpdate.data));
+  assert.equal(secondUserOutputUpdate.data.state.jobs[0].outputFilePath, 'https://files.example.test/PRJ-TEST-001/output', 'a second ordinary employee can update the shared output path too');
+
+  const hijackPayload = statePayload(secondUserOutputUpdate.data.state);
   hijackPayload.jobs[0].tasks[0].status = 'QC Required';
   hijackPayload.activityLogs.unshift(activity(secondLogin.data.user, 'Task Status Updated', 'PRJ-TEST-001', 'EOP Line', 'In Progress', 'QC Required'));
   const hijackAttempt = await send(base, '/api/state', {
     method: 'POST', cookie: secondCookie,
-    body: { state: hijackPayload, baseRevision: secondClaim.data.state.revision }
+    body: { state: hijackPayload, baseRevision: secondUserOutputUpdate.data.state.revision }
   });
   assert.equal(hijackAttempt.response.status, 403, 'a user cannot update a task already assigned to another employee');
 
