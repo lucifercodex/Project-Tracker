@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3 — Task dropdown save reliability
+- Fixed append-only audit validation for stale browser snapshots: the server now preserves existing history and merges only validated new activity entries.
+- Made audit comparison independent of JSON object key order to support PostgreSQL JSONB round-trips.
+- Task-status dropdowns now show success only after the server confirms the save; rejected changes reload authoritative state.
+- Added integration coverage for sequential task updates, stale audit snapshots, JSONB key ordering, and rejection of modified historical records.
+
 ## 1.2.2 - 2026-12-05
 - Added permanent job deletion for Admin accounts only.
 - Added exact project-number confirmation to prevent accidental deletion.
@@ -17,3 +23,9 @@
 - New Job submission now waits for the server/database save to succeed before closing the form or displaying success. Failed saves keep the form available and show the server error.
 - Restored client-side view defaults when loading server business data, so an authenticated user opens the Jobs & Tasks page instead of a blank main area.
 - Added a create-job regression case covering 48 task records and duplicate project-number rejection.
+
+## 1.2.3 — Task dropdown save reliability
+- Fixed append-only audit validation for stale browser snapshots: the server now preserves existing history and merges only validated new activity entries.
+- Made audit comparison independent of JSON object key order to support PostgreSQL JSONB round-trips.
+- Task-status dropdowns now show success only after the server confirms the save; rejected changes reload authoritative state.
+- Added integration coverage for sequential task updates, stale audit snapshots, JSONB key ordering, and rejection of modified historical records.

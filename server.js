@@ -4,6 +4,7 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const { createStorage, emptyDB } = require('./storage');
+const { same, mergeNewEntries } = require('./activity-history');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
@@ -178,10 +179,6 @@ function appendActivity(db, actor, action, projectNumber, taskName, oldStatus, n
   });
 }
 
-function same(a, b) {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
 function findUserById(db, id) {
   return db.users.find(u => u.id === id);
 }
@@ -296,9 +293,13 @@ function validateIncomingState(db, incoming, actor) {
   const submittedLogIds = new Set(incoming.activityLogs.map(a => a && a.id));
   if (submittedLogIds.size !== incoming.activityLogs.length) return 'Duplicate activity record IDs are not allowed.';
   const existingLogs = new Map(db.activityLogs.map(a => [a.id, a]));
-  for (const oldLog of db.activityLogs) {
-    const submitted = incoming.activityLogs.find(a => a.id === oldLog.id);
-    if (!submitted || !same(oldLog, submitted)) return 'Activity history is append-only and cannot be edited or deleted.';
+  // A browser may have missed a realtime update while another request was being
+  // saved. Missing old entries must never delete server history: the server keeps
+  // its existing records and only accepts genuinely new audit entries. If a
+  // client resubmits an existing ID, its contents must remain unchanged.
+  for (const submitted of incoming.activityLogs) {
+    const existing = existingLogs.get(submitted && submitted.id);
+    if (existing && !same(existing, submitted)) return 'An existing activity record was changed. Activity history is append-only.';
   }
   const additions = incoming.activityLogs.filter(a => !existingLogs.has(a.id));
   if (additions.length > 200) return 'Too many activity records in one request.';
@@ -732,7 +733,9 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     const validationError = validateIncomingState(db, state, req.auth.user);
     if (validationError) return res.status(403).json({ ok: false, error: validationError, state: publicState(db) });
     db.jobs = clone(state.jobs);
-    db.activityLogs = clone(state.activityLogs);
+    // Activity history is server-owned and append-only. Merge only new entries;
+    // never replace the authoritative history with a potentially stale browser copy.
+    db.activityLogs = clone(mergeNewEntries(db.activityLogs, state.activityLogs));
     db.attendanceLogs = clone(state.attendanceLogs);
     db.revision += 1;
     await writeDB(db);

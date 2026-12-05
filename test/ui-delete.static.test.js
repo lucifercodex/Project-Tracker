@@ -32,5 +32,16 @@ test('visual transitions are accessible and the page cache version is updated', 
   assert.match(html, /fiber-modal-in/);
   assert.match(html, /fiber-toast-in/);
   assert.match(html, /prefers-reduced-motion:\s*reduce/);
-  assert.match(html, /app\.js\?v=1\.2\.2/);
+  assert.match(html, /app\.js\?v=1\.2\.3/);
+});
+
+
+test('rapid task dropdown saves keep audit history append-only and only confirm successful writes', () => {
+  assert.match(server, /require\('\.\/activity-history'\)/);
+  assert.match(server, /server-owned and append-only/);
+  assert.match(server, /mergeNewEntries\(db\.activityLogs, state\.activityLogs\)/);
+  assert.match(server, /if \(existing && !same\(existing, submitted\)\)/);
+  assert.match(app, /if \(savesPending === 1\) applyServerState\(data\.state, true\)/);
+  assert.match(app, /async function handleTaskStatusChange\(/);
+  assert.match(app, /const saved = await saveState\(\);\s*if \(!saved\) return;/);
 });

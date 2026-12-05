@@ -260,8 +260,10 @@
             body: JSON.stringify({ state: snapshot, baseRevision })
           });
           if (data.state && Number(data.state.revision) >= Number(state.revision || 0)) {
-            // Retain newer local view state; the revision is the server's concurrency token.
+            // Keep the authoritative server snapshot, including audit records that
+            // may have been appended by another request while this browser was busy.
             state.revision = data.state.revision;
+            if (savesPending === 1) applyServerState(data.state, true);
           }
           saved = true;
         } catch (error) {
@@ -700,7 +702,7 @@
       };
     }
 
-    function handleTaskStatusChange(jobId, taskId, newStatus) {
+    async function handleTaskStatusChange(jobId, taskId, newStatus) {
       const job = state.jobs.find(j => j.id === jobId);
       const task = job && job.tasks.find(t => t.id === taskId);
       if (!job || !task) return;
@@ -727,7 +729,7 @@
             </form>
           </div>`);
         document.getElementById('cancel-query-resolution').onclick = () => { closeModal(); render(); };
-        document.getElementById('resolve-query-form').onsubmit = e => {
+        document.getElementById('resolve-query-form').onsubmit = async e => {
           e.preventDefault();
           const fd = new FormData(e.target);
           const resolution = String(fd.get('resolution') || '').trim();
@@ -740,7 +742,9 @@
           task.locked = newStatus === 'Completed';
           logActivity('Query Resolved', job.projectNumber, task.name, oldStatus, newStatus, task.filePath, resolution);
           if (newStatus === 'Completed') logActivity('Task Completed', job.projectNumber, task.name, oldStatus, 'Completed', task.filePath, 'Query resolved: ' + resolution);
-          saveState(); closeModal(); render(); showToast(`Resolved query for "${task.name}"`);
+          const saved = await saveState();
+          if (!saved) return;
+          closeModal(); render(); showToast(`Resolved query for "${task.name}"`);
         };
         return;
       }
@@ -763,7 +767,7 @@
           </div>
         `);
         document.getElementById('cancel-note').onclick = () => { closeModal(); render(); };
-        document.getElementById('note-form').onsubmit = (e) => {
+        document.getElementById('note-form').onsubmit = async (e) => {
           e.preventDefault();
           const note = new FormData(e.target).get('note').trim();
           task.status = newStatus;
@@ -772,7 +776,8 @@
           task.updatedAt = new Date().toISOString();
           task.locked = false;
           logActivity('Task Status Updated', job.projectNumber, task.name, oldStatus, newStatus, task.filePath, note);
-          saveState();
+          const saved = await saveState();
+          if (!saved) return;
           closeModal();
           render();
           showToast(`Marked "${task.name}" as ${newStatus}`);
@@ -798,7 +803,7 @@
           </div>
         `);
         document.getElementById('cancel-complete').onclick = () => { closeModal(); render(); };
-        document.getElementById('complete-form').onsubmit = (e) => {
+        document.getElementById('complete-form').onsubmit = async (e) => {
           e.preventDefault();
           const fp = new FormData(e.target).get('filePath').trim();
           task.status = 'Completed';
@@ -807,7 +812,8 @@
           task.updatedAt = new Date().toISOString();
           task.locked = true;
           logActivity('Task Completed', job.projectNumber, task.name, oldStatus, 'Completed', fp, '');
-          saveState();
+          const saved = await saveState();
+          if (!saved) return;
           closeModal();
           render();
           showToast(`Completed "${task.name}"`);
@@ -820,7 +826,8 @@
       task.updatedAt = new Date().toISOString();
       task.locked = false;
       logActivity('Task Status Updated', job.projectNumber, task.name, oldStatus, newStatus, task.filePath, '');
-      saveState();
+      const saved = await saveState();
+      if (!saved) return;
       render();
       showToast(`Updated "${task.name}" → ${newStatus}`);
     }

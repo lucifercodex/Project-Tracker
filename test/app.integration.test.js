@@ -118,7 +118,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=1.2.2`);
+  const appJs = await fetch(`${base}/app.js?v=1.2.3`);
   assert.equal(appJs.status, 200);
   const appSource = await appJs.text();
   assert.match(appSource, /initializeApp\(\)/);
@@ -276,22 +276,42 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   payload = statePayload(employeeState);
   payload.jobs[0].tasks[0].status = 'Need Query Raise';
   payload.jobs[0].tasks[0].note = 'Awaiting clarification from the client';
-  payload.activityLogs.unshift(activity(employee, 'Task Status Updated', 'PRJ-TEST-001', 'EOP Line', 'In Progress', 'Need Query Raise', 'Awaiting clarification from the client'));
+  const raiseQueryLog = activity(employee, 'Task Status Updated', 'PRJ-TEST-001', 'EOP Line', 'In Progress', 'Need Query Raise', 'Awaiting clarification from the client');
+  // Simulate a busy/stale browser tab that missed earlier realtime audit entries.
+  // The server must preserve its authoritative history and append this new event.
+  const priorActivityIds = new Set(employeeState.activityLogs.map(log => log.id));
+  payload.activityLogs = [raiseQueryLog];
   const raiseQuery = await send(base, '/api/state', {
     method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
   });
   assert.equal(raiseQuery.response.status, 200, JSON.stringify(raiseQuery.data));
+  assert.ok([...priorActivityIds].every(id => raiseQuery.data.state.activityLogs.some(log => log.id === id)), 'missing old entries in a stale client payload must not delete server audit history');
+  assert.ok(raiseQuery.data.state.activityLogs.some(log => log.id === raiseQueryLog.id));
   employeeState = raiseQuery.data.state;
 
   payload = statePayload(employeeState);
   payload.jobs[0].tasks[0].status = 'In Progress';
   payload.jobs[0].tasks[0].note = 'Resolved: Client confirmed the pavement edge source';
+  // Reordered object keys are semantically identical, including after Neon JSONB round-trips.
+  if (payload.activityLogs.length) {
+    const latestExisting = payload.activityLogs[0];
+    payload.activityLogs[0] = Object.fromEntries(Object.entries(latestExisting).reverse());
+  }
   payload.activityLogs.unshift(activity(employee, 'Query Resolved', 'PRJ-TEST-001', 'EOP Line', 'Need Query Raise', 'In Progress', 'Client confirmed the pavement edge source'));
   const resolveQuery = await send(base, '/api/state', {
     method: 'POST', cookie: employeeCookie, body: { state: payload, baseRevision: employeeState.revision }
   });
   assert.equal(resolveQuery.response.status, 200, JSON.stringify(resolveQuery.data));
   employeeState = resolveQuery.data.state;
+
+  // A client still cannot alter the contents of an existing audit record.
+  const tamperedHistory = statePayload(employeeState);
+  tamperedHistory.activityLogs[0].note = 'Forged audit content';
+  const tamperedHistoryResponse = await send(base, '/api/state', {
+    method: 'POST', cookie: employeeCookie, body: { state: tamperedHistory, baseRevision: employeeState.revision }
+  });
+  assert.equal(tamperedHistoryResponse.response.status, 403);
+  assert.match(tamperedHistoryResponse.data.error, /append-only/);
 
   payload = statePayload(employeeState);
   payload.jobs[0].tasks[0].assignedTo = '';
