@@ -162,3 +162,12 @@ Run the dependency-free unit/static checks with `npm run test:unit`; run the ful
 
 ## v1.2.7 Monitoring and responsive layout
 The authenticated application now expands to the available browser width and adjusts the header, navigation, cards, tables and charts for desktop, tablet and mobile windows. Monitoring includes live charts for Job Wise, Task Wise, Delivery Wise, Employee Wise, Weekly and Monthly views. Delivery charts classify jobs using current job status and due dates. Supporting detail tables remain available under each chart view. Chart values are calculated from stored workspace records and activity history; no sample metrics are used.
+
+
+## v1.2.8 updates
+
+### Edit existing user details
+Admins can use **Users & Shifts → Edit** to update a user's display name, Employee ID, initials, role and shift without deleting/recreating the account. The stable user ID is retained, so existing task assignment links and attendance history remain associated with the same account. Passwords are not changed by profile edits. Employee IDs must remain unique. Admins cannot change their own role, and at least one active Admin must remain.
+
+### Export the current workspace to Excel
+Admins can select **Export Excel** in the application header. FiberOps downloads a real `.xlsx` workbook with these sheets: Summary, Jobs, Tasks, Users, Attendance and Activity Log. The export represents the current workspace snapshot; archived jobs are included. Permanently deleted jobs are not present as current job/task rows, but their retained activity-history records remain in Activity Log. Password hashes, salts and session tokens are never exported. Access to the full-workspace export is Admin-only.

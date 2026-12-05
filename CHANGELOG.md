@@ -59,3 +59,12 @@
 - Made audit comparison independent of JSON object key order to support PostgreSQL JSONB round-trips.
 - Task-status dropdowns now show success only after the server confirms the save; rejected changes reload authoritative state.
 - Added integration coverage for sequential task updates, stale audit snapshots, JSONB key ordering, and rejection of modified historical records.
+
+## v1.2.8 – User Profile Editing & Excel Export
+
+- Added Admin-only editing for employee name, employee ID, initials, role and shift without removing/recreating the user.
+- Profile edits preserve the stable user ID, password, sessions, task assignments and attendance history.
+- Added server-side validation for profile edits, employee ID uniqueness and role/shift permissions.
+- Added server-generated `.xlsx` export for Summary, Jobs, Tasks, Users, Attendance and Activity Log.
+- Added protected Admin-only `GET /api/export.xlsx` endpoint; credentials, password hashes, salts and session tokens are excluded.
+- Added regression coverage for profile editing, authorization and workbook structure.

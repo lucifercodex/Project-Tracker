@@ -1173,6 +1173,7 @@
             </nav>
 
             <div class="flex items-center gap-2">
+              ${canManageUsers ? `<button id="export-workspace-excel" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Export Excel</span></button>` : ''}
               <button id="punch-btn" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${openPunch ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
                 <i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-3.5 h-3.5"></i>
                 ${openPunch ? 'Punch Out' : 'Punch In'}
@@ -1916,6 +1917,7 @@
                       </td>
                       ${canManageUsers ? `
                         <td class="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                          <button data-edit-user="${usr.id}" class="px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold">Edit</button>
                           <button data-reset-pw="${usr.id}" ${usr.id === currentU.id ? 'disabled title="Use Change Password for your own account"' : ''} class="px-2.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold">Reset PW</button>
                           ${usr.id !== currentU.id ? `
                             <button data-delete-user="${usr.id}" class="px-2.5 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold">Remove</button>
@@ -2094,6 +2096,96 @@
           showToast('Signed out', 'info');
         };
       }
+
+      const exportExcelButton = document.getElementById('export-workspace-excel');
+      if (exportExcelButton) {
+        exportExcelButton.onclick = async () => {
+          const originalLabel = exportExcelButton.innerHTML;
+          exportExcelButton.disabled = true;
+          exportExcelButton.innerHTML = '<i data-lucide="loader-circle" class="w-3.5 h-3.5 animate-spin"></i><span>Preparing Excel…</span>';
+          if (window.lucide) lucide.createIcons();
+          try {
+            const response = await fetch('/api/export.xlsx', { credentials: 'same-origin' });
+            if (!response.ok) {
+              const error = await response.json().catch(() => ({}));
+              throw new Error(error.error || `Excel export failed (${response.status}).`);
+            }
+            const blob = await response.blob();
+            const objectUrl = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = objectUrl;
+            const disposition = response.headers.get('content-disposition') || '';
+            const match = disposition.match(/filename="?([^";]+)"?/i);
+            link.download = match ? match[1] : 'FiberOps-Workspace.xlsx';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(objectUrl);
+            showToast('Excel workbook downloaded.', 'success');
+          } catch (error) {
+            showToast(error.message || 'Unable to export Excel workbook.', 'error');
+          } finally {
+            exportExcelButton.disabled = false;
+            exportExcelButton.innerHTML = originalLabel;
+            if (window.lucide) lucide.createIcons();
+          }
+        };
+      }
+
+      document.querySelectorAll('[data-edit-user]').forEach(button => {
+        button.onclick = () => {
+          const usr = state.users.find(user => user.id === button.dataset.editUser);
+          if (!usr) return;
+          const currentUser = getCurrentUser();
+          const selfEdit = usr.id === currentUser.id;
+          openModal(`
+            <div class="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-6 sm:p-7 max-h-[90vh] overflow-y-auto">
+              <div class="flex items-start justify-between gap-3 mb-5">
+                <div><div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mb-3"><i data-lucide="user-round-pen" class="w-5 h-5"></i></div><h3 class="text-lg font-bold text-slate-900">Edit Employee Details</h3><p class="text-xs text-slate-500 mt-1">Update this account without removing it or losing its history.</p></div>
+                <button type="button" id="cancel-edit-user-top" class="p-2 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+              </div>
+              <form id="edit-user-form" class="space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label class="block sm:col-span-2"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Full Name *</span><input name="name" required minlength="2" maxlength="100" value="${esc(usr.name)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" /></label>
+                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Employee ID *</span><input name="employeeId" required minlength="3" maxlength="40" value="${esc(usr.employeeId)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase" /></label>
+                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Initials *</span><input name="initials" required minlength="1" maxlength="4" value="${esc(usr.initials)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm uppercase" /></label>
+                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Account Role</span><select name="role" ${selfEdit ? 'disabled' : ''} class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white"><option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option><option value="Moderator" ${usr.role === 'Moderator' ? 'selected' : ''}>Moderator</option><option value="Admin" ${usr.role === 'Admin' ? 'selected' : ''}>Admin</option></select>${selfEdit ? '<span class="text-[10px] text-slate-400">You cannot change your own role.</span>' : ''}</label>
+                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Assigned Shift</span><select name="shift" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].label}</option>`).join('')}</select></label>
+                </div>
+                <div class="rounded-xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs text-blue-800 flex gap-2"><i data-lucide="shield-check" class="w-4 h-4 shrink-0 mt-0.5"></i><span>The account ID stays unchanged. Existing task assignments, attendance, passwords and historical activity remain linked to this account.</span></div>
+                <div class="flex justify-end gap-2 pt-2"><button type="button" id="cancel-edit-user" class="px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-700">Cancel</button><button type="submit" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold">Save Changes</button></div>
+              </form>
+            </div>`);
+          const form = document.getElementById('edit-user-form');
+          document.getElementById('cancel-edit-user').onclick = closeModal;
+          document.getElementById('cancel-edit-user-top').onclick = closeModal;
+          form.onsubmit = async event => {
+            event.preventDefault();
+            const fd = new FormData(form);
+            const payload = {
+              name: String(fd.get('name') || '').trim(),
+              employeeId: String(fd.get('employeeId') || '').trim().toUpperCase(),
+              initials: String(fd.get('initials') || '').trim().toUpperCase(),
+              role: String(fd.get('role') || usr.role),
+              shift: String(fd.get('shift') || usr.shift)
+            };
+            const submit = form.querySelector('button[type="submit"]');
+            submit.disabled = true;
+            submit.textContent = 'Saving…';
+            try {
+              const data = await apiRequest(`/api/users/${encodeURIComponent(usr.id)}`, { method: 'PATCH', body: JSON.stringify(payload) });
+              applyServerState(data.state, true);
+              closeModal();
+              render();
+              showToast(`Updated ${data.user.name}'s details. Existing history was retained.`, 'success');
+            } catch (error) {
+              submit.disabled = false;
+              submit.textContent = 'Save Changes';
+              showToast(error.message, 'error');
+            }
+          };
+        };
+      });
 
       const createUserForm = document.getElementById('create-user-form');
       if (createUserForm) {

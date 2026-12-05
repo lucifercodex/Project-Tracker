@@ -122,7 +122,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=1.2.7`);
+  const appJs = await fetch(`${base}/app.js?v=1.2.8`);
   assert.equal(appJs.status, 200);
   const appSource = await appJs.text();
   assert.match(appSource, /initializeApp\(\)/);
@@ -219,13 +219,24 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.equal(createUser.response.status, 201, JSON.stringify(createUser.data));
   assert.ok(createUser.data.temporaryPassword);
   assert.ok(!JSON.stringify(createUser.data.state).includes('passwordHash'));
-  const employee = createUser.data.user;
+  let employee = createUser.data.user;
+  const editProfile = await send(base, `/api/users/${employee.id}`, {
+    method: 'PATCH', cookie: adminCookie,
+    body: { name: 'Edited Test Employee', employeeId: 'EMP-001-EDIT', initials: 'ETE' }
+  });
+  assert.equal(editProfile.response.status, 200, JSON.stringify(editProfile.data));
+  assert.equal(editProfile.data.user.id, employee.id, 'editing details must preserve the stable account ID');
+  assert.equal(editProfile.data.user.name, 'Edited Test Employee');
+  assert.equal(editProfile.data.user.employeeId, 'EMP-001-EDIT');
+  assert.equal(editProfile.data.user.initials, 'ETE');
+  assert.ok(editProfile.data.state.activityLogs.some(log => log.action === 'User Details Updated'), 'profile edits must be audited');
+  employee = editProfile.data.user;
   assert.equal(createUser.data.state.activityLogs[0].action, 'User Created', 'account creation is audited by the server');
 
   // Unassigned tasks are claimed automatically by the first employee who changes status.
 
   const employeeLogin = await send(base, '/api/auth/login', {
-    method: 'POST', body: { employeeId: 'EMP-001', password: createUser.data.temporaryPassword }
+    method: 'POST', body: { employeeId: employee.employeeId, password: createUser.data.temporaryPassword }
   });
   assert.equal(employeeLogin.response.status, 200);
   const employeeCookie = cookieFrom(employeeLogin.response);
@@ -243,10 +254,23 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.equal(employeeStateResult.response.status, 200);
   let employeeState = employeeStateResult.data.state;
 
+  const forbiddenExcelExport = await fetch(`${base}/api/export.xlsx`, { headers: { Cookie: employeeCookie } });
+  assert.equal(forbiddenExcelExport.status, 403, 'full workspace Excel export is restricted to Admin');
+  const adminExcelExport = await fetch(`${base}/api/export.xlsx`, { headers: { Cookie: adminCookie } });
+  assert.equal(adminExcelExport.status, 200);
+  assert.match(adminExcelExport.headers.get('content-type') || '', /application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet/);
+  assert.match(adminExcelExport.headers.get('content-disposition') || '', /FiberOps-Workspace-.*\.xlsx/);
+  const excelBytes = Buffer.from(await adminExcelExport.arrayBuffer());
+  assert.equal(excelBytes.subarray(0, 2).toString('hex'), '504b', 'Excel download must be a real XLSX ZIP container');
+
   const roleEscalation = await send(base, `/api/users/${employee.id}`, {
     method: 'PATCH', cookie: employeeCookie, body: { shift: 'Night' }
   });
   assert.equal(roleEscalation.response.status, 403);
+  const forbiddenProfileEdit = await send(base, `/api/users/${employee.id}`, {
+    method: 'PATCH', cookie: employeeCookie, body: { name: 'Hacked Employee Name' }
+  });
+  assert.equal(forbiddenProfileEdit.response.status, 403, 'non-admin users cannot edit employee profile details');
 
   // Permanent job deletion is restricted to Admin and requires an exact project-number confirmation.
   const employeeDeleteAttempt = await send(base, '/api/jobs/job-created-through-ui', {
@@ -290,7 +314,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   });
   assert.equal(updateTask.response.status, 200, JSON.stringify(updateTask.data));
   employeeState = updateTask.data.state;
-  assert.equal(employeeState.jobs[0].tasks[0].updatedBy, 'Test Employee');
+  assert.equal(employeeState.jobs[0].tasks[0].updatedBy, employee.name);
   assert.equal(employeeState.jobs[0].tasks[0].assignedTo, employee.id, 'first status update must automatically assign the task to the acting user');
   assert.ok(employeeState.activityLogs.some(log => log.action === 'Task Auto-Assigned' && log.taskName === 'EOP Line' && log.userName === employee.name), 'automatic task claim must be recorded in server audit history');
 
@@ -323,6 +347,10 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
     body: { name: 'Second Employee', employeeId: 'EMP-002', initials: 'SE', role: 'User', shift: 'General' }
   });
   assert.equal(createSecondUser.response.status, 201, JSON.stringify(createSecondUser.data));
+  const duplicateEditedEmployeeId = await send(base, `/api/users/${createSecondUser.data.user.id}`, {
+    method: 'PATCH', cookie: adminCookie, body: { employeeId: employee.employeeId }
+  });
+  assert.equal(duplicateEditedEmployeeId.response.status, 409, 'edited Employee IDs must remain unique');
   const secondLogin = await send(base, '/api/auth/login', {
     method: 'POST', body: { employeeId: 'EMP-002', password: createSecondUser.data.temporaryPassword }
   });

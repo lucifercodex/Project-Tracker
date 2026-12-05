@@ -7,6 +7,7 @@ const { createStorage, emptyDB } = require('./storage');
 const { same, mergeNewEntries } = require('./activity-history');
 const { passwordValidationError } = require('./password-policy');
 const { requiredTaskAuditActions } = require('./task-audit');
+const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
@@ -582,25 +583,89 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
   const db = req.auth.db;
   const target = findUserById(db, req.params.id);
   if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
-  const { role, shift } = req.body || {};
-  if (Object.keys(req.body || {}).some(key => !['role', 'shift'].includes(key))) return res.status(400).json({ ok: false, error: 'Unsupported user update field.' });
-  const oldRole = target.role;
-  const oldShift = target.shift;
-  if (role !== undefined) {
-    if (req.auth.user.role !== 'Admin' || !ROLES.has(role)) return res.status(403).json({ ok: false, error: 'Only Admin can change roles.' });
-    if (target.id === req.auth.user.id && role !== target.role) return res.status(400).json({ ok: false, error: 'You cannot change your own role.' });
-    if (target.role === 'Admin' && role !== 'Admin' && db.users.filter(u => u.role === 'Admin' && u.enabled !== false).length <= 1) return res.status(400).json({ ok: false, error: 'At least one active Admin account must remain.' });
-    target.role = role;
+  const changes = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const allowedFields = new Set(['name', 'employeeId', 'initials', 'role', 'shift']);
+  if (Object.keys(changes).length === 0 || Object.keys(changes).some(key => !allowedFields.has(key))) {
+    return res.status(400).json({ ok: false, error: 'Provide supported user details to update.' });
   }
-  if (shift !== undefined) {
-    if (!['Admin', 'Moderator'].includes(req.auth.user.role) || !SHIFTS.has(shift)) return res.status(403).json({ ok: false, error: 'Only Admin or Moderator can assign shifts.' });
-    target.shift = shift;
+
+  const actor = activeSessionUser(db, req.auth.session.tokenHash);
+  if (!actor) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
+  const profileFields = ['name', 'employeeId', 'initials'];
+  if (profileFields.some(field => Object.hasOwn(changes, field)) && actor.role !== 'Admin') {
+    return res.status(403).json({ ok: false, error: 'Only Admin can edit employee name, employee ID or initials.' });
   }
-  if (oldRole !== target.role) appendActivity(db, req.auth.user, 'User Role Updated', 'Admin', target.name, oldRole, target.role);
-  if (oldShift !== target.shift) appendActivity(db, req.auth.user, 'Shift Assigned', 'Shifts', target.name, oldShift, target.shift);
-  if (oldRole === target.role && oldShift === target.shift) return res.json({ ok: true, user: publicUser(target), state: publicState(db) });
+  if (Object.hasOwn(changes, 'role') && actor.role !== 'Admin') {
+    return res.status(403).json({ ok: false, error: 'Only Admin can change roles.' });
+  }
+  if (Object.hasOwn(changes, 'shift') && !['Admin', 'Moderator'].includes(actor.role)) {
+    return res.status(403).json({ ok: false, error: 'Only Admin or Moderator can assign shifts.' });
+  }
+
+  const before = {
+    name: target.name,
+    employeeId: target.employeeId,
+    initials: target.initials,
+    role: target.role,
+    shift: target.shift
+  };
+  const next = { ...before };
+
+  // Validate all fields into a temporary object before mutating the live workspace.
+  if (Object.hasOwn(changes, 'name')) {
+    if (typeof changes.name !== 'string' || changes.name.trim().length < 2 || changes.name.trim().length > 100) {
+      return res.status(400).json({ ok: false, error: 'User name must contain 2–100 characters.' });
+    }
+    next.name = changes.name.trim();
+  }
+  if (Object.hasOwn(changes, 'employeeId')) {
+    if (typeof changes.employeeId !== 'string') return res.status(400).json({ ok: false, error: 'Employee ID must be text.' });
+    next.employeeId = changes.employeeId.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,40}$/.test(next.employeeId)) return res.status(400).json({ ok: false, error: 'Employee ID must be 3–40 letters, numbers, _ or -.' });
+    if (db.users.some(user => user.id !== target.id && user.employeeId.toLowerCase() === next.employeeId.toLowerCase())) {
+      return res.status(409).json({ ok: false, error: 'Employee ID already exists.' });
+    }
+  }
+  if (Object.hasOwn(changes, 'initials')) {
+    if (typeof changes.initials !== 'string') return res.status(400).json({ ok: false, error: 'Initials must be text.' });
+    next.initials = changes.initials.trim().toUpperCase();
+    if (!/^[A-Z0-9]{1,4}$/.test(next.initials)) return res.status(400).json({ ok: false, error: 'Initials must contain 1–4 letters or numbers.' });
+  }
+  if (Object.hasOwn(changes, 'role')) {
+    if (!ROLES.has(changes.role)) return res.status(400).json({ ok: false, error: 'Invalid account role.' });
+    if (target.id === actor.id && changes.role !== target.role) return res.status(400).json({ ok: false, error: 'You cannot change your own role.' });
+    if (target.role === 'Admin' && changes.role !== 'Admin' && db.users.filter(user => user.role === 'Admin' && user.enabled !== false).length <= 1) {
+      return res.status(400).json({ ok: false, error: 'At least one active Admin account must remain.' });
+    }
+    next.role = changes.role;
+  }
+  if (Object.hasOwn(changes, 'shift')) {
+    if (!SHIFTS.has(changes.shift)) return res.status(400).json({ ok: false, error: 'Invalid shift.' });
+    next.shift = changes.shift;
+  }
+
+  const profileChanged = profileFields.filter(field => before[field] !== next[field]);
+  const roleChanged = before.role !== next.role;
+  const shiftChanged = before.shift !== next.shift;
+  const changed = profileChanged.length > 0 || roleChanged || shiftChanged;
+  if (!changed) return res.json({ ok: true, user: publicUser(target), state: publicState(db) });
+
+  Object.assign(target, next);
+  if (profileChanged.length) {
+    const labels = { name: 'Name', employeeId: 'Employee ID', initials: 'Initials' };
+    appendActivity(
+      db, actor, 'User Details Updated', 'Admin', `${target.name} (${target.employeeId})`,
+      profileChanged.map(field => `${labels[field]}: ${before[field]}`).join('; '),
+      profileChanged.map(field => `${labels[field]}: ${next[field]}`).join('; '),
+      '', 'Employee profile updated without removing or recreating the account. Historical attendance and task ownership remain linked to the same user ID.'
+    );
+  }
+  if (roleChanged) appendActivity(db, actor, 'User Role Updated', 'Admin', target.name, before.role, target.role);
+  if (shiftChanged) appendActivity(db, actor, 'Shift Assigned', 'Shifts', target.name, before.shift, target.shift);
+
   db.revision += 1;
   await writeDB(db);
+  if (roleChanged) disconnectUserSockets(target.id);
   io.emit('state:sync', publicState(db));
   res.json({ ok: true, user: publicUser(target), state: publicState(db) });
 }));
@@ -723,6 +788,17 @@ app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'
   const next = publicState(db);
   io.emit('state:sync', next);
   res.json({ ok: true, state: next });
+}));
+
+app.get('/api/export.xlsx', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const db = readDB();
+  const workbook = createXlsxWorkbook(db);
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  res.setHeader('Content-Type', MIME_XLSX);
+  res.setHeader('Content-Disposition', `attachment; filename="FiberOps-Workspace-${stamp}.xlsx"`);
+  res.setHeader('Content-Length', String(workbook.length));
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(workbook);
 }));
 
 app.get('/api/state', requireAuth, (req, res) => res.json({ ok: true, state: publicState(req.auth.db) }));
