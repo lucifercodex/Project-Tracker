@@ -205,3 +205,10 @@ Admins can select **Export Excel** in the application header. FiberOps downloads
 - Every authenticated employee who can access a job can add, update or clear its shared Job Output Path. Admin/Moderator role is not required for this field.
 - Output path changes are synchronized to all users and attributed in Activity Log. Other job metadata, job status, archiving and permanent deletion retain their existing role restrictions.
 - HTTPS/HTTP URLs open in a new tab. Windows UNC and drive paths are saved and copied for all users; FiberOps also requests a `file://` open, but browser/OS security may block a remote website from opening a local or network path. Use Copy Path or an authenticated shared web link if blocked.
+
+
+## v1.3.1 Day/Night mode and self password change
+All signed-in users can switch between Day and Night mode using the header control. The selection is stored locally on that device. Use **Password** in the header to change your own password; the current password is required and the existing password policy still applies.
+
+## Android application wrapper
+The `android-app/` folder contains an Android Studio WebView wrapper. It loads the same deployed FiberOps HTTPS site, rather than bundling a separate copy of the web UI. Therefore, normal web app updates deployed to Render are reflected in the Android app without rebuilding the APK. Native wrapper changes (permissions, icons, offline behavior, push integration) still require a new Android build. On first launch, enter the Render HTTPS URL using the app menu. See `android-app/BUILDING.md`.

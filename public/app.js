@@ -1245,6 +1245,7 @@
       const app = document.getElementById('app');
       app.innerHTML = `
         <section class="fiber-login-shell min-h-screen relative flex items-center justify-center p-4 sm:p-6 overflow-hidden">
+          <button id="login-theme-toggle" type="button" class="absolute top-4 right-4 z-20 inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-white/30 bg-white/80 text-slate-800 text-xs font-semibold shadow-lg backdrop-blur" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
           <div class="fiber-login-grid"></div><div class="fiber-login-glow glow-a"></div><div class="fiber-login-glow glow-b"></div>
           <div class="fiber-login-particle particle-a"></div><div class="fiber-login-particle particle-b"></div><div class="fiber-login-particle particle-c"></div>
           <div class="fiber-login-layout relative z-10 w-full max-w-6xl grid grid-cols-1 lg:grid-cols-[1.15fr_.85fr] gap-5 lg:gap-8 items-stretch">
@@ -1269,6 +1270,11 @@
             </div>
           </div>
         </section>`;
+      applyTheme(getTheme(), false);
+      if (window.lucide) lucide.createIcons();
+      const loginThemeToggle = document.getElementById('login-theme-toggle');
+      if (loginThemeToggle) loginThemeToggle.onclick = () => { applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); loginThemeToggle.innerHTML = getTheme() === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>'; if (window.lucide) lucide.createIcons(); };
+      if (document.getElementById('login-theme-toggle')) document.getElementById('login-theme-toggle').innerHTML = getTheme() === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>';
       if (window.lucide) lucide.createIcons();
       document.getElementById('page-login-form').onsubmit = async e => {
         e.preventDefault();
@@ -1378,6 +1384,52 @@
       };
     }
 
+    function getTheme() { return localStorage.getItem('fiberops-theme') === 'dark' ? 'dark' : 'light'; }
+    function applyTheme(theme, animate = true) {
+      const selected = theme === 'dark' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = selected;
+      document.documentElement.style.colorScheme = selected;
+      localStorage.setItem('fiberops-theme', selected);
+      if (animate) document.documentElement.classList.add('fiber-theme-transition');
+      const button = document.getElementById('theme-toggle-btn');
+      if (button) {
+        button.innerHTML = selected === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span class="hidden sm:inline">Day</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span class="hidden sm:inline">Night</span>';
+        if (window.lucide) lucide.createIcons();
+      }
+      if (animate) window.setTimeout(() => document.documentElement.classList.remove('fiber-theme-transition'), 650);
+    }
+    applyTheme(getTheme(), false);
+
+    function openSelfPasswordModal() {
+      openModal(`<div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
+        <div class="flex items-start justify-between gap-3 mb-5"><div><p class="text-xs font-bold uppercase tracking-wider text-blue-600">Account security</p><h3 class="text-xl font-bold text-slate-900 mt-1">Change your password</h3><p class="text-xs text-slate-500 mt-1">Update your own sign-in password securely.</p></div><button id="close-self-password" class="p-2 rounded-lg hover:bg-slate-100" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button></div>
+        <form id="self-password-form" class="space-y-3">
+          <div><label class="block text-xs font-semibold text-slate-700 mb-1">Current password</label><input name="currentPassword" type="password" autocomplete="current-password" required class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm"></div>
+          <div><label class="block text-xs font-semibold text-slate-700 mb-1">New password</label><input name="newPassword" type="password" autocomplete="new-password" required class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm"><p class="text-[11px] text-slate-500 mt-1">Cannot be empty or consist only of consecutive numbers.</p></div>
+          <div><label class="block text-xs font-semibold text-slate-700 mb-1">Confirm new password</label><input name="confirmPassword" type="password" autocomplete="new-password" required class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm"></div>
+          <div class="flex justify-end gap-2 pt-2"><button type="button" id="cancel-self-password" class="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold">Cancel</button><button class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Update password</button></div>
+        </form></div>`);
+      const close = () => closeModal();
+      document.getElementById('close-self-password').onclick = close;
+      document.getElementById('cancel-self-password').onclick = close;
+      document.getElementById('self-password-form').onsubmit = async event => {
+        event.preventDefault();
+        const fd = new FormData(event.currentTarget);
+        const currentPassword = String(fd.get('currentPassword') || '');
+        const newPassword = String(fd.get('newPassword') || '');
+        if (passwordValidationMessage(newPassword)) return showToast(passwordValidationMessage(newPassword), 'error');
+        if (newPassword !== fd.get('confirmPassword')) return showToast('New passwords do not match.', 'error');
+        const submit = event.currentTarget.querySelector('button[type="submit"],button:not([type])');
+        if (submit) submit.disabled = true;
+        try {
+          const data = await apiRequest('/api/auth/password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
+          if (data.state) applyServerState(data.state, true);
+          closeModal();
+          showToast('Your password was updated successfully.');
+        } catch (error) { showToast(error.message, 'error'); if (submit) submit.disabled = false; }
+      };
+    }
+
     function render() {
       destroyCharts();
       const u = getCurrentUser();
@@ -1440,6 +1492,8 @@
                 <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">${u.role}</span>
                 <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400"></i>
               </button>
+              <button id="theme-toggle-btn" title="Switch day/night mode" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold"></button>
+              <button id="self-password-btn" title="Change your password" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold"><i data-lucide="key-round" class="w-4 h-4"></i><span class="hidden sm:inline">Password</span></button>
               <button id="signout-btn" title="Sign Out" class="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 text-slate-600 text-xs">
                 <i data-lucide="power" class="w-4 h-4"></i>
               </button>
@@ -1458,6 +1512,7 @@
         </main>
       `;
 
+      applyTheme(getTheme(), false);
       if (window.lucide) lucide.createIcons();
       bindEvents();
       if (state.activeTab === 'dashboard') initDashboardCharts();
@@ -2206,6 +2261,10 @@
       });
       const switchBtn = document.getElementById('switch-user-btn');
       if (switchBtn) switchBtn.onclick = openLoginModal;
+      const themeBtn = document.getElementById('theme-toggle-btn');
+      if (themeBtn) { applyTheme(getTheme(), false); themeBtn.onclick = () => applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); }
+      const selfPasswordBtn = document.getElementById('self-password-btn');
+      if (selfPasswordBtn) selfPasswordBtn.onclick = openSelfPasswordModal;
       const editJobDetailsBtn = document.getElementById('edit-job-details-btn');
       if (editJobDetailsBtn) editJobDetailsBtn.onclick = () => {
         const job = state.jobs.find(j => j.id === state.selectedJobId);

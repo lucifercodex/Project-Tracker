@@ -90,3 +90,12 @@
 - HTTPS/HTTP links open in a new tab; UNC, drive and local paths are translated to `file://` requests where possible, with a clear browser-security fallback.
 - Output path changes are saved before success is shown and attributed to the signed-in user in Activity Log.
 - Added integration and static regression coverage for employee-saved output paths and shared open controls.
+
+
+## v1.3.1 – Day/Night Theme and Self Password Change
+- Added persistent Day and Night appearance toggle with smooth transitions and reduced-motion support.
+- Added self-service password change for every authenticated user, requiring current password and confirmation.
+- Reuses the existing authenticated `/api/auth/password` endpoint and existing password policy; no schema migration.
+- Added Android WebView wrapper project which loads the deployed FiberOps web application URL, so web releases automatically appear in the Android app.
+
+- Added Android Studio WebView wrapper project in `android-app/`; the live hosted web app is loaded from the configured Render HTTPS URL.
