@@ -1,3 +1,10 @@
+# FiberOps Task Logger — v1.4.1
+
+## v1.4.0 — Search and compact-window layout
+Task text search now filters existing rows without replacing the active input element, so continuous typing does not lose focus. It searches task name, subgroup, category, status and file path. Task search/filter controls have consistent heights and responsive grid breakpoints; row controls reflow on tablets and narrow phones to avoid uneven input boundaries and overflow.
+
+Upgrade by replacing the app files in the existing GitHub repository and pushing to Render. Keep `.git`, `DATABASE_URL`, `SETUP_KEY` and the existing Neon project unchanged. No database migration is required.
+
 ## v1.3.8 — Interactive Monitoring
 
 Monitoring KPIs, chart segments, delivery cards and report rows now open filtered record-level drill-downs. The Open Doubts / Queries KPI shows the current doubt/query task list; choosing Open Task navigates to the corresponding job, filters to the task, scrolls it into view and briefly highlights it. Job, task, delivery, employee, weekly and monthly charts provide contextual drill-downs. All changes are client-side navigation only and do not alter Neon records or the database schema.
@@ -267,3 +274,19 @@ Monitoring charts now use stable responsive canvas hosts, zero-duration redraws,
 
 ## Clearing an existing task note
 In Job Details, an Admin/Moderator or the task's assigned employee can use **Clear Note** beside a saved note. The app asks for confirmation, clears the current note after the server confirms the save, and preserves the previous note text in the append-only Activity Log under `Task Note Cleared`. Other employees cannot clear another employee's task note, and regular employees cannot clear notes on completed tasks. No Neon schema change is needed.
+
+
+## v1.3.9 Search Focus Fix
+
+The Task Search, Job Search and My To-Do Search inputs preserve keyboard focus and caret position when the page refreshes its filtered results. Browser autocomplete is disabled on these filter fields to avoid interrupting the typing experience. No database or environment-variable changes are required.
+
+
+## v1.4.1 — Partial Rendering and Page Restoration
+
+- Task status, assignment, note and file-path updates patch the affected task row rather than rebuilding the application shell.
+- Task-only Socket.IO snapshots update the changed rows and dependent panels in place, using stable comparison that tolerates PostgreSQL JSONB key ordering and only permits append-only activity history.
+- Job-list progress, personal To-Do cards and counters, Profile task summaries, Activity Log rows, Monitoring KPI values and mounted charts refresh selectively.
+- The current authenticated employee's last valid page, selected job, filters, dashboard report mode and scroll offset are saved as UI preferences only. No passwords, session tokens or business records are stored in browser storage.
+- Refreshing an existing authenticated session restores that employee's previous page. A fresh login still opens the Profile landing page; restricted tabs are checked against the current role.
+- Scroll position is saved on page hide and is not overwritten before its restoration completes.
+- Existing Neon JSONB storage, API contract, database records and environment variables remain unchanged. No migration is required.

@@ -1,3 +1,21 @@
+## v1.4.0 — Focus-stable task search and responsive task controls
+- Replaced full-page re-render on every task-search keystroke with in-place filtering of already-mounted task rows. Search input retains focus and caret naturally; no focus restoration hack is needed for this field.
+- Search now includes task name, subgroup, category, current status and saved file path.
+- Category cards hide when no row matches; visible completion counts and a no-results message update in place.
+- Rebuilt the task search/filter toolbar as a responsive grid with equal 40px control heights, aligned borders and consistent radii.
+- At tablet widths, the search spans the full row and category/status filters share equal columns. At phone widths, all controls stack in one clean column.
+- Task row assignment, file-path and status controls use a responsive two-column layout on compact windows and a single column on narrow phones, preventing uneven wrapping and clipped boundaries.
+- Preserved task ownership, audit history, status permissions, Neon storage and all existing data. Updated asset cache-busting to v1.4.0.
+
+# Changelog
+
+## 1.3.9 - Search Focus Fix
+- Fixed task, job and My To-Do search inputs losing focus after the first character.
+- Search rerenders now restore the focused input, caret/selection and page scroll position.
+- Disabled browser autocomplete on filtering fields to avoid native suggestion popups interrupting search.
+- Added static regression tests for all three search fields.
+- No database schema or Neon data changes.
+
 ## v1.3.8 — Clear current task notes safely
 - Added a permission-aware **Clear Note** action beside existing task notes in Job Details.
 - Clear action requires explicit confirmation and records the previous note text in a new append-only `Task Note Cleared` activity event.
@@ -162,3 +180,11 @@
 - Added Admin-only full JSON backup download and validated restore; restores never import old sessions and retain only the current Admin session.
 - Added typed Admin-only Project Data and User Data cleanup operations. Project cleanup retains append-only activity history; user cleanup retains the signed-in Admin and project records while clearing deleted-user task ownership.
 - Removed Android project and APK workflow as requested; this release is web-only.
+
+
+## v1.4.1 — Partial Rendering & View Restoration
+- Replaced full application re-renders after task status, assignment, note and file-path updates with targeted task-row updates.
+- Updated job-list progress, To-Do summaries/cards, Profile task counts, Activity Log rows, Monitoring KPI values and existing charts without replacing the app shell.
+- Added stable task-only Socket.IO snapshot detection with PostgreSQL JSONB-safe comparisons and append-only activity-log validation.
+- Persisted employee-specific page, selected job, filters, dashboard mode and scroll position as UI-only browser preferences; authenticated refresh restores the last permitted view while a fresh sign-in still opens Profile.
+- Preserved the existing Neon schema, business records and environment configuration; no database migration.

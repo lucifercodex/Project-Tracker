@@ -34,7 +34,7 @@ test('visual transitions are accessible and the page cache version is updated', 
   assert.match(html, /fiber-modal-in/);
   assert.match(html, /fiber-toast-in/);
   assert.match(html, /prefers-reduced-motion:\s*reduce/);
-  assert.match(html, /app\.js\?v=1\.3\.8/);
+  assert.match(html, /app\.js\?v=1\.4\.1/);
 });
 
 
@@ -51,8 +51,8 @@ test('rapid task dropdown saves keep audit history append-only and only confirm 
 });
 
 
-test('v1.3.8 retains the fluid full-width layout and live charts across every monitoring mode', () => {
-  assert.match(html, /app\.js\?v=1\.3\.8/);
+test('v1.4.1 retains the fluid full-width layout and live charts across every monitoring mode', () => {
+  assert.match(html, /app\.js\?v=1\.4\.1/);
   assert.match(html, /#app > main \{ width: 100%; max-width: none; min-width: 0; \}/);
   assert.match(html, /@media \(max-width: 640px\)/);
   assert.match(app, /function dashboardChartPanel\(/);
