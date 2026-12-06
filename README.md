@@ -1,4 +1,9 @@
-# FiberOps Task Logger — v1.3.4
+# FiberOps Task Logger — v1.3.5
+
+## v1.3.5 — Render regression hotfix
+
+This release fixes the critical page-rendering regression in v1.3.4. The authenticated render path now defines its HTML markup before the standard or chart-preserving DOM update. The boot splash also correctly writes to the app root. v1.3.4 chart stability behavior is retained.
+
 
 A secure multi-user task, job, attendance and monitoring application. This release supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development.
 

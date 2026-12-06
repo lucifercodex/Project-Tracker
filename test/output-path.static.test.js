@@ -23,7 +23,7 @@ const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 
 test('output path can be opened as a web URL or a Windows shared path with a safe fallback', () => {
   assert.match(app, /FiberOpsOutputPath\.toOpenUrl\(raw\)/);
-  assert.match(html, /output-path\.js\?v=1\.3\.4/);
+  assert.match(html, /output-path\.js\?v=1\.3\.5/);
   assert.match(app, /function openSharedOutputPath\(/);
   assert.match(app, /data-open-output-path=/);
   assert.match(app, /data-open-output-path/);
@@ -31,5 +31,5 @@ test('output path can be opened as a web URL or a Windows shared path with a saf
 });
 
 test('browser loads the updated shared-output-path UI asset', () => {
-  assert.match(html, /app\.js\?v=1\.3\.4/);
+  assert.match(html, /app\.js\?v=1\.3\.5/);
 });

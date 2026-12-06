@@ -1044,7 +1044,7 @@
 
     function renderBootSplash() {
       const app = document.getElementById('app');
-      const pageMarkup = `
+      app.innerHTML = `
         <section class="fiber-boot-screen">
           <div class="fiber-boot-grid"></div>
           <div class="fiber-boot-orbit orbit-one"></div><div class="fiber-boot-orbit orbit-two"></div>
@@ -1471,7 +1471,7 @@
       const canManageShifts = u.role === 'Admin' || u.role === 'Moderator';
 
       const app = document.getElementById('app');
-      app.innerHTML = `
+      const pageMarkup = `
         <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
           <div class="w-full px-4 sm:px-6 xl:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center gap-3">

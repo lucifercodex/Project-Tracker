@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.3.5 — Render regression hotfix
+
+- Fixed a critical render regression introduced in v1.3.4: the main render function now defines `pageMarkup` before using it, so dashboard and navigation event binding completes normally.
+- Restored boot splash rendering by assigning splash markup to the application root.
+- Added regression tests for both render paths and the boot splash.
+- Kept v1.3.4 stable-chart behavior and existing Neon storage/data model.
+
+
 ## v1.3.4 — Stable Monitoring graphs
 
 - Reduced graph jitter during live updates by disabling chart tween animations on redraw.
