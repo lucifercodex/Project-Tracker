@@ -1,12 +1,12 @@
-## v1.3.7 — Interactive Monitoring
+## v1.3.8 — Interactive Monitoring
 
 Monitoring KPIs, chart segments, delivery cards and report rows now open filtered record-level drill-downs. The Open Doubts / Queries KPI shows the current doubt/query task list; choosing Open Task navigates to the corresponding job, filters to the task, scrolls it into view and briefly highlights it. Job, task, delivery, employee, weekly and monthly charts provide contextual drill-downs. All changes are client-side navigation only and do not alter Neon records or the database schema.
 
-## v1.3.7 Interactive Monitoring update
+## v1.3.8 Interactive Monitoring update
 
 Monitoring charts now animate smoothly when the dashboard is first opened or when the user selects a different monitoring view. Live background synchronization and theme changes update existing chart instances without tweening, preserving the anti-jitter behavior. Users with reduced-motion enabled receive static chart entry.
 
-# FiberOps Task Logger — v1.3.7
+# FiberOps Task Logger — v1.3.8
 
 ## v1.3.6 — Render regression hotfix
 
@@ -263,3 +263,7 @@ Only Admin accounts can download or restore full JSON backups and run typed data
 ## v1.3.4 graph stability update
 
 Monitoring charts now use stable responsive canvas hosts, zero-duration redraws, debounced resizing, capped high-DPI rendering and reduced doughnut hover movement. Chart calculations and the existing Neon data model are unchanged.
+
+
+## Clearing an existing task note
+In Job Details, an Admin/Moderator or the task's assigned employee can use **Clear Note** beside a saved note. The app asks for confirmation, clears the current note after the server confirms the save, and preserves the previous note text in the append-only Activity Log under `Task Note Cleared`. Other employees cannot clear another employee's task note, and regular employees cannot clear notes on completed tasks. No Neon schema change is needed.

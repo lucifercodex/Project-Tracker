@@ -761,6 +761,47 @@
       };
     }
 
+    async function clearTaskNote(jobId, taskId) {
+      const job = state.jobs.find(item => item.id === jobId);
+      const task = job && job.tasks.find(item => item.id === taskId);
+      const user = getCurrentUser();
+      if (!job || !task || !String(task.note || '').trim()) return;
+      const isManager = user.role === 'Admin' || user.role === 'Moderator';
+      if (!isManager && (task.assignedTo !== user.id || task.locked)) {
+        showToast('Only the assigned employee or a manager can clear this note.', 'error');
+        return;
+      }
+      const previousNote = String(task.note);
+      openModal(`
+        <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
+          <div class="flex items-start gap-3 mb-3">
+            <div class="w-10 h-10 rounded-full bg-amber-50 text-amber-700 flex items-center justify-center"><i data-lucide="eraser" class="w-5 h-5"></i></div>
+            <div><h3 class="text-lg font-bold text-slate-900">Clear task note?</h3><p class="text-xs text-slate-500 mt-1">${esc(job.projectNumber)} · ${esc(task.name)}</p></div>
+          </div>
+          <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 whitespace-pre-wrap break-words">${esc(previousNote)}</div>
+          <p class="text-xs text-slate-500 mt-3">The note will be removed from the current task view. Its previous text will remain in the append-only Activity Log.</p>
+          <div class="flex justify-end gap-2 mt-4">
+            <button type="button" id="cancel-clear-task-note" class="px-4 py-2 border border-slate-300 rounded-lg text-sm">Cancel</button>
+            <button type="button" id="confirm-clear-task-note" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-sm font-semibold">Clear Note</button>
+          </div>
+        </div>`);
+      document.getElementById('cancel-clear-task-note').onclick = closeModal;
+      document.getElementById('confirm-clear-task-note').onclick = async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        button.textContent = 'Clearing…';
+        task.note = '';
+        task.updatedBy = user.name;
+        task.updatedAt = new Date().toISOString();
+        logActivity('Task Note Cleared', job.projectNumber, task.name, task.status, task.status, task.filePath, previousNote);
+        const saved = await saveState();
+        if (!saved) { closeModal(); return; }
+        closeModal();
+        render();
+        showToast(`Note cleared for "${task.name}". Previous text remains in Activity Log.`, 'success');
+      };
+    }
+
     async function handleTaskStatusChange(jobId, taskId, newStatus) {
       const job = state.jobs.find(j => j.id === jobId);
       const task = job && job.tasks.find(t => t.id === taskId);
@@ -1772,7 +1813,7 @@
                           <span class="text-[11px] text-slate-400">${esc(t.subgroup)}</span>
                           ${t.locked ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"><i data-lucide="lock" class="w-3 h-3"></i>Locked</span>` : ''}
                         </div>
-                        ${t.note ? `<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1 inline-block"><strong>Note:</strong> ${esc(t.note)}</p>` : ''}
+                        ${t.note ? `<div class="flex flex-wrap items-start gap-2 mt-1"><p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 inline-block whitespace-pre-wrap"><strong>Note:</strong> ${esc(t.note)}</p>${(canRevert || (t.assignedTo === u.id && !t.locked)) ? `<button type="button" data-clear-task-note="${esc(t.id)}" data-job-id="${esc(selectedJob.id)}" class="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 hover:text-rose-800 border border-rose-200 bg-rose-50 hover:bg-rose-100 rounded px-2 py-1" title="Clear current note; history is retained"><i data-lucide="eraser" class="w-3 h-3"></i>Clear Note</button>` : ''}</div>` : ''}
                         ${t.assignedTo ? `<p class="text-[11px] text-blue-700 mt-0.5">Assigned to ${esc((state.users.find(employee => employee.id === t.assignedTo) || {}).name || 'Unavailable employee')}</p>` : `<p class="text-[11px] text-slate-400 mt-0.5">Unassigned · the first user to update the status will automatically own this task</p>`}
                         ${t.updatedBy ? `<p class="text-[11px] text-slate-400 mt-0.5">Last updated by ${esc(t.updatedBy)} • ${formatDT(t.updatedAt)}</p>` : ''}
                       </div>
@@ -2658,6 +2699,10 @@
 
       document.querySelectorAll('[data-task-status]').forEach(sel => {
         sel.onchange = (e) => handleTaskStatusChange(sel.dataset.jobId, sel.dataset.taskStatus, e.target.value);
+      });
+
+      document.querySelectorAll('[data-clear-task-note]').forEach(button => {
+        button.onclick = () => clearTaskNote(button.dataset.jobId, button.dataset.clearTaskNote);
       });
 
       document.querySelectorAll('[data-task-path-input]').forEach(inp => {

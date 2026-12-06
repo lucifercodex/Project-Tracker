@@ -45,7 +45,7 @@ test('assignment notifications are persisted and delivered only to the assigned 
 });
 
 test('new asset cache version is 1.3.7 and the generated logo is served from same origin', () => {
-  assert.match(html, /app\.js\?v=1\.3\.7/);
-  assert.match(html, /output-path\.js\?v=1\.3\.7/);
+  assert.match(html, /app\.js\?v=1\.3\.8/);
+  assert.match(html, /output-path\.js\?v=1\.3\.8/);
   assert.match(app, /src="\/assets\/fiberops-logo\.png"/);
 });

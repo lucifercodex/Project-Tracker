@@ -1,3 +1,11 @@
+## v1.3.8 — Clear current task notes safely
+- Added a permission-aware **Clear Note** action beside existing task notes in Job Details.
+- Clear action requires explicit confirmation and records the previous note text in a new append-only `Task Note Cleared` activity event.
+- Only Admin/Moderator or the task's assigned employee can clear the current note; regular employees cannot clear notes on completed tasks.
+- The current task note is cleared only after the server confirms the save; failed saves restore the authoritative server state.
+- No database schema migration or existing production-data changes required.
+- Added regression tests for clear-note audit requirements, authorization UI and server-side validation.
+
 ## v1.3.7 — Interactive Monitoring drill-downs
 - Made the Open Doubts / Queries KPI open a filtered list of the exact tasks needing attention; each result opens its job, filters to the task, scrolls it into view and highlights it.
 - Added clickable chart segments/bars across Job Wise, Task Wise, Delivery Wise, Employee Wise, Weekly and Monthly monitoring. Selections open the matching jobs, tasks or activity records.

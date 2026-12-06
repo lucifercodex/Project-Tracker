@@ -352,7 +352,7 @@ function validateIncomingState(db, incoming, actor) {
   const clientActions = new Set([
     'Job Created', 'Job Details Updated', 'Job Output Path Updated', 'Job Status Updated',
     'Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated',
-    'Task Reverted', 'Query Resolved', 'Punch In', 'Punch Out'
+    'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Punch In', 'Punch Out'
   ]);
   const managerActions = new Set([
     'Job Created', 'Job Details Updated', 'Job Status Updated',
@@ -361,6 +361,7 @@ function validateIncomingState(db, incoming, actor) {
   for (const log of additions) {
     if (!log || !safeString(log.id, 100) || !/^[A-Za-z0-9_-]+$/.test(log.id) || log.userName !== actor.name || log.userRole !== actor.role || !safeString(log.action, 120) || !clientActions.has(log.action) || !safeString(log.projectNumber || '', 120) || !safeString(log.taskName || '', 200) || !safeString(log.note || '', 4000)) return 'Activity records must identify the signed-in user and use a supported action.';
     if (managerActions.has(log.action) && !manager) return 'Only Admin or Moderator can record this management action.';
+    if (log.action === 'Task Note Cleared' && !String(log.note || '').trim()) return 'Clearing a task note requires preserving the previous note in Activity Log.';
     if (log.action === 'Punch In') {
       const hasPunch = incoming.attendanceLogs.some(entry => !oldAttendanceIdExists(entry.id) && entry.userId === actor.id && !entry.punchOut);
       if (!hasPunch) return 'Punch In activity must correspond to a new open attendance record.';
@@ -383,7 +384,7 @@ function validateIncomingState(db, incoming, actor) {
       });
       if (!matched) return `${log.action} activity must correspond to a job change.`;
     }
-    if (['Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated', 'Task Reverted', 'Query Resolved'].includes(log.action)) {
+    if (['Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated', 'Task Note Cleared', 'Task Reverted', 'Query Resolved'].includes(log.action)) {
       const matched = [...oldJobs.entries()].some(([id, previousJob]) => {
         const nextJob = newJobs.get(id);
         if (!nextJob || (nextJob.projectNumber !== log.projectNumber && previousJob.projectNumber !== log.projectNumber)) return false;
@@ -395,6 +396,7 @@ function validateIncomingState(db, incoming, actor) {
           if (log.action === 'Task Reverted') return previousTask.status === 'Completed' && nextTask.status !== 'Completed';
           if (log.action === 'Query Resolved') return ['Have Doubt', 'Need Query Raise'].includes(previousTask.status) && !['Have Doubt', 'Need Query Raise'].includes(nextTask.status);
           if (log.action === 'Task File Path Updated') return previousTask.filePath !== nextTask.filePath;
+          if (log.action === 'Task Note Cleared') return Boolean(String(previousTask.note || '').trim()) && !String(nextTask.note || '').trim();
           return previousTask.status !== nextTask.status || previousTask.note !== nextTask.note || previousTask.filePath !== nextTask.filePath || previousTask.assignedTo !== nextTask.assignedTo;
         });
       });

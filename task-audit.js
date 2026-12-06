@@ -42,8 +42,13 @@ function requiredTaskAuditActions(previous, next, actorId) {
     actions.push('Task File Path Updated');
   }
 
-  // Preserve the existing audit convention for an isolated note edit.
-  if (!actions.length && previous.note !== next.note) {
+  // Clearing an existing note is a distinct, append-only audit event. The
+  // old note content is stored in that event so the current task can be cleared
+  // without erasing the historical record.
+  if (!statusChanged && previous.note && !next.note) {
+    actions.push('Task Note Cleared');
+  } else if (!actions.length && previous.note !== next.note) {
+    // Preserve the existing audit convention for adding/replacing a note.
     actions.push('Task Status Updated');
   }
 
