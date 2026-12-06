@@ -92,6 +92,32 @@
     #app .fiber-data-panel { box-shadow: 0 10px 28px rgba(15,23,42,.04); }
     #app .fiber-monitor-tabs { scrollbar-width: thin; }
     #app canvas { max-width: 100%; }
+
+    /* Stable Chart.js surfaces: fixed chart hosts prevent ResizeObserver feedback
+       and canvas intrinsic sizing from pushing cards during redraws. */
+    #app .fiber-chart-panel { min-width: 0; overflow: hidden; }
+    #app .fiber-chart-canvas-wrap {
+      position: relative;
+      display: block;
+      width: 100%;
+      height: clamp(16rem, 27vw, 19rem) !important;
+      min-height: 16rem;
+      max-height: 19rem;
+      min-width: 0;
+      overflow: hidden;
+      contain: layout paint;
+    }
+    #app .fiber-chart-canvas-wrap.fiber-chart-tall {
+      height: clamp(19rem, 34vw, 23rem) !important;
+      min-height: 19rem;
+      max-height: 23rem;
+    }
+    #app .fiber-chart-canvas-wrap canvas {
+      display: block !important;
+      width: 100% !important;
+      height: 100% !important;
+      max-width: 100% !important;
+    }
     @media (min-width: 1600px) {
       #app > main { padding-left: clamp(2rem, 3vw, 4rem); padding-right: clamp(2rem, 3vw, 4rem); }
     }
@@ -101,6 +127,8 @@
       #app > header > div > :last-child { margin-left: auto; }
     }
     @media (max-width: 640px) {
+      #app .fiber-chart-canvas-wrap { height: 17rem !important; min-height: 17rem; max-height: 17rem; }
+      #app .fiber-chart-canvas-wrap.fiber-chart-tall { height: 19rem !important; min-height: 19rem; max-height: 19rem; }
       #app > header > div { align-items: center; }
       #app > header nav { width: 100%; padding: .3rem; }
       #app > header nav button { padding: .5rem .65rem; }
@@ -301,7 +329,7 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/output-path.js?v=1.3.3" defer></script>
-  <script src="/app.js?v=1.3.3" defer></script>
+  <script src="/output-path.js?v=1.3.4" defer></script>
+  <script src="/app.js?v=1.3.4" defer></script>
 </body>
 </html>

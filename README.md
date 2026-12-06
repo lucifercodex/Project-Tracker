@@ -1,6 +1,14 @@
-# FiberOps Task Logger — v1.3.3
+# FiberOps Task Logger — v1.3.4
 
 A secure multi-user task, job, attendance and monitoring application. This release supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development.
+
+## v1.3.4 — Stable Monitoring graphs
+
+- Charts no longer animate through every live-state redraw, preventing visual jumps when workspace updates arrive.
+- Fixed responsive canvas containers to keep chart card heights stable across desktop, tablet and phone widths.
+- Debounced chart resize handling and capped device pixel ratio at 2 to reduce redraw cost on high-DPI screens.
+- Reduced doughnut hover movement and disabled animated tooltip transitions.
+- No changes to chart calculations, task data, Neon storage or server APIs.
 
 ## v1.3.3 — Stabilization, access control and restore safety
 
@@ -237,3 +245,8 @@ The `android-app/` folder contains an Android Studio WebView wrapper. It loads t
 
 ## v1.3.2 Admin data controls
 Only Admin accounts can download or restore full JSON backups and run typed data cleanup. Backups contain sensitive workspace information and must be stored securely. Restore requires a valid backup with at least one enabled Admin, invalidates other sessions, and retains the current Admin session. Project Data cleanup removes jobs/tasks while retaining append-only activity history. User Data cleanup removes all other accounts and attendance data, retains the current Admin and project data, and clears task assignees belonging to removed users. This release is web-only; Android files/workflows are intentionally excluded.
+
+
+## v1.3.4 graph stability update
+
+Monitoring charts now use stable responsive canvas hosts, zero-duration redraws, debounced resizing, capped high-DPI rendering and reduced doughnut hover movement. Chart calculations and the existing Neon data model are unchanged.

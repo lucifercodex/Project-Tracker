@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.3.4 — Stable Monitoring graphs
+
+- Reduced graph jitter during live updates by disabling chart tween animations on redraw.
+- Added fixed, responsive chart canvas hosts to prevent intrinsic canvas sizing and ResizeObserver feedback from changing card heights.
+- Debounced Chart.js resize handling and capped device pixel ratio at 2 to reduce resize/render churn on high-DPI displays.
+- Stabilized doughnut hover behavior and tooltip transitions.
+- Added defensive cleanup for any Chart.js instance already attached to a canvas.
+- Preserved all chart data calculations, Neon storage contracts, and existing dashboard views.
+
 ## v1.3.3 — Stabilization, access control and restore safety
 
 - Restricted attendance data in authenticated state responses and real-time synchronization: ordinary employees receive their own attendance records; Admins and Moderators retain authorized team-wide visibility.

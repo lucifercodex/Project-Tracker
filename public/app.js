@@ -265,7 +265,9 @@
         if (!serverState || !Array.isArray(serverState.jobs) || savesPending > 0) return;
         if (Number(serverState.revision || 0) <= Number(state.revision || 0)) return;
         applyServerState(serverState, true);
-        render();
+        // Keep live Chart.js canvases mounted while the dashboard data changes.
+        // Recreating them on every socket snapshot caused a visible flicker/jump.
+        render({ preserveCharts: state.activeTab === 'dashboard' });
       });
       socket.on('connect_error', () => { connectionState = 'degraded'; updateSyncIndicator(); });
       updateSyncIndicator();
@@ -1042,7 +1044,7 @@
 
     function renderBootSplash() {
       const app = document.getElementById('app');
-      app.innerHTML = `
+      const pageMarkup = `
         <section class="fiber-boot-screen">
           <div class="fiber-boot-grid"></div>
           <div class="fiber-boot-orbit orbit-one"></div><div class="fiber-boot-orbit orbit-two"></div>
@@ -1451,8 +1453,9 @@
       };
     }
 
-    function render() {
-      destroyCharts();
+    function render(options = {}) {
+      const preserveDashboardCharts = Boolean(options.preserveCharts && state.activeTab === 'dashboard' && chartInstances.length);
+      if (!preserveDashboardCharts) destroyCharts();
       const u = getCurrentUser();
       if (!u) {
         renderLoginPage();
@@ -1534,6 +1537,22 @@
           ${state.activeTab === 'admin' ? renderAdminTab(canManageUsers, canManageShifts) : ''}
         </main>
       `;
+
+      if (preserveDashboardCharts) {
+        const nextTree = document.createElement('div');
+        nextTree.innerHTML = pageMarkup;
+        // Move the existing chart panels, not just their canvases. Chart.js keeps
+        // its ResizeObserver attached to the same parent, avoiding resize churn.
+        for (const chart of chartInstances) {
+          const currentPanel = chart.canvas && chart.canvas.closest('.fiber-chart-panel');
+          const nextCanvas = chart.canvas && nextTree.querySelector(`#${chart.canvas.id}`);
+          const nextPanel = nextCanvas && nextCanvas.closest('.fiber-chart-panel');
+          if (currentPanel && nextPanel) nextPanel.replaceWith(currentPanel);
+        }
+        app.replaceChildren(...Array.from(nextTree.childNodes));
+      } else {
+        app.innerHTML = pageMarkup;
+      }
 
       applyTheme(getTheme(), false);
       if (window.lucide) lucide.createIcons();
@@ -1795,7 +1814,7 @@
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live data
             </span>
           </div>
-          <div class="relative ${heightClass} min-w-0">
+          <div class="fiber-chart-canvas-wrap ${heightClass.includes('h-80') || heightClass.includes('h-96') ? 'fiber-chart-tall' : ''}">
             <canvas id="${canvasId}" role="img" aria-label="${title}"></canvas>
           </div>
         </section>
@@ -1965,16 +1984,29 @@
       Chart.defaults.font.family = "Inter, system-ui, -apple-system, sans-serif";
       Chart.defaults.color = getTheme() === 'dark' ? '#b7c6da' : '#64748b';
       Chart.defaults.plugins.legend.labels.usePointStyle = true;
+      // Monitoring is refreshed as live workspace snapshots arrive. Disable
+      // per-redraw tweening so charts do not visibly jump when another user saves.
+      Chart.defaults.animation = false;
       const palette = { blue: '#3b82f6', green: '#10b981', amber: '#f59e0b', violet: '#8b5cf6', rose: '#f43f5e', slate: '#94a3b8', cyan: '#06b6d4', indigo: '#6366f1' };
       const themeGridColor = getTheme() === 'dark' ? 'rgba(148,163,184,.16)' : 'rgba(100,116,139,.12)';
       const themeTextColor = getTheme() === 'dark' ? '#b7c6da' : '#64748b';
       const common = {
         responsive: true,
         maintainAspectRatio: false,
-        animation: window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? false : { duration: 650, easing: 'easeOutQuart' },
+        // Stable dimensions and zero-duration redraws prevent resize/animation jitter.
+        resizeDelay: 160,
+        devicePixelRatio: Math.min(2, Math.max(1, Number(window.devicePixelRatio) || 1)),
+        normalized: true,
+        animation: false,
+        transitions: {
+          active: { animation: { duration: 0 } },
+          resize: { animation: { duration: 0 } },
+          show: { animation: { duration: 0 } },
+          hide: { animation: { duration: 0 } }
+        },
         interaction: { mode: 'index', intersect: false },
-        scales: { x: { ticks: { color: themeTextColor }, grid: { color: themeGridColor } }, y: { ticks: { color: themeTextColor }, grid: { color: themeGridColor } } },
-        plugins: { legend: { position: 'bottom', labels: { boxWidth: 9, boxHeight: 9, padding: 16, font: { size: 10, weight: '600' } } }, tooltip: { backgroundColor: '#0f172a', padding: 11, cornerRadius: 9, titleFont: { weight: '700' }, bodyFont: { size: 11 } } }
+        scales: { x: { ticks: { color: themeTextColor, maxRotation: 0, autoSkip: true }, grid: { color: themeGridColor } }, y: { ticks: { color: themeTextColor, autoSkip: true }, grid: { color: themeGridColor } } },
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 9, boxHeight: 9, padding: 16, font: { size: 10, weight: '600' } } }, tooltip: { backgroundColor: '#0f172a', padding: 11, cornerRadius: 9, titleFont: { weight: '700' }, bodyFont: { size: 11 }, animation: { duration: 0 } } }
       };
       const mount = (id, type, data, options = {}) => {
         const canvas = document.getElementById(id);
@@ -1989,10 +2021,21 @@
           canvas.parentElement.appendChild(note);
           return;
         }
-        const chart = new Chart(canvas, { type, data, options: { ...common, ...options, plugins: { ...common.plugins, ...(options.plugins || {}) } } });
+        const chartConfig = { type, data, options: { ...common, ...options, plugins: { ...common.plugins, ...(options.plugins || {}) } } };
+        // Reuse an existing chart on live socket refreshes; replacing datasets and
+        // updating without animation avoids blank frames and repeated canvas setup.
+        const previous = typeof Chart.getChart === 'function' ? Chart.getChart(canvas) : null;
+        if (previous) {
+          previous.data = data;
+          previous.options = chartConfig.options;
+          previous.update('none');
+          if (!chartInstances.includes(previous)) chartInstances.push(previous);
+          return;
+        }
+        const chart = new Chart(canvas, chartConfig);
         chartInstances.push(chart);
       };
-      const doughnutOptions = { cutout: '68%', plugins: { legend: { position: 'bottom' } } };
+      const doughnutOptions = { cutout: '68%', radius: '94%', hoverOffset: 0, spacing: 2, animation: false, plugins: { legend: { position: 'bottom' } } };
       const today = isoDaysOffset(0);
 
       if (state.dashboardMode === 'job') {
@@ -2007,9 +2050,9 @@
             { label: 'Not Started / Other', data: jobs.map(job => (job.tasks || []).filter(task => !['Completed', 'In Progress', 'QC Required', 'Have Doubt', 'Need Query Raise'].includes(task.status)).length), backgroundColor: palette.slate, borderRadius: 4 }
           ]
         }, { indexAxis: 'y', scales: { x: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { stacked: true, grid: { display: false } } }, plugins: { legend: { position: 'bottom' } } });
-        mount('dash-job-status', 'doughnut', { labels: JOB_STATUSES, datasets: [{ data: JOB_STATUSES.map(status => state.jobs.filter(job => job.status === status).length), backgroundColor: [palette.slate, palette.blue, palette.indigo, palette.violet, palette.amber, palette.rose, palette.green], borderWidth: 0, hoverOffset: 7 }] }, doughnutOptions);
+        mount('dash-job-status', 'doughnut', { labels: JOB_STATUSES, datasets: [{ data: JOB_STATUSES.map(status => state.jobs.filter(job => job.status === status).length), backgroundColor: [palette.slate, palette.blue, palette.indigo, palette.violet, palette.amber, palette.rose, palette.green], borderWidth: 0, hoverOffset: 0 }] }, doughnutOptions);
       } else if (state.dashboardMode === 'task') {
-        mount('dash-task-status', 'doughnut', { labels: TASK_STATUSES, datasets: [{ data: TASK_STATUSES.map(status => state.jobs.reduce((sum, job) => sum + (job.tasks || []).filter(task => task.status === status).length, 0)), backgroundColor: [palette.slate, palette.blue, palette.green, palette.violet, palette.amber, palette.rose], borderWidth: 0, hoverOffset: 7 }] }, doughnutOptions);
+        mount('dash-task-status', 'doughnut', { labels: TASK_STATUSES, datasets: [{ data: TASK_STATUSES.map(status => state.jobs.reduce((sum, job) => sum + (job.tasks || []).filter(task => task.status === status).length, 0)), backgroundColor: [palette.slate, palette.blue, palette.green, palette.violet, palette.amber, palette.rose], borderWidth: 0, hoverOffset: 0 }] }, doughnutOptions);
         const categories = {};
         state.jobs.forEach(job => (job.tasks || []).forEach(task => { const key = task.category || 'Other'; if (!categories[key]) categories[key] = { total: 0, complete: 0, attention: 0 }; categories[key].total++; if (task.status === 'Completed') categories[key].complete++; if (['Have Doubt', 'Need Query Raise'].includes(task.status)) categories[key].attention++; }));
         const entries = Object.entries(categories).sort((a, b) => b[1].total - a[1].total);
@@ -2017,7 +2060,7 @@
       } else if (state.dashboardMode === 'delivery') {
         const order = ['Delivered', 'Overdue', 'Due Today', 'Upcoming', 'Unscheduled'];
         const counts = order.map(bucket => state.jobs.filter(job => deliveryBucketForJob(job, today) === bucket).length);
-        mount('dash-delivery-status', 'doughnut', { labels: order, datasets: [{ data: counts, backgroundColor: [palette.green, palette.rose, palette.violet, palette.blue, palette.slate], borderWidth: 0, hoverOffset: 7 }] }, doughnutOptions);
+        mount('dash-delivery-status', 'doughnut', { labels: order, datasets: [{ data: counts, backgroundColor: [palette.green, palette.rose, palette.violet, palette.blue, palette.slate], borderWidth: 0, hoverOffset: 0 }] }, doughnutOptions);
         const jobs = [...state.jobs].sort((a, b) => String(a.dueDate || '9999-99-99').localeCompare(String(b.dueDate || '9999-99-99'))).slice(0, 30);
         mount('dash-delivery-readiness', 'bar', { labels: jobs.map(job => `${job.projectNumber}${job.dueDate ? ` · ${job.dueDate}` : ''}`), datasets: [{ label: 'Task completion %', data: jobs.map(job => { const tasks = job.tasks || []; return tasks.length ? Math.round(tasks.filter(task => task.status === 'Completed').length / tasks.length * 100) : 0; }), backgroundColor: jobs.map(job => { const bucket = deliveryBucketForJob(job, today); return bucket === 'Delivered' ? palette.green : bucket === 'Overdue' ? palette.rose : bucket === 'Due Today' ? palette.violet : palette.blue; }), borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, max: 100, ticks: { callback: value => `${value}%` }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: context => ` ${context.parsed.x}% complete` } } } });
       } else if (state.dashboardMode === 'employee') {
