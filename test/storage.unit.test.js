@@ -81,7 +81,9 @@ function temporaryDirectory() {
 
 test('workspace storage initializes persistent assignment notifications for existing Neon payloads', () => {
   assert.deepEqual(emptyDB().assignmentNotifications, []);
+  assert.deepEqual(emptyDB().forecastPlans, []);
   assert.deepEqual(normalizeDB({ schemaVersion: 2 }).assignmentNotifications, []);
+  assert.deepEqual(normalizeDB({ schemaVersion: 2 }).forecastPlans, []);
 });
 
 test('local file storage keeps state across initialization and creates a backup', async t => {
@@ -167,4 +169,16 @@ test('Neon store persists state and rejects stale app-instance writes', async t 
   const latestSnapshot = await first.latestSafetyBackup();
   assert.equal(snapshot.id, latestSnapshot.id);
   await assert.doesNotReject(first.health());
+});
+
+test('file storage selects the newest safety backup even when reason labels sort differently', async t => {
+  const dataDir = temporaryDirectory();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const store = await createStorage({ dataDir, nodeEnv: 'test' });
+  const first = await store.createSafetyBackup(store.read(), 'zz-first-reason');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const second = await store.createSafetyBackup(store.read(), 'aa-second-reason');
+  const latest = await store.latestSafetyBackup();
+  assert.equal(latest.id, second.id);
+  assert.notEqual(latest.id, first.id);
 });

@@ -11,6 +11,8 @@ const { validateBackupEnvelope, validateBackupData } = require('./backup-validat
 const { attendanceForViewer, activityLogsForViewer, mergeAttendanceForEmployee } = require('./state-security');
 const { createAssignmentNotifications, backfillExistingAssignments, pendingAssignmentNotifications, acknowledgeAssignmentNotifications } = require('./assignment-notifications');
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
+const { validateForecastPlans } = require('./forecast-planning');
+const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
@@ -84,7 +86,9 @@ function publicState(db, viewer = null) {
     jobs: db.jobs,
     activityLogs: activityLogsForViewer(db.activityLogs, viewer),
     // Attendance is private by default. Only managers receive the full team view.
-    attendanceLogs: attendanceForViewer(db.attendanceLogs, viewer)
+    attendanceLogs: attendanceForViewer(db.attendanceLogs, viewer),
+    forecastPlans: Array.isArray(db.forecastPlans) ? db.forecastPlans : [],
+    appTimeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata'
   };
 }
 
@@ -243,6 +247,9 @@ function validateIncomingState(db, incoming, actor) {
     return 'Invalid state payload.';
   }
   if (incoming.jobs.length > 10000 || incoming.activityLogs.length > 50000 || incoming.attendanceLogs.length > 50000) return 'The submitted data exceeds the permitted size.';
+  if (incoming.forecastPlans !== undefined && !Array.isArray(incoming.forecastPlans)) return 'Forecast plans must be supplied as an array.';
+  const forecastError = validateForecastPlans(Array.isArray(incoming.forecastPlans) ? incoming.forecastPlans : (db.forecastPlans || []), db.forecastPlans || [], actor.role);
+  if (forecastError) return forecastError;
 
   const admin = actor.role === 'Admin';
   const manager = admin || actor.role === 'Moderator';
@@ -263,7 +270,7 @@ function validateIncomingState(db, incoming, actor) {
     const old = oldJobs.get(job.id);
     if (!old) {
       if (!manager) return 'Only Admin or Moderator can create jobs.';
-      if (!JOB_STATUSES.has(job.status)) return 'The new job has an invalid status.';
+      if (!JOB_STATUSES.has(job.status) || job.status === 'Completed') return 'A new job cannot be created as Completed. Change its status to Completed when it is actually submitted so the delivery date is recorded.';
       if (db.jobs.some(j => j.projectNumber.toLowerCase() === String(job.projectNumber).toLowerCase())) return `Project number ${job.projectNumber} already exists.`;
       if (!incoming.activityLogs.some(log => log && log.action === 'Job Created' && log.projectNumber === job.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Creating a job requires a Job Created activity log.';
     } else {
@@ -375,14 +382,20 @@ function validateIncomingState(db, incoming, actor) {
     }
     if (log.action === 'Job Created' && !incoming.jobs.some(job => !oldJobs.has(job.id) && job.projectNumber === log.projectNumber)) return 'Job Created activity must correspond to a new job.';
     if (['Job Details Updated', 'Job Output Path Updated', 'Job Status Updated'].includes(log.action)) {
-      const matched = [...oldJobs.entries()].some(([id, previous]) => {
+      const matchedEntry = [...oldJobs.entries()].find(([id, previous]) => {
         const next = newJobs.get(id);
         if (!next || (next.projectNumber !== log.projectNumber && previous.projectNumber !== log.projectNumber)) return false;
         if (log.action === 'Job Details Updated') return ['state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath'].some(key => !same(previous[key], next[key]));
         if (log.action === 'Job Output Path Updated') return previous.outputFilePath !== next.outputFilePath;
         return previous.status !== next.status;
       });
-      if (!matched) return `${log.action} activity must correspond to a job change.`;
+      if (!matchedEntry) return `${log.action} activity must correspond to a job change.`;
+      if (log.action === 'Job Status Updated' && log.newStatus === 'Completed') {
+        const [jobId, previousJob] = matchedEntry;
+        // Snapshot the due date on the server at the exact completion transition.
+        // Later edits to the job due date must not rewrite historical delivery performance.
+        log.note = `Due date at delivery: ${previousJob.dueDate || 'Unscheduled'}`;
+      }
     }
     if (['Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated', 'Task Note Cleared', 'Task Reverted', 'Query Resolved'].includes(log.action)) {
       const matched = [...oldJobs.entries()].some(([id, previousJob]) => {
@@ -840,6 +853,82 @@ app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'
   res.json({ ok: true, state: next });
 }));
 
+// Admin-only, separate Project Data and User Data backup/restore workflows.
+// These exports intentionally keep the existing Neon JSONB workspace schema.
+app.get('/api/admin/data/:type/download', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const type = String(req.params.type || '');
+  if (!['projects', 'users'].includes(type)) return res.status(404).json({ ok: false, error: 'Unknown data backup type.' });
+  const db = readDB();
+  const backup = createTypedDataBackup(type, db);
+  const body = Buffer.from(JSON.stringify(backup, null, 2), 'utf8');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const label = type === 'projects' ? 'project-data' : 'user-data';
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="fiberops-${label}-${stamp}.json"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Length', String(body.length));
+  res.send(body);
+}));
+
+app.post('/api/admin/data/:type/restore', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const type = String(req.params.type || '');
+  if (!['projects', 'users'].includes(type)) return res.status(404).json({ ok: false, error: 'Unknown data restore type.' });
+  const envelope = validateTypedDataBackup(req.body, type);
+  if (envelope.error) return res.status(400).json({ ok: false, error: envelope.error });
+
+  const current = clone(readDB());
+  const data = envelope.data;
+  let restored = clone(current);
+  let note = '';
+
+  if (type === 'projects') {
+    restored.jobs = clone(data.jobs);
+    restored.forecastPlans = clone(data.forecastPlans);
+    restored.assignmentNotifications = clone(data.assignmentNotifications);
+    // Activity history is append-only: merge missing events without changing or removing current entries.
+    restored.activityLogs = mergeNewEntries(current.activityLogs || [], data.activityLogs || []);
+    const validationError = validateBackupData(restored, req.auth.user.id);
+    if (validationError) return res.status(400).json({ ok: false, error: `Project restore rejected: ${validationError}` });
+    note = `${restored.jobs.length} jobs restored; historical activity merged without editing existing entries.`;
+  } else {
+    restored.users = clone(data.users);
+    restored.attendanceLogs = clone(data.attendanceLogs);
+    const restoredUsers = new Map(restored.users.map(user => [user.id, user]));
+    let unassignedCount = 0;
+    for (const job of restored.jobs) {
+      for (const task of job.tasks || []) {
+        if (task.assignedTo && (!restoredUsers.has(task.assignedTo) || restoredUsers.get(task.assignedTo).enabled === false)) {
+          task.assignedTo = '';
+          unassignedCount += 1;
+        }
+      }
+    }
+    restored.assignmentNotifications = (restored.assignmentNotifications || []).filter(item => {
+      const job = restored.jobs.find(candidate => candidate.id === item.jobId);
+      const task = job && (job.tasks || []).find(candidate => candidate.id === item.taskId);
+      return restoredUsers.has(item.userId) && restoredUsers.get(item.userId).enabled !== false && task && task.assignedTo === item.userId;
+    });
+    const validationError = validateBackupData(restored, req.auth.user.id);
+    if (validationError) return res.status(400).json({ ok: false, error: `User restore rejected: ${validationError}` });
+    // Do not revive sessions from the imported user file. Keep only this Admin session.
+    restored.sessions = [req.auth.session];
+    note = `${restored.users.length} user accounts restored; ${restored.attendanceLogs.length} attendance records restored; ${unassignedCount} task assignments cleared because their users were absent from this backup.`;
+  }
+
+  const safetyBackup = await storage.createSafetyBackup(current, `pre-${type}-data-restore`);
+  appendActivity(restored, req.auth.user, type === 'projects' ? 'Project Data Restored' : 'User Data Restored', '', '', '', '', '', note);
+  restored.revision = Math.max(Number(current.revision) || 0, Number(restored.revision) || 0) + 1;
+  restored.updatedAt = new Date().toISOString();
+  await writeDB(restored);
+  if (type === 'users') {
+    for (const socket of io.sockets.sockets.values()) {
+      if (socket.data.sessionTokenHash !== req.auth.session.tokenHash) socket.disconnect(true);
+    }
+  }
+  emitStateSync(restored);
+  res.json({ ok: true, type, state: publicState(restored, req.auth.user), safetyBackupId: safetyBackup.id, message: `${type === 'projects' ? 'Project' : 'User'} data restored successfully. An automatic pre-restore safety copy was created. ${note}` });
+}));
+
 // Admin-only full workspace backup, restore and typed cleanup.
 app.get('/api/admin/backup', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
   const db = readDB();
@@ -889,9 +978,11 @@ app.post('/api/admin/cleanup', requireAuth, requireRole('Admin'), asyncRoute(asy
   const expected = type === 'projects' ? 'DELETE PROJECT DATA' : type === 'users' ? 'DELETE USER DATA' : '';
   if (!expected || confirmation !== expected) return res.status(400).json({ ok: false, error: `Type ${expected || 'a valid cleanup category'} exactly to confirm.` });
   const db = readDB();
+  const cleanupSafetyBackup = await storage.createSafetyBackup(db, `pre-${type}-cleanup`);
   if (type === 'projects') {
     const count = db.jobs.length;
     db.jobs = [];
+    db.forecastPlans = [];
     db.assignmentNotifications = [];
     // Activity history is intentionally retained as an append-only audit trail.
     appendActivity(db, req.auth.user, 'Project Data Cleanup', '', '', '', '', '', `${count} jobs removed`);
@@ -909,8 +1000,13 @@ app.post('/api/admin/cleanup', requireAuth, requireRole('Admin'), asyncRoute(asy
   }
   db.revision += 1;
   await writeDB(db);
+  if (type === 'users') {
+    for (const socket of io.sockets.sockets.values()) {
+      if (socket.data.sessionTokenHash !== req.auth.session.tokenHash) socket.disconnect(true);
+    }
+  }
   emitStateSync(db);
-  res.json({ ok: true, type, state: publicState(db, req.auth.user), message: type === 'projects' ? 'Project data removed. Activity history retained.' : 'User data removed. Current Admin account and project records retained.' });
+  res.json({ ok: true, type, safetyBackupId: cleanupSafetyBackup.id, state: publicState(db, req.auth.user), message: type === 'projects' ? 'Project data removed. Activity history retained. A pre-cleanup safety backup was created.' : 'User data removed. Current Admin account and project records retained. A pre-cleanup safety backup was created.' });
 }));
 
 app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Moderator'), asyncRoute(async (req, res) => {
@@ -994,7 +1090,7 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     // look like mass deletion attempts, and reject forged cross-user attendance.
     const attendanceMerge = mergeAttendanceForEmployee(db.attendanceLogs, state && state.attendanceLogs, req.auth.user);
     if (attendanceMerge.error) return res.status(403).json({ ok: false, error: attendanceMerge.error, state: publicState(db, req.auth.user) });
-    effectiveState = { ...state, attendanceLogs: attendanceMerge.logs };
+    effectiveState = { ...state, attendanceLogs: attendanceMerge.logs, forecastPlans: Array.isArray(state && state.forecastPlans) ? state.forecastPlans : (db.forecastPlans || []) };
     const validationError = validateIncomingState(db, effectiveState, req.auth.user);
     if (validationError) return res.status(403).json({ ok: false, error: validationError, state: publicState(db, req.auth.user) });
     const newAssignmentNotifications = createAssignmentNotifications(db.jobs, effectiveState.jobs, req.auth.user);
@@ -1041,6 +1137,15 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
         'Unassigned', req.auth.user.name, '', 'Automatically assigned to the first user who updated its status.');
     }
     db.attendanceLogs = clone(effectiveState.attendanceLogs);
+    const previousForecastPlans = db.forecastPlans || [];
+    db.forecastPlans = clone(effectiveState.forecastPlans || previousForecastPlans);
+    for (const plan of db.forecastPlans) {
+      const previousPlan = previousForecastPlans.find(item => item.month === plan.month);
+      if (!previousPlan || !same(previousPlan, plan)) {
+        plan.updatedAt = new Date().toISOString();
+        plan.updatedBy = req.auth.user.name;
+      }
+    }
     db.revision += 1;
     await writeDB(db);
     const next = publicState(db, req.auth.user);

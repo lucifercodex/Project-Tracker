@@ -4,6 +4,7 @@ const ROLES = new Set(['Admin', 'Moderator', 'User']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed']);
 const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
+const { validateForecastPlans } = require('./forecast-planning');
 const text = (v, max = 4000, required = false) => typeof v === 'string' && v.length <= max && (!required || Boolean(v.trim()));
 const uniqueBy = (items, key) => new Set(items.map(item => item && item[key])).size === items.length;
 const validId = v => text(v, 100, true) && /^[A-Za-z0-9_-]+$/.test(v);
@@ -28,6 +29,8 @@ function validateBackupData(db, currentAdminId) {
     if (!Array.isArray(db[key])) return `Backup is missing the ${key} collection.`;
   }
   const notifications = Array.isArray(db.assignmentNotifications) ? db.assignmentNotifications : [];
+  const forecastError = validateForecastPlans(Array.isArray(db.forecastPlans) ? db.forecastPlans : [], [], 'Admin');
+  if (forecastError) return `Backup forecast data is invalid: ${forecastError}`;
   if (db.users.length < 1 || db.users.length > 5000 || db.jobs.length > 10000 || db.activityLogs.length > 500000 || db.attendanceLogs.length > 500000 || notifications.length > 50000) {
     return 'Backup exceeds supported workspace limits.';
   }

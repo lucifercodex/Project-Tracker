@@ -16,6 +16,7 @@ function emptyDB() {
     activityLogs: [],
     attendanceLogs: [],
     assignmentNotifications: [],
+    forecastPlans: [],
     sessions: [],
     createdAt: now,
     updatedAt: now
@@ -24,7 +25,7 @@ function emptyDB() {
 
 function normalizeDB(value) {
   const db = { ...emptyDB(), ...(value && typeof value === 'object' ? value : {}) };
-  for (const key of ['users', 'jobs', 'activityLogs', 'attendanceLogs', 'assignmentNotifications', 'sessions']) {
+  for (const key of ['users', 'jobs', 'activityLogs', 'attendanceLogs', 'assignmentNotifications', 'forecastPlans', 'sessions']) {
     if (!Array.isArray(db[key])) db[key] = [];
   }
   db.revision = Number.isFinite(Number(db.revision)) ? Number(db.revision) : 0;
@@ -105,9 +106,12 @@ class FileStorage {
   async latestSafetyBackup() {
     const backupDir = path.join(this.backupDir, 'safety');
     if (!fs.existsSync(backupDir)) return null;
-    const files = fs.readdirSync(backupDir).filter(name => name.endsWith('.json')).sort();
+    const files = fs.readdirSync(backupDir).filter(name => name.endsWith('.json'));
     if (!files.length) return null;
-    const file = path.join(backupDir, files[files.length - 1]);
+    // Backup filenames include a reason before the timestamp, so lexical order
+    // does not reliably identify the newest backup across different reasons.
+    files.sort((a, b) => fs.statSync(path.join(backupDir, b)).mtimeMs - fs.statSync(path.join(backupDir, a)).mtimeMs);
+    const file = path.join(backupDir, files[0]);
     return { id: file, body: fs.readFileSync(file) };
   }
 

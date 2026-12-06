@@ -122,7 +122,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=1.3.7`);
+  const appJs = await fetch(`${base}/app.js?v=1.4.3`);
   assert.equal(appJs.status, 200);
   const appSource = await appJs.text();
   assert.match(appSource, /initializeApp\(\)/);
@@ -227,6 +227,32 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.ok(createUser.data.temporaryPassword);
   assert.ok(!JSON.stringify(createUser.data.state).includes('passwordHash'));
   let employee = createUser.data.user;
+
+  // Typed Admin Data Management exports and restores are isolated by type.
+  const projectExportResponse = await fetch(`${base}/api/admin/data/projects/download`, { headers: { Cookie: adminCookie } });
+  assert.equal(projectExportResponse.status, 200);
+  const projectExport = await projectExportResponse.json();
+  assert.equal(projectExport.format, 'fiberops-project-data-backup');
+  assert.ok(projectExport.data.jobs.some(job => job.id === newJobId));
+  assert.ok(Array.isArray(projectExport.data.forecastPlans));
+  assert.ok(!('users' in projectExport.data));
+  const userExportResponse = await fetch(`${base}/api/admin/data/users/download`, { headers: { Cookie: adminCookie } });
+  assert.equal(userExportResponse.status, 200);
+  const userExport = await userExportResponse.json();
+  assert.equal(userExport.format, 'fiberops-user-data-backup');
+  assert.ok(userExport.data.users.some(user => user.id === employee.id && user.passwordHash && user.passwordSalt));
+  assert.ok(Array.isArray(userExport.data.attendanceLogs));
+  assert.ok(!('sessions' in userExport.data));
+  assert.ok(!('jobs' in userExport.data));
+  const wrongTypedRestore = await send(base, '/api/admin/data/projects/restore', { method: 'POST', cookie: adminCookie, body: userExport });
+  assert.equal(wrongTypedRestore.response.status, 400, 'Project restore must reject a User Data backup');
+  const projectRestore = await send(base, '/api/admin/data/projects/restore', { method: 'POST', cookie: adminCookie, body: projectExport });
+  assert.equal(projectRestore.response.status, 200, JSON.stringify(projectRestore.data));
+  assert.ok(projectRestore.data.state.jobs.some(job => job.id === newJobId));
+  const userRestore = await send(base, '/api/admin/data/users/restore', { method: 'POST', cookie: adminCookie, body: userExport });
+  assert.equal(userRestore.response.status, 200, JSON.stringify(userRestore.data));
+  assert.ok(userRestore.data.state.users.some(user => user.id === employee.id));
+  assert.match(userRestore.data.message, /safety copy was created/i);
   const editProfile = await send(base, `/api/users/${employee.id}`, {
     method: 'PATCH', cookie: adminCookie,
     body: { name: 'Edited Test Employee', employeeId: 'EMP-001-EDIT', initials: 'ETE' }
@@ -248,6 +274,10 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.equal(employeeLogin.response.status, 200);
   const employeeCookie = cookieFrom(employeeLogin.response);
   assert.equal(employeeLogin.data.user.mustChangePassword, true);
+  const forbiddenProjectBackup = await fetch(`${base}/api/admin/data/projects/download`, { headers: { Cookie: employeeCookie } });
+  assert.equal(forbiddenProjectBackup.status, 403, 'ordinary employees cannot download Project Data backups');
+  const forbiddenUserRestore = await send(base, '/api/admin/data/users/restore', { method: 'POST', cookie: employeeCookie, body: {} });
+  assert.equal(forbiddenUserRestore.response.status, 403, 'ordinary employees cannot restore User Data');
   const blockedBeforePassword = await send(base, '/api/state', { cookie: employeeCookie });
   assert.equal(blockedBeforePassword.response.status, 428);
 

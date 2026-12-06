@@ -290,3 +290,18 @@ The Task Search, Job Search and My To-Do Search inputs preserve keyboard focus a
 - Refreshing an existing authenticated session restores that employee's previous page. A fresh login still opens the Profile landing page; restricted tabs are checked against the current role.
 - Scroll position is saved on page hide and is not overwritten before its restoration completes.
 - Existing Neon JSONB storage, API contract, database records and environment variables remain unchanged. No migration is required.
+
+## v1.4.3 — Forecast and split Admin data controls
+
+### Delivery calendar and forecasts
+- Weekly history uses Monday–Sunday calendar weeks and preserves historical periods.
+- Delivery Calendar displays job delivery events by local calendar date.
+- Forecast & Planning displays previous, current and upcoming months. Admins and Moderators can set monthly job targets, weekly numeric targets and individual planned jobs. All employees can view the forecast.
+- Job delivery events are derived from job-level transitions to `Completed`; the due date is captured in the activity event, so later due-date edits do not rewrite historical on-time/overdue classification.
+
+### Admin Panel: Project Data and User Data
+The Admin Panel now has two separate sections, each with Download, Restore and Clean buttons.
+- **Project Data** includes jobs/tasks, assignments, output paths, assignment notifications, forecast plans and activity history. Restore replaces project records and merges unseen activity events without editing existing audit history. Clean removes jobs, tasks, assignment notifications and forecast plans while retaining audit history.
+- **User Data** includes employee accounts (password hashes/salts) and attendance history. It excludes session tokens. Restore replaces user and attendance records, clears task ownership for employees absent from the backup, retains the current Admin session and signs out other sessions. Clean retains the current Admin and project data, clears other user accounts/attendance and removes stale assignments.
+- Each restore and clean action creates a server-side pre-operation safety backup. Backup files contain confidential information and must be stored securely. Project and User backups are not interchangeable.
+- All typed download, restore and clean APIs require an Admin role on the server. The matching Restore action also accepts a full-workspace backup or server-generated pre-operation safety copy and restores only the selected data category. If a Project Data backup references employees absent from the current workspace, restore the matching User Data backup first. No Neon schema migration is required; the existing JSONB workspace is retained.

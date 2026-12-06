@@ -159,6 +159,8 @@
         jobs: [],
         activityLogs: [],
         attendanceLogs: [],
+        forecastPlans: [],
+        appTimeZone: 'Asia/Kolkata',
         revision: 0,
         currentUserId: null,
         activeTab: 'profile',
@@ -246,15 +248,16 @@
         jobSearchQuery: viewSource.jobSearchQuery || '',
         jobStatusFilter: viewSource.jobStatusFilter || 'All',
         dashboardMode: viewSource.dashboardMode || 'job',
+        calendarMonthKey: validMonthKey(viewSource.calendarMonthKey) ? viewSource.calendarMonthKey : currentMonthKey(),
         searchQuery: viewSource.searchQuery || '',
         statusFilter: viewSource.statusFilter || 'All',
         categoryFilter: viewSource.categoryFilter || 'All'
       };
-      state = { ...serverState, ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
+      state = { ...serverState, forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
     }
 
     const VIEW_STATE_STORAGE_PREFIX = 'fiberops-view-state:v1:';
-    const VALID_VIEW_TABS = new Set(['profile', 'jobs', 'todo', 'dashboard', 'activity', 'attendance', 'admin']);
+    const VALID_VIEW_TABS = new Set(['profile', 'jobs', 'todo', 'dashboard', 'calendar', 'forecast', 'activity', 'attendance', 'admin']);
     let pendingViewScrollRestore = null;
 
     function viewStateStorageKey(userId) {
@@ -272,6 +275,7 @@
         jobStatusFilter: state.jobStatusFilter || 'All',
         showArchivedJobs: Boolean(state.showArchivedJobs),
         dashboardMode: state.dashboardMode || 'job',
+        calendarMonthKey: state.calendarMonthKey || currentMonthKey(),
         searchQuery: state.searchQuery || '',
         statusFilter: state.statusFilter || 'All',
         categoryFilter: state.categoryFilter || 'All',
@@ -304,6 +308,7 @@
       state.showArchivedJobs = Boolean(saved.showArchivedJobs);
       const dashboardModes = new Set(['job', 'task', 'delivery', 'employee', 'weekly', 'monthly']);
       state.dashboardMode = dashboardModes.has(saved.dashboardMode) ? saved.dashboardMode : 'job';
+      state.calendarMonthKey = validMonthKey(saved.calendarMonthKey) ? saved.calendarMonthKey : currentMonthKey();
       state.searchQuery = typeof saved.searchQuery === 'string' ? saved.searchQuery.slice(0, 250) : '';
       state.statusFilter = TASK_STATUSES.includes(saved.statusFilter) || saved.statusFilter === 'All' ? saved.statusFilter : 'All';
       state.categoryFilter = TASK_TEMPLATE.some(item => item.category === saved.categoryFilter) || saved.categoryFilter === 'All' ? saved.categoryFilter : 'All';
@@ -350,7 +355,7 @@
 
     async function saveState(broadcast = true) {
       if (!broadcast || !currentSessionUser) return true;
-      const snapshot = JSON.parse(JSON.stringify({ jobs: state.jobs, activityLogs: state.activityLogs, attendanceLogs: state.attendanceLogs }));
+      const snapshot = JSON.parse(JSON.stringify({ jobs: state.jobs, activityLogs: state.activityLogs, attendanceLogs: state.attendanceLogs, forecastPlans: state.forecastPlans || [] }));
       let saved = false;
       savesPending += 1;
       updateSyncIndicator();
@@ -671,7 +676,7 @@
             <div class="sm:col-span-2">
               <label class="block text-xs font-semibold text-slate-600 mb-1">Initial Job Status</label>
               <select name="status" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                ${JOB_STATUSES.map(s => `<option value="${s}">${s}</option>`).join('')}
+                ${JOB_STATUSES.filter(s => s !== 'Completed').map(s => `<option value="${s}">${s}</option>`).join('')}
               </select>
             </div>
             <div class="sm:col-span-2 flex justify-end gap-2 pt-2">
@@ -1095,7 +1100,7 @@
       showToast('Shared job output path saved for all users');
     }
 
-    function updateJobStatus(jobId, newStatus) {
+    async function updateJobStatus(jobId, newStatus) {
       const current = getCurrentUser();
       if (!current || !['Admin', 'Moderator'].includes(current.role)) { showToast('Only Admin or Moderator can change job status.', 'error'); render(); return; }
       const job = state.jobs.find(j => j.id === jobId);
@@ -1103,8 +1108,12 @@
       const old = job.status;
       job.status = newStatus;
       logActivity('Job Status Updated', job.projectNumber, 'Job Level', old, newStatus, job.outputFilePath, '');
-      saveState();
-      render();
+      const saved = await saveState();
+      if (!saved) return;
+      if (state.activeTab === 'dashboard') {
+        updateDashboardKpis();
+        initDashboardCharts({ animate: false });
+      } else render();
       showToast(`Job ${job.projectNumber} → ${newStatus}`);
     }
 
@@ -1943,6 +1952,8 @@
                 { id: 'jobs', label: 'Jobs & Tasks', icon: 'folder-kanban' },
                 { id: 'todo', label: 'My To-Do', icon: 'list-checks' },
                 { id: 'dashboard', label: 'Monitoring', icon: 'bar-chart-3' },
+                { id: 'calendar', label: 'Delivery Calendar', icon: 'calendar-days' },
+                { id: 'forecast', label: 'Forecast & Planning', icon: 'calendar-range' },
                 { id: 'activity', label: 'Activity Log', icon: 'history' },
                 { id: 'attendance', label: 'Shifts & OT', icon: 'clock' },
                 ...(canManageShifts ? [{ id: 'admin', label: canManageUsers ? 'Users & Shifts' : 'Assign Shifts', icon: 'users' }] : [])
@@ -1983,6 +1994,8 @@
           ${state.activeTab === 'jobs' ? renderJobsTab(canCreateJob) : ''}
           ${state.activeTab === 'todo' ? renderTodoTab() : ''}
           ${state.activeTab === 'dashboard' ? renderDashboardTab() : ''}
+          ${state.activeTab === 'calendar' ? renderCalendarTab() : ''}
+          ${state.activeTab === 'forecast' ? renderForecastTab() : ''}
           ${state.activeTab === 'activity' ? renderActivityTab() : ''}
           ${state.activeTab === 'attendance' ? renderAttendanceTab() : ''}
           ${state.activeTab === 'admin' ? renderAdminTab(canManageUsers, canManageShifts) : ''}
@@ -2510,13 +2523,10 @@
         const label = state.dashboardMode === 'weekly' ? 'Weekly' : 'Monthly';
         contentHtml = `
           <div class="grid grid-cols-1 2xl:grid-cols-2 gap-4 min-w-0">
-            ${dashboardChartPanel(`${label} Work Trend`, 'Task completions, doubts/queries and jobs delivered from recorded activity history', 'dash-period-trend', 'h-80 sm:h-96')}
-            ${dashboardChartPanel(`${label} Workload Snapshot`, 'Tasks touched and completion activity by time period', 'dash-period-workload', 'h-80 sm:h-96')}
+            ${dashboardChartPanel(`${label} Work Trend`, 'Task completions and doubts/queries from permanent activity history', 'dash-period-trend', 'h-80 sm:h-96')}
+            ${dashboardChartPanel(`${label} Workload Snapshot`, 'Recorded task updates and task completions by calendar period', 'dash-period-workload', 'h-80 sm:h-96')}
+            <div class="2xl:col-span-2">${dashboardChartPanel(`${label} Job Delivery Trend`, 'Jobs entering active production and jobs delivered in each calendar period', 'dash-delivery-trend', 'h-80 sm:h-96')}</div>
           </div>
-          <section class="fiber-data-panel bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0"><div class="px-4 sm:px-5 py-4 border-b border-slate-100"><h3 class="text-sm font-bold text-slate-900">${label} Activity Detail</h3><p class="text-xs text-slate-500 mt-1">Underlying events used to calculate the charts · Select Open to view the related task</p></div><div class="overflow-x-auto custom-scroll"><table class="w-full min-w-[820px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Timestamp</th><th class="px-4 py-3">Employee</th><th class="px-4 py-3">Action</th><th class="px-4 py-3">Project #</th><th class="px-4 py-3">Task</th><th class="px-4 py-3">Change</th><th class="px-4 py-3">Open</th></tr></thead><tbody class="divide-y divide-slate-100">
-            ${state.activityLogs.map((log, logIndex) => ({ log, logIndex })).filter(({ log }) => { const stamp = Date.parse(log.timestamp || ''); const cutoff = state.dashboardMode === 'weekly' ? Date.now() - 7 * 86400000 : Date.now() - 183 * 86400000; return Number.isFinite(stamp) && stamp >= cutoff; }).slice(0, 250).map(({ log, logIndex }) => `<tr class="hover:bg-blue-50/50"><td class="px-4 py-2.5 whitespace-nowrap text-slate-500">${formatDT(log.timestamp)}</td><td class="px-4 py-2.5 font-semibold">${esc(log.userName)}</td><td class="px-4 py-2.5">${esc(log.action)}</td><td class="px-4 py-2.5 font-semibold">${esc(log.projectNumber)}</td><td class="px-4 py-2.5">${esc(log.taskName)}</td><td class="px-4 py-2.5">${esc(log.oldStatus)} → ${esc(log.newStatus)}</td><td class="px-4 py-2.5"><button type="button" data-monitor-open-log="${logIndex}" class="text-blue-700 hover:underline font-semibold">Open</button></td></tr>`).join('')}
-            ${state.activityLogs.length === 0 ? '<tr><td colspan="7" class="px-4 py-10 text-center text-slate-500">No activity has been recorded yet.</td></tr>' : ''}
-          </tbody></table></div></section>
         `;
       }
 
@@ -2649,25 +2659,35 @@
         mount('dash-employee-queries', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Doubts / Queries', data: employees.map(employee => employee.queries), backgroundColor: palette.amber, borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, plugins: { legend: { display: false } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const logs = state.activityLogs.filter(log => log.userName === name && (['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || ''))); openMonitoringActivityDrilldown(`${name} · Doubts & Queries`, logs); }) });
       } else {
         const weekly = state.dashboardMode === 'weekly';
-        const now = new Date();
+        const nowKey = dateKeyInAppTime(new Date());
+        const nowDate = new Date(`${nowKey}T12:00:00.000Z`);
         const buckets = [];
         if (weekly) {
-          for (let i = 6; i >= 0; i--) {
-            const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-            const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-            buckets.push({ key, label: date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), start: new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(), end: new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime() });
+          const mondayOffset = (nowDate.getUTCDay() + 6) % 7;
+          const currentMonday = addDaysToKey(nowKey, -mondayOffset);
+          // Permanent calendar weeks: last 12 Monday–Sunday periods, including the current week.
+          for (let i = 11; i >= 0; i--) {
+            const startKey = addDaysToKey(currentMonday, -7 * i);
+            const endKey = addDaysToKey(startKey, 7);
+            const endLabel = addDaysToKey(endKey, -1);
+            buckets.push({ key: startKey, startKey, endKey, label: `${startKey.slice(5)} – ${endLabel.slice(5)}` });
           }
         } else {
-          for (let i = 5; i >= 0; i--) {
-            const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-            buckets.push({ key: `${date.getFullYear()}-${date.getMonth() + 1}`, label: date.toLocaleDateString(undefined, { month: 'short', year: '2-digit' }), start: date.getTime(), end: new Date(date.getFullYear(), date.getMonth() + 1, 1).getTime() });
+          // Retain and display a full year of monthly history from append-only activity records.
+          for (let i = 11; i >= 0; i--) {
+            const month = addMonthsToKey(nowKey.slice(0, 7), -i);
+            const nextMonth = addMonthsToKey(month, 1);
+            buckets.push({ key: month, startKey: `${month}-01`, endKey: `${nextMonth}-01`, label: formatMonthLabel(month) });
           }
         }
-        const completed = buckets.map(() => 0), queries = buckets.map(() => 0), delivered = buckets.map(() => 0), updates = buckets.map(() => 0);
+        const completed = buckets.map(() => 0), queries = buckets.map(() => 0), delivered = buckets.map(() => 0), updates = buckets.map(() => 0), inProgress = buckets.map(() => 0);
         const completedKeys = new Set();
+        const activeStatuses = new Set(['Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client']);
+        const deliveryEvents = getJobDeliveryEvents();
+        const activeProjectSets = buckets.map(() => new Set());
         state.activityLogs.forEach(log => {
-          const stamp = Date.parse(log.timestamp || '');
-          const index = buckets.findIndex(bucket => stamp >= bucket.start && stamp < bucket.end);
+          const eventDate = dateKeyInAppTime(log.timestamp || '');
+          const index = buckets.findIndex(bucket => eventDate >= bucket.startKey && eventDate < bucket.endKey);
           if (index < 0) return;
           if (/Task|Query|Doubt|Job Status|File Path/i.test(log.action || '')) updates[index]++;
           if (log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level' && /Task|Query/i.test(log.action || ''))) {
@@ -2675,10 +2695,19 @@
             if (!completedKeys.has(key)) { completed[index]++; completedKeys.add(key); }
           }
           if (['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || ['Doubt Raised', 'Query Raised'].includes(log.action)) queries[index]++;
-          if (log.action === 'Job Status Updated' && log.newStatus === 'Completed') delivered[index]++;
+          // Count distinct projects entering an active production stage in each week/month.
+          if (['Job Created', 'Job Status Updated'].includes(log.action) && activeStatuses.has(log.newStatus)) {
+            activeProjectSets[index].add(String(log.projectNumber || ''));
+          }
         });
-        mount('dash-period-trend', 'line', { labels: buckets.map(bucket => bucket.label), datasets: [ { label: 'Tasks Completed', data: completed, borderColor: palette.green, backgroundColor: 'rgba(16,185,129,.12)', fill: true, tension: .35, pointRadius: 3, pointHoverRadius: 5 }, { label: 'Doubts / Queries', data: queries, borderColor: palette.amber, backgroundColor: 'rgba(245,158,11,.08)', fill: false, tension: .35, pointRadius: 3 }, { label: 'Jobs Delivered', data: delivered, borderColor: palette.violet, backgroundColor: 'rgba(139,92,246,.08)', fill: false, tension: .35, pointRadius: 3 } ] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; const label = chart.data.datasets[active.datasetIndex]?.label || 'Activity'; let logs = state.activityLogs.filter(log => { const stamp = Date.parse(log.timestamp || ''); return stamp >= bucket.start && stamp < bucket.end; }); if (label === 'Doubts / Queries') logs = logs.filter(log => ['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || '')); else if (label === 'Tasks Completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); else if (label === 'Jobs Delivered') logs = logs.filter(log => log.action === 'Job Status Updated' && log.newStatus === 'Completed'); openMonitoringActivityDrilldown(`${bucket.label} · ${label}`, logs); }) });
-        mount('dash-period-workload', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'Tracked work updates', data: updates, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Tasks completed', data: completed, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; let logs = state.activityLogs.filter(log => { const stamp = Date.parse(log.timestamp || ''); return stamp >= bucket.start && stamp < bucket.end; }); const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (label === 'Tasks completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label || 'Workload Activity'}`, logs); }) });
+        deliveryEvents.forEach(event => {
+          const index = buckets.findIndex(bucket => event.deliveryDate >= bucket.startKey && event.deliveryDate < bucket.endKey);
+          if (index >= 0) delivered[index]++;
+        });
+        activeProjectSets.forEach((set, index) => { inProgress[index] = set.size; });
+        mount('dash-period-trend', 'line', { labels: buckets.map(bucket => bucket.label), datasets: [ { label: 'Tasks Completed', data: completed, borderColor: palette.green, backgroundColor: 'rgba(16,185,129,.12)', fill: true, tension: .35, pointRadius: 3, pointHoverRadius: 5 }, { label: 'Doubts / Queries', data: queries, borderColor: palette.amber, backgroundColor: 'rgba(245,158,11,.08)', fill: false, tension: .35, pointRadius: 3 } ] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; const label = chart.data.datasets[active.datasetIndex]?.label || 'Activity'; let logs = state.activityLogs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); if (label === 'Doubts / Queries') logs = logs.filter(log => ['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || '')); else if (label === 'Tasks Completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label}`, logs); }) });
+        mount('dash-period-workload', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'Tracked work updates', data: updates, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Tasks completed', data: completed, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; let logs = state.activityLogs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (label === 'Tasks completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label || 'Workload Activity'}`, logs); }) });
+        mount('dash-delivery-trend', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'In Progress', data: inProgress, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Delivered', data: delivered, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (!bucket) return; const projectNumbers = new Set(); state.activityLogs.forEach(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); if (eventDate < bucket.startKey || eventDate >= bucket.endKey || !['Job Created', 'Job Status Updated'].includes(log.action)) return; if (label === 'In Progress' && activeStatuses.has(log.newStatus)) projectNumbers.add(log.projectNumber); if (label === 'Delivered' && log.newStatus === 'Completed') projectNumbers.add(log.projectNumber); }); const jobs = state.jobs.filter(job => projectNumbers.has(job.projectNumber)); openMonitoringJobDrilldown(`${bucket.label} · ${label} Jobs`, jobs); }) });
       }
     }
 
@@ -2840,6 +2869,241 @@
       };
     }
 
+    // =========================================================================
+    // DELIVERY CALENDAR & FORECAST PLANNING
+    // Delivery history is derived from append-only Job Status Updated records.
+    // This keeps historical weeks durable without migrating the Neon schema.
+    // =========================================================================
+    function validMonthKey(value) {
+      return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+    }
+
+    function dateKeyInAppTime(value) {
+      const date = value instanceof Date ? value : new Date(value);
+      if (!Number.isFinite(date.getTime())) return '';
+      const timeZone = state.appTimeZone || 'Asia/Kolkata';
+      const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+      const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+      return `${values.year}-${values.month}-${values.day}`;
+    }
+
+    function currentMonthKey() { return dateKeyInAppTime(new Date()).slice(0, 7); }
+
+    function addMonthsToKey(monthKey, offset) {
+      const [year, month] = String(monthKey).split('-').map(Number);
+      const date = new Date(Date.UTC(year, month - 1 + Number(offset || 0), 1));
+      return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+    }
+
+    function addDaysToKey(dateKey, offset) {
+      const date = new Date(`${dateKey}T12:00:00.000Z`);
+      date.setUTCDate(date.getUTCDate() + Number(offset || 0));
+      return date.toISOString().slice(0, 10);
+    }
+
+    function monthCalendarDays(monthKey) {
+      const [year, month] = monthKey.split('-').map(Number);
+      const first = new Date(Date.UTC(year, month - 1, 1));
+      const last = new Date(Date.UTC(year, month, 0));
+      const mondayOffset = (first.getUTCDay() + 6) % 7;
+      const days = [];
+      const start = new Date(Date.UTC(year, month - 1, 1 - mondayOffset));
+      const count = Math.ceil((mondayOffset + last.getUTCDate()) / 7) * 7;
+      for (let i = 0; i < count; i++) {
+        const date = new Date(start);
+        date.setUTCDate(start.getUTCDate() + i);
+        days.push({ key: date.toISOString().slice(0, 10), day: date.getUTCDate(), inMonth: date.getUTCMonth() === month - 1 });
+      }
+      return days;
+    }
+
+    function calendarWeekStarts(monthKey) {
+      const days = monthCalendarDays(monthKey).filter(day => day.inMonth);
+      const starts = [];
+      for (const day of days) {
+        const date = new Date(`${day.key}T12:00:00.000Z`);
+        const mondayOffset = (date.getUTCDay() + 6) % 7;
+        const monday = addDaysToKey(day.key, -mondayOffset);
+        if (!starts.includes(monday)) starts.push(monday);
+      }
+      return starts;
+    }
+
+    function formatMonthLabel(monthKey) {
+      const [year, month] = monthKey.split('-').map(Number);
+      return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(year, month - 1, 1)));
+    }
+
+    function formatCalendarDay(dateKey) {
+      const date = new Date(`${dateKey}T12:00:00.000Z`);
+      return new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
+    }
+
+    function getJobDeliveryEvents() {
+      const jobsByProject = new Map(state.jobs.map(job => [String(job.projectNumber).toLowerCase(), job]));
+      return (state.activityLogs || []).filter(log => log && log.action === 'Job Status Updated' && log.newStatus === 'Completed' && (log.taskName === 'Job Level' || !log.taskName))
+        .map(log => {
+          const dueMatch = String(log.note || '').match(/Due date at delivery:\s*(\d{4}-\d{2}-\d{2}|Unscheduled)/i);
+          const job = jobsByProject.get(String(log.projectNumber || '').toLowerCase()) || null;
+          const deliveryDate = dateKeyInAppTime(log.timestamp);
+          const dueDate = dueMatch ? (dueMatch[1] === 'Unscheduled' ? '' : dueMatch[1]) : (job?.dueDate || '');
+          return { id: log.id, projectNumber: log.projectNumber || '', timestamp: log.timestamp, deliveryDate, dueDate, employee: log.userName || '', jobId: job?.id || null, job, onTime: Boolean(dueDate && deliveryDate && deliveryDate <= dueDate), overdue: Boolean(dueDate && deliveryDate && deliveryDate > dueDate), unscheduled: !dueDate };
+        }).filter(event => event.deliveryDate).sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate) || String(a.projectNumber).localeCompare(String(b.projectNumber)));
+    }
+
+    function getForecastPlan(monthKey) {
+      const found = (state.forecastPlans || []).find(plan => plan.month === monthKey);
+      if (found) return JSON.parse(JSON.stringify(found));
+      return { month: monthKey, monthlyTarget: 0, weeklyTargets: calendarWeekStarts(monthKey).map(weekStart => ({ weekStart, targetCount: 0 })), plannedJobs: [] };
+    }
+
+    function getMonthEvents(monthKey) {
+      return getJobDeliveryEvents().filter(event => event.deliveryDate.slice(0, 7) === monthKey);
+    }
+
+    function getMonthOngoingDueJobs(monthKey) {
+      return state.jobs.filter(job => job.status !== 'Completed' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate.slice(0, 7) === monthKey);
+    }
+
+    function renderCalendarMonthGrid(monthKey, mode, plan = null, compact = false) {
+      const days = monthCalendarDays(monthKey);
+      const todayKey = dateKeyInAppTime(new Date());
+      const deliveries = getMonthEvents(monthKey);
+      const dueJobs = getMonthOngoingDueJobs(monthKey);
+      const plannedJobs = plan?.plannedJobs || [];
+      const weeklyTargets = new Map((plan?.weeklyTargets || []).map(week => [week.weekStart, week.targetCount]));
+      const weekStarts = calendarWeekStarts(monthKey);
+      const weekStartFor = key => {
+        const date = new Date(`${key}T12:00:00.000Z`);
+        return addDaysToKey(key, -((date.getUTCDay() + 6) % 7));
+      };
+      const headings = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      return `
+        <div class="grid grid-cols-7 gap-1.5">
+          ${headings.map(label => `<div class="text-center text-[10px] sm:text-xs font-bold uppercase tracking-wide text-slate-500 py-1">${label}</div>`).join('')}
+          ${days.map(day => {
+            const dayDeliveries = mode === 'delivered' || mode === 'ongoing' ? deliveries.filter(event => event.deliveryDate === day.key) : [];
+            const dayDue = mode === 'ongoing' ? dueJobs.filter(job => job.dueDate === day.key) : [];
+            const dayPlanned = mode === 'planned' ? plannedJobs.filter(job => job.plannedDate === day.key) : [];
+            const weekStart = weekStartFor(day.key);
+            const weeklyTarget = mode === 'planned' && weekStarts.includes(weekStart) ? weeklyTargets.get(weekStart) : undefined;
+            const count = dayDeliveries.length + dayDue.length + dayPlanned.length;
+            const dim = !day.inMonth ? ' opacity-35' : '';
+            const today = day.key === todayKey ? ' ring-2 ring-blue-500 ring-inset' : '';
+            const eventLabels = [
+              ...dayDeliveries.slice(0, 2).map(event => `<span class="block truncate rounded px-1 py-0.5 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200">${esc(event.projectNumber)}</span>`),
+              ...dayDue.slice(0, 2).map(job => `<span class="block truncate rounded px-1 py-0.5 bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">Due: ${esc(job.projectNumber)}</span>`),
+              ...dayPlanned.slice(0, 2).map(job => `<span class="block truncate rounded px-1 py-0.5 bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200">Plan: ${esc(job.title)}</span>`)
+            ].join('');
+            return `<button type="button" data-calendar-day="${day.key}" data-calendar-mode="${mode}" class="min-w-0 min-h-[76px] sm:min-h-[104px] text-left p-1.5 sm:p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-400 hover:bg-blue-50/60 dark:hover:bg-slate-800 transition ${dim}${today}">
+              <div class="flex items-center justify-between gap-1"><span class="text-xs font-bold ${day.inMonth ? 'text-slate-800 dark:text-slate-100' : 'text-slate-400'}">${day.day}</span>${count ? `<span class="text-[9px] font-bold rounded-full px-1.5 py-0.5 ${mode === 'delivered' ? 'bg-emerald-100 text-emerald-700' : mode === 'ongoing' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'}">${count}</span>` : ''}</div>
+              <div class="mt-1 space-y-1 text-[9px] sm:text-[10px] leading-tight">${eventLabels}</div>
+              ${weeklyTarget !== undefined ? `<div class="mt-1 text-[9px] font-semibold text-blue-700 dark:text-blue-300">Week target: ${weeklyTarget}</div>` : ''}
+              ${count > 4 ? `<span class="block mt-1 text-[9px] text-slate-500">+${count - 4} more</span>` : ''}
+            </button>`;
+          }).join('')}
+        </div>`;
+    }
+
+    function openCalendarDayModal(dateKey, mode) {
+      const deliveries = getMonthEvents(dateKey.slice(0, 7)).filter(event => event.deliveryDate === dateKey);
+      const dueJobs = mode === 'ongoing' ? getMonthOngoingDueJobs(dateKey.slice(0, 7)).filter(job => job.dueDate === dateKey) : [];
+      const plan = getForecastPlan(dateKey.slice(0, 7));
+      const planned = mode === 'planned' ? plan.plannedJobs.filter(job => job.plannedDate === dateKey) : [];
+      const rows = [
+        ...deliveries.map(event => ({ type: 'Delivered', project: event.projectNumber, label: event.overdue ? 'Delivered overdue' : event.onTime ? 'Delivered on time' : 'Delivered · due date unavailable', jobId: event.jobId })),
+        ...dueJobs.map(job => ({ type: 'Due', project: job.projectNumber, label: `Ongoing · ${job.status}`, jobId: job.id })),
+        ...planned.map(job => ({ type: 'Planned', project: job.projectNumber || 'Not linked', label: job.title, jobId: null }))
+      ];
+      openModal(`<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-2xl w-full p-5 sm:p-6"><div class="flex items-center justify-between gap-3 mb-4"><div><p class="text-xs font-bold uppercase tracking-wide text-blue-600">Calendar details</p><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatCalendarDay(dateKey))}</h3></div><button id="close-modal-btn" class="text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button></div>${rows.length ? `<div class="space-y-2 max-h-[60vh] overflow-y-auto">${rows.map(row => `<div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"><div class="min-w-0"><p class="text-sm font-bold text-slate-900 dark:text-slate-100">${esc(row.project)}</p><p class="text-xs text-slate-500 dark:text-slate-400">${esc(row.label)}</p></div>${row.jobId ? `<button type="button" data-calendar-open-job="${esc(row.jobId)}" class="shrink-0 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold">Open Job</button>` : ''}</div>`).join('')}</div>` : '<p class="text-sm text-slate-500 py-8 text-center">No matching delivery, due-date or planned-job records for this date.</p>'}</div>`);
+      document.getElementById('close-modal-btn')?.addEventListener('click', closeModal);
+      document.querySelectorAll('#modal-root [data-calendar-open-job]').forEach(button => button.addEventListener('click', () => { closeModal(); openMonitoringJob(button.dataset.calendarOpenJob); }));
+    }
+
+    function renderCalendarTab() {
+      const monthKey = validMonthKey(state.calendarMonthKey) ? state.calendarMonthKey : currentMonthKey();
+      const deliveries = getMonthEvents(monthKey);
+      const onTime = deliveries.filter(event => event.onTime).length;
+      const overdue = deliveries.filter(event => event.overdue).length;
+      const unscheduled = deliveries.filter(event => event.unscheduled).length;
+      return `<section class="space-y-5 min-w-0">
+        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-600">Delivery operations</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Delivery Calendar</h2><p class="text-sm text-slate-500 dark:text-slate-400">Calendar-based delivery history. Weeks run Monday through Sunday.</p></div><div class="flex items-center gap-2"><button data-calendar-nav="-1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Previous</button><button data-calendar-nav="0" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Today</button><button data-calendar-nav="1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Next</button></div></div>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3"><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">Delivered jobs</p><p class="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">${deliveries.length}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">On time</p><p class="text-2xl font-bold text-emerald-600 mt-1">${onTime}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">Overdue</p><p class="text-2xl font-bold text-rose-600 mt-1">${overdue}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">No due date at delivery</p><p class="text-2xl font-bold text-slate-700 dark:text-slate-200 mt-1">${unscheduled}</p></div></div>
+        <section class="fiber-data-panel rounded-2xl border p-3 sm:p-5"><div class="flex items-center justify-between gap-3 mb-4"><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(monthKey))}</h3><span class="text-xs text-slate-500">${deliveries.length} deliveries</span></div>${renderCalendarMonthGrid(monthKey, 'delivered')}</section>
+        <section class="fiber-data-panel rounded-2xl border overflow-hidden"><div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700"><h3 class="font-bold text-slate-900 dark:text-slate-100">Delivery records</h3><p class="text-xs text-slate-500">Each completion transition is retained, including jobs later reopened and delivered again.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[700px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Performance</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${deliveries.map(event => `<tr><td class="p-3">${esc(formatDT(event.timestamp))}</td><td class="p-3 font-semibold">${esc(event.projectNumber)}</td><td class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td class="p-3">${esc(event.employee)}</td><td class="p-3">${event.jobId ? `<button data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 font-semibold">Open</button>` : 'Historical job'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-8 text-center text-slate-500">No jobs were delivered in this month.</td></tr>'}</tbody></table></div></section>
+      </section>`;
+    }
+
+    function canManageForecasts() { return ['Admin', 'Moderator'].includes(getCurrentUser()?.role); }
+
+    async function saveForecastPlan(monthKey, updater) {
+      if (!canManageForecasts()) { showToast('Only Admin or Moderator can edit forecasts.', 'error'); return false; }
+      const previous = getForecastPlan(monthKey);
+      const next = JSON.parse(JSON.stringify(previous));
+      updater(next);
+      next.updatedAt = new Date().toISOString();
+      next.updatedBy = getCurrentUser()?.name || '';
+      const plans = (state.forecastPlans || []).filter(plan => plan.month !== monthKey);
+      plans.push(next);
+      state.forecastPlans = plans.sort((a, b) => a.month.localeCompare(b.month));
+      const saved = await saveState();
+      if (saved) {
+        render();
+        showToast(`Forecast for ${formatMonthLabel(monthKey)} saved.`);
+      }
+      return saved;
+    }
+
+    function openPlannedJobModal(monthKey, plannedJobId = '') {
+      if (!canManageForecasts()) return;
+      const plan = getForecastPlan(monthKey);
+      const existing = plan.plannedJobs.find(job => job.id === plannedJobId) || null;
+      const initialDate = existing?.plannedDate || `${monthKey}-01`;
+      openModal(`<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-xl w-full p-5 sm:p-6"><div class="flex items-center justify-between mb-4"><div><p class="text-xs font-bold uppercase tracking-wide text-blue-600">${existing ? 'Edit' : 'Add'} planned job</p><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(monthKey))}</h3></div><button id="close-modal-btn" class="text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button></div><form id="planned-job-form" class="space-y-3"><div><label class="block text-xs font-semibold mb-1 text-slate-600 dark:text-slate-300">Planned job / work package *</label><input name="title" required maxlength="160" value="${esc(existing?.title || '')}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" placeholder="Project / work package name" /></div><div><label class="block text-xs font-semibold mb-1 text-slate-600 dark:text-slate-300">Project number (optional)</label><input name="projectNumber" maxlength="100" value="${esc(existing?.projectNumber || '')}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" placeholder="Project number if known" /></div><div><label class="block text-xs font-semibold mb-1 text-slate-600 dark:text-slate-300">Planned delivery date *</label><input name="plannedDate" type="date" required min="${monthKey}-01" max="${monthKey}-${String(new Date(Date.UTC(Number(monthKey.slice(0,4)), Number(monthKey.slice(5,7)), 0)).getUTCDate()).padStart(2,'0')}" value="${initialDate}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" /></div><div><label class="block text-xs font-semibold mb-1 text-slate-600 dark:text-slate-300">Planning notes</label><textarea name="notes" maxlength="2000" rows="3" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">${esc(existing?.notes || '')}</textarea></div><div class="flex justify-end gap-2 pt-2"><button type="button" id="cancel-planned-job" class="px-4 py-2 rounded-lg border text-sm">Cancel</button><button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">Save Planned Job</button></div></form></div>`);
+      document.getElementById('close-modal-btn')?.addEventListener('click', closeModal);
+      document.getElementById('cancel-planned-job')?.addEventListener('click', closeModal);
+      document.getElementById('planned-job-form')?.addEventListener('submit', async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        const plannedDate = String(data.get('plannedDate') || '');
+        if (plannedDate.slice(0, 7) !== monthKey) return showToast('Planned delivery date must fall within the forecast month.', 'error');
+        const item = { id: existing?.id || `plan-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, title: String(data.get('title') || '').trim(), projectNumber: String(data.get('projectNumber') || '').trim(), plannedDate, notes: String(data.get('notes') || '').trim() };
+        if (!item.title) return showToast('Enter a planned job name.', 'error');
+        const button = form.querySelector('button[type="submit"]');
+        button.disabled = true;
+        const saved = await saveForecastPlan(monthKey, target => {
+          const index = target.plannedJobs.findIndex(job => job.id === item.id);
+          if (index >= 0) target.plannedJobs[index] = item;
+          else target.plannedJobs.push(item);
+        });
+        if (saved) closeModal(); else if (button.isConnected) button.disabled = false;
+      });
+    }
+
+    function renderForecastTab() {
+      const current = currentMonthKey();
+      const previous = addMonthsToKey(current, -1);
+      const upcoming = addMonthsToKey(current, 1);
+      const plan = getForecastPlan(upcoming);
+      const weekStarts = calendarWeekStarts(upcoming);
+      const weeklyTargets = new Map(plan.weeklyTargets.map(item => [item.weekStart, item.targetCount]));
+      const weeklyTotal = weekStarts.reduce((sum, week) => sum + Number(weeklyTargets.get(week) || 0), 0);
+      const plannedTotal = plan.plannedJobs.length;
+      const manager = canManageForecasts();
+      const deliveredPrevious = getMonthEvents(previous).length;
+      const ongoingCurrent = getMonthOngoingDueJobs(current);
+      const deliveredCurrent = getMonthEvents(current).length;
+      return `<section class="space-y-6 min-w-0"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-blue-600">Production planning</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Forecast & Planning</h2><p class="text-sm text-slate-500 dark:text-slate-400">Review delivered work, monitor current due dates and plan the next calendar month.</p></div>
+        <section class="fiber-data-panel rounded-2xl border p-4 sm:p-5 space-y-4"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-emerald-600">Previous month · historical</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(previous))}</h3><p class="text-xs text-slate-500">${deliveredPrevious} delivery events recorded</p></div><span class="px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">Delivered jobs</span></div>${renderCalendarMonthGrid(previous, 'delivered')}<p class="text-xs text-slate-500">Select a date to see the jobs delivered on that day.</p><div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[620px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Result</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${getMonthEvents(previous).slice().sort((a,b)=>b.deliveryDate.localeCompare(a.deliveryDate) || String(a.projectNumber).localeCompare(String(b.projectNumber))).map(event => `<tr><td class="p-3">${esc(formatCalendarDay(event.deliveryDate))}</td><td class="p-3 font-semibold">${esc(event.projectNumber)}</td><td class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td class="p-3">${esc(event.employee || '—')}</td><td class="p-3">${event.jobId ? `<button type="button" data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 dark:text-blue-300 font-semibold">Open</button>` : 'Historical'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-6 text-center text-slate-500">No jobs delivered in the previous month.</td></tr>'}</tbody></table></div></section>
+        <section class="fiber-data-panel rounded-2xl border p-4 sm:p-5 space-y-4"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-amber-600">This month · live workload</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(current))}</h3><p class="text-xs text-slate-500">${ongoingCurrent.length} ongoing jobs with due dates · ${deliveredCurrent} delivered events</p></div><span class="px-3 py-1.5 rounded-full bg-amber-100 text-amber-700 text-xs font-bold">Ongoing & due dates</span></div>${renderCalendarMonthGrid(current, 'ongoing')}<p class="text-xs text-slate-500">Amber entries are ongoing jobs due on that date; green entries are delivered jobs.</p><div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[560px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Current status</th><th class="p-3 text-left">Due date</th><th class="p-3 text-left">Schedule</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${ongoingCurrent.slice().sort((a,b)=>String(a.dueDate).localeCompare(String(b.dueDate)) || String(a.projectNumber).localeCompare(String(b.projectNumber))).map(job => { const overdue = job.dueDate < dateKeyInAppTime(new Date()); return `<tr><td class="p-3 font-semibold">${esc(job.projectNumber)}</td><td class="p-3">${esc(job.status || 'In Progress')}</td><td class="p-3">${esc(job.dueDate)}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${overdue ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}">${overdue ? 'Overdue' : 'Due this month'}</span></td><td class="p-3"><button type="button" data-calendar-open-job="${esc(job.id)}" class="text-blue-700 dark:text-blue-300 font-semibold">Open</button></td></tr>`; }).join('') || '<tr><td colspan="5" class="p-6 text-center text-slate-500">No ongoing jobs have a due date in the current month.</td></tr>'}</tbody></table></div></section>
+        <section class="fiber-data-panel rounded-2xl border p-4 sm:p-5 space-y-4"><div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-blue-600">Upcoming month · forecast</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(upcoming))}</h3><p class="text-xs text-slate-500">Plan weekly volumes and individual job commitments.</p></div>${manager ? `<button type="button" data-add-planned-job="${upcoming}" class="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"><i data-lucide="plus" class="w-3.5 h-3.5 inline mr-1"></i>Add Planned Job</button>` : '<span class="text-xs text-slate-500">Read-only forecast</span>'}</div>
+          <div class="grid grid-cols-2 xl:grid-cols-4 gap-3"><div class="rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 p-3"><p class="text-xs text-blue-700 dark:text-blue-300">Monthly target</p><p class="text-2xl font-bold text-blue-900 dark:text-blue-100">${plan.monthlyTarget}</p></div><div class="rounded-xl bg-slate-50 dark:bg-slate-800 border p-3"><p class="text-xs text-slate-500">Weekly targets total</p><p class="text-2xl font-bold text-slate-900 dark:text-slate-100">${weeklyTotal}</p></div><div class="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900 p-3"><p class="text-xs text-emerald-700 dark:text-emerald-300">Named planned jobs</p><p class="text-2xl font-bold text-emerald-900 dark:text-emerald-100">${plannedTotal}</p></div><div class="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900 p-3"><p class="text-xs text-amber-700 dark:text-amber-300">Target remaining</p><p class="text-2xl font-bold text-amber-900 dark:text-amber-100">${Math.max(0, plan.monthlyTarget - plannedTotal)}</p></div></div>
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-5"><div class="xl:col-span-8 space-y-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">Upcoming month calendar</h4>${renderCalendarMonthGrid(upcoming, 'planned', plan)}<p class="text-xs text-slate-500">Blue entries are named planned jobs. Week targets are shown on each Monday.</p></div><div class="xl:col-span-4 space-y-3"><div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100">Monthly target jobs</h4>${manager ? `<label class="block text-xs text-slate-500 mt-2 mb-1">Target count</label><input data-forecast-monthly-target="${upcoming}" type="number" min="0" max="50000" value="${plan.monthlyTarget}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-semibold" />` : `<p class="text-2xl font-bold mt-2">${plan.monthlyTarget}</p>`}</div><div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100 mb-2">Weekly targets & planned jobs</h4><div class="space-y-3">${weekStarts.map((weekStart, index) => { const end = addDaysToKey(weekStart, 6); const count = weeklyTargets.get(weekStart) || 0; const weekJobs = plan.plannedJobs.filter(job => job.plannedDate >= weekStart && job.plannedDate <= end).sort((a,b)=>a.plannedDate.localeCompare(b.plannedDate)); return `<div class="border-t border-slate-100 dark:border-slate-800 pt-2"><div class="flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-xs font-semibold text-slate-800 dark:text-slate-200">Week ${index + 1}</p><p class="text-[10px] text-slate-500">${weekStart.slice(5)} – ${end.slice(5)} · ${weekJobs.length} named jobs</p></div>${manager ? `<input data-forecast-week-target="${weekStart}" data-forecast-month="${upcoming}" type="number" min="0" max="10000" value="${count}" aria-label="Week ${index + 1} target" class="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-sm text-right" />` : `<strong>${count}</strong>`}</div><div class="mt-1 pl-2 space-y-1">${weekJobs.map(job => `<div class="flex items-center justify-between gap-2"><button type="button" data-edit-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="min-w-0 text-left text-[10px] text-blue-700 dark:text-blue-300 hover:underline truncate">${esc(job.plannedDate.slice(5))} · ${esc(job.title)}${job.projectNumber ? ` (${esc(job.projectNumber)})` : ''}</button>${manager ? `<button type="button" data-delete-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="text-[10px] text-rose-600">Remove</button>` : ''}</div>`).join('') || '<p class="text-[10px] text-slate-400">No named jobs planned for this week.</p>'}</div></div>`; }).join('')}</div></div><div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3"><div class="flex items-center justify-between gap-2"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100">Planned jobs</h4><span class="text-xs text-slate-500">${plannedTotal}</span></div><div class="mt-2 space-y-2 max-h-72 overflow-y-auto">${plan.plannedJobs.slice().sort((a,b)=>a.plannedDate.localeCompare(b.plannedDate)).map(job => `<div class="flex items-start justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2"><button type="button" data-edit-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="min-w-0 text-left"><p class="text-xs font-semibold text-slate-800 dark:text-slate-200">${esc(job.title)}</p><p class="text-[10px] text-slate-500">${esc(job.projectNumber || 'No project number')} · ${esc(job.plannedDate)}</p></button>${manager ? `<button type="button" data-delete-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="shrink-0 text-rose-600 text-xs font-semibold">Remove</button>` : ''}</div>`).join('') || '<p class="text-xs text-slate-500 py-3">No named planned jobs yet.</p>'}</div></div></div></div>
+          ${weeklyTotal > plan.monthlyTarget && plan.monthlyTarget > 0 ? '<p class="text-xs font-semibold text-rose-600">Weekly target total exceeds the monthly target. Review the allocation.</p>' : ''}${plannedTotal > plan.monthlyTarget && plan.monthlyTarget > 0 ? '<p class="text-xs font-semibold text-rose-600">Named planned jobs exceed the monthly target.</p>' : ''}<p class="text-[10px] text-slate-400">${plan.updatedAt ? `Last updated by ${esc(plan.updatedBy || 'Manager')} · ${esc(formatDT(plan.updatedAt))}` : 'Forecast not saved yet.'}</p>
+        </section></section>`;
+    }
+
     function renderProfileTab() {
       const u = getCurrentUser();
       const mine = state.jobs.flatMap(job => (job.tasks || []).filter(task => task.assignedTo === u.id).map(task => ({ job, task })));
@@ -2972,14 +3236,29 @@
             </div>
           </div>
           ${canManageUsers ? `
-            <section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
-              <div><h3 class="text-base font-bold text-slate-900">Workspace Backup & Data Management</h3><p class="text-xs text-slate-500 mt-1">Admin-only controls. Backups contain confidential workspace records; store them securely.</p></div>
-              <div class="flex flex-wrap gap-2"><button id="admin-download-backup" class="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold"><i data-lucide="download" class="w-4 h-4 inline mr-1"></i>Download Full Backup</button><button id="admin-download-safety-backup" class="px-4 py-2.5 rounded-xl border border-amber-300 text-amber-800 text-sm font-semibold">Download Pre-Restore Safety Copy</button><label class="px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold cursor-pointer"> <i data-lucide="upload" class="w-4 h-4 inline mr-1"></i>Restore Backup<input id="admin-restore-file" type="file" accept="application/json,.json" class="hidden"></label></div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div class="rounded-xl border border-amber-200 bg-amber-50 p-4"><h4 class="font-bold text-amber-900 text-sm">Project Data</h4><p class="text-xs text-amber-800 mt-1">Contains Job Data, task records, assignments and output paths. Cleanup removes all jobs. Audit history is retained.</p><button id="cleanup-project-data" class="mt-3 px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">Clean Project Data</button></div>
-                <div class="rounded-xl border border-rose-200 bg-rose-50 p-4"><h4 class="font-bold text-rose-900 text-sm">User Data</h4><p class="text-xs text-rose-800 mt-1">Removes all other user accounts and attendance records. Keeps the currently signed-in Admin and project records; task assignees are cleared.</p><button id="cleanup-user-data" class="mt-3 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Clean User Data</button></div>
+            <section class="fiber-data-panel rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+              <div><h3 class="text-base font-bold text-slate-900 dark:text-slate-100">Admin Data Management</h3><p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Separate, typed backups keep Project Data and User Data independent. Only Admins can download, restore or clean these records.</p></div>
+              <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <section class="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/25 p-4 space-y-3">
+                  <div><h4 class="font-bold text-amber-950 dark:text-amber-200 text-sm">Project Data</h4><p class="text-xs text-amber-900 dark:text-amber-200/80 mt-1">Jobs, 48 task sets, assignments, output paths, forecast plans and project activity history. Cleaning removes jobs and forecasts but retains the live append-only audit history.</p></div>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button id="download-project-data" type="button" class="px-3 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Download</button>
+                    <button id="restore-project-data" type="button" class="px-3 py-2.5 rounded-lg border border-amber-400 dark:border-amber-700 text-amber-950 dark:text-amber-200 text-xs font-bold hover:bg-amber-100 dark:hover:bg-amber-900/40"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button>
+                    <input id="restore-project-data-file" type="file" accept="application/json,.json" class="hidden" />
+                    <button id="cleanup-project-data" type="button" class="px-3 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean</button>
+                  </div>
+                </section>
+                <section class="rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/25 p-4 space-y-3">
+                  <div><h4 class="font-bold text-sky-950 dark:text-sky-200 text-sm">User Data</h4><p class="text-xs text-sky-900 dark:text-sky-200/80 mt-1">Current employee accounts, password hashes and salts, roles, shifts and attendance history. Session tokens are never included. Restore keeps the current signed-in Admin session and clears assignments for users absent from the backup.</p></div>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button id="download-user-data" type="button" class="px-3 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Download</button>
+                    <button id="restore-user-data" type="button" class="px-3 py-2.5 rounded-lg border border-sky-400 dark:border-sky-700 text-sky-950 dark:text-sky-200 text-xs font-bold hover:bg-sky-100 dark:hover:bg-sky-900/40"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button>
+                    <input id="restore-user-data-file" type="file" accept="application/json,.json" class="hidden" />
+                    <button id="cleanup-user-data" type="button" class="px-3 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean</button>
+                  </div>
+                </section>
               </div>
-              <p class="text-[11px] text-slate-500">Only Admins can download/restore backups or clean data. Restore invalidates other sessions and requires a valid backup containing an enabled Admin account.</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Project and User backups are separate. Each Restore button accepts its matching typed backup or a full-workspace/pre-operation safety backup and restores only that section. Every restore and clean operation creates an automatic private safety copy before changing data. Treat User Data backup files as confidential because they contain password hashes and salts.</p>
             </section>` : ''}
         </div>
       `;
@@ -2991,6 +3270,55 @@
     function bindEvents() {
       document.querySelectorAll('[data-tab]').forEach(b => {
         b.onclick = () => { state.activeTab = b.dataset.tab; saveState(false); render(); };
+      });
+      document.querySelectorAll('[data-calendar-nav]').forEach(button => {
+        button.onclick = () => {
+          const offset = Number(button.dataset.calendarNav || 0);
+          state.calendarMonthKey = offset === 0 ? currentMonthKey() : addMonthsToKey(state.calendarMonthKey || currentMonthKey(), offset);
+          persistViewState();
+          render();
+        };
+      });
+      document.querySelectorAll('[data-calendar-day]').forEach(button => {
+        button.onclick = () => openCalendarDayModal(button.dataset.calendarDay, button.dataset.calendarMode || 'delivered');
+      });
+      document.querySelectorAll('[data-calendar-open-job]').forEach(button => {
+        button.onclick = () => openMonitoringJob(button.dataset.calendarOpenJob);
+      });
+      document.querySelectorAll('[data-add-planned-job]').forEach(button => {
+        button.onclick = () => openPlannedJobModal(button.dataset.addPlannedJob);
+      });
+      document.querySelectorAll('[data-edit-planned-job]').forEach(button => {
+        button.onclick = () => openPlannedJobModal(button.dataset.forecastMonth, button.dataset.editPlannedJob);
+      });
+      document.querySelectorAll('[data-delete-planned-job]').forEach(button => {
+        button.onclick = async () => {
+          const monthKey = button.dataset.forecastMonth;
+          const jobId = button.dataset.deletePlannedJob;
+          const plan = getForecastPlan(monthKey);
+          const item = plan.plannedJobs.find(job => job.id === jobId);
+          if (!item || !confirm(`Remove planned job “${item.title}” from ${formatMonthLabel(monthKey)}?`)) return;
+          await saveForecastPlan(monthKey, target => { target.plannedJobs = target.plannedJobs.filter(job => job.id !== jobId); });
+        };
+      });
+      document.querySelectorAll('[data-forecast-monthly-target]').forEach(input => {
+        input.onchange = async () => {
+          const value = Math.max(0, Math.min(50000, Math.trunc(Number(input.value) || 0)));
+          await saveForecastPlan(input.dataset.forecastMonthlyTarget, plan => { plan.monthlyTarget = value; });
+        };
+      });
+      document.querySelectorAll('[data-forecast-week-target]').forEach(input => {
+        input.onchange = async () => {
+          const monthKey = input.dataset.forecastMonth;
+          const weekStart = input.dataset.forecastWeekTarget;
+          const value = Math.max(0, Math.min(10000, Math.trunc(Number(input.value) || 0)));
+          await saveForecastPlan(monthKey, plan => {
+            const existing = plan.weeklyTargets.find(item => item.weekStart === weekStart);
+            if (existing) existing.targetCount = value;
+            else plan.weeklyTargets.push({ weekStart, targetCount: value });
+            plan.weeklyTargets.sort((a, b) => a.weekStart.localeCompare(b.weekStart));
+          });
+        };
       });
       const switchBtn = document.getElementById('switch-user-btn');
       if (switchBtn) switchBtn.onclick = openLoginModal;
@@ -3254,6 +3582,70 @@
         } catch (error) { showToast(error.message || 'Restore failed.', 'error'); }
         finally { restoreInput.value = ''; }
       };
+      const downloadTypedAdminData = async (type) => {
+        try {
+          const response = await fetch(`/api/admin/data/${type}/download`, { credentials: 'same-origin' });
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `${type} data download failed.`);
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = (response.headers.get('content-disposition') || '').match(/filename="?([^";]+)"?/i)?.[1] || `fiberops-${type}-data.json`;
+          document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+          showToast(`${type === 'projects' ? 'Project' : 'User'} Data downloaded. Store the backup securely.`, 'success');
+        } catch (error) { showToast(error.message || 'Data download failed.', 'error'); }
+      };
+      document.getElementById('download-project-data')?.addEventListener('click', () => downloadTypedAdminData('projects'));
+      document.getElementById('download-user-data')?.addEventListener('click', () => downloadTypedAdminData('users'));
+
+      const submitTypedRestore = async (type, backup, sourceLabel) => {
+        const label = type === 'projects' ? 'Project Data' : 'User Data';
+        const warning = type === 'projects'
+          ? `Restore ${label} from ${sourceLabel}? This replaces current jobs, tasks, assignments and forecast plans, and merges missing project history. An automatic safety copy will be created. If this backup references employees who are no longer present, restore User Data first.`
+          : `Restore ${label} from ${sourceLabel}? This replaces current employee accounts and attendance, including passwords captured in the backup. Tasks assigned to accounts absent from this backup will become unassigned. Other sessions will be signed out. An automatic safety copy will be created.`;
+        if (!confirm(warning)) return;
+        try {
+          const result = await apiRequest(`/api/admin/data/${type}/restore`, { method: 'POST', body: JSON.stringify(backup) });
+          applyServerState(result.state, true);
+          state.activeTab = 'admin';
+          render();
+          showToast(result.message || `${label} restored successfully.`, 'success');
+        } catch (error) { showToast(error.message || `${label} restore failed.`, 'error'); }
+      };
+
+      const bindTypedRestore = (type, inputId) => {
+        const input = document.getElementById(inputId);
+        const button = document.getElementById(type === 'projects' ? 'restore-project-data' : 'restore-user-data');
+        if (!input || !button) return;
+        button.onclick = () => {
+          const label = type === 'projects' ? 'Project Data' : 'User Data';
+          openModal(`<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-lg w-full p-5 sm:p-6 space-y-4"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-blue-600">${label} restore</p><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">Choose restore source</h3></div><button id="close-modal-btn" type="button" class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-100"><i data-lucide="x" class="w-5 h-5"></i></button></div><p class="text-xs text-slate-500 dark:text-slate-400">Restore accepts a matching typed backup or the corresponding section from a full-workspace backup.</p><div class="grid grid-cols-1 sm:grid-cols-2 gap-2"><button id="restore-from-file-choice" type="button" class="px-4 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"><i data-lucide="file-up" class="w-4 h-4 inline mr-1"></i>Choose Backup File</button><button id="restore-from-safety-choice" type="button" class="px-4 py-3 rounded-xl border border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-sm font-semibold hover:bg-amber-50 dark:hover:bg-amber-950/30"><i data-lucide="shield-check" class="w-4 h-4 inline mr-1"></i>Latest Safety Copy</button></div><p class="text-[11px] text-slate-500 dark:text-slate-400">Latest Safety Copy uses the most recent server-side pre-restore or pre-cleanup snapshot and restores only ${type === 'projects' ? 'Project Data' : 'User Data'}.</p><div class="flex justify-end"><button id="cancel-typed-restore" type="button" class="px-3 py-2 rounded-lg text-sm text-slate-600 dark:text-slate-300">Cancel</button></div></div>`);
+          document.getElementById('close-modal-btn')?.addEventListener('click', closeModal);
+          document.getElementById('cancel-typed-restore')?.addEventListener('click', closeModal);
+          document.getElementById('restore-from-file-choice')?.addEventListener('click', () => { closeModal(); input.click(); });
+          document.getElementById('restore-from-safety-choice')?.addEventListener('click', async () => {
+            closeModal();
+            try {
+              const response = await fetch('/api/admin/safety-backup/latest', { credentials: 'same-origin' });
+              if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'No server-side safety copy is available.');
+              const backup = await response.json();
+              await submitTypedRestore(type, backup, 'the latest server-side safety copy');
+            } catch (error) { showToast(error.message || 'Safety copy restore failed.', 'error'); }
+          });
+        };
+        input.onchange = async () => {
+          const file = input.files && input.files[0];
+          if (!file) return;
+          try {
+            const backup = JSON.parse(await file.text());
+            await submitTypedRestore(type, backup, file.name);
+          } catch (error) { showToast(error.message || 'The selected backup file is not valid JSON.', 'error'); }
+          finally { input.value = ''; }
+        };
+      };
+      bindTypedRestore('projects', 'restore-project-data-file');
+      bindTypedRestore('users', 'restore-user-data-file');
+
       const runCleanup = async (type) => {
         const title = type === 'projects' ? 'DELETE PROJECT DATA' : 'DELETE USER DATA';
         const warning = type === 'projects' ? 'This permanently removes every job and task.' : 'This permanently removes every other user account and attendance record. The signed-in Admin remains.';

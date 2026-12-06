@@ -51,10 +51,12 @@ test('Delivery summary cards, tables and monitoring KPIs are interactive', () =>
   assert.match(app, /data-monitor-employee-name=/);
 });
 
-test('Weekly and monthly chart points open the activity records represented by the selected period and series', () => {
-  assert.match(app, /openMonitoringActivityDrilldown\(`\$\{bucket\.label\} · \$\{label\}`/);
-  assert.match(app, /data-monitor-open-log=/);
-  assert.match(app, /data-monitor-open-activity-job=/);
+test('Weekly and monthly views omit Activity Detail and provide calendar-based job delivery drill-downs', () => {
+  assert.match(app, /dash-delivery-trend/);
+  assert.match(app, /openMonitoringJobDrilldown/); // keep the rendered period drill-down wired to jobs
+  const periodMarkup = app.match(/const label = state\.dashboardMode === 'weekly'[\s\S]*?const selectedMode = modes/);
+  assert.ok(periodMarkup);
+  assert.doesNotMatch(periodMarkup[0], /Activity Detail/);
 });
 
 test('Modal drill-down event bindings are scoped to the modal to avoid duplicate background handlers', () => {

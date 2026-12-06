@@ -155,6 +155,7 @@ function buildExportSheets(db, exportedAt = new Date()) {
   const users = Array.isArray(db.users) ? db.users : [];
   const activityLogs = Array.isArray(db.activityLogs) ? db.activityLogs : [];
   const attendanceLogs = Array.isArray(db.attendanceLogs) ? db.attendanceLogs : [];
+  const forecastPlans = Array.isArray(db.forecastPlans) ? db.forecastPlans : [];
   const userById = new Map(users.map(user => [user.id, user]));
   const allTasks = jobs.flatMap(job => (Array.isArray(job.tasks) ? job.tasks : []).map(task => ({ job, task })));
   const completed = allTasks.filter(({ task }) => task.status === 'Completed').length;
@@ -174,6 +175,8 @@ function buildExportSheets(db, exportedAt = new Date()) {
     ['Task Completion %', allTasks.length ? Number((completed / allTasks.length * 100).toFixed(2)) : 0],
     ['Attendance Records', attendanceLogs.length],
     ['Activity Records', activityLogs.length],
+    ['Forecast Months', forecastPlans.length],
+    ['Named Planned Jobs', forecastPlans.reduce((sum, plan) => sum + (Array.isArray(plan.plannedJobs) ? plan.plannedJobs.length : 0), 0)],
     ['', ''],
     ['Task Status', 'Count'],
     ...[...countsByStatus.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([status, count]) => [status, count])
@@ -204,13 +207,27 @@ function buildExportSheets(db, exportedAt = new Date()) {
   const activityHeaders = ['Activity ID', 'Timestamp', 'User', 'Role', 'Action', 'Project Number', 'Task', 'Old Status', 'New Status', 'File Path', 'Note'];
   const activityRows = activityLogs.map(log => [log.id, log.timestamp, log.userName, log.userRole, log.action, log.projectNumber, log.taskName, log.oldStatus, log.newStatus, log.filePath, log.note]);
 
+  const forecastSummaryHeaders = ['Forecast Month', 'Monthly Target Jobs', 'Weekly Target Total', 'Named Planned Jobs', 'Updated By', 'Updated At'];
+  const forecastSummaryRows = forecastPlans.map(plan => [plan.month, plan.monthlyTarget, (plan.weeklyTargets || []).reduce((sum, week) => sum + Number(week.targetCount || 0), 0), (plan.plannedJobs || []).length, plan.updatedBy, plan.updatedAt]);
+  const weeklyTargetHeaders = ['Forecast Month', 'Week Start (Monday)', 'Week End (Sunday)', 'Target Jobs'];
+  const weeklyTargetRows = forecastPlans.flatMap(plan => (plan.weeklyTargets || []).map(week => {
+    const end = new Date(`${week.weekStart}T12:00:00.000Z`);
+    end.setUTCDate(end.getUTCDate() + 6);
+    return [plan.month, week.weekStart, end.toISOString().slice(0, 10), week.targetCount];
+  }));
+  const plannedJobHeaders = ['Forecast Month', 'Planned Job ID', 'Planned Work / Job', 'Project Number', 'Planned Delivery Date', 'Notes'];
+  const plannedJobRows = forecastPlans.flatMap(plan => (plan.plannedJobs || []).map(job => [plan.month, job.id, job.title, job.projectNumber, job.plannedDate, job.notes]));
+
   return [
     { name: 'Summary', rows: summary, widths: [30, 46] },
     { name: 'Jobs', rows: [jobHeaders, ...jobRows], widths: [24, 20, 16, 18, 18, 18, 18, 24, 15, 15, 12, 12, 16, 14, 14, 14, 18, 36, 36, 24, 24] },
     { name: 'Tasks', rows: [taskHeaders, ...taskRows], widths: [20, 24, 24, 20, 24, 28, 20, 26, 22, 42, 42, 24, 24, 12] },
     { name: 'Users', rows: [userHeaders, ...userRows], widths: [20, 28, 12, 16, 16, 12, 24, 24] },
     { name: 'Attendance', rows: [attendanceHeaders, ...attendanceRows], widths: [24, 28, 20, 16, 15, 26, 26, 16, 16, 16] },
-    { name: 'Activity Log', rows: [activityHeaders, ...activityRows], widths: [24, 26, 28, 16, 28, 20, 28, 22, 22, 42, 48] }
+    { name: 'Activity Log', rows: [activityHeaders, ...activityRows], widths: [24, 26, 28, 16, 28, 20, 28, 22, 22, 42, 48] },
+    { name: 'Forecast Summary', rows: [forecastSummaryHeaders, ...forecastSummaryRows], widths: [18, 20, 20, 20, 24, 26] },
+    { name: 'Weekly Targets', rows: [weeklyTargetHeaders, ...weeklyTargetRows], widths: [18, 22, 22, 16] },
+    { name: 'Planned Jobs', rows: [plannedJobHeaders, ...plannedJobRows], widths: [18, 24, 36, 22, 24, 44] }
   ];
 }
 

@@ -188,3 +188,14 @@
 - Added stable task-only Socket.IO snapshot detection with PostgreSQL JSONB-safe comparisons and append-only activity-log validation.
 - Persisted employee-specific page, selected job, filters, dashboard mode and scroll position as UI-only browser preferences; authenticated refresh restores the last permitted view while a fresh sign-in still opens Profile.
 - Preserved the existing Neon schema, business records and environment configuration; no database migration.
+
+## v1.4.3 — Forecast Planning and Typed Admin Data Management
+- Added a calendar-week delivery history, Delivery Calendar and three-month Forecast & Planning page.
+- Added monthly targets, weekly numeric targets and named planned jobs with planned delivery dates.
+- Added job delivery event history using Completed status transitions and due-date snapshots; repeated completions remain separate delivery events.
+- Added separate Admin-only Project Data and User Data Download, Restore and Clean actions.
+- Project Data backup includes jobs/tasks, assignment notifications, forecast plans and activity history; restore merges audit history append-only.
+- User Data backup includes accounts, password hashes/salts and attendance history; session tokens are never exported or restored.
+- Typed restores validate matching backup type, validate the merged workspace, create automatic pre-restore safety snapshots and preserve the current Admin session.
+- Both Clean actions create an automatic pre-cleanup safety snapshot. Project cleanup clears jobs and forecasts while retaining audit history; User cleanup retains the current Admin and project records.
+- No normalized-table migration or replacement of the existing Neon JSONB workspace was performed.

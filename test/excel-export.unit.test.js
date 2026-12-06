@@ -38,17 +38,18 @@ test('Excel export creates a valid OOXML workbook with current workspace sheets'
     jobs: [{ id: 'job-1', projectNumber: 'JOB-001', state: 'Texas', cityName: 'Austin', hubId: 'HUB-1', infiniumId: 'INF-1', clliCode: 'CLLI-1', status: 'In Progress', receivedDate: '2026-12-01', dueDate: '2026-12-15', tasks: [{ id: 'task-1', category: 'Basemap', subgroup: 'Roads', name: 'Centerline', status: 'In Progress', assignedTo: 'usr-1', filePath: '/data/roads.shp', note: 'Check geometry', updatedBy: 'Ada', updatedAt: '2026-12-02T12:00:00.000Z' }] }],
     attendanceLogs: [{ id: 'att-1', userId: 'usr-1', userName: 'Ada Lovelace', shift: 'General', date: '2026-12-02', punchIn: '2026-12-02T08:00:00.000Z', punchOut: '2026-12-02T17:30:00.000Z', workedHours: 9.5, scheduledHours: 9.5, overtimeHours: 0 }],
     activityLogs: [{ id: 'act-1', timestamp: '2026-12-02T12:00:00.000Z', userName: 'Ada Lovelace', userRole: 'Admin', action: 'Task Status Updated', projectNumber: 'JOB-001', taskName: 'Centerline', oldStatus: 'Not Started', newStatus: 'In Progress', filePath: '/data/roads.shp', note: 'Working' }],
+    forecastPlans: [{ month: '2027-01', monthlyTarget: 10, weeklyTargets: [{ weekStart: '2026-12-28', targetCount: 4 }], plannedJobs: [{ id: 'plan-1', title: 'North Build', projectNumber: 'P-100', plannedDate: '2027-01-06', notes: 'Prepare permits' }], updatedBy: 'Ada', updatedAt: '2026-12-06T08:00:00.000Z' }],
     sessions: [{ tokenHash: 'DO_NOT_EXPORT_SESSION' }]
   };
   const sheets = buildExportSheets(db, new Date('2026-12-05T12:00:00.000Z'));
-  assert.deepEqual(sheets.map(sheet => sheet.name), ['Summary', 'Jobs', 'Tasks', 'Users', 'Attendance', 'Activity Log']);
+  assert.deepEqual(sheets.map(sheet => sheet.name), ['Summary', 'Jobs', 'Tasks', 'Users', 'Attendance', 'Activity Log', 'Forecast Summary', 'Weekly Targets', 'Planned Jobs']);
 
   const workbook = createXlsxWorkbook(db, new Date('2026-12-05T12:00:00.000Z'));
   assert.ok(Buffer.isBuffer(workbook));
   assert.equal(workbook.subarray(0, 2).toString('hex'), '504b');
   assert.ok(workbook.length > 1000);
   const workbookXml = unzipEntry(workbook, 'xl/workbook.xml');
-  for (const name of ['Summary', 'Jobs', 'Tasks', 'Users', 'Attendance', 'Activity Log']) assert.ok(workbookXml.includes(`name="${name}"`));
+  for (const name of ['Summary', 'Jobs', 'Tasks', 'Users', 'Attendance', 'Activity Log', 'Forecast Summary', 'Weekly Targets', 'Planned Jobs']) assert.ok(workbookXml.includes(`name="${name}"`));
   const usersXml = unzipEntry(workbook, 'xl/worksheets/sheet4.xml');
   assert.ok(usersXml.includes('Ada Lovelace'));
   assert.ok(!usersXml.includes('DO_NOT_EXPORT_HASH'));
@@ -56,6 +57,9 @@ test('Excel export creates a valid OOXML workbook with current workspace sheets'
   const activityXml = unzipEntry(workbook, 'xl/worksheets/sheet6.xml');
   assert.ok(activityXml.includes('Task Status Updated'));
   assert.ok(!activityXml.includes('DO_NOT_EXPORT_SESSION'));
+  const plannedXml = unzipEntry(workbook, 'xl/worksheets/sheet9.xml');
+  assert.ok(plannedXml.includes('North Build'));
+  assert.ok(plannedXml.includes('Prepare permits'));
   assert.equal(MIME_XLSX, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 });
 

@@ -1,0 +1,55 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const storage = fs.readFileSync(path.join(__dirname, '..', 'storage.js'), 'utf8');
+const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+
+test('Calendar and Forecast pages are part of the authenticated app and remembered view state', () => {
+  assert.match(app, /id: 'calendar', label: 'Delivery Calendar'/);
+  assert.match(app, /id: 'forecast', label: 'Forecast & Planning'/);
+  assert.match(app, /VALID_VIEW_TABS = new Set\(\[[^\]]*'calendar', 'forecast'/);
+  assert.match(app, /state\.activeTab === 'calendar' \? renderCalendarTab\(\)/);
+  assert.match(app, /state\.activeTab === 'forecast' \? renderForecastTab\(\)/);
+});
+
+test('Forecast supports monthly target counts, weekly target counts, and individually named planned jobs', () => {
+  assert.match(app, /data-forecast-monthly-target/);
+  assert.match(app, /data-forecast-week-target/);
+  assert.match(app, /data-add-planned-job/);
+  assert.match(app, /data-edit-planned-job/);
+  assert.match(app, /data-delete-planned-job/);
+  assert.match(app, /Planned jobs/);
+});
+
+test('Calendar is Monday-first and includes interactive day cells for delivered, due and planned work', () => {
+  assert.match(app, /const headings = \['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'\]/);
+  assert.match(app, /data-calendar-day=/);
+  assert.match(app, /Previous month · historical/);
+  assert.match(app, /This month · live workload/);
+  assert.match(app, /Upcoming month · forecast/);
+});
+
+test('Weekly and monthly Monitoring no longer show the Activity Detail table and include a Job Delivery Trend chart', () => {
+  const weeklyMarkup = app.match(/const label = state\.dashboardMode === 'weekly'[\s\S]*?const selectedMode = modes/);
+  assert.ok(weeklyMarkup);
+  assert.doesNotMatch(weeklyMarkup[0], /Activity Detail/);
+  assert.match(weeklyMarkup[0], /dash-delivery-trend/);
+  assert.match(app, /Permanent calendar weeks: last 12 Monday–Sunday periods/);
+});
+
+test('Job delivery completion activity snapshots the job due date on the server', () => {
+  assert.match(server, /Due date at delivery: \$\{previousJob\.dueDate \|\| 'Unscheduled'\}/);
+});
+
+test('Forecast plans remain in the existing workspace JSONB model and are authorized server-side', () => {
+  assert.match(storage, /forecastPlans: \[\]/);
+  assert.match(server, /forecastPlans: Array\.isArray\(db\.forecastPlans\)/);
+  assert.match(server, /validateForecastPlans\(/);
+  assert.match(server, /db\.forecastPlans = clone\(/);
+  assert.match(pkg.scripts.check, /forecast-planning\.unit\.test\.js/);
+  assert.match(pkg.scripts['test:unit'], /forecast-planning\.unit\.test\.js/);
+});
