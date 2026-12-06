@@ -53,3 +53,27 @@ test('Forecast plans remain in the existing workspace JSONB model and are author
   assert.match(pkg.scripts.check, /forecast-planning\.unit\.test\.js/);
   assert.match(pkg.scripts['test:unit'], /forecast-planning\.unit\.test\.js/);
 });
+
+
+test('calendar utility is loaded before the app and provides holiday and daily target logic', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.match(html, /calendar-utils\.js\?v=1\.4\.5/);
+  assert.ok(html.indexOf('calendar-utils.js?v=1.4.5') < html.indexOf('app.js?v=1.4.5'));
+  assert.match(app, /FiberOpsCalendarUtils\.splitWeeklyTargetByDay/);
+  assert.match(app, /FiberOpsCalendarUtils\?\.calendarHolidayLabel/);
+  assert.match(app, /Daily allocation from weekly target/);
+});
+
+test('Delivery Calendar and all three Forecast sections display explicit month and year headings', () => {
+  assert.match(app, /<p class="text-sm font-semibold text-blue-700 dark:text-blue-300">\$\{esc\(formatMonthLabel\(monthKey\)\)\}<\/p>/);
+  assert.match(app, /Previous month · historical[\s\S]*?formatMonthLabel\(previous\)/);
+  assert.match(app, /This month · live workload[\s\S]*?formatMonthLabel\(current\)/);
+  assert.match(app, /Upcoming month · forecast[\s\S]*?formatMonthLabel\(upcoming\)/);
+});
+
+test('Forecast calendars are compact and holiday dates remain interactive', () => {
+  assert.match(app, /min-h-\[42px\] sm:min-h-\[50px\]/);
+  assert.match(app, /data-calendar-day="\$\{day\.key\}"/);
+  assert.match(app, /work permitted/);
+  assert.match(app, /renderCalendarLegend\(\)/);
+});

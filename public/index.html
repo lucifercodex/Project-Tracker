@@ -382,6 +382,141 @@
     @media (prefers-reduced-motion: reduce) {
       html.fiber-theme-transition, html.fiber-theme-transition * { transition-duration:.01ms !important; }
     }
+  
+
+    /* Admin data management: restrained, high-contrast surfaces in both themes. */
+    #app .fiber-admin-data-panel {
+      background: #ffffff;
+      color: #172033;
+      border: 1px solid #dce4ef;
+      box-shadow: 0 12px 32px rgba(15,23,42,.055);
+    }
+    #app .fiber-admin-title { color:#152238; letter-spacing:-.02em; }
+    #app .fiber-admin-description, #app .fiber-admin-footnote { color:#62728a; line-height:1.55; }
+    #app .fiber-full-backup-toolbar {
+      display:flex; align-items:center; justify-content:space-between; gap:18px;
+      padding:16px 18px; border:1px solid #d8e3f1; border-radius:14px;
+      background:linear-gradient(110deg,#f8fbff 0%,#f1f6fd 100%);
+    }
+    #app .fiber-full-backup-copy { display:flex; flex-direction:column; gap:4px; min-width:210px; }
+    #app .fiber-full-backup-kicker { color:#2563eb; font-size:10px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }
+    #app .fiber-full-backup-copy strong { color:#172033; font-size:14px; font-weight:800; }
+    #app .fiber-full-backup-copy > span:last-child { color:#64748b; font-size:11px; line-height:1.45; }
+    #app .fiber-full-backup-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:9px; }
+    #app .fiber-full-action { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:40px; padding:9px 13px; border-radius:10px; font-size:11px; font-weight:750; white-space:nowrap; transition:transform .18s ease,box-shadow .18s ease,background-color .18s ease,border-color .18s ease; }
+    #app .fiber-full-action:hover { transform:translateY(-1px); box-shadow:0 7px 16px rgba(15,23,42,.09); }
+    #app .fiber-full-action:focus-visible { outline:3px solid rgba(37,99,235,.28); outline-offset:2px; }
+    #app .fiber-full-action-primary { background:#2563eb; border:1px solid #2563eb; color:#fff; }
+    #app .fiber-full-action-primary:hover { background:#1d4ed8; }
+    #app .fiber-full-action-secondary { background:#fff; border:1px solid #cbd7e6; color:#334155; }
+    #app .fiber-full-action-secondary:hover { background:#f5f8fc; border-color:#9fb2cc; }
+    #app .fiber-admin-typed-card { background:#fff; border:1px solid #dfe6ef; box-shadow:0 5px 16px rgba(15,23,42,.035); }
+    #app .fiber-admin-project-card { border-top:3px solid #d97706; }
+    #app .fiber-admin-user-card { border-top:3px solid #0284c7; }
+    #app .fiber-admin-card-title { color:#172033; }
+    #app .fiber-admin-card-description { color:#5c6b80; line-height:1.55; }
+    #app .fiber-admin-typed-card button { min-height:40px; }
+    @media (max-width: 900px) {
+      #app .fiber-full-backup-toolbar { align-items:stretch; flex-direction:column; }
+      #app .fiber-full-backup-actions { justify-content:flex-start; }
+    }
+    @media (max-width: 560px) {
+      #app .fiber-full-backup-actions { display:grid; grid-template-columns:minmax(0,1fr); }
+      #app .fiber-full-action { width:100%; }
+    }
+    html[data-theme="dark"] #app .fiber-admin-data-panel { background:#111c2e !important; color:#e5edf8 !important; border-color:#26364d !important; }
+    html[data-theme="dark"] #app .fiber-admin-title,
+    html[data-theme="dark"] #app .fiber-admin-card-title { color:#e5edf8 !important; }
+    html[data-theme="dark"] #app .fiber-admin-description,
+    html[data-theme="dark"] #app .fiber-admin-footnote,
+    html[data-theme="dark"] #app .fiber-admin-card-description { color:#9fb0c7 !important; }
+    html[data-theme="dark"] #app .fiber-full-backup-toolbar { background:linear-gradient(110deg,#172438 0%,#142237 100%); border-color:#30435f; }
+    html[data-theme="dark"] #app .fiber-full-backup-kicker { color:#93c5fd; }
+    html[data-theme="dark"] #app .fiber-full-backup-copy strong { color:#e5edf8; }
+    html[data-theme="dark"] #app .fiber-full-backup-copy > span:last-child { color:#9fb0c7; }
+    html[data-theme="dark"] #app .fiber-full-action-secondary { background:#172438; border-color:#3b506d; color:#dbeafe; }
+    html[data-theme="dark"] #app .fiber-full-action-secondary:hover { background:#20334e; border-color:#587296; }
+    html[data-theme="dark"] #app .fiber-admin-typed-card { background:#152237 !important; border-color:#30415a !important; box-shadow:0 8px 22px rgba(0,0,0,.16); }
+    html[data-theme="dark"] #app .fiber-admin-project-card { border-top-color:#f59e0b !important; }
+    html[data-theme="dark"] #app .fiber-admin-user-card { border-top-color:#38bdf8 !important; }
+
+
+
+    #app .fiber-calendar-legend { color:#596a80; }
+    #app .fiber-calendar-legend-swatch { display:inline-block; width:10px; height:10px; border-radius:3px; border:1px solid transparent; }
+    #app .fiber-calendar-legend-swatch.holiday { background:#ffe4e6; border-color:#fda4af; }
+    #app .fiber-calendar-legend-swatch.target { background:#dbeafe; border-color:#93c5fd; }
+    #app .fiber-calendar-legend-swatch.delivered { background:#dcfce7; border-color:#86efac; }
+    #app .fiber-calendar-legend-swatch.planned { background:#dbeafe; border-color:#60a5fa; }
+    /* Forecast and calendar surfaces: deliberate light palette with a matching dark palette. */
+    #app .fiber-forecast-panel { background:#ffffff; border-color:#dfe6ef; color:#172033; box-shadow:0 8px 24px rgba(15,23,42,.045); }
+    #app .fiber-forecast-side-card { background:#f8fafc; border-color:#dbe4ef; color:#1e293b; }
+    #app .fiber-forecast-metric { box-shadow:inset 0 1px 0 rgba(255,255,255,.65); }
+    #app .fiber-calendar-grid { align-items:stretch; }
+    #app .fiber-calendar-day { background:#ffffff; border-color:#e2e8f0; color:#263449; overflow:hidden; min-width:0; }
+    #app .fiber-calendar-day:hover { background:#f8fbff; border-color:#93c5fd; }
+    #app .fiber-calendar-day-number { color:#263449; }
+    #app .fiber-calendar-outside { background:#f7f9fc; color:#94a3b8; }
+    #app .fiber-calendar-outside .fiber-calendar-day-number { color:#94a3b8; }
+    #app .fiber-calendar-holiday { background:#fff1f2; border-color:#fda4af; }
+    #app .fiber-calendar-holiday .fiber-calendar-day-number { color:#be123c; }
+    #app .fiber-calendar-holiday-mark { display:inline-flex; align-items:center; justify-content:center; min-width:14px; height:14px; padding:0 3px; border-radius:4px; background:#ffe4e6; color:#be123c; font-size:8px; font-weight:900; }
+    #app .fiber-calendar-today { outline:2px solid #3b82f6; outline-offset:-2px; }
+    #app .fiber-calendar-day-target { display:inline-flex; max-width:100%; margin-top:2px; padding:1px 3px; border-radius:4px; background:#dbeafe; color:#1d4ed8; font-size:8px; line-height:1.25; font-weight:800; white-space:nowrap; }
+    #app .fiber-calendar-event { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:3px; padding:1px 3px; font-size:8px; line-height:1.25; }
+    #app .fiber-calendar-delivered { background:#dcfce7; color:#166534; }
+    #app .fiber-calendar-due { background:#fef3c7; color:#92400e; }
+    #app .fiber-calendar-planned { background:#dbeafe; color:#1e40af; }
+    #app .fiber-calendar-more { display:block; margin-top:2px; font-size:8px; font-weight:700; color:#64748b; }
+    #app .fiber-calendar-compact .fiber-calendar-day { min-height:42px; }
+    #app .fiber-calendar-compact .fiber-calendar-events { max-height:16px; overflow:hidden; }
+
+    #app .fiber-job-view-toggle { gap:3px; }
+    #app .fiber-job-view-button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:32px; padding:6px 10px; border-radius:7px; color:#475569; font-size:11px; font-weight:750; transition:background-color .16s ease,color .16s ease,box-shadow .16s ease; }
+    #app .fiber-job-view-button:hover { background:#e2e8f0; color:#1e293b; }
+    #app .fiber-job-view-button.is-active { background:#ffffff; color:#1d4ed8; box-shadow:0 1px 4px rgba(15,23,42,.13); }
+    #app .fiber-job-card { background:#ffffff; border-color:#dfe6ef; box-shadow:0 5px 18px rgba(15,23,42,.04); transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease; }
+    #app .fiber-job-card:hover { transform:translateY(-2px); border-color:#93c5fd; box-shadow:0 10px 22px rgba(15,23,42,.08); }
+    #app .fiber-job-card-project { color:#172033; }
+    #app .fiber-job-card-location, #app .fiber-job-card-meta-label { color:#64748b; }
+    #app .fiber-job-card-meta strong { color:#334155; font-weight:650; overflow-wrap:anywhere; }
+    #app .fiber-job-card-progress { background:#e2e8f0; }
+    #app .fiber-job-card-empty { background:#fff; border-color:#dfe6ef; color:#64748b; }
+    html[data-theme="dark"] #app .fiber-calendar-legend { color:#9fb0c7 !important; }
+    html[data-theme="dark"] #app .fiber-calendar-legend-swatch.holiday { background:#512738 !important; border-color:#713448 !important; }
+    html[data-theme="dark"] #app .fiber-calendar-legend-swatch.target { background:#1b3557 !important; border-color:#2e527d !important; }
+    html[data-theme="dark"] #app .fiber-calendar-legend-swatch.delivered { background:#174438 !important; border-color:#245b4c !important; }
+    html[data-theme="dark"] #app .fiber-calendar-legend-swatch.planned { background:#1b3557 !important; border-color:#2e527d !important; }
+    html[data-theme="dark"] #app .fiber-forecast-panel { background:#111c2e !important; border-color:#26364d !important; color:#e5edf8 !important; }
+    html[data-theme="dark"] #app .fiber-forecast-side-card { background:#152237 !important; border-color:#30415a !important; color:#e5edf8 !important; }
+    html[data-theme="dark"] #app .fiber-calendar-day { background:#152237 !important; border-color:#30415a !important; color:#dbe7f5 !important; }
+    html[data-theme="dark"] #app .fiber-calendar-day:hover { background:#1b2d47 !important; border-color:#4774a6 !important; }
+    html[data-theme="dark"] #app .fiber-calendar-day-number { color:#e5edf8 !important; }
+    html[data-theme="dark"] #app .fiber-calendar-outside { background:#101a2b !important; }
+    html[data-theme="dark"] #app .fiber-calendar-outside .fiber-calendar-day-number { color:#71839d !important; }
+    html[data-theme="dark"] #app .fiber-calendar-holiday { background:#3b1d2b !important; border-color:#713448 !important; }
+    html[data-theme="dark"] #app .fiber-calendar-holiday .fiber-calendar-day-number { color:#fda4af !important; }
+    html[data-theme="dark"] #app .fiber-calendar-holiday-mark { background:#512738 !important; color:#fecdd3 !important; }
+    html[data-theme="dark"] #app .fiber-calendar-day-target { background:#1b3557 !important; color:#bfdbfe !important; }
+    html[data-theme="dark"] #app .fiber-calendar-delivered { background:#174438 !important; color:#bbf7d0 !important; }
+    html[data-theme="dark"] #app .fiber-calendar-due { background:#493517 !important; color:#fde68a !important; }
+    html[data-theme="dark"] #app .fiber-calendar-planned { background:#1b3557 !important; color:#bfdbfe !important; }
+    html[data-theme="dark"] #app .fiber-job-view-toggle { background:#18263b !important; border-color:#30415a !important; }
+    html[data-theme="dark"] #app .fiber-job-view-button { color:#b5c4d8 !important; }
+    html[data-theme="dark"] #app .fiber-job-view-button:hover { background:#243852 !important; color:#f1f5f9 !important; }
+    html[data-theme="dark"] #app .fiber-job-view-button.is-active { background:#2563eb !important; color:#fff !important; box-shadow:none !important; }
+    html[data-theme="dark"] #app .fiber-job-card { background:#111c2e !important; border-color:#30415a !important; box-shadow:0 8px 20px rgba(0,0,0,.17); }
+    html[data-theme="dark"] #app .fiber-job-card-project { color:#e5edf8 !important; }
+    html[data-theme="dark"] #app .fiber-job-card-location,
+    html[data-theme="dark"] #app .fiber-job-card-meta-label { color:#9fb0c7 !important; }
+    html[data-theme="dark"] #app .fiber-job-card-meta strong { color:#dbe7f5 !important; }
+    html[data-theme="dark"] #app .fiber-job-card-progress { background:#26364d !important; }
+    html[data-theme="dark"] #app .fiber-job-card-empty { background:#111c2e !important; border-color:#30415a !important; color:#9fb0c7 !important; }
+    @media (prefers-reduced-motion: reduce) {
+      #app .fiber-job-card, #app .fiber-job-view-button { transition:none !important; }
+      #app .fiber-job-card:hover { transform:none !important; }
+    }
+
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -393,7 +528,8 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/output-path.js?v=1.4.3" defer></script>
-  <script src="/app.js?v=1.4.3" defer></script>
+  <script src="/output-path.js?v=1.4.5" defer></script>
+  <script src="/calendar-utils.js?v=1.4.5" defer></script>
+  <script src="/app.js?v=1.4.5" defer></script>
 </body>
 </html>

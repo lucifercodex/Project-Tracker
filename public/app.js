@@ -168,6 +168,7 @@
         todoSearchQuery: '',
         selectedJobId: null,
         jobViewMode: 'list',
+        jobListDisplayMode: 'list',
         jobSearchQuery: '',
         jobStatusFilter: 'All',
         dashboardMode: 'job',
@@ -245,6 +246,7 @@
         todoSearchQuery: viewSource.todoSearchQuery || '',
         selectedJobId: viewSource.selectedJobId || null,
         jobViewMode: viewSource.jobViewMode || 'list',
+        jobListDisplayMode: viewSource.jobListDisplayMode || 'list',
         jobSearchQuery: viewSource.jobSearchQuery || '',
         jobStatusFilter: viewSource.jobStatusFilter || 'All',
         dashboardMode: viewSource.dashboardMode || 'job',
@@ -271,6 +273,7 @@
         activeTab: state.activeTab,
         selectedJobId: state.selectedJobId || null,
         jobViewMode: state.jobViewMode || 'list',
+        jobListDisplayMode: state.jobListDisplayMode || 'list',
         jobSearchQuery: state.jobSearchQuery || '',
         jobStatusFilter: state.jobStatusFilter || 'All',
         showArchivedJobs: Boolean(state.showArchivedJobs),
@@ -303,6 +306,7 @@
       state.activeTab = safeTab;
       state.selectedJobId = saved.selectedJobId && state.jobs.some(job => job.id === saved.selectedJobId) ? saved.selectedJobId : null;
       state.jobViewMode = state.selectedJobId && saved.jobViewMode === 'detail' ? 'detail' : 'list';
+      state.jobListDisplayMode = ['list', 'card'].includes(saved.jobListDisplayMode) ? saved.jobListDisplayMode : 'list';
       state.jobSearchQuery = typeof saved.jobSearchQuery === 'string' ? saved.jobSearchQuery.slice(0, 250) : '';
       state.jobStatusFilter = JOB_STATUSES.includes(saved.jobStatusFilter) || saved.jobStatusFilter === 'All' ? saved.jobStatusFilter : 'All';
       state.showArchivedJobs = Boolean(saved.showArchivedJobs);
@@ -2035,6 +2039,7 @@
       const canRevert = u.role === 'Admin' || u.role === 'Moderator';
       const canDeleteJobs = u.role === 'Admin';
       const viewMode = state.jobViewMode || 'list';
+      const listDisplayMode = state.jobListDisplayMode === 'card' ? 'card' : 'list';
 
       // PAGE 1: ALL JOBS & CURRENT STATUS
       if (viewMode === 'list') {
@@ -2055,7 +2060,11 @@
                 <h2 class="text-lg font-bold text-slate-900">${showArchived ? 'Archived Jobs' : 'Active Jobs'} (${filteredJobs.length})</h2>
                 <p class="text-xs text-slate-500">${showArchived ? 'Archived jobs are retained for historical reference.' : 'View active jobs, progress and all 48 tasks.'}</p>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-2 flex-wrap justify-end">
+                <div class="fiber-job-view-toggle inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Jobs display mode">
+                  <button type="button" data-job-list-layout="list" aria-pressed="${listDisplayMode === 'list'}" class="fiber-job-view-button ${listDisplayMode === 'list' ? 'is-active' : ''}"><i data-lucide="list" class="w-3.5 h-3.5"></i><span>List</span></button>
+                  <button type="button" data-job-list-layout="card" aria-pressed="${listDisplayMode === 'card'}" class="fiber-job-view-button ${listDisplayMode === 'card' ? 'is-active' : ''}"><i data-lucide="layout-grid" class="w-3.5 h-3.5"></i><span>Cards</span></button>
+                </div>
                 <button id="toggle-archived-jobs" class="px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold">${showArchived ? 'View Active Jobs' : 'View Archived'}</button>
               ${canCreateJob && !showArchived ? `
                 <button type="button" id="new-job-btn" class="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs">
@@ -2076,6 +2085,22 @@
               </select>
             </div>
 
+            ${listDisplayMode === 'card' ? `
+              <div class="fiber-job-card-grid grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+                ${filteredJobs.map(j => {
+                  const done = j.tasks.filter(t => t.status === 'Completed').length;
+                  const total = j.tasks.length || 0;
+                  const pct = total ? Math.round((done / total) * 100) : 0;
+                  const doubts = j.tasks.filter(t => t.status === 'Have Doubt' || t.status === 'Need Query Raise').length;
+                  return `<article class="fiber-job-card rounded-xl border p-4 min-w-0 flex flex-col gap-3" data-job-card="${esc(j.id)}">
+                    <div class="flex items-start justify-between gap-2"><div class="min-w-0"><button type="button" data-open-job="${esc(j.id)}" class="fiber-job-card-project text-left font-bold text-sm hover:underline break-words">${esc(j.projectNumber)}</button><p class="fiber-job-card-location text-xs mt-1">${esc(j.cityName)}, ${esc(j.state)}</p></div><span class="fiber-job-card-status px-2 py-1 rounded-full border text-[10px] font-semibold shrink-0">${esc(j.status)}</span></div>
+                    <div class="fiber-job-card-meta grid grid-cols-2 gap-2 text-[11px]"><div><span class="block">HUB ID</span><strong>${esc(j.hubId || '—')}</strong></div><div><span class="block">Due date</span><strong>${esc(j.dueDate || '—')}</strong></div><div><span class="block">Infinium</span><strong>${esc(j.infiniumId || '—')}</strong></div><div><span class="block">CLLI</span><strong>${esc(j.clliCode || '—')}</strong></div></div>
+                    <div><div class="flex items-center justify-between text-[11px] mb-1"><span class="fiber-job-card-meta-label">Task progress</span><strong>${done}/${total} · ${pct}%</strong></div><div class="fiber-job-card-progress rounded-full h-2 overflow-hidden"><div class="bg-blue-600 h-full rounded-full" style="width:${pct}%"></div></div></div>
+                    <div class="flex items-center justify-between gap-2 mt-auto"><span class="text-[10px] ${doubts ? 'text-amber-700 font-semibold' : 'text-slate-400'}">${doubts ? `${doubts} Doubt/Query` : 'No open doubts'}</span><div class="flex items-center gap-1"><button type="button" data-open-job="${esc(j.id)}" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-blue-600 text-white text-xs font-semibold">Open Details</button>${canDeleteJobs ? `<button type="button" data-delete-job="${esc(j.id)}" title="Permanently delete ${esc(j.projectNumber)}" aria-label="Permanently delete ${esc(j.projectNumber)}" class="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}</div></div>
+                  </article>`;
+                }).join('') || '<div class="fiber-job-card-empty col-span-full rounded-xl border p-8 text-center text-sm">No jobs match your filter.</div>'}
+              </div>
+            ` : `
             <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-xs">
               <table class="w-full text-left text-xs">
                 <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
@@ -2130,6 +2155,7 @@
                 </tbody>
               </table>
             </div>
+            `}
           </div>
         `;
       }
@@ -2670,7 +2696,7 @@
             const startKey = addDaysToKey(currentMonday, -7 * i);
             const endKey = addDaysToKey(startKey, 7);
             const endLabel = addDaysToKey(endKey, -1);
-            buckets.push({ key: startKey, startKey, endKey, label: `${startKey.slice(5)} – ${endLabel.slice(5)}` });
+            buckets.push({ key: startKey, startKey, endKey, label: `${formatCompactDateWithYear(startKey)} – ${formatCompactDateWithYear(endLabel)}` });
           }
         } else {
           // Retain and display a full year of monthly history from append-only activity records.
@@ -2939,6 +2965,20 @@
       return new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
     }
 
+    function formatCompactDateWithYear(dateKey) {
+      const date = new Date(`${dateKey}T12:00:00.000Z`);
+      return new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date);
+    }
+
+    function renderCalendarLegend() {
+      return `<div class="fiber-calendar-legend flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] sm:text-xs">
+        <span class="inline-flex items-center gap-1.5"><span class="fiber-calendar-legend-swatch holiday"></span>Holiday · every Sunday and 1st/3rd Saturday (work permitted)</span>
+        <span class="inline-flex items-center gap-1.5"><span class="fiber-calendar-legend-swatch target"></span>Daily target</span>
+        <span class="inline-flex items-center gap-1.5"><span class="fiber-calendar-legend-swatch delivered"></span>Delivered</span>
+        <span class="inline-flex items-center gap-1.5"><span class="fiber-calendar-legend-swatch planned"></span>Planned job</span>
+      </div>`;
+    }
+
     function getJobDeliveryEvents() {
       const jobsByProject = new Map(state.jobs.map(job => [String(job.projectNumber).toLowerCase(), job]));
       return (state.activityLogs || []).filter(log => log && log.action === 'Job Status Updated' && log.newStatus === 'Completed' && (log.taskName === 'Job Level' || !log.taskName))
@@ -2971,35 +3011,38 @@
       const deliveries = getMonthEvents(monthKey);
       const dueJobs = getMonthOngoingDueJobs(monthKey);
       const plannedJobs = plan?.plannedJobs || [];
-      const weeklyTargets = new Map((plan?.weeklyTargets || []).map(week => [week.weekStart, week.targetCount]));
-      const weekStarts = calendarWeekStarts(monthKey);
-      const weekStartFor = key => {
-        const date = new Date(`${key}T12:00:00.000Z`);
-        return addDaysToKey(key, -((date.getUTCDay() + 6) % 7));
-      };
+      const dailyTargets = mode === 'planned' && plan && window.FiberOpsCalendarUtils
+        ? window.FiberOpsCalendarUtils.splitWeeklyTargetByDay(monthKey, plan.weeklyTargets || [])
+        : {};
       const headings = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      const cellHeight = compact ? 'min-h-[42px] sm:min-h-[50px]' : 'min-h-[76px] sm:min-h-[104px]';
+      const cellPadding = compact ? 'p-1' : 'p-1.5 sm:p-2';
       return `
-        <div class="grid grid-cols-7 gap-1.5">
-          ${headings.map(label => `<div class="text-center text-[10px] sm:text-xs font-bold uppercase tracking-wide text-slate-500 py-1">${label}</div>`).join('')}
+        <div class="fiber-calendar-grid grid grid-cols-7 gap-1 ${compact ? 'fiber-calendar-compact' : ''}">
+          ${headings.map((label, index) => `<div class="text-center text-[9px] sm:text-[10px] font-bold uppercase tracking-wide py-1 ${index === 6 ? 'text-rose-600 dark:text-rose-300' : 'text-slate-500 dark:text-slate-400'}">${label}</div>`).join('')}
           ${days.map(day => {
             const dayDeliveries = mode === 'delivered' || mode === 'ongoing' ? deliveries.filter(event => event.deliveryDate === day.key) : [];
             const dayDue = mode === 'ongoing' ? dueJobs.filter(job => job.dueDate === day.key) : [];
             const dayPlanned = mode === 'planned' ? plannedJobs.filter(job => job.plannedDate === day.key) : [];
-            const weekStart = weekStartFor(day.key);
-            const weeklyTarget = mode === 'planned' && weekStarts.includes(weekStart) ? weeklyTargets.get(weekStart) : undefined;
             const count = dayDeliveries.length + dayDue.length + dayPlanned.length;
-            const dim = !day.inMonth ? ' opacity-35' : '';
-            const today = day.key === todayKey ? ' ring-2 ring-blue-500 ring-inset' : '';
+            const dim = !day.inMonth ? ' fiber-calendar-outside' : '';
+            const today = day.key === todayKey ? ' fiber-calendar-today' : '';
+            const holidayLabel = window.FiberOpsCalendarUtils?.calendarHolidayLabel(day.key) || '';
+            const holiday = holidayLabel ? ' fiber-calendar-holiday' : '';
+            const dailyTarget = Number(dailyTargets[day.key] || 0);
+            const eventLimit = compact ? 1 : 2;
             const eventLabels = [
-              ...dayDeliveries.slice(0, 2).map(event => `<span class="block truncate rounded px-1 py-0.5 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200">${esc(event.projectNumber)}</span>`),
-              ...dayDue.slice(0, 2).map(job => `<span class="block truncate rounded px-1 py-0.5 bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">Due: ${esc(job.projectNumber)}</span>`),
-              ...dayPlanned.slice(0, 2).map(job => `<span class="block truncate rounded px-1 py-0.5 bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200">Plan: ${esc(job.title)}</span>`)
+              ...dayDeliveries.slice(0, eventLimit).map(event => `<span class="fiber-calendar-event fiber-calendar-delivered">${esc(event.projectNumber)}</span>`),
+              ...dayDue.slice(0, eventLimit).map(job => `<span class="fiber-calendar-event fiber-calendar-due">Due: ${esc(job.projectNumber)}</span>`),
+              ...dayPlanned.slice(0, eventLimit).map(job => `<span class="fiber-calendar-event fiber-calendar-planned">${esc(job.title)}</span>`)
             ].join('');
-            return `<button type="button" data-calendar-day="${day.key}" data-calendar-mode="${mode}" class="min-w-0 min-h-[76px] sm:min-h-[104px] text-left p-1.5 sm:p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-400 hover:bg-blue-50/60 dark:hover:bg-slate-800 transition ${dim}${today}">
-              <div class="flex items-center justify-between gap-1"><span class="text-xs font-bold ${day.inMonth ? 'text-slate-800 dark:text-slate-100' : 'text-slate-400'}">${day.day}</span>${count ? `<span class="text-[9px] font-bold rounded-full px-1.5 py-0.5 ${mode === 'delivered' ? 'bg-emerald-100 text-emerald-700' : mode === 'ongoing' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'}">${count}</span>` : ''}</div>
-              <div class="mt-1 space-y-1 text-[9px] sm:text-[10px] leading-tight">${eventLabels}</div>
-              ${weeklyTarget !== undefined ? `<div class="mt-1 text-[9px] font-semibold text-blue-700 dark:text-blue-300">Week target: ${weeklyTarget}</div>` : ''}
-              ${count > 4 ? `<span class="block mt-1 text-[9px] text-slate-500">+${count - 4} more</span>` : ''}
+            const moreCount = Math.max(0, dayDeliveries.length - eventLimit) + Math.max(0, dayDue.length - eventLimit) + Math.max(0, dayPlanned.length - eventLimit);
+            const dateLabel = `${formatCalendarDay(day.key)}${holidayLabel ? ` · ${holidayLabel} (work permitted)` : ''}`;
+            return `<button type="button" data-calendar-day="${day.key}" data-calendar-mode="${mode}" title="${esc(dateLabel)}" aria-label="${esc(dateLabel)}" class="fiber-calendar-day ${cellHeight} ${cellPadding} min-w-0 text-left rounded-lg border transition ${holiday}${dim}${today}">
+              <div class="flex items-center justify-between gap-1"><span class="fiber-calendar-day-number text-xs font-bold">${day.day}</span><span class="flex items-center gap-1">${holidayLabel ? '<span class="fiber-calendar-holiday-mark" aria-label="Holiday">H</span>' : ''}${count ? `<span class="fiber-calendar-count">${count}</span>` : ''}</span></div>
+              ${dailyTarget > 0 ? `<div class="fiber-calendar-day-target" title="Daily allocation from weekly target">${compact ? 'Tgt' : 'Target'} ${dailyTarget}</div>` : ''}
+              <div class="fiber-calendar-events mt-1 space-y-0.5 text-[8px] sm:text-[9px] leading-tight">${eventLabels}</div>
+              ${moreCount ? `<span class="fiber-calendar-more">+${moreCount} more</span>` : ''}
             </button>`;
           }).join('')}
         </div>`;
@@ -3027,9 +3070,9 @@
       const overdue = deliveries.filter(event => event.overdue).length;
       const unscheduled = deliveries.filter(event => event.unscheduled).length;
       return `<section class="space-y-5 min-w-0">
-        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-600">Delivery operations</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Delivery Calendar</h2><p class="text-sm text-slate-500 dark:text-slate-400">Calendar-based delivery history. Weeks run Monday through Sunday.</p></div><div class="flex items-center gap-2"><button data-calendar-nav="-1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Previous</button><button data-calendar-nav="0" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Today</button><button data-calendar-nav="1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Next</button></div></div>
+        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-600">Delivery operations</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Delivery Calendar</h2><p class="text-sm font-semibold text-blue-700 dark:text-blue-300">${esc(formatMonthLabel(monthKey))}</p><p class="text-sm text-slate-500 dark:text-slate-400">Calendar-based delivery history. Weeks run Monday through Sunday.</p></div><div class="flex items-center gap-2"><button data-calendar-nav="-1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Previous</button><button data-calendar-nav="0" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Today</button><button data-calendar-nav="1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Next</button></div></div>
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3"><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">Delivered jobs</p><p class="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">${deliveries.length}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">On time</p><p class="text-2xl font-bold text-emerald-600 mt-1">${onTime}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">Overdue</p><p class="text-2xl font-bold text-rose-600 mt-1">${overdue}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">No due date at delivery</p><p class="text-2xl font-bold text-slate-700 dark:text-slate-200 mt-1">${unscheduled}</p></div></div>
-        <section class="fiber-data-panel rounded-2xl border p-3 sm:p-5"><div class="flex items-center justify-between gap-3 mb-4"><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(monthKey))}</h3><span class="text-xs text-slate-500">${deliveries.length} deliveries</span></div>${renderCalendarMonthGrid(monthKey, 'delivered')}</section>
+        ${renderCalendarLegend()}<section class="fiber-data-panel rounded-2xl border p-3 sm:p-5"><div class="flex items-center justify-between gap-3 mb-4"><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(monthKey))}</h3><span class="text-xs text-slate-500">${deliveries.length} deliveries</span></div>${renderCalendarMonthGrid(monthKey, 'delivered')}</section>
         <section class="fiber-data-panel rounded-2xl border overflow-hidden"><div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700"><h3 class="font-bold text-slate-900 dark:text-slate-100">Delivery records</h3><p class="text-xs text-slate-500">Each completion transition is retained, including jobs later reopened and delivered again.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[700px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Performance</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${deliveries.map(event => `<tr><td class="p-3">${esc(formatDT(event.timestamp))}</td><td class="p-3 font-semibold">${esc(event.projectNumber)}</td><td class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td class="p-3">${esc(event.employee)}</td><td class="p-3">${event.jobId ? `<button data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 font-semibold">Open</button>` : 'Historical job'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-8 text-center text-slate-500">No jobs were delivered in this month.</td></tr>'}</tbody></table></div></section>
       </section>`;
     }
@@ -3094,12 +3137,12 @@
       const deliveredPrevious = getMonthEvents(previous).length;
       const ongoingCurrent = getMonthOngoingDueJobs(current);
       const deliveredCurrent = getMonthEvents(current).length;
-      return `<section class="space-y-6 min-w-0"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-blue-600">Production planning</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Forecast & Planning</h2><p class="text-sm text-slate-500 dark:text-slate-400">Review delivered work, monitor current due dates and plan the next calendar month.</p></div>
-        <section class="fiber-data-panel rounded-2xl border p-4 sm:p-5 space-y-4"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-emerald-600">Previous month · historical</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(previous))}</h3><p class="text-xs text-slate-500">${deliveredPrevious} delivery events recorded</p></div><span class="px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">Delivered jobs</span></div>${renderCalendarMonthGrid(previous, 'delivered')}<p class="text-xs text-slate-500">Select a date to see the jobs delivered on that day.</p><div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[620px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Result</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${getMonthEvents(previous).slice().sort((a,b)=>b.deliveryDate.localeCompare(a.deliveryDate) || String(a.projectNumber).localeCompare(String(b.projectNumber))).map(event => `<tr><td class="p-3">${esc(formatCalendarDay(event.deliveryDate))}</td><td class="p-3 font-semibold">${esc(event.projectNumber)}</td><td class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td class="p-3">${esc(event.employee || '—')}</td><td class="p-3">${event.jobId ? `<button type="button" data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 dark:text-blue-300 font-semibold">Open</button>` : 'Historical'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-6 text-center text-slate-500">No jobs delivered in the previous month.</td></tr>'}</tbody></table></div></section>
-        <section class="fiber-data-panel rounded-2xl border p-4 sm:p-5 space-y-4"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-amber-600">This month · live workload</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(current))}</h3><p class="text-xs text-slate-500">${ongoingCurrent.length} ongoing jobs with due dates · ${deliveredCurrent} delivered events</p></div><span class="px-3 py-1.5 rounded-full bg-amber-100 text-amber-700 text-xs font-bold">Ongoing & due dates</span></div>${renderCalendarMonthGrid(current, 'ongoing')}<p class="text-xs text-slate-500">Amber entries are ongoing jobs due on that date; green entries are delivered jobs.</p><div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[560px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Current status</th><th class="p-3 text-left">Due date</th><th class="p-3 text-left">Schedule</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${ongoingCurrent.slice().sort((a,b)=>String(a.dueDate).localeCompare(String(b.dueDate)) || String(a.projectNumber).localeCompare(String(b.projectNumber))).map(job => { const overdue = job.dueDate < dateKeyInAppTime(new Date()); return `<tr><td class="p-3 font-semibold">${esc(job.projectNumber)}</td><td class="p-3">${esc(job.status || 'In Progress')}</td><td class="p-3">${esc(job.dueDate)}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${overdue ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}">${overdue ? 'Overdue' : 'Due this month'}</span></td><td class="p-3"><button type="button" data-calendar-open-job="${esc(job.id)}" class="text-blue-700 dark:text-blue-300 font-semibold">Open</button></td></tr>`; }).join('') || '<tr><td colspan="5" class="p-6 text-center text-slate-500">No ongoing jobs have a due date in the current month.</td></tr>'}</tbody></table></div></section>
-        <section class="fiber-data-panel rounded-2xl border p-4 sm:p-5 space-y-4"><div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-blue-600">Upcoming month · forecast</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(upcoming))}</h3><p class="text-xs text-slate-500">Plan weekly volumes and individual job commitments.</p></div>${manager ? `<button type="button" data-add-planned-job="${upcoming}" class="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"><i data-lucide="plus" class="w-3.5 h-3.5 inline mr-1"></i>Add Planned Job</button>` : '<span class="text-xs text-slate-500">Read-only forecast</span>'}</div>
-          <div class="grid grid-cols-2 xl:grid-cols-4 gap-3"><div class="rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 p-3"><p class="text-xs text-blue-700 dark:text-blue-300">Monthly target</p><p class="text-2xl font-bold text-blue-900 dark:text-blue-100">${plan.monthlyTarget}</p></div><div class="rounded-xl bg-slate-50 dark:bg-slate-800 border p-3"><p class="text-xs text-slate-500">Weekly targets total</p><p class="text-2xl font-bold text-slate-900 dark:text-slate-100">${weeklyTotal}</p></div><div class="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900 p-3"><p class="text-xs text-emerald-700 dark:text-emerald-300">Named planned jobs</p><p class="text-2xl font-bold text-emerald-900 dark:text-emerald-100">${plannedTotal}</p></div><div class="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900 p-3"><p class="text-xs text-amber-700 dark:text-amber-300">Target remaining</p><p class="text-2xl font-bold text-amber-900 dark:text-amber-100">${Math.max(0, plan.monthlyTarget - plannedTotal)}</p></div></div>
-          <div class="grid grid-cols-1 xl:grid-cols-12 gap-5"><div class="xl:col-span-8 space-y-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">Upcoming month calendar</h4>${renderCalendarMonthGrid(upcoming, 'planned', plan)}<p class="text-xs text-slate-500">Blue entries are named planned jobs. Week targets are shown on each Monday.</p></div><div class="xl:col-span-4 space-y-3"><div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100">Monthly target jobs</h4>${manager ? `<label class="block text-xs text-slate-500 mt-2 mb-1">Target count</label><input data-forecast-monthly-target="${upcoming}" type="number" min="0" max="50000" value="${plan.monthlyTarget}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-semibold" />` : `<p class="text-2xl font-bold mt-2">${plan.monthlyTarget}</p>`}</div><div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100 mb-2">Weekly targets & planned jobs</h4><div class="space-y-3">${weekStarts.map((weekStart, index) => { const end = addDaysToKey(weekStart, 6); const count = weeklyTargets.get(weekStart) || 0; const weekJobs = plan.plannedJobs.filter(job => job.plannedDate >= weekStart && job.plannedDate <= end).sort((a,b)=>a.plannedDate.localeCompare(b.plannedDate)); return `<div class="border-t border-slate-100 dark:border-slate-800 pt-2"><div class="flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-xs font-semibold text-slate-800 dark:text-slate-200">Week ${index + 1}</p><p class="text-[10px] text-slate-500">${weekStart.slice(5)} – ${end.slice(5)} · ${weekJobs.length} named jobs</p></div>${manager ? `<input data-forecast-week-target="${weekStart}" data-forecast-month="${upcoming}" type="number" min="0" max="10000" value="${count}" aria-label="Week ${index + 1} target" class="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-sm text-right" />` : `<strong>${count}</strong>`}</div><div class="mt-1 pl-2 space-y-1">${weekJobs.map(job => `<div class="flex items-center justify-between gap-2"><button type="button" data-edit-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="min-w-0 text-left text-[10px] text-blue-700 dark:text-blue-300 hover:underline truncate">${esc(job.plannedDate.slice(5))} · ${esc(job.title)}${job.projectNumber ? ` (${esc(job.projectNumber)})` : ''}</button>${manager ? `<button type="button" data-delete-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="text-[10px] text-rose-600">Remove</button>` : ''}</div>`).join('') || '<p class="text-[10px] text-slate-400">No named jobs planned for this week.</p>'}</div></div>`; }).join('')}</div></div><div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3"><div class="flex items-center justify-between gap-2"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100">Planned jobs</h4><span class="text-xs text-slate-500">${plannedTotal}</span></div><div class="mt-2 space-y-2 max-h-72 overflow-y-auto">${plan.plannedJobs.slice().sort((a,b)=>a.plannedDate.localeCompare(b.plannedDate)).map(job => `<div class="flex items-start justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2"><button type="button" data-edit-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="min-w-0 text-left"><p class="text-xs font-semibold text-slate-800 dark:text-slate-200">${esc(job.title)}</p><p class="text-[10px] text-slate-500">${esc(job.projectNumber || 'No project number')} · ${esc(job.plannedDate)}</p></button>${manager ? `<button type="button" data-delete-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="shrink-0 text-rose-600 text-xs font-semibold">Remove</button>` : ''}</div>`).join('') || '<p class="text-xs text-slate-500 py-3">No named planned jobs yet.</p>'}</div></div></div></div>
+      return `<section class="fiber-forecast-page space-y-5 min-w-0"><div class="fiber-forecast-heading"><p class="text-[10px] font-bold uppercase tracking-[.18em] text-blue-600">Production planning</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Forecast & Planning</h2><p class="text-sm text-slate-500 dark:text-slate-400">Review delivered work, monitor current due dates and plan the next calendar month.</p></div>${renderCalendarLegend()}
+        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-previous rounded-2xl border p-3 sm:p-4 space-y-3"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-emerald-600">Previous month · historical</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(previous))}</h3><p class="text-xs text-slate-500">${deliveredPrevious} delivery events recorded</p></div><span class="px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">Delivered jobs</span></div>${renderCalendarMonthGrid(previous, 'delivered', null, true)}<p class="text-xs text-slate-500">Select a date to see the jobs delivered on that day.</p><div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[620px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Result</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${getMonthEvents(previous).slice().sort((a,b)=>b.deliveryDate.localeCompare(a.deliveryDate) || String(a.projectNumber).localeCompare(String(b.projectNumber))).map(event => `<tr><td class="p-3">${esc(formatCalendarDay(event.deliveryDate))}</td><td class="p-3 font-semibold">${esc(event.projectNumber)}</td><td class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td class="p-3">${esc(event.employee || '—')}</td><td class="p-3">${event.jobId ? `<button type="button" data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 dark:text-blue-300 font-semibold">Open</button>` : 'Historical'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-6 text-center text-slate-500">No jobs delivered in the previous month.</td></tr>'}</tbody></table></div></section>
+        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-current rounded-2xl border p-3 sm:p-4 space-y-3"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-amber-600">This month · live workload</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(current))}</h3><p class="text-xs text-slate-500">${ongoingCurrent.length} ongoing jobs with due dates · ${deliveredCurrent} delivered events</p></div><span class="px-3 py-1.5 rounded-full bg-amber-100 text-amber-700 text-xs font-bold">Ongoing & due dates</span></div>${renderCalendarMonthGrid(current, 'ongoing', null, true)}<p class="text-xs text-slate-500">Amber entries are ongoing jobs due on that date; green entries are delivered jobs.</p><div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[560px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Current status</th><th class="p-3 text-left">Due date</th><th class="p-3 text-left">Schedule</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${ongoingCurrent.slice().sort((a,b)=>String(a.dueDate).localeCompare(String(b.dueDate)) || String(a.projectNumber).localeCompare(String(b.projectNumber))).map(job => { const overdue = job.dueDate < dateKeyInAppTime(new Date()); return `<tr><td class="p-3 font-semibold">${esc(job.projectNumber)}</td><td class="p-3">${esc(job.status || 'In Progress')}</td><td class="p-3">${esc(job.dueDate)}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${overdue ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}">${overdue ? 'Overdue' : 'Due this month'}</span></td><td class="p-3"><button type="button" data-calendar-open-job="${esc(job.id)}" class="text-blue-700 dark:text-blue-300 font-semibold">Open</button></td></tr>`; }).join('') || '<tr><td colspan="5" class="p-6 text-center text-slate-500">No ongoing jobs have a due date in the current month.</td></tr>'}</tbody></table></div></section>
+        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-upcoming rounded-2xl border p-3 sm:p-4 space-y-3"><div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-blue-600">Upcoming month · forecast</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(upcoming))}</h3><p class="text-xs text-slate-500">Plan weekly volumes and individual job commitments.</p></div>${manager ? `<button type="button" data-add-planned-job="${upcoming}" class="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"><i data-lucide="plus" class="w-3.5 h-3.5 inline mr-1"></i>Add Planned Job</button>` : '<span class="text-xs text-slate-500">Read-only forecast</span>'}</div>
+          <div class="fiber-forecast-metrics grid grid-cols-2 xl:grid-cols-4 gap-3"><div class="fiber-forecast-metric rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 p-3"><p class="text-xs text-blue-700 dark:text-blue-300">Monthly target</p><p class="text-2xl font-bold text-blue-900 dark:text-blue-100">${plan.monthlyTarget}</p></div><div class="fiber-forecast-metric rounded-xl bg-slate-50 dark:bg-slate-800 border p-3"><p class="text-xs text-slate-500">Weekly targets total</p><p class="text-2xl font-bold text-slate-900 dark:text-slate-100">${weeklyTotal}</p></div><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900 p-3"><p class="text-xs text-emerald-700 dark:text-emerald-300">Named planned jobs</p><p class="text-2xl font-bold text-emerald-900 dark:text-emerald-100">${plannedTotal}</p></div><div class="fiber-forecast-metric rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900 p-3"><p class="text-xs text-amber-700 dark:text-amber-300">Target remaining</p><p class="text-2xl font-bold text-amber-900 dark:text-amber-100">${Math.max(0, plan.monthlyTarget - plannedTotal)}</p></div></div>
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-5"><div class="xl:col-span-8 space-y-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">Upcoming month calendar</h4>${renderCalendarMonthGrid(upcoming, 'planned', plan, true)}<p class="text-xs text-slate-500">Blue entries are named planned jobs. Each weekly target is split into daily allocations shown inside the calendar dates; daily allocations total the saved weekly target. Sundays and 1st/3rd Saturdays are marked as holidays in red, but remain available for planning and work.</p></div><div class="xl:col-span-4 space-y-3"><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100">Monthly target jobs</h4>${manager ? `<label class="block text-xs text-slate-500 mt-2 mb-1">Target count</label><input data-forecast-monthly-target="${upcoming}" type="number" min="0" max="50000" value="${plan.monthlyTarget}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-semibold" />` : `<p class="text-2xl font-bold mt-2">${plan.monthlyTarget}</p>`}</div><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100 mb-2">Weekly targets & planned jobs</h4><div class="space-y-3">${weekStarts.map((weekStart, index) => { const end = addDaysToKey(weekStart, 6); const count = weeklyTargets.get(weekStart) || 0; const weekJobs = plan.plannedJobs.filter(job => job.plannedDate >= weekStart && job.plannedDate <= end).sort((a,b)=>a.plannedDate.localeCompare(b.plannedDate)); return `<div class="border-t border-slate-100 dark:border-slate-800 pt-2"><div class="flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-xs font-semibold text-slate-800 dark:text-slate-200">Week ${index + 1}</p><p class="text-[10px] text-slate-500">${weekStart.slice(5)} – ${end.slice(5)} · ${weekJobs.length} named jobs</p></div>${manager ? `<input data-forecast-week-target="${weekStart}" data-forecast-month="${upcoming}" type="number" min="0" max="10000" value="${count}" aria-label="Week ${index + 1} target" class="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-sm text-right" />` : `<strong>${count}</strong>`}</div><div class="mt-1 pl-2 space-y-1">${weekJobs.map(job => `<div class="flex items-center justify-between gap-2"><button type="button" data-edit-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="min-w-0 text-left text-[10px] text-blue-700 dark:text-blue-300 hover:underline truncate">${esc(job.plannedDate.slice(5))} · ${esc(job.title)}${job.projectNumber ? ` (${esc(job.projectNumber)})` : ''}</button>${manager ? `<button type="button" data-delete-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="text-[10px] text-rose-600">Remove</button>` : ''}</div>`).join('') || '<p class="text-[10px] text-slate-400">No named jobs planned for this week.</p>'}</div></div>`; }).join('')}</div></div><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><div class="flex items-center justify-between gap-2"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100">Planned jobs</h4><span class="text-xs text-slate-500">${plannedTotal}</span></div><div class="mt-2 space-y-2 max-h-72 overflow-y-auto">${plan.plannedJobs.slice().sort((a,b)=>a.plannedDate.localeCompare(b.plannedDate)).map(job => `<div class="flex items-start justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2"><button type="button" data-edit-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="min-w-0 text-left"><p class="text-xs font-semibold text-slate-800 dark:text-slate-200">${esc(job.title)}</p><p class="text-[10px] text-slate-500">${esc(job.projectNumber || 'No project number')} · ${esc(job.plannedDate)}</p></button>${manager ? `<button type="button" data-delete-planned-job="${esc(job.id)}" data-forecast-month="${upcoming}" class="shrink-0 text-rose-600 text-xs font-semibold">Remove</button>` : ''}</div>`).join('') || '<p class="text-xs text-slate-500 py-3">No named planned jobs yet.</p>'}</div></div></div></div>
           ${weeklyTotal > plan.monthlyTarget && plan.monthlyTarget > 0 ? '<p class="text-xs font-semibold text-rose-600">Weekly target total exceeds the monthly target. Review the allocation.</p>' : ''}${plannedTotal > plan.monthlyTarget && plan.monthlyTarget > 0 ? '<p class="text-xs font-semibold text-rose-600">Named planned jobs exceed the monthly target.</p>' : ''}<p class="text-[10px] text-slate-400">${plan.updatedAt ? `Last updated by ${esc(plan.updatedBy || 'Manager')} · ${esc(formatDT(plan.updatedAt))}` : 'Forecast not saved yet.'}</p>
         </section></section>`;
     }
@@ -3236,11 +3279,20 @@
             </div>
           </div>
           ${canManageUsers ? `
-            <section class="fiber-data-panel rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
-              <div><h3 class="text-base font-bold text-slate-900 dark:text-slate-100">Admin Data Management</h3><p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Separate, typed backups keep Project Data and User Data independent. Only Admins can download, restore or clean these records.</p></div>
+            <section class="fiber-data-panel fiber-admin-data-panel rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+              <div><h3 class="fiber-admin-title text-base font-bold">Admin Data Management</h3><p class="fiber-admin-description text-xs mt-1">Separate, typed backups keep Project Data and User Data independent. Only Admins can download, restore or clean these records.</p></div>
+              <div class="fiber-full-backup-toolbar" aria-label="Full workspace backup actions">
+                <div class="fiber-full-backup-copy"><span class="fiber-full-backup-kicker">Complete workspace</span><strong>Full Backup &amp; Recovery</strong><span>Download or restore the entire FiberOps workspace, including project and user records.</span></div>
+                <div class="fiber-full-backup-actions">
+                  <button id="admin-download-backup" type="button" class="fiber-full-action fiber-full-action-primary"><i data-lucide="download" class="w-4 h-4"></i><span>Download Full Backup</span></button>
+                  <button id="admin-download-safety-backup" type="button" class="fiber-full-action fiber-full-action-secondary"><i data-lucide="shield-check" class="w-4 h-4"></i><span>Download Safety Copy</span></button>
+                  <button id="admin-restore-trigger" type="button" class="fiber-full-action fiber-full-action-secondary"><i data-lucide="upload" class="w-4 h-4"></i><span>Restore Full Workspace</span></button>
+                  <input id="admin-restore-file" type="file" accept="application/json,.json" class="hidden" />
+                </div>
+              </div>
               <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                <section class="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/25 p-4 space-y-3">
-                  <div><h4 class="font-bold text-amber-950 dark:text-amber-200 text-sm">Project Data</h4><p class="text-xs text-amber-900 dark:text-amber-200/80 mt-1">Jobs, 48 task sets, assignments, output paths, forecast plans and project activity history. Cleaning removes jobs and forecasts but retains the live append-only audit history.</p></div>
+                <section class="fiber-admin-typed-card fiber-admin-project-card rounded-xl p-4 space-y-3">
+                  <div><h4 class="fiber-admin-card-title text-sm font-bold">Project Data</h4><p class="fiber-admin-card-description text-xs mt-1">Jobs, 48 task sets, assignments, output paths, forecast plans and project activity history. Cleaning removes jobs and forecasts but retains the live append-only audit history.</p></div>
                   <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <button id="download-project-data" type="button" class="px-3 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Download</button>
                     <button id="restore-project-data" type="button" class="px-3 py-2.5 rounded-lg border border-amber-400 dark:border-amber-700 text-amber-950 dark:text-amber-200 text-xs font-bold hover:bg-amber-100 dark:hover:bg-amber-900/40"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button>
@@ -3248,8 +3300,8 @@
                     <button id="cleanup-project-data" type="button" class="px-3 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean</button>
                   </div>
                 </section>
-                <section class="rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/25 p-4 space-y-3">
-                  <div><h4 class="font-bold text-sky-950 dark:text-sky-200 text-sm">User Data</h4><p class="text-xs text-sky-900 dark:text-sky-200/80 mt-1">Current employee accounts, password hashes and salts, roles, shifts and attendance history. Session tokens are never included. Restore keeps the current signed-in Admin session and clears assignments for users absent from the backup.</p></div>
+                <section class="fiber-admin-typed-card fiber-admin-user-card rounded-xl p-4 space-y-3">
+                  <div><h4 class="fiber-admin-card-title text-sm font-bold">User Data</h4><p class="fiber-admin-card-description text-xs mt-1">Current employee accounts, password hashes and salts, roles, shifts and attendance history. Session tokens are never included. Restore keeps the current signed-in Admin session and clears assignments for users absent from the backup.</p></div>
                   <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <button id="download-user-data" type="button" class="px-3 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Download</button>
                     <button id="restore-user-data" type="button" class="px-3 py-2.5 rounded-lg border border-sky-400 dark:border-sky-700 text-sky-950 dark:text-sky-200 text-xs font-bold hover:bg-sky-100 dark:hover:bg-sky-900/40"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button>
@@ -3258,7 +3310,7 @@
                   </div>
                 </section>
               </div>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">Project and User backups are separate. Each Restore button accepts its matching typed backup or a full-workspace/pre-operation safety backup and restores only that section. Every restore and clean operation creates an automatic private safety copy before changing data. Treat User Data backup files as confidential because they contain password hashes and salts.</p>
+              <p class="fiber-admin-footnote text-[11px]">Project and User backups are separate. Each section Restore accepts its matching typed backup or the corresponding section from a full-workspace/safety backup. Full Workspace Restore replaces all workspace records. Every restore and clean operation creates an automatic private safety copy before changing data. Treat User Data backup files as confidential because they contain password hashes and salts.</p>
             </section>` : ''}
         </div>
       `;
@@ -3360,6 +3412,15 @@
         };
       });
 
+      document.querySelectorAll('[data-job-list-layout]').forEach(button => {
+        button.onclick = () => {
+          const nextMode = button.dataset.jobListLayout === 'card' ? 'card' : 'list';
+          if (state.jobListDisplayMode === nextMode) return;
+          state.jobListDisplayMode = nextMode;
+          persistViewState();
+          render();
+        };
+      });
       const toggleArchived = document.getElementById('toggle-archived-jobs');
       if (toggleArchived) toggleArchived.onclick = () => { state.showArchivedJobs = !state.showArchivedJobs; state.jobSearchQuery = ''; render(); };
 
@@ -3572,6 +3633,8 @@
         } catch (error) { showToast(error.message, 'error'); }
       };
       const restoreInput = document.getElementById('admin-restore-file');
+      const fullRestoreTrigger = document.getElementById('admin-restore-trigger');
+      if (fullRestoreTrigger && restoreInput) fullRestoreTrigger.onclick = () => restoreInput.click();
       if (restoreInput) restoreInput.onchange = async () => {
         const file = restoreInput.files && restoreInput.files[0]; if (!file) return;
         if (!confirm(`Restore workspace from ${file.name}? This replaces current workspace records. Download a backup first.`)) { restoreInput.value = ''; return; }
