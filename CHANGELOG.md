@@ -1,3 +1,11 @@
+## v1.3.6 — Animated Monitoring charts without live-update jitter
+
+- Restored deliberate Chart.js entrance animations when Monitoring is opened or a report mode is selected.
+- Added smooth 1.05-second ease-out animation for chart datasets and doughnut rotation/scale.
+- Kept live Socket.IO refreshes and theme updates non-animated to avoid flicker and jitter.
+- Preserved zero-duration resize transitions, fixed chart hosts, debounced resizing and reduced-motion support.
+- Added regression tests distinguishing entrance animation from silent live refresh behavior.
+
 # Changelog
 
 ## v1.3.5 — Render regression hotfix

@@ -14,12 +14,21 @@ test('Monitoring charts use fixed responsive canvas containers', () => {
   assert.match(html, /\.fiber-chart-canvas-wrap canvas[\s\S]*height:\s*100%\s*!important/);
 });
 
-test('Chart redraws and resize transitions are non-jittering', () => {
-  assert.match(app, /Chart\.defaults\.animation\s*=\s*false/);
-  assert.match(app, /resizeDelay:\s*160/);
-  assert.match(app, /animation:\s*false/);
-  assert.match(app, /resize:\s*\{\s*animation:\s*\{\s*duration:\s*0\s*\}\s*\}/);
+test('Charts animate on deliberate dashboard entry but respect reduced-motion settings', () => {
+  assert.match(app, /function initDashboardCharts\(\{ animate = true \} = \{\}\)/);
+  assert.match(app, /const animateCharts = Boolean\(animate && !reduceMotion\)/);
+  assert.match(app, /duration:\s*1050/);
+  assert.match(app, /easing:\s*'easeOutQuart'/);
+  assert.match(app, /prefers-reduced-motion:\s*reduce/);
+  assert.match(app, /animateRotate:\s*true/);
+  assert.match(app, /animateScale:\s*true/);
+});
+
+test('Live refresh and theme updates remain non-animated to prevent jitter', () => {
   assert.match(app, /chart\.update\('none'\)/);
+  assert.match(app, /previous\.update\('none'\)/);
+  assert.match(app, /resize:\s*\{\s*animation:\s*\{\s*duration:\s*0\s*\}\s*\}/);
+  assert.match(app, /initDashboardCharts\(\{ animate: !preserveDashboardCharts \}\)/);
 });
 
 test('High-DPI chart rendering is capped and doughnut hover does not shift layout', () => {

@@ -1557,7 +1557,7 @@
       applyTheme(getTheme(), false);
       if (window.lucide) lucide.createIcons();
       bindEvents();
-      if (state.activeTab === 'dashboard') initDashboardCharts();
+      if (state.activeTab === 'dashboard') initDashboardCharts({ animate: !preserveDashboardCharts });
     }
 
     function renderJobsTab(canCreateJob) {
@@ -1971,7 +1971,7 @@
       `;
     }
 
-    function initDashboardCharts() {
+    function initDashboardCharts({ animate = true } = {}) {
       if (!window.Chart) {
         document.querySelectorAll('.fiber-chart-panel').forEach(panel => {
           const note = document.createElement('p');
@@ -1984,25 +1984,32 @@
       Chart.defaults.font.family = "Inter, system-ui, -apple-system, sans-serif";
       Chart.defaults.color = getTheme() === 'dark' ? '#b7c6da' : '#64748b';
       Chart.defaults.plugins.legend.labels.usePointStyle = true;
-      // Monitoring is refreshed as live workspace snapshots arrive. Disable
-      // per-redraw tweening so charts do not visibly jump when another user saves.
-      Chart.defaults.animation = false;
+      // Chart entrances animate when Monitoring is first opened or the report
+      // mode changes. Live socket refreshes reuse the mounted charts and update
+      // them with update('none'), so animation never restarts on background sync.
+      const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const animateCharts = Boolean(animate && !reduceMotion);
       const palette = { blue: '#3b82f6', green: '#10b981', amber: '#f59e0b', violet: '#8b5cf6', rose: '#f43f5e', slate: '#94a3b8', cyan: '#06b6d4', indigo: '#6366f1' };
       const themeGridColor = getTheme() === 'dark' ? 'rgba(148,163,184,.16)' : 'rgba(100,116,139,.12)';
       const themeTextColor = getTheme() === 'dark' ? '#b7c6da' : '#64748b';
       const common = {
         responsive: true,
         maintainAspectRatio: false,
-        // Stable dimensions and zero-duration redraws prevent resize/animation jitter.
-        resizeDelay: 160,
+        // Keep layout/resize stable, but allow a deliberate entrance animation.
+        // Background live refreshes are handled separately with update('none').
+        resizeDelay: 180,
         devicePixelRatio: Math.min(2, Math.max(1, Number(window.devicePixelRatio) || 1)),
         normalized: true,
-        animation: false,
+        animation: animateCharts ? {
+          duration: 1050,
+          easing: 'easeOutQuart',
+          delay: context => context.type === 'data' && context.mode === 'default' ? Math.min(context.dataIndex * 24, 420) : 0
+        } : false,
         transitions: {
-          active: { animation: { duration: 0 } },
+          active: { animation: { duration: 120 } },
           resize: { animation: { duration: 0 } },
-          show: { animation: { duration: 0 } },
-          hide: { animation: { duration: 0 } }
+          show: { animation: { duration: 500, easing: 'easeOutQuart' } },
+          hide: { animation: { duration: 180 } }
         },
         interaction: { mode: 'index', intersect: false },
         scales: { x: { ticks: { color: themeTextColor, maxRotation: 0, autoSkip: true }, grid: { color: themeGridColor } }, y: { ticks: { color: themeTextColor, autoSkip: true }, grid: { color: themeGridColor } } },
@@ -2035,7 +2042,7 @@
         const chart = new Chart(canvas, chartConfig);
         chartInstances.push(chart);
       };
-      const doughnutOptions = { cutout: '68%', radius: '94%', hoverOffset: 0, spacing: 2, animation: false, plugins: { legend: { position: 'bottom' } } };
+      const doughnutOptions = { cutout: '68%', radius: '94%', hoverOffset: 0, spacing: 2, animation: animateCharts ? { animateRotate: true, animateScale: true, duration: 1050, easing: 'easeOutQuart' } : false, plugins: { legend: { position: 'bottom' } } };
       const today = isoDaysOffset(0);
 
       if (state.dashboardMode === 'job') {

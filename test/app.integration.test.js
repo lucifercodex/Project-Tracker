@@ -122,7 +122,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=1.3.5`);
+  const appJs = await fetch(`${base}/app.js?v=1.3.6`);
   assert.equal(appJs.status, 200);
   const appSource = await appJs.text();
   assert.match(appSource, /initializeApp\(\)/);

@@ -1,6 +1,10 @@
-# FiberOps Task Logger — v1.3.5
+## v1.3.6 Chart animation update
 
-## v1.3.5 — Render regression hotfix
+Monitoring charts now animate smoothly when the dashboard is first opened or when the user selects a different monitoring view. Live background synchronization and theme changes update existing chart instances without tweening, preserving the anti-jitter behavior. Users with reduced-motion enabled receive static chart entry.
+
+# FiberOps Task Logger — v1.3.6
+
+## v1.3.6 — Render regression hotfix
 
 This release fixes the critical page-rendering regression in v1.3.4. The authenticated render path now defines its HTML markup before the standard or chart-preserving DOM update. The boot splash also correctly writes to the app root. v1.3.4 chart stability behavior is retained.
 

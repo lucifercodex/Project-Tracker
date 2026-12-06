@@ -44,7 +44,7 @@ test('all authenticated users receive a profile tab and admin panel contains dat
 test('theme stylesheet includes cross-tab status and utility palette overrides', () => {
   assert.match(html, /data-theme="dark".*bg-emerald-50/s);
   assert.match(html, /data-theme="dark".*bg-amber-50/s);
-  assert.match(html, /app\.js\?v=1\.3\.5/);
+  assert.match(html, /app\.js\?v=1\.3\.6/);
 });
 
 test('web-only release excludes Android project and build workflow', () => {
