@@ -10,6 +10,7 @@ const { createStorage, emptyDB, normalizeDB, PostgresStorage } = require('../sto
 class FakePgBackend {
   static row = null;
   static tableExists = false;
+  static safetyBackups = [];
 
   constructor() {
     this.handlers = new Set();
@@ -34,6 +35,20 @@ class FakePgClient {
     if (q.startsWith('CREATE TABLE IF NOT EXISTS FIBEROPS_STATE')) {
       FakePgBackend.tableExists = true;
       return { rowCount: 0, rows: [] };
+    }
+    if (q.startsWith('CREATE TABLE IF NOT EXISTS FIBEROPS_SAFETY_BACKUPS')) return { rowCount: 0, rows: [] };
+    if (q.startsWith('INSERT INTO FIBEROPS_SAFETY_BACKUPS')) {
+      const row = { id: FakePgBackend.safetyBackups.length + 1, payload: JSON.parse(params[2]), created_at: new Date().toISOString() };
+      FakePgBackend.safetyBackups.push(row);
+      return { rowCount: 1, rows: [{ id: row.id, created_at: row.created_at }] };
+    }
+    if (q.startsWith('DELETE FROM FIBEROPS_SAFETY_BACKUPS')) {
+      FakePgBackend.safetyBackups = FakePgBackend.safetyBackups.slice(-5);
+      return { rowCount: 0, rows: [] };
+    }
+    if (q.startsWith('SELECT ID, PAYLOAD FROM FIBEROPS_SAFETY_BACKUPS')) {
+      const row = FakePgBackend.safetyBackups.at(-1);
+      return row ? { rowCount: 1, rows: [{ id: row.id, payload: row.payload }] } : { rowCount: 0, rows: [] };
     }
     if (q.startsWith('SELECT REVISION, PAYLOAD FROM FIBEROPS_STATE WHERE ID = 1 FOR UPDATE')) {
       return FakePgBackend.row ? { rowCount: 1, rows: [{ ...FakePgBackend.row }] } : { rowCount: 0, rows: [] };
@@ -89,6 +104,20 @@ test('local file storage keeps state across initialization and creates a backup'
   assert.equal(backups.length, 1);
 });
 
+test('file storage creates and serves a pre-restore safety backup without sessions', async t => {
+  const dataDir = temporaryDirectory();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const store = await createStorage({ dataDir, nodeEnv: 'test' });
+  const db = store.read();
+  db.sessions.push({ tokenHash: 'private-session-hash', userId: 'usr-admin' });
+  const result = await store.createSafetyBackup(db, 'pre-restore');
+  const latest = await store.latestSafetyBackup();
+  assert.equal(result.id, latest.id);
+  const payload = JSON.parse(latest.body.toString('utf8'));
+  assert.equal(payload.format, 'fiberops-safety-backup');
+  assert.deepEqual(payload.data.sessions, []);
+});
+
 test('production refuses to start without DATABASE_URL', async () => {
   await assert.rejects(
     createStorage({ databaseUrl: '', dataDir: temporaryDirectory(), nodeEnv: 'production' }),
@@ -99,6 +128,7 @@ test('production refuses to start without DATABASE_URL', async () => {
 test('Neon store persists state and rejects stale app-instance writes', async t => {
   FakePgBackend.row = null;
   FakePgBackend.tableExists = false;
+  FakePgBackend.safetyBackups = [];
   const dataDir = temporaryDirectory();
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const poolClass = FakePgBackend;
@@ -133,5 +163,8 @@ test('Neon store persists state and rejects stale app-instance writes', async t 
   await restarted.init();
   assert.equal(restarted.read().revision, 2);
   assert.equal(restarted.read().jobs[0].projectNumber, 'PRJ-1');
+  const snapshot = await first.createSafetyBackup(first.read(), 'pre-restore');
+  const latestSnapshot = await first.latestSafetyBackup();
+  assert.equal(snapshot.id, latestSnapshot.id);
   await assert.doesNotReject(first.health());
 });

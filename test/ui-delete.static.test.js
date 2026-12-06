@@ -16,7 +16,7 @@ test('job deletion is admin-only, explicit, audited and reflected in the UI', ()
   assert.match(server, /'Job Deleted'/);
   assert.match(server, /job\.tasks\.length/);
   assert.match(server, /db\.jobs\.splice\(jobIndex, 1\)/);
-  assert.match(server, /io\.emit\('state:sync', next\)/);
+  assert.match(server, /emitStateSync\(db\)/);
 
   assert.match(app, /function openDeleteJobModal\(job\)/);
   assert.match(app, /current\.role !== 'Admin'/);
@@ -34,7 +34,7 @@ test('visual transitions are accessible and the page cache version is updated', 
   assert.match(html, /fiber-modal-in/);
   assert.match(html, /fiber-toast-in/);
   assert.match(html, /prefers-reduced-motion:\s*reduce/);
-  assert.match(html, /app\.js\?v=1\.3\.2/);
+  assert.match(html, /app\.js\?v=1\.3\.3/);
 });
 
 
@@ -43,7 +43,7 @@ test('rapid task dropdown saves keep audit history append-only and only confirm 
   assert.match(server, /require\('\.\/task-audit'\)/);
   assert.match(server, /requiredTaskAuditActions\(previous, task, actor\.id\)/);
   assert.match(server, /server-owned and append-only/);
-  assert.match(server, /mergeNewEntries\(db\.activityLogs, state\.activityLogs\)/);
+  assert.match(server, /mergeNewEntries\(db\.activityLogs, effectiveState\.activityLogs\)/);
   assert.match(server, /if \(existing && !same\(existing, submitted\)\)/);
   assert.match(app, /if \(savesPending === 1\) applyServerState\(data\.state, true\)/);
   assert.match(app, /async function handleTaskStatusChange\(/);
@@ -51,8 +51,8 @@ test('rapid task dropdown saves keep audit history append-only and only confirm 
 });
 
 
-test('v1.3.2 retains the fluid full-width layout and live charts across every monitoring mode', () => {
-  assert.match(html, /app\.js\?v=1\.3\.2/);
+test('v1.3.3 retains the fluid full-width layout and live charts across every monitoring mode', () => {
+  assert.match(html, /app\.js\?v=1\.3\.3/);
   assert.match(html, /#app > main \{ width: 100%; max-width: none; min-width: 0; \}/);
   assert.match(html, /@media \(max-width: 640px\)/);
   assert.match(app, /function dashboardChartPanel\(/);

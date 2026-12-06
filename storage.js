@@ -90,6 +90,27 @@ class FileStorage {
     this.state = db;
   }
 
+  async createSafetyBackup(db, reason = 'pre-restore') {
+    const backupDir = path.join(this.backupDir, 'safety');
+    fs.mkdirSync(backupDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backup = cloneDB({ ...db, sessions: [] });
+    const file = path.join(backupDir, `fiberops-${reason}-${stamp}.json`);
+    fs.writeFileSync(file, JSON.stringify({ format: 'fiberops-safety-backup', version: 1, createdAt: new Date().toISOString(), data: backup }, null, 2), { mode: 0o600 });
+    const files = fs.readdirSync(backupDir).filter(name => name.endsWith('.json')).sort();
+    while (files.length > 5) fs.unlinkSync(path.join(backupDir, files.shift()));
+    return { id: file, createdAt: new Date().toISOString() };
+  }
+
+  async latestSafetyBackup() {
+    const backupDir = path.join(this.backupDir, 'safety');
+    if (!fs.existsSync(backupDir)) return null;
+    const files = fs.readdirSync(backupDir).filter(name => name.endsWith('.json')).sort();
+    if (!files.length) return null;
+    const file = path.join(backupDir, files[files.length - 1]);
+    return { id: file, body: fs.readFileSync(file) };
+  }
+
   async health() {
     return { ok: true, backend: 'file' };
   }
@@ -134,6 +155,17 @@ class PostgresStorage {
           revision BIGINT NOT NULL,
           payload JSONB NOT NULL,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      // Small, separate safety-snapshot store for destructive restores. This does not
+      // normalize or migrate the live workspace JSONB schema.
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS fiberops_safety_backups (
+          id BIGSERIAL PRIMARY KEY,
+          reason TEXT NOT NULL,
+          revision BIGINT NOT NULL,
+          payload JSONB NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
       const result = await client.query('SELECT revision, payload FROM fiberops_state WHERE id = 1 FOR UPDATE');
@@ -220,6 +252,22 @@ class PostgresStorage {
     const pending = this.writeQueue.then(persist, persist);
     this.writeQueue = pending.catch(() => {});
     await pending;
+  }
+
+  async createSafetyBackup(db, reason = 'pre-restore') {
+    const snapshot = cloneDB({ ...db, sessions: [] });
+    const result = await this.pool.query(
+      'INSERT INTO fiberops_safety_backups (reason, revision, payload) VALUES ($1, $2, $3::jsonb) RETURNING id, created_at',
+      [reason, Number(snapshot.revision) || 0, JSON.stringify({ format: 'fiberops-safety-backup', version: 1, createdAt: new Date().toISOString(), data: snapshot })]
+    );
+    await this.pool.query(`DELETE FROM fiberops_safety_backups WHERE id NOT IN (SELECT id FROM fiberops_safety_backups ORDER BY id DESC LIMIT 5)`);
+    return { id: String(result.rows[0].id), createdAt: result.rows[0].created_at };
+  }
+
+  async latestSafetyBackup() {
+    const result = await this.pool.query('SELECT id, payload FROM fiberops_safety_backups ORDER BY id DESC LIMIT 1');
+    if (!result.rowCount) return null;
+    return { id: String(result.rows[0].id), body: Buffer.from(JSON.stringify(result.rows[0].payload, null, 2), 'utf8') };
   }
 
   async health() {

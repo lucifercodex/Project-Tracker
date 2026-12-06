@@ -257,6 +257,36 @@
     html[data-theme="dark"] #app .ring-blue-100 { --tw-ring-color:#28466b !important; }
     html[data-theme="dark"] #app .fiber-profile-panel { background:#111c2e !important; border-color:#26364d !important; }
 
+
+    /* Complete the dark palette for coloured KPI cards and status panels used across tabs. */
+    html[data-theme="dark"] #app [class*="from-white"], html[data-theme="dark"] #modal-root [class*="from-white"] { --tw-gradient-from:#111c2e var(--tw-gradient-from-position) !important; --tw-gradient-to:rgb(17 28 46 / 0) var(--tw-gradient-to-position) !important; --tw-gradient-stops:var(--tw-gradient-from),var(--tw-gradient-to) !important; }
+    html[data-theme="dark"] #app [class*="to-violet-50"] { --tw-gradient-to:#292447 var(--tw-gradient-to-position) !important; }
+    html[data-theme="dark"] #app [class*="to-blue-50"] { --tw-gradient-to:#142b4a var(--tw-gradient-to-position) !important; }
+    html[data-theme="dark"] #app [class*="to-emerald-50"] { --tw-gradient-to:#12352f var(--tw-gradient-to-position) !important; }
+    html[data-theme="dark"] #app [class*="bg-violet-50"], html[data-theme="dark"] #modal-root [class*="bg-violet-50"] { background-color:#292447 !important; }
+    html[data-theme="dark"] #app [class*="bg-violet-100"], html[data-theme="dark"] #modal-root [class*="bg-violet-100"] { background-color:#37305d !important; }
+    html[data-theme="dark"] #app [class*="bg-purple-50"], html[data-theme="dark"] #modal-root [class*="bg-purple-50"] { background-color:#302447 !important; }
+    html[data-theme="dark"] #app [class*="bg-orange-50"], html[data-theme="dark"] #modal-root [class*="bg-orange-50"] { background-color:#3b2a1d !important; }
+    html[data-theme="dark"] #app [class*="bg-amber-100"], html[data-theme="dark"] #modal-root [class*="bg-amber-100"] { background-color:#493517 !important; }
+    html[data-theme="dark"] #app [class*="bg-blue-100"], html[data-theme="dark"] #modal-root [class*="bg-blue-100"] { background-color:#1b3557 !important; }
+    html[data-theme="dark"] #app [class*="bg-emerald-100"], html[data-theme="dark"] #modal-root [class*="bg-emerald-100"] { background-color:#174438 !important; }
+    html[data-theme="dark"] #app [class*="bg-rose-100"], html[data-theme="dark"] #modal-root [class*="bg-rose-100"] { background-color:#512738 !important; }
+    html[data-theme="dark"] #app [class*="text-violet-"], html[data-theme="dark"] #modal-root [class*="text-violet-"] { color:#c4b5fd !important; }
+    html[data-theme="dark"] #app [class*="text-purple-"], html[data-theme="dark"] #modal-root [class*="text-purple-"] { color:#d8b4fe !important; }
+    html[data-theme="dark"] #app [class*="text-orange-"], html[data-theme="dark"] #modal-root [class*="text-orange-"] { color:#fdba74 !important; }
+    html[data-theme="dark"] #app [class*="text-indigo-"], html[data-theme="dark"] #modal-root [class*="text-indigo-"] { color:#a5b4fc !important; }
+    html[data-theme="dark"] #app [class*="text-amber-900"], html[data-theme="dark"] #modal-root [class*="text-amber-900"] { color:#fcd98b !important; }
+    html[data-theme="dark"] #app [class*="text-rose-900"], html[data-theme="dark"] #modal-root [class*="text-rose-900"] { color:#fecdd3 !important; }
+    html[data-theme="dark"] #app [class*="text-slate-950"], html[data-theme="dark"] #modal-root [class*="text-slate-950"] { color:#f1f5f9 !important; }
+    html[data-theme="dark"] #app [class*="border-violet-"], html[data-theme="dark"] #modal-root [class*="border-violet-"] { border-color:#514477 !important; }
+    html[data-theme="dark"] #app [class*="border-purple-"], html[data-theme="dark"] #modal-root [class*="border-purple-"] { border-color:#593d70 !important; }
+    html[data-theme="dark"] #app [class*="border-orange-"], html[data-theme="dark"] #modal-root [class*="border-orange-"] { border-color:#704a2b !important; }
+    html[data-theme="dark"] #app [class*="border-indigo-"], html[data-theme="dark"] #modal-root [class*="border-indigo-"] { border-color:#3d477e !important; }
+    html[data-theme="dark"] #app [class*="border-amber-"], html[data-theme="dark"] #modal-root [class*="border-amber-"] { border-color:#715323 !important; }
+    html[data-theme="dark"] #app [class*="border-rose-"], html[data-theme="dark"] #modal-root [class*="border-rose-"] { border-color:#713448 !important; }
+    html[data-theme="dark"] #app [class*="border-blue-"], html[data-theme="dark"] #modal-root [class*="border-blue-"] { border-color:#2e527d !important; }
+    html[data-theme="dark"] #app [class*="border-emerald-"], html[data-theme="dark"] #modal-root [class*="border-emerald-"] { border-color:#245b4c !important; }
+
     @media (prefers-reduced-motion: reduce) {
       html.fiber-theme-transition, html.fiber-theme-transition * { transition-duration:.01ms !important; }
     }
@@ -271,7 +301,7 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/output-path.js?v=1.3.2" defer></script>
-  <script src="/app.js?v=1.3.2" defer></script>
+  <script src="/output-path.js?v=1.3.3" defer></script>
+  <script src="/app.js?v=1.3.3" defer></script>
 </body>
 </html>

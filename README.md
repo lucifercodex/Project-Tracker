@@ -1,6 +1,27 @@
-# FiberOps Task Logger — v1.3.0
+# FiberOps Task Logger — v1.3.3
 
 A secure multi-user task, job, attendance and monitoring application. This release supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development.
+
+## v1.3.3 — Stabilization, access control and restore safety
+
+- Restricted attendance data in authenticated state responses and real-time synchronization: ordinary employees receive their own attendance records; Admins and Moderators retain authorized team-wide visibility.
+- Revalidated Socket.IO sessions at connection, inbound packet and periodic intervals; invalid, expired, removed or suspended sessions are disconnected before receiving further private state or notification events.
+- Personalized state synchronization per authenticated socket. Removed the global workspace broadcast of attendance-bearing state.
+- Hardened generic workspace updates so attendance records cannot be deleted or arbitrarily edited through a broad state snapshot. Ordinary employees may update only their own active punch session through the normal attendance workflow.
+- Added an audited manager attendance-correction workflow requiring a reason. Original employee identity is preserved and worked/overtime values are recalculated server-side.
+- Added strict backup envelope and workspace validation, including identity/reference uniqueness, role, task, assignment, attendance, activity and notification checks. Backups remain backward-compatible with the previous direct workspace format.
+- Every restore now creates a private pre-restore safety copy before replacing the workspace. Added an Admin-only endpoint to download the latest safety copy; safety-copy files are accepted by the normal Restore workflow.
+- Improved request-body error handling for oversized and malformed JSON payloads.
+- Completed missing Night Mode mappings for coloured status cards, badges, borders and gradient KPI surfaces; existing chart instances refresh their text/grid colours when the theme changes.
+- Kept the existing Neon `fiberops_state` JSONB data model. No destructive migration, table normalization or production-data reset is performed. A small ancillary safety-backup table is created automatically in Neon to store pre-restore snapshots.
+- Added focused security, attendance, backup-validation, session-synchronization and theme regression tests.
+
+### Upgrade notes
+
+- Deploy this release as a normal code update to the existing Render service. Keep `DATABASE_URL`, `SETUP_KEY`, Render service and Neon project unchanged.
+- No import or conversion of current `fiberops_state` data is required.
+- The first deployment creates the ancillary `fiberops_safety_backups` table automatically. It stores up to five session-free pre-restore snapshots.
+- Full HTTP integration testing requires installing the package dependencies. Run `npm install`, `npm run check`, `npm run test:unit`, then `npm test` in CI or a development environment. Never point destructive test database variables at production Neon.
 
 ## v1.3.0 — Animated workspace, employee To-Do and assignment notifications
 

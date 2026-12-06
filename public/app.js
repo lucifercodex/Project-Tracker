@@ -1385,6 +1385,26 @@
     }
 
     function getTheme() { return localStorage.getItem('fiberops-theme') === 'dark' ? 'dark' : 'light'; }
+    function updateChartTheme(selected) {
+      if (!window.Chart) return;
+      const textColor = selected === 'dark' ? '#b7c6da' : '#64748b';
+      const gridColor = selected === 'dark' ? 'rgba(148,163,184,.16)' : 'rgba(100,116,139,.12)';
+      Chart.defaults.color = textColor;
+      for (const chart of chartInstances || []) {
+        if (chart.options && chart.options.scales) {
+          for (const axis of Object.values(chart.options.scales)) {
+            axis.ticks = { ...(axis.ticks || {}), color: textColor };
+            axis.grid = { ...(axis.grid || {}), color: gridColor };
+            if (axis.title) axis.title.color = textColor;
+          }
+        }
+        if (chart.options && chart.options.plugins && chart.options.plugins.legend) {
+          chart.options.plugins.legend.labels = { ...(chart.options.plugins.legend.labels || {}), color: textColor };
+        }
+        chart.update('none');
+      }
+    }
+
     function applyTheme(theme, animate = true) {
       const selected = theme === 'dark' ? 'dark' : 'light';
       document.documentElement.dataset.theme = selected;
@@ -1396,6 +1416,7 @@
         button.innerHTML = selected === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span class="hidden sm:inline">Day</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span class="hidden sm:inline">Night</span>';
         if (window.lucide) lucide.createIcons();
       }
+      updateChartTheme(selected);
       if (animate) window.setTimeout(() => document.documentElement.classList.remove('fiber-theme-transition'), 650);
     }
     applyTheme(getTheme(), false);
@@ -1942,14 +1963,17 @@
         return;
       }
       Chart.defaults.font.family = "Inter, system-ui, -apple-system, sans-serif";
-      Chart.defaults.color = '#64748b';
+      Chart.defaults.color = getTheme() === 'dark' ? '#b7c6da' : '#64748b';
       Chart.defaults.plugins.legend.labels.usePointStyle = true;
       const palette = { blue: '#3b82f6', green: '#10b981', amber: '#f59e0b', violet: '#8b5cf6', rose: '#f43f5e', slate: '#94a3b8', cyan: '#06b6d4', indigo: '#6366f1' };
+      const themeGridColor = getTheme() === 'dark' ? 'rgba(148,163,184,.16)' : 'rgba(100,116,139,.12)';
+      const themeTextColor = getTheme() === 'dark' ? '#b7c6da' : '#64748b';
       const common = {
         responsive: true,
         maintainAspectRatio: false,
         animation: window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? false : { duration: 650, easing: 'easeOutQuart' },
         interaction: { mode: 'index', intersect: false },
+        scales: { x: { ticks: { color: themeTextColor }, grid: { color: themeGridColor } }, y: { ticks: { color: themeTextColor }, grid: { color: themeGridColor } } },
         plugins: { legend: { position: 'bottom', labels: { boxWidth: 9, boxHeight: 9, padding: 16, font: { size: 10, weight: '600' } } }, tooltip: { backgroundColor: '#0f172a', padding: 11, cornerRadius: 9, titleFont: { weight: '700' }, bodyFont: { size: 11 } } }
       };
       const mount = (id, type, data, options = {}) => {
@@ -2123,6 +2147,7 @@
                   <th class="px-4 py-3">Punch Out</th>
                   <th class="px-4 py-3">Worked (hrs)</th>
                   <th class="px-4 py-3">Overtime (hrs)</th>
+                  ${canViewAll ? '<th class="px-4 py-3 text-right">Action</th>' : ''}
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
@@ -2135,6 +2160,7 @@
                     <td class="px-4 py-2.5">${a.punchOut ? formatDT(a.punchOut) : '<span class="text-emerald-600 font-semibold">Active</span>'}</td>
                     <td class="px-4 py-2.5 font-semibold">${a.punchOut ? a.workedHours.toFixed(2) : '—'}</td>
                     <td class="px-4 py-2.5 font-bold ${a.overtimeHours > 0 ? 'text-amber-700' : 'text-slate-500'}">${a.punchOut ? a.overtimeHours.toFixed(2) : '—'}</td>
+                    ${canViewAll ? `<td class="px-4 py-2.5 text-right"><button type="button" data-correct-attendance="${esc(a.id)}" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-slate-50">Correct</button></td>` : ''}
                   </tr>
                 `).join('')}
               </tbody>
@@ -2142,6 +2168,53 @@
           </div>
         </div>
       `;
+    }
+
+    function toLocalDateTimeValue(value) {
+      if (!value) return '';
+      const date = new Date(value);
+      if (!Number.isFinite(date.getTime())) return '';
+      const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+      return local.toISOString().slice(0, 16);
+    }
+
+    function openAttendanceCorrectionModal(recordId) {
+      const record = state.attendanceLogs.find(item => item.id === recordId);
+      if (!record) return showToast('Attendance record was not found. Refresh and try again.', 'error');
+      const options = Object.keys(SHIFTS).map(key => `<option value="${esc(key)}" ${record.shift === key ? 'selected' : ''}>${esc(key)}</option>`).join('');
+      openModal(`
+        <div class="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 sm:p-6">
+          <div class="flex items-start justify-between gap-3"><div><h3 class="text-lg font-bold text-slate-900">Correct Attendance Record</h3><p class="text-xs text-slate-500 mt-1">${esc(record.userName)} · ${esc(record.userId)}</p></div><button type="button" id="attendance-correction-close" class="p-2 rounded-lg hover:bg-slate-100" aria-label="Close">×</button></div>
+          <form id="attendance-correction-form" class="space-y-3 mt-5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="text-xs font-semibold text-slate-600">Date<input name="date" type="date" required value="${esc(record.date)}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+              <label class="text-xs font-semibold text-slate-600">Shift<select name="shift" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">${options}</select></label>
+              <label class="text-xs font-semibold text-slate-600">Punch In<input name="punchIn" type="datetime-local" required value="${esc(toLocalDateTimeValue(record.punchIn))}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+              <label class="text-xs font-semibold text-slate-600">Punch Out<input name="punchOut" type="datetime-local" value="${esc(toLocalDateTimeValue(record.punchOut))}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+            </div>
+            <label class="block text-xs font-semibold text-slate-600">Correction reason (required)<textarea name="reason" minlength="8" maxlength="1000" required rows="3" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="Explain why this attendance record needs correction"></textarea></label>
+            <p class="text-[11px] text-amber-700 bg-amber-50 rounded-lg p-3">The original values and correction reason will be preserved in Activity Log. Worked hours and overtime are recalculated by the server.</p>
+            <div class="flex justify-end gap-2"><button type="button" id="attendance-correction-cancel" class="px-3 py-2 rounded-lg border border-slate-200 text-sm">Cancel</button><button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">Save Correction</button></div>
+          </form>
+        </div>`);
+      const close = () => closeModal();
+      document.getElementById('attendance-correction-close').onclick = close;
+      document.getElementById('attendance-correction-cancel').onclick = close;
+      document.getElementById('attendance-correction-form').onsubmit = async event => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        const punchIn = new Date(String(form.get('punchIn')));
+        const punchOutValue = String(form.get('punchOut') || '');
+        const punchOut = punchOutValue ? new Date(punchOutValue) : null;
+        if (!Number.isFinite(punchIn.getTime()) || (punchOut && !Number.isFinite(punchOut.getTime()))) return showToast('Enter valid punch-in and punch-out times.', 'error');
+        if (punchOut && punchOut < punchIn) return showToast('Punch-out must be later than punch-in.', 'error');
+        const submit = event.currentTarget.querySelector('[type="submit"]');
+        submit.disabled = true; submit.textContent = 'Saving…';
+        try {
+          const result = await apiRequest(`/api/attendance/${encodeURIComponent(recordId)}/correct`, { method: 'PATCH', body: JSON.stringify({ date: String(form.get('date')), shift: String(form.get('shift')), punchIn: punchIn.toISOString(), punchOut: punchOut ? punchOut.toISOString() : null, reason: String(form.get('reason') || '') }) });
+          applyServerState(result.state, true); closeModal(); state.activeTab = 'attendance'; render(); showToast(result.message, 'success');
+        } catch (error) { showToast(error.message || 'Attendance correction failed.', 'error'); submit.disabled = false; submit.textContent = 'Save Correction'; }
+      };
     }
 
     function renderProfileTab() {
@@ -2278,7 +2351,7 @@
           ${canManageUsers ? `
             <section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
               <div><h3 class="text-base font-bold text-slate-900">Workspace Backup & Data Management</h3><p class="text-xs text-slate-500 mt-1">Admin-only controls. Backups contain confidential workspace records; store them securely.</p></div>
-              <div class="flex flex-wrap gap-2"><button id="admin-download-backup" class="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold"><i data-lucide="download" class="w-4 h-4 inline mr-1"></i>Download Full Backup</button><label class="px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold cursor-pointer"> <i data-lucide="upload" class="w-4 h-4 inline mr-1"></i>Restore Backup<input id="admin-restore-file" type="file" accept="application/json,.json" class="hidden"></label></div>
+              <div class="flex flex-wrap gap-2"><button id="admin-download-backup" class="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold"><i data-lucide="download" class="w-4 h-4 inline mr-1"></i>Download Full Backup</button><button id="admin-download-safety-backup" class="px-4 py-2.5 rounded-xl border border-amber-300 text-amber-800 text-sm font-semibold">Download Pre-Restore Safety Copy</button><label class="px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold cursor-pointer"> <i data-lucide="upload" class="w-4 h-4 inline mr-1"></i>Restore Backup<input id="admin-restore-file" type="file" accept="application/json,.json" class="hidden"></label></div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div class="rounded-xl border border-amber-200 bg-amber-50 p-4"><h4 class="font-bold text-amber-900 text-sm">Project Data</h4><p class="text-xs text-amber-800 mt-1">Contains Job Data, task records, assignments and output paths. Cleanup removes all jobs. Audit history is retained.</p><button id="cleanup-project-data" class="mt-3 px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">Clean Project Data</button></div>
                 <div class="rounded-xl border border-rose-200 bg-rose-50 p-4"><h4 class="font-bold text-rose-900 text-sm">User Data</h4><p class="text-xs text-rose-800 mt-1">Removes all other user accounts and attendance records. Keeps the currently signed-in Admin and project records; task assignees are cleared.</p><button id="cleanup-user-data" class="mt-3 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Clean User Data</button></div>
@@ -2466,6 +2539,10 @@
         };
       }
 
+      document.querySelectorAll('[data-correct-attendance]').forEach(button => {
+        button.onclick = () => openAttendanceCorrectionModal(button.dataset.correctAttendance);
+      });
+
       const expOt = document.getElementById('export-ot-csv');
       if (expOt) {
         expOt.onclick = () => {
@@ -2482,6 +2559,16 @@
           const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a');
           a.href = url; a.download = (response.headers.get('content-disposition') || '').match(/filename="?([^";]+)"?/i)?.[1] || 'fiberops-backup.json';
           document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url); showToast('Full workspace backup downloaded.', 'success');
+        } catch (error) { showToast(error.message, 'error'); }
+      };
+      const safetyBackupButton = document.getElementById('admin-download-safety-backup');
+      if (safetyBackupButton) safetyBackupButton.onclick = async () => {
+        try {
+          const response = await fetch('/api/admin/safety-backup/latest', { credentials: 'same-origin' });
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Safety backup download failed.');
+          const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a');
+          a.href = url; a.download = 'FiberOps-pre-restore-safety-backup.json'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+          showToast('Pre-restore safety copy downloaded.', 'success');
         } catch (error) { showToast(error.message, 'error'); }
       };
       const restoreInput = document.getElementById('admin-restore-file');

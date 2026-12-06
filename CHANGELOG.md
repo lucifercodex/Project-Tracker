@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.3.3 — Stabilization, access control and restore safety
+
+- Restricted attendance data in authenticated state responses and real-time synchronization: ordinary employees receive their own attendance records; Admins and Moderators retain authorized team-wide visibility.
+- Revalidated Socket.IO sessions at connection, inbound packet and periodic intervals; invalid, expired, removed or suspended sessions are disconnected before receiving further private state or notification events.
+- Personalized state synchronization per authenticated socket and removed global workspace broadcasts containing other employees' attendance data.
+- Hardened generic workspace updates so attendance records cannot be deleted or arbitrarily edited through a broad state snapshot. Ordinary employees may update only their own attendance through the normal punch workflow.
+- Added an audited manager attendance-correction workflow requiring a reason; employee identity is preserved and worked/overtime values are recalculated server-side.
+- Added strict backup envelope and workspace validation, while remaining compatible with existing direct-workspace backup files.
+- Every restore creates a private pre-restore safety copy before replacing the workspace; Admins can download the latest safety copy. Downloaded safety copies are accepted by the normal Restore workflow.
+- Improved malformed/oversized JSON request responses.
+- Completed dark theme coverage for coloured surfaces, badges, borders, gradient KPI cards and chart axes/legends.
+- Kept the existing Neon `fiberops_state` JSONB model. No destructive migration or production data reset. Added only an ancillary `fiberops_safety_backups` table for session-free safety snapshots.
+- Added security, attendance, backup validation, Socket.IO session and theme regression tests.
+
 ## 1.3.0 — Animated login, FiberOps branding and employee To-Do
 
 - Created a new FiberOps logo and integrated it as the favicon, startup mark, login identity and authenticated app brand.

@@ -7,6 +7,8 @@ const { createStorage, emptyDB, normalizeDB } = require('./storage');
 const { same, mergeNewEntries } = require('./activity-history');
 const { passwordValidationError } = require('./password-policy');
 const { requiredTaskAuditActions } = require('./task-audit');
+const { validateBackupEnvelope, validateBackupData } = require('./backup-validation');
+const { attendanceForViewer, activityLogsForViewer, mergeAttendanceForEmployee } = require('./state-security');
 const { createAssignmentNotifications, backfillExistingAssignments, pendingAssignmentNotifications, acknowledgeAssignmentNotifications } = require('./assignment-notifications');
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const path = require('path');
@@ -75,13 +77,14 @@ function publicUser(user) {
   return safe;
 }
 
-function publicState(db) {
+function publicState(db, viewer = null) {
   return {
     revision: db.revision,
     users: db.users.map(publicUser),
     jobs: db.jobs,
-    activityLogs: db.activityLogs,
-    attendanceLogs: db.attendanceLogs
+    activityLogs: activityLogsForViewer(db.activityLogs, viewer),
+    // Attendance is private by default. Only managers receive the full team view.
+    attendanceLogs: attendanceForViewer(db.attendanceLogs, viewer)
   };
 }
 
@@ -193,13 +196,45 @@ function disconnectUserSockets(userId, exceptTokenHash = null) {
   }
 }
 
+function getActiveSocketUser(socket, db = readDB()) {
+  const tokenHash = socket.data.sessionTokenHash;
+  const session = db.sessions.find(item => item.tokenHash === tokenHash && Date.parse(item.expiresAt) > Date.now());
+  const user = session && db.users.find(item => item.id === session.userId && item.enabled !== false);
+  if (!session || !user || user.mustChangePassword) {
+    socket.disconnect(true);
+    return null;
+  }
+  socket.data.user = publicUser(user);
+  return user;
+}
+
+function emitStateSync(db) {
+  for (const socket of io.sockets.sockets.values()) {
+    const user = getActiveSocketUser(socket, db);
+    if (user) socket.emit('state:sync', publicState(db, user));
+  }
+}
+
+function emitToUserSockets(userId, eventName, payload, db = readDB()) {
+  for (const socket of io.sockets.sockets.values()) {
+    const user = getActiveSocketUser(socket, db);
+    if (user && user.id === userId) socket.emit(eventName, payload);
+  }
+}
+
+function revalidateConnectedSockets() {
+  try {
+    const db = readDB();
+    for (const socket of io.sockets.sockets.values()) getActiveSocketUser(socket, db);
+  } catch (error) {
+    console.error('Socket session revalidation failed:', error.message);
+  }
+}
+
 function emitAssignmentNotifications(notifications) {
+  const db = readDB();
   for (const notification of notifications || []) {
-    for (const socket of io.sockets.sockets.values()) {
-      if (socket.data.user && socket.data.user.id === notification.userId) {
-        socket.emit('assignment:notifications', [notification]);
-      }
-    }
+    emitToUserSockets(notification.userId, 'assignment:notifications', [notification], db);
   }
 }
 
@@ -374,15 +409,12 @@ function validateIncomingState(db, incoming, actor) {
   const shiftHours = { Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 };
   for (const oldEntry of db.attendanceLogs) {
     const next = newAttendance.get(oldEntry.id);
-    if (!next) {
-      if (!manager) return 'Only Admin or Moderator can remove attendance records.';
-      continue;
-    }
+    if (!next) return 'Attendance records cannot be removed through workspace updates. Use the audited Admin attendance correction workflow.';
     if (Object.keys(next).some(k => !attendanceFields.has(k))) return 'Attendance contains unsupported fields.';
-    if (!same(oldEntry, next) && !manager) {
-      if (oldEntry.userId !== actor.id) return 'You can only edit your own attendance records.';
-      if (oldEntry.punchOut) return 'Closed attendance records cannot be changed by employees.';
-      if (next.userId !== oldEntry.userId || next.punchIn !== oldEntry.punchIn || next.date !== oldEntry.date || next.shift !== oldEntry.shift) return 'Punch-in details are immutable.';
+    if (!same(oldEntry, next)) {
+      if (oldEntry.userId !== actor.id) return 'You can only punch out your own attendance record. Manager corrections require the audited correction workflow.';
+      if (oldEntry.punchOut) return 'Closed attendance records cannot be changed through workspace updates.';
+      if (next.userId !== oldEntry.userId || next.punchIn !== oldEntry.punchIn || next.date !== oldEntry.date || next.shift !== oldEntry.shift) return 'Punch-in details are immutable. Managers must use the audited correction workflow.';
       const punchOutMs = Date.parse(next.punchOut || '');
       if (!Number.isFinite(punchOutMs) || Math.abs(Date.now() - punchOutMs) > 5 * 60 * 1000) return 'Punch-out must be recorded at the current time.';
       if (!incoming.activityLogs.some(log => log.action === 'Punch Out' && log.userName === actor.name && log.userRole === actor.role)) return 'Punch-out requires a Punch Out activity record.';
@@ -395,19 +427,17 @@ function validateIncomingState(db, incoming, actor) {
   }
   for (const entry of incoming.attendanceLogs) {
     if (!oldAttendance.has(entry.id)) {
-      if (!manager && entry.userId !== actor.id) return 'You can only create your own attendance records.';
-      if (!manager) {
-        const punchInMs = Date.parse(entry.punchIn || '');
-        if (!Number.isFinite(punchInMs) || Math.abs(Date.now() - punchInMs) > 5 * 60 * 1000 || entry.punchOut) return 'Punch-in must be recorded at the current time.';
-        if (!incoming.activityLogs.some(log => log.action === 'Punch In' && log.userName === actor.name && log.userRole === actor.role)) return 'Punch-in requires a Punch In activity record.';
-        if (entry.shift !== actor.shift || !shiftHours[entry.shift]) return 'Attendance shift does not match your assigned shift.';
-        entry.userName = actor.name;
-        entry.date = appDateFor(new Date(punchInMs));
-        entry.scheduledHours = shiftHours[entry.shift];
-        if (db.attendanceLogs.some(a => a.userId === actor.id && !a.punchOut)) return 'You already have an open attendance session.';
-        entry.workedHours = 0;
-        entry.overtimeHours = 0;
-      }
+      if (entry.userId !== actor.id) return 'Attendance records must be created for the signed-in employee.';
+      const punchInMs = Date.parse(entry.punchIn || '');
+      if (!Number.isFinite(punchInMs) || Math.abs(Date.now() - punchInMs) > 5 * 60 * 1000 || entry.punchOut) return 'Punch-in must be recorded at the current time.';
+      if (!incoming.activityLogs.some(log => log.action === 'Punch In' && log.userName === actor.name && log.userRole === actor.role)) return 'Punch-in requires a Punch In activity record.';
+      if (entry.shift !== actor.shift || !shiftHours[entry.shift]) return 'Attendance shift does not match your assigned shift.';
+      entry.userName = actor.name;
+      entry.date = appDateFor(new Date(punchInMs));
+      entry.scheduledHours = shiftHours[entry.shift];
+      if (db.attendanceLogs.some(a => a.userId === actor.id && !a.punchOut)) return 'You already have an open attendance session.';
+      entry.workedHours = 0;
+      entry.overtimeHours = 0;
     }
     const punchInMs = Date.parse(entry.punchIn || '');
     const punchOutMs = entry.punchOut ? Date.parse(entry.punchOut) : null;
@@ -482,7 +512,7 @@ app.post('/api/setup', rateLimit(8, 15 * 60 * 1000), asyncRoute(async (req, res)
     db.revision = 1;
     await writeDB(db);
     setSessionCookie(res, token);
-    return res.json({ ok: true, user: publicUser(db.users[0]), state: publicState(db) });
+    return res.json({ ok: true, user: publicUser(db.users[0]), state: publicState(db, db.users[0]) });
   } catch (error) {
     console.error('Setup error:', error);
     return res.status(500).json({ ok: false, error: 'Unable to complete initial setup.' });
@@ -506,7 +536,7 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
     db.revision += 1;
     await writeDB(db);
     setSessionCookie(res, token);
-    return res.json({ ok: true, user: publicUser(currentUser), state: publicState(db) });
+    return res.json({ ok: true, user: publicUser(currentUser), state: publicState(db, currentUser) });
   } catch (error) {
     console.error('Login error:', error);
     return res.status(500).json({ ok: false, error: 'Unable to sign in.' });
@@ -518,7 +548,7 @@ app.get('/api/auth/session', (req, res) => {
   if (!db.users.length) return res.json({ authenticated: false, setupRequired: true });
   const auth = getSession(req, db);
   if (!auth) return res.json({ authenticated: false, setupRequired: false });
-  res.json({ authenticated: true, user: publicUser(auth.user), state: publicState(db) });
+  res.json({ authenticated: true, user: publicUser(auth.user), state: publicState(db, auth.user) });
 });
 
 app.post('/api/auth/logout', requireAuth, asyncRoute(async (req, res) => {
@@ -550,8 +580,8 @@ app.post('/api/auth/password', requireAuth, async (req, res) => {
     disconnectUserSockets(user.id, req.auth.session.tokenHash);
     db.revision += 1;
     await writeDB(db);
-    io.emit('state:sync', publicState(db));
-    res.json({ ok: true, user: publicUser(user), state: publicState(db) });
+    emitStateSync(db);
+    res.json({ ok: true, user: publicUser(user), state: publicState(db, user) });
   } catch (error) {
     console.error('Password update error:', error);
     res.status(500).json({ ok: false, error: 'Unable to update password.' });
@@ -581,8 +611,8 @@ app.post('/api/users', requireAuth, requireRole('Admin'), async (req, res) => {
     appendActivity(latestDB, actor, 'User Created', 'Admin', `${user.name} (${user.employeeId})`, '—', `${user.role} (${user.shift})`, '', 'Temporary password issued; change required at first sign-in.');
     latestDB.revision += 1;
     await writeDB(latestDB);
-    io.emit('state:sync', publicState(latestDB));
-    res.status(201).json({ ok: true, user: publicUser(user), temporaryPassword, state: publicState(latestDB) });
+    emitStateSync(latestDB);
+    res.status(201).json({ ok: true, user: publicUser(user), temporaryPassword, state: publicState(latestDB, actor) });
   } catch (error) {
     console.error('Create user error:', error);
     res.status(500).json({ ok: false, error: 'Unable to create user.' });
@@ -658,7 +688,7 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
   const roleChanged = before.role !== next.role;
   const shiftChanged = before.shift !== next.shift;
   const changed = profileChanged.length > 0 || roleChanged || shiftChanged;
-  if (!changed) return res.json({ ok: true, user: publicUser(target), state: publicState(db) });
+  if (!changed) return res.json({ ok: true, user: publicUser(target), state: publicState(db, actor) });
 
   Object.assign(target, next);
   if (profileChanged.length) {
@@ -676,8 +706,8 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
   db.revision += 1;
   await writeDB(db);
   if (roleChanged) disconnectUserSockets(target.id);
-  io.emit('state:sync', publicState(db));
-  res.json({ ok: true, user: publicUser(target), state: publicState(db) });
+  emitStateSync(db);
+  res.json({ ok: true, user: publicUser(target), state: publicState(db, actor) });
 }));
 
 app.post('/api/users/:id/reset-password', requireAuth, requireRole('Admin'), async (req, res) => {
@@ -701,8 +731,8 @@ app.post('/api/users/:id/reset-password', requireAuth, requireRole('Admin'), asy
     disconnectUserSockets(target.id);
     db.revision += 1;
     await writeDB(db);
-    io.emit('state:sync', publicState(db));
-    res.json({ ok: true, temporaryPassword, user: publicUser(target), state: publicState(db) });
+    emitStateSync(db);
+    res.json({ ok: true, temporaryPassword, user: publicUser(target), state: publicState(db, actor) });
   } catch (error) {
     console.error('Reset password error:', error);
     res.status(500).json({ ok: false, error: 'Unable to reset password.' });
@@ -738,8 +768,8 @@ app.delete('/api/users/:id', requireAuth, requireRole('Admin'), asyncRoute(async
   disconnectUserSockets(target.id);
   db.revision += 1;
   await writeDB(db);
-  io.emit('state:sync', publicState(db));
-  res.json({ ok: true, state: publicState(db) });
+  emitStateSync(db);
+  res.json({ ok: true, state: publicState(db, req.auth.user) });
 }));
 
 app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
@@ -777,12 +807,12 @@ app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async 
     return res.status(conflict ? 409 : 503).json({
       ok: false,
       error: conflict ? error.message : 'Unable to delete this job because storage is temporarily unavailable.',
-      ...(conflict ? { state: publicState(readDB()) } : {})
+      ...(conflict ? { state: publicState(readDB(), req.auth.user) } : {})
     });
   }
 
-  const next = publicState(db);
-  io.emit('state:sync', next);
+  const next = publicState(db, req.auth.user);
+  emitStateSync(db);
   for (const notification of removedPendingNotifications) {
     for (const socket of io.sockets.sockets.values()) {
       if (socket.data.user && socket.data.user.id === notification.userId) socket.emit('assignment:notifications:acknowledged', [notification.id]);
@@ -798,13 +828,13 @@ app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'
   if (typeof req.body.archived !== 'boolean') return res.status(400).json({ ok: false, error: 'Archived must be true or false.' });
   const wasArchived = Boolean(job.archivedAt);
   const willArchive = req.body.archived;
-  if (wasArchived === willArchive) return res.json({ ok: true, state: publicState(db) });
+  if (wasArchived === willArchive) return res.json({ ok: true, state: publicState(db, req.auth.user) });
   job.archivedAt = willArchive ? new Date().toISOString() : null;
   appendActivity(db, req.auth.user, willArchive ? 'Job Archived' : 'Job Restored', job.projectNumber, 'Job', wasArchived ? 'Archived' : 'Active', willArchive ? 'Archived' : 'Active');
   db.revision += 1;
   await writeDB(db);
-  const next = publicState(db);
-  io.emit('state:sync', next);
+  const next = publicState(db, req.auth.user);
+  emitStateSync(db);
   res.json({ ok: true, state: next });
 }));
 
@@ -823,28 +853,32 @@ app.get('/api/admin/backup', requireAuth, requireRole('Admin'), asyncRoute(async
 }));
 
 app.post('/api/admin/restore', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
-  const payload = req.body && (req.body.data || req.body);
-  if (!payload || typeof payload !== 'object' || (!Array.isArray(payload.users) || !Array.isArray(payload.jobs))) {
-    return res.status(400).json({ ok: false, error: 'Invalid FiberOps backup. Expected users and jobs arrays.' });
-  }
-  const restored = normalizeDB(payload);
-  if (!restored.users.some(user => user.role === 'Admin' && user.enabled !== false)) {
-    return res.status(400).json({ ok: false, error: 'Restore rejected: backup must contain at least one enabled Admin account.' });
-  }
-  if (!restored.users.some(user => user.id === req.auth.user.id && user.role === 'Admin' && user.enabled !== false)) {
-    return res.status(400).json({ ok: false, error: 'Restore rejected: backup must contain the currently signed-in Admin account so this session can remain valid.' });
-  }
-  if (restored.users.length > 5000 || restored.jobs.length > 50000 || restored.activityLogs.length > 500000 || restored.attendanceLogs.length > 500000) {
-    return res.status(413).json({ ok: false, error: 'Backup exceeds supported workspace limits.' });
-  }
+  const envelope = validateBackupEnvelope(req.body);
+  if (envelope.error) return res.status(400).json({ ok: false, error: envelope.error });
+  const validationError = validateBackupData(envelope.data, req.auth.user.id);
+  if (validationError) return res.status(400).json({ ok: false, error: `Restore rejected: ${validationError}` });
+  const restored = normalizeDB(envelope.data);
   // Never import sessions from a backup. Keep only the current Admin session so
   // restoring a backup does not accidentally revive old login tokens.
+  const currentWorkspace = readDB();
+  // Create a server-side safety snapshot before the destructive replacement.
+  // It stores no session tokens and is retained independently of the restored workspace.
+  const safetyBackup = await storage.createSafetyBackup(currentWorkspace, 'pre-restore');
   restored.sessions = [req.auth.session];
-  restored.revision = Math.max(Number(readDB().revision) || 0, Number(restored.revision) || 0) + 1;
+  restored.revision = Math.max(Number(currentWorkspace.revision) || 0, Number(restored.revision) || 0) + 1;
   restored.updatedAt = new Date().toISOString();
   await writeDB(restored);
-  io.emit('state:sync', publicState(restored));
-  res.json({ ok: true, state: publicState(restored), message: 'Workspace restored. Existing sessions except this Admin session were invalidated.' });
+  emitStateSync(restored);
+  res.json({ ok: true, state: publicState(restored, req.auth.user), safetyBackupId: safetyBackup.id, message: 'Workspace restored. A pre-restore safety backup was created; all other sessions were invalidated.' });
+}));
+
+app.get('/api/admin/safety-backup/latest', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const backup = await storage.latestSafetyBackup();
+  if (!backup) return res.status(404).json({ ok: false, error: 'No pre-restore safety backup is available.' });
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="FiberOps-pre-restore-safety-backup.json"');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(backup.body);
 }));
 
 app.post('/api/admin/cleanup', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
@@ -873,8 +907,38 @@ app.post('/api/admin/cleanup', requireAuth, requireRole('Admin'), asyncRoute(asy
   }
   db.revision += 1;
   await writeDB(db);
-  io.emit('state:sync', publicState(db));
-  res.json({ ok: true, type, state: publicState(db), message: type === 'projects' ? 'Project data removed. Activity history retained.' : 'User data removed. Current Admin account and project records retained.' });
+  emitStateSync(db);
+  res.json({ ok: true, type, state: publicState(db, req.auth.user), message: type === 'projects' ? 'Project data removed. Activity history retained.' : 'User data removed. Current Admin account and project records retained.' });
+}));
+
+app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Moderator'), asyncRoute(async (req, res) => {
+  const db = readDB();
+  const record = db.attendanceLogs.find(item => item.id === req.params.id);
+  if (!record) return res.status(404).json({ ok: false, error: 'Attendance record not found.' });
+  const body = req.body || {};
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (reason.length < 8 || reason.length > 1000) return res.status(400).json({ ok: false, error: 'Enter an attendance correction reason (8–1000 characters).' });
+  const date = typeof body.date === 'string' ? body.date : '';
+  const shift = body.shift;
+  const punchIn = body.punchIn;
+  const punchOut = body.punchOut || null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(`${date}T00:00:00Z`)) || !SHIFTS.has(shift) || typeof punchIn !== 'string' || !Number.isFinite(Date.parse(punchIn)) || (punchOut && (typeof punchOut !== 'string' || !Number.isFinite(Date.parse(punchOut)) || Date.parse(punchOut) < Date.parse(punchIn)))) {
+    return res.status(400).json({ ok: false, error: 'Provide a valid date, shift and punch-in/punch-out time range.' });
+  }
+  const previous = { date: record.date, shift: record.shift, punchIn: record.punchIn, punchOut: record.punchOut || null };
+  const worked = punchOut ? Math.max(0, (Date.parse(punchOut) - Date.parse(punchIn)) / 3600000) : 0;
+  const scheduled = ({ Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 })[shift];
+  Object.assign(record, {
+    date, shift, punchIn, punchOut,
+    workedHours: Number(worked.toFixed(2)),
+    scheduledHours: scheduled,
+    overtimeHours: Number(Math.max(0, worked - scheduled).toFixed(2))
+  });
+  appendActivity(db, req.auth.user, 'Attendance Corrected', 'Attendance', `${record.userName} (${record.date})`, JSON.stringify(previous), JSON.stringify({ date, shift, punchIn, punchOut }), '', reason);
+  db.revision += 1;
+  await writeDB(db);
+  emitStateSync(db);
+  res.json({ ok: true, state: publicState(db, req.auth.user), message: 'Attendance correction saved and recorded in Activity Log.' });
 }));
 
 app.get('/api/export.xlsx', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
@@ -894,7 +958,7 @@ app.get('/api/my/assignment-notifications', requireAuth, asyncRoute(async (req, 
   if (created.length) {
     db.revision += 1;
     await writeDB(db);
-    io.emit('state:sync', publicState(db));
+    emitStateSync(db);
   }
   res.json({ ok: true, notifications: pendingAssignmentNotifications(db, req.auth.user.id) });
 }));
@@ -909,29 +973,34 @@ app.post('/api/my/assignment-notifications/ack', requireAuth, asyncRoute(async (
   if (acknowledged) {
     db.revision += 1;
     await writeDB(db);
-    io.emit('state:sync', publicState(db));
-    for (const socket of io.sockets.sockets.values()) {
-      if (socket.data.user && socket.data.user.id === req.auth.user.id) socket.emit('assignment:notifications:acknowledged', acknowledgedIds);
-    }
+    emitStateSync(db);
+    emitToUserSockets(req.auth.user.id, 'assignment:notifications:acknowledged', acknowledgedIds, db);
   }
   res.json({ ok: true, acknowledged, revision: db.revision, notifications: pendingAssignmentNotifications(db, req.auth.user.id) });
 }));
 
-app.get('/api/state', requireAuth, (req, res) => res.json({ ok: true, state: publicState(req.auth.db) }));
+app.get('/api/state', requireAuth, (req, res) => res.json({ ok: true, state: publicState(req.auth.db, req.auth.user) }));
 
 app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
   try {
     const db = req.auth.db;
     const { state, baseRevision } = req.body || {};
-    if (Number(baseRevision) !== Number(db.revision)) return res.status(409).json({ ok: false, error: 'Another user has updated the workspace. Latest data has been loaded.', state: publicState(db) });
-    const validationError = validateIncomingState(db, state, req.auth.user);
-    if (validationError) return res.status(403).json({ ok: false, error: validationError, state: publicState(db) });
-    const newAssignmentNotifications = createAssignmentNotifications(db.jobs, state.jobs, req.auth.user);
+    if (Number(baseRevision) !== Number(db.revision)) return res.status(409).json({ ok: false, error: 'Another user has updated the workspace. Latest data has been loaded.', state: publicState(db, req.auth.user) });
+    let effectiveState = state;
+    // Ordinary employees see only their own attendance. Merge the other employees'
+    // records from the authoritative server state so routine task updates do not
+    // look like mass deletion attempts, and reject forged cross-user attendance.
+    const attendanceMerge = mergeAttendanceForEmployee(db.attendanceLogs, state && state.attendanceLogs, req.auth.user);
+    if (attendanceMerge.error) return res.status(403).json({ ok: false, error: attendanceMerge.error, state: publicState(db, req.auth.user) });
+    effectiveState = { ...state, attendanceLogs: attendanceMerge.logs };
+    const validationError = validateIncomingState(db, effectiveState, req.auth.user);
+    if (validationError) return res.status(403).json({ ok: false, error: validationError, state: publicState(db, req.auth.user) });
+    const newAssignmentNotifications = createAssignmentNotifications(db.jobs, effectiveState.jobs, req.auth.user);
     // If ownership moves away from an employee, remove the old pending popup so
     // their personal queue does not contain a task they no longer own.
     const nextTaskAssignments = new Map();
     const revokedAssignmentNotifications = [];
-    for (const job of state.jobs) for (const task of job.tasks || []) nextTaskAssignments.set(`${job.id}:${task.id}`, task);
+    for (const job of effectiveState.jobs) for (const task of job.tasks || []) nextTaskAssignments.set(`${job.id}:${task.id}`, task);
     for (const previousJob of db.jobs) for (const previousTask of previousJob.tasks || []) {
       const oldAssignee = previousTask.assignedTo || '';
       const nextTask = nextTaskAssignments.get(`${previousJob.id}:${previousTask.id}`);
@@ -948,7 +1017,7 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     }
     const automaticClaims = [];
     for (const previousJob of db.jobs) {
-      const nextJob = state.jobs.find(item => item.id === previousJob.id);
+      const nextJob = effectiveState.jobs.find(item => item.id === previousJob.id);
       if (!nextJob) continue;
       for (const previousTask of previousJob.tasks) {
         const nextTask = nextJob.tasks.find(item => item.id === previousTask.id);
@@ -957,28 +1026,26 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
         }
       }
     }
-    db.jobs = clone(state.jobs);
+    db.jobs = clone(effectiveState.jobs);
     db.assignmentNotifications = [...newAssignmentNotifications, ...(Array.isArray(db.assignmentNotifications) ? db.assignmentNotifications : [])];
     if (db.assignmentNotifications.length > 20000) {
       db.assignmentNotifications = db.assignmentNotifications.filter(item => !item.acknowledgedAt).concat(db.assignmentNotifications.filter(item => item.acknowledgedAt).slice(0, 5000));
     }
     // Activity history is server-owned and append-only. Merge only new entries;
     // never replace the authoritative history with a potentially stale browser copy.
-    db.activityLogs = clone(mergeNewEntries(db.activityLogs, state.activityLogs));
+    db.activityLogs = clone(mergeNewEntries(db.activityLogs, effectiveState.activityLogs));
     for (const claim of automaticClaims) {
       appendActivity(db, req.auth.user, 'Task Auto-Assigned', claim.projectNumber, claim.taskName,
         'Unassigned', req.auth.user.name, '', 'Automatically assigned to the first user who updated its status.');
     }
-    db.attendanceLogs = clone(state.attendanceLogs);
+    db.attendanceLogs = clone(effectiveState.attendanceLogs);
     db.revision += 1;
     await writeDB(db);
-    const next = publicState(db);
-    io.emit('state:sync', next);
+    const next = publicState(db, req.auth.user);
+    emitStateSync(db);
     emitAssignmentNotifications(newAssignmentNotifications);
     for (const revoked of revokedAssignmentNotifications) {
-      for (const socket of io.sockets.sockets.values()) {
-        if (socket.data.user && socket.data.user.id === revoked.userId) socket.emit('assignment:notifications:acknowledged', [revoked.id]);
-      }
+      emitToUserSockets(revoked.userId, 'assignment:notifications:acknowledged', [revoked.id], db);
     }
     res.json({ ok: true, state: next });
   } catch (error) {
@@ -987,7 +1054,7 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     res.status(conflict ? 409 : 503).json({
       ok: false,
       error: conflict ? error.message : 'Unable to save changes because storage is temporarily unavailable.',
-      ...(conflict ? { state: publicState(readDB()) } : {})
+      ...(conflict ? { state: publicState(readDB(), req.auth.user) } : {})
     });
   }
 }));
@@ -1006,15 +1073,24 @@ io.use((socket, next) => {
 });
 
 io.on('connection', socket => {
+  socket.use((packet, next) => {
+    try {
+      const active = getActiveSocketUser(socket, readDB());
+      if (!active) return next(new Error('unauthorized'));
+      next();
+    } catch (_) { socket.disconnect(true); next(new Error('unauthorized')); }
+  });
   (async () => {
     try {
       let db = readDB();
-      socket.emit('state:sync', publicState(db));
+      const activeUser = getActiveSocketUser(socket, db);
+      if (!activeUser) return;
+      socket.emit('state:sync', publicState(db, activeUser));
       const created = backfillExistingAssignments(db, socket.data.user.id);
       if (created.length) {
         db.revision += 1;
         await writeDB(db);
-        io.emit('state:sync', publicState(db));
+        emitStateSync(db);
       }
       socket.emit('assignment:notifications', pendingAssignmentNotifications(db, socket.data.user.id));
     } catch (error) {
@@ -1036,11 +1112,14 @@ app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   console.error('Request failed:', error.message);
   const conflict = error.code === 'REVISION_CONFLICT';
-  const status = conflict ? 409 : 503;
+  const tooLarge = error.type === 'entity.too.large';
+  const invalidJson = error.type === 'entity.parse.failed';
+  const status = conflict ? 409 : tooLarge ? 413 : invalidJson ? 400 : 503;
+  const message = conflict ? error.message : tooLarge ? 'Request or backup exceeds the 25 MB upload limit. Export a smaller backup or contact the administrator.' : invalidJson ? 'The uploaded JSON is malformed.' : 'Storage is temporarily unavailable. Please retry.';
   return res.status(status).json({
     ok: false,
-    error: conflict ? error.message : 'Storage is temporarily unavailable. Please retry.',
-    ...(conflict && storage ? { state: publicState(readDB()) } : {})
+    error: message,
+    ...(conflict && storage ? { state: publicState(readDB(), req.auth && req.auth.user) } : {})
   });
 });
 
@@ -1051,6 +1130,8 @@ async function startServer() {
     nodeEnv: process.env.NODE_ENV,
     logger: console
   });
+  const socketSessionSweep = setInterval(revalidateConnectedSockets, 15000);
+  socketSessionSweep.unref();
   server.listen(PORT, '0.0.0.0', () => {
     const backend = process.env.DATABASE_URL ? 'Neon PostgreSQL' : `local file storage (${DATA_DIR})`;
     console.log(`FiberOps running on port ${PORT}`);

@@ -1,0 +1,88 @@
+'use strict';
+
+const ROLES = new Set(['Admin', 'Moderator', 'User']);
+const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
+const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed']);
+const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
+const text = (v, max = 4000, required = false) => typeof v === 'string' && v.length <= max && (!required || Boolean(v.trim()));
+const uniqueBy = (items, key) => new Set(items.map(item => item && item[key])).size === items.length;
+const validId = v => text(v, 100, true) && /^[A-Za-z0-9_-]+$/.test(v);
+const validDate = v => typeof v === 'string' && Number.isFinite(Date.parse(v));
+const validDateOnly = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
+
+function validateBackupEnvelope(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { error: 'Backup must be a JSON object.' };
+  if (input.format === 'fiberops-backup' || input.format === 'fiberops-safety-backup') {
+    if (input.version !== 1) return { error: `Unsupported FiberOps backup version: ${String(input.version)}.` };
+    if (!input.data || typeof input.data !== 'object' || Array.isArray(input.data)) return { error: 'Backup data section is missing.' };
+    return { data: input.data };
+  }
+  // Accept an unwrapped pre-envelope workspace export for compatibility.
+  if (Array.isArray(input.users) && Array.isArray(input.jobs)) return { data: input };
+  return { error: 'Unrecognized FiberOps backup format.' };
+}
+
+function validateBackupData(db, currentAdminId) {
+  if (!db || typeof db !== 'object' || Array.isArray(db)) return 'Backup workspace data must be an object.';
+  for (const key of ['users', 'jobs', 'activityLogs', 'attendanceLogs']) {
+    if (!Array.isArray(db[key])) return `Backup is missing the ${key} collection.`;
+  }
+  const notifications = Array.isArray(db.assignmentNotifications) ? db.assignmentNotifications : [];
+  if (db.users.length < 1 || db.users.length > 5000 || db.jobs.length > 10000 || db.activityLogs.length > 500000 || db.attendanceLogs.length > 500000 || notifications.length > 50000) {
+    return 'Backup exceeds supported workspace limits.';
+  }
+  if (!uniqueBy(db.users, 'id') || !uniqueBy(db.users, 'employeeId') || !uniqueBy(db.jobs, 'id') || !uniqueBy(db.activityLogs, 'id') || !uniqueBy(db.attendanceLogs, 'id') || !uniqueBy(notifications, 'id')) {
+    return 'Backup contains duplicate user, job, activity, attendance or notification IDs.';
+  }
+
+  const users = new Map();
+  const employeeIds = new Set();
+  for (const user of db.users) {
+    if (!user || !validId(user.id) || !text(user.employeeId, 40, true) || !/^[A-Za-z0-9_-]{3,40}$/.test(user.employeeId) || !text(user.name, 100, true) || !ROLES.has(user.role) || !SHIFTS.has(user.shift)) return 'Backup contains an invalid employee account.';
+    const employeeId = user.employeeId.toLowerCase();
+    if (employeeIds.has(employeeId)) return 'Backup contains duplicate employee IDs.';
+    employeeIds.add(employeeId);
+    if (user.enabled !== undefined && typeof user.enabled !== 'boolean') return 'Backup contains an invalid account enabled flag.';
+    if (user.passwordHash !== undefined && !/^[a-f0-9]{128}$/i.test(user.passwordHash)) return 'Backup contains an invalid password hash.';
+    if (user.passwordSalt !== undefined && !/^[a-f0-9]{32}$/i.test(user.passwordSalt)) return 'Backup contains an invalid password salt.';
+    if (typeof user.passwordHash !== 'string' || typeof user.passwordSalt !== 'string') return 'Backup contains an account without password credentials.';
+    users.set(user.id, user);
+  }
+  if (!db.users.some(user => user.role === 'Admin' && user.enabled !== false)) return 'Backup must contain at least one enabled Admin account.';
+  if (!db.users.some(user => user.id === currentAdminId && user.role === 'Admin' && user.enabled !== false)) return 'Backup must contain the currently signed-in Admin account.';
+
+  const projectNumbers = new Set();
+  for (const job of db.jobs) {
+    if (!job || !validId(job.id) || !text(job.projectNumber, 100, true) || !JOB_STATUSES.has(job.status) || !Array.isArray(job.tasks) || job.tasks.length > 1000) return 'Backup contains an invalid job record.';
+    const project = job.projectNumber.trim().toLowerCase();
+    if (projectNumbers.has(project)) return `Backup contains duplicate project number ${job.projectNumber}.`;
+    projectNumbers.add(project);
+    if (job.archivedAt != null && !validDate(job.archivedAt)) return `Backup contains an invalid archive date for ${job.projectNumber}.`;
+    const taskIds = new Set();
+    for (const task of job.tasks) {
+      if (!task || !validId(task.id) || taskIds.has(task.id) || !text(task.name, 200, true) || !TASK_STATUSES.has(task.status) || !text(task.filePath || '', 4000) || !text(task.note || '', 4000)) return `Backup contains an invalid task in ${job.projectNumber}.`;
+      taskIds.add(task.id);
+      if (Boolean(task.locked) !== (task.status === 'Completed')) return `Backup contains an inconsistent completion lock in ${job.projectNumber}.`;
+      if (task.assignedTo && (!users.has(task.assignedTo) || users.get(task.assignedTo).enabled === false)) return `Backup contains a task assigned to an unavailable user in ${job.projectNumber}.`;
+    }
+  }
+
+  for (const log of db.activityLogs) {
+    if (!log || !validId(log.id) || !validDate(log.timestamp) || !text(log.userName, 100, true) || !text(log.action, 120, true) || !text(log.projectNumber || '', 120) || !text(log.taskName || '', 200) || !text(log.note || '', 4000)) return 'Backup contains an invalid activity history record.';
+  }
+  for (const entry of db.attendanceLogs) {
+    if (!entry || !validId(entry.id) || !validId(entry.userId) || !text(entry.userName, 100, true) || !SHIFTS.has(entry.shift) || !validDateOnly(entry.date) || !validDate(entry.punchIn) || (entry.punchOut && (!validDate(entry.punchOut) || Date.parse(entry.punchOut) < Date.parse(entry.punchIn)))) return 'Backup contains an invalid attendance record.';
+    // Historical attendance may refer to a user account removed after the entry was recorded.
+  }
+  const jobIds = new Map(db.jobs.map(job => [job.id, job]));
+  for (const notification of notifications) {
+    const job = notification && jobIds.get(notification.jobId);
+    const task = job && job.tasks.find(item => item.id === notification.taskId);
+    if (!notification || !validId(notification.id) || !users.has(notification.userId) || !job || !task || !validDate(notification.assignedAt)) return 'Backup contains an invalid assignment notification.';
+    if (!notification.acknowledgedAt && task.assignedTo !== notification.userId) return 'Backup contains an active notification for a task no longer assigned to that employee.';
+    if (notification.acknowledgedAt && !validDate(notification.acknowledgedAt)) return 'Backup contains an invalid notification acknowledgement date.';
+  }
+  return null;
+}
+
+module.exports = { validateBackupEnvelope, validateBackupData };

@@ -6,6 +6,7 @@ const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+const backupValidation = fs.readFileSync(path.join(root, 'backup-validation.js'), 'utf8');
 
 test('backup, restore and typed cleanup endpoints are Admin-only', () => {
   for (const route of ["/api/admin/backup", "'/api/admin/restore'", "'/api/admin/cleanup'"]) {
@@ -18,8 +19,8 @@ test('backup, restore and typed cleanup endpoints are Admin-only', () => {
 });
 
 test('restore validates enabled Admin and never restores old sessions', () => {
-  assert.match(server, /at least one enabled Admin account/);
-  assert.match(server, /currently signed-in Admin account/);
+  assert.match(backupValidation, /at least one enabled Admin account/);
+  assert.match(backupValidation, /currently signed-in Admin account/);
   assert.match(server, /restored\.sessions = \[req\.auth\.session\]/);
 });
 
@@ -43,7 +44,7 @@ test('all authenticated users receive a profile tab and admin panel contains dat
 test('theme stylesheet includes cross-tab status and utility palette overrides', () => {
   assert.match(html, /data-theme="dark".*bg-emerald-50/s);
   assert.match(html, /data-theme="dark".*bg-amber-50/s);
-  assert.match(html, /app\.js\?v=1\.3\.2/);
+  assert.match(html, /app\.js\?v=1\.3\.3/);
 });
 
 test('web-only release excludes Android project and build workflow', () => {
