@@ -1,3 +1,11 @@
+## v1.3.7 — Interactive Monitoring drill-downs
+- Made the Open Doubts / Queries KPI open a filtered list of the exact tasks needing attention; each result opens its job, filters to the task, scrolls it into view and highlights it.
+- Added clickable chart segments/bars across Job Wise, Task Wise, Delivery Wise, Employee Wise, Weekly and Monthly monitoring. Selections open the matching jobs, tasks or activity records.
+- Made the Total Jobs, Delivered Jobs and Task Completion KPI cards interactive.
+- Made Delivery Pipeline summary cards, report-table project links, task-wise summary rows, employee names and period activity rows interactive.
+- Added pointer affordances and accessible drill-down modals. Modal handlers are scoped to the modal root to avoid accumulating duplicate click handlers on background panels.
+- No changes to Neon schema, stored business records, server APIs or role permissions. Web-only release; no Android package.
+
 ## v1.3.6 — Animated Monitoring charts without live-update jitter
 
 - Restored deliberate Chart.js entrance animations when Monitoring is opened or a report mode is selected.

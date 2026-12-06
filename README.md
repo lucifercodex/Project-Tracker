@@ -1,8 +1,12 @@
-## v1.3.6 Chart animation update
+## v1.3.7 — Interactive Monitoring
+
+Monitoring KPIs, chart segments, delivery cards and report rows now open filtered record-level drill-downs. The Open Doubts / Queries KPI shows the current doubt/query task list; choosing Open Task navigates to the corresponding job, filters to the task, scrolls it into view and briefly highlights it. Job, task, delivery, employee, weekly and monthly charts provide contextual drill-downs. All changes are client-side navigation only and do not alter Neon records or the database schema.
+
+## v1.3.7 Interactive Monitoring update
 
 Monitoring charts now animate smoothly when the dashboard is first opened or when the user selects a different monitoring view. Live background synchronization and theme changes update existing chart instances without tweening, preserving the anti-jitter behavior. Users with reduced-motion enabled receive static chart entry.
 
-# FiberOps Task Logger — v1.3.6
+# FiberOps Task Logger — v1.3.7
 
 ## v1.3.6 — Render regression hotfix
 
