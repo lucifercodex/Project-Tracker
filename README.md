@@ -1,4 +1,11 @@
-# FiberOps Task Logger — v1.4.1
+## v1.4.6 — Evening shift and Delivery Calendar due-date alignment
+
+- Updated Evening Shift to 2:30 PM–10:30 PM with an 8-hour scheduled duration. New punches, punch-out overtime calculations and manager attendance corrections use the same eight-hour standard. Historical closed attendance records are not rewritten.
+- Delivery Calendar now shows both actual delivery events and open, non-completed jobs due in the selected month. The calendar displays both types on their due/delivery dates, day details include both, and a separate Open Jobs and Due Dates table lists every matching job.
+- Added calendar due-job filtering with valid Gregorian date checks and deterministic due-date/project sorting. Completed jobs remain exclusively in delivery history and are not counted as open dues.
+- No Neon schema or production data migration is required.
+
+# FiberOps Task Logger — v1.4.6 (Web-only)
 
 ## v1.4.0 — Search and compact-window layout
 Task text search now filters existing rows without replacing the active input element, so continuous typing does not lose focus. It searches task name, subgroup, category, status and file path. Task search/filter controls have consistent heights and responsive grid breakpoints; row controls reflow on tablets and narrow phones to avoid uneven input boundaries and overflow.
@@ -20,7 +27,7 @@ Monitoring charts now animate smoothly when the dashboard is first opened or whe
 This release fixes the critical page-rendering regression in v1.3.4. The authenticated render path now defines its HTML markup before the standard or chart-preserving DOM update. The boot splash also correctly writes to the app root. v1.3.4 chart stability behavior is retained.
 
 
-A secure multi-user task, job, attendance and monitoring application. This release supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development.
+A secure multi-user task, job, attendance, monitoring, delivery-calendar and forecasting application. This distribution is **web-only**; no Android project or APK is included. It supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development. The current v1.4.6 release keeps the existing Neon JSONB workspace and requires no production database migration.
 
 ## v1.3.4 — Stable Monitoring graphs
 
@@ -259,8 +266,8 @@ Admins can select **Export Excel** in the application header. FiberOps downloads
 ## v1.3.1 Day/Night mode and self password change
 All signed-in users can switch between Day and Night mode using the header control. The selection is stored locally on that device. Use **Password** in the header to change your own password; the current password is required and the existing password policy still applies.
 
-## Android application wrapper
-The `android-app/` folder contains an Android Studio WebView wrapper. It loads the same deployed FiberOps HTTPS site, rather than bundling a separate copy of the web UI. Therefore, normal web app updates deployed to Render are reflected in the Android app without rebuilding the APK. Native wrapper changes (permissions, icons, offline behavior, push integration) still require a new Android build. On first launch, enter the Render HTTPS URL using the app menu. See `android-app/BUILDING.md`.
+## Historical Android wrapper (not included in this web-only release)
+A WebView wrapper was prepared in an earlier release, but the current FiberOps distribution is intentionally web-only. Future web updates are deployed through the existing GitHub → Render workflow.
 
 
 ## v1.3.2 Admin data controls
@@ -305,3 +312,25 @@ The Admin Panel now has two separate sections, each with Download, Restore and C
 - **User Data** includes employee accounts (password hashes/salts) and attendance history. It excludes session tokens. Restore replaces user and attendance records, clears task ownership for employees absent from the backup, retains the current Admin session and signs out other sessions. Clean retains the current Admin and project data, clears other user accounts/attendance and removes stale assignments.
 - Each restore and clean action creates a server-side pre-operation safety backup. Backup files contain confidential information and must be stored securely. Project and User backups are not interchangeable.
 - All typed download, restore and clean APIs require an Admin role on the server. The matching Restore action also accepts a full-workspace backup or server-generated pre-operation safety copy and restores only the selected data category. If a Project Data backup references employees absent from the current workspace, restore the matching User Data backup first. No Neon schema migration is required; the existing JSONB workspace is retained.
+
+
+## v1.4.4 – Admin data management UI refinement
+
+- Restored full-workspace Download Backup, Download Safety Copy, and Restore Full Workspace controls above the typed Project Data and User Data sections.
+- Added explicit light-theme styling for the Admin Data Management panel, typed backup cards, descriptions, and action buttons while preserving the dark theme palette.
+- Full workspace restore remains Admin-only and uses the existing validated `/api/admin/restore` endpoint.
+
+
+## v1.4.4 Admin Data Management UI
+
+The Admin Data Management panel now has a clean light-theme visual treatment while preserving its existing dark-theme appearance. Full workspace Download Backup, Download Safety Copy, and Restore Full Workspace controls are restored above the independent Project Data and User Data panels. Full backup/restore remains protected by the existing Admin-only server routes. No Neon schema changes are required.
+
+
+## v1.4.5 calendar and Jobs view refinements
+
+- Jobs & Tasks includes a per-employee List / Cards toggle immediately before View Archived. Both modes reuse the same job filters and role-controlled actions. The preference is saved in the employee's local UI view state only.
+- Delivery Calendar displays the selected month and year. Forecast & Planning labels the previous, current and upcoming month with full month/year names. Weekly trend periods include year-aware date ranges.
+- Forecast calendar cells are compact. Weekly numeric targets are distributed across the selected month's dates within each Monday-Sunday calendar week; displayed daily allocations sum to the saved weekly target.
+- Sundays and the first and third Saturdays are highlighted red as holidays, but remain enabled for job planning and delivery.
+- Forecast and calendar surfaces have explicit light/dark theme styling. Full workspace backup controls remain available above the separate Project Data and User Data download/restore/clean sections.
+- The app loads `public/calendar-utils.js` before `public/app.js`; do not remove this helper from deployment packages.

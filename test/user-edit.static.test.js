@@ -24,5 +24,5 @@ test('Admin has a full-workspace Excel export action and the server protects the
   assert.match(app, /fetch\('\/api\/export\.xlsx'/);
   assert.match(server, /app\.get\('\/api\/export\.xlsx', requireAuth, requireRole\('Admin'\)/);
   assert.match(server, /createXlsxWorkbook\(db\)/);
-  assert.match(html, /app\.js\?v=1\.4\.3/);
+  assert.match(html, /app\.js\?v=1\.4\.6/);
 });

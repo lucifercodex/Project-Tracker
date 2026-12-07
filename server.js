@@ -421,7 +421,7 @@ function validateIncomingState(db, incoming, actor) {
   const oldAttendance = new Map(db.attendanceLogs.map(a => [a.id, a]));
   const newAttendance = new Map(incoming.attendanceLogs.map(a => [a.id, a]));
   if (newAttendance.size !== incoming.attendanceLogs.length) return 'Duplicate attendance record IDs are not allowed.';
-  const shiftHours = { Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 };
+  const shiftHours = { Morning: 8, General: 9.5, Evening: 8, Night: 8 };
   for (const oldEntry of db.attendanceLogs) {
     const next = newAttendance.get(oldEntry.id);
     if (!next) return 'Attendance records cannot be removed through workspace updates. Use the audited Admin attendance correction workflow.';
@@ -1025,7 +1025,7 @@ app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Mode
   }
   const previous = { date: record.date, shift: record.shift, punchIn: record.punchIn, punchOut: record.punchOut || null };
   const worked = punchOut ? Math.max(0, (Date.parse(punchOut) - Date.parse(punchIn)) / 3600000) : 0;
-  const scheduled = ({ Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 })[shift];
+  const scheduled = ({ Morning: 8, General: 9.5, Evening: 8, Night: 8 })[shift];
   Object.assign(record, {
     date, shift, punchIn, punchOut,
     workedHours: Number(worked.toFixed(2)),

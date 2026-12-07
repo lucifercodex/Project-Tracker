@@ -49,6 +49,14 @@ function splitWeeklyTargetByDay(monthKey, weeklyTargets = []) {
   return daily;
 }
 
+/** Returns non-completed jobs whose valid due date falls in the selected month. */
+function ongoingJobsDueInMonth(jobs = [], monthKey) {
+  if (!Array.isArray(jobs) || !/^\d{4}-\d{2}$/.test(String(monthKey || ''))) return [];
+  return jobs.filter(job => job && job.status !== 'Completed' && validDateKey(job.dueDate) && job.dueDate.slice(0, 7) === monthKey)
+    .slice()
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || String(a.projectNumber || '').localeCompare(String(b.projectNumber || '')));
+}
+
 /** Returns a label for recurring calendar holidays; null means a normal day. */
 function calendarHolidayLabel(dateKey) {
   if (!validDateKey(dateKey)) return null;
@@ -62,6 +70,6 @@ function calendarHolidayLabel(dateKey) {
   return null;
 }
 
-const api = { splitWeeklyTargetByDay, calendarHolidayLabel, validDateKey, addDays };
+const api = { splitWeeklyTargetByDay, calendarHolidayLabel, validDateKey, addDays, ongoingJobsDueInMonth };
 if (typeof window !== 'undefined') window.FiberOpsCalendarUtils = api;
 if (typeof module !== 'undefined' && module.exports) module.exports = api;

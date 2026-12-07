@@ -1,3 +1,11 @@
+## v1.4.6 — Evening Shift and Delivery Calendar due-date fix
+
+- Corrected Evening Shift to 2:30 PM–10:30 PM (8 scheduled hours) in the employee UI, attendance punch-out calculation and manager attendance-correction calculation. Historical closed records are unchanged.
+- Delivery Calendar now displays open jobs due in the selected month alongside actual delivery events, using the same month-filtering rules as Forecast & Planning's current-month calendar.
+- Added due-job KPI counts and an Open Jobs and Due Dates detail table. Calendar date drill-down opens both delivery events and due jobs.
+- Added regression coverage for month filtering, completed-job exclusion, shift-duration consistency and calendar rendering.
+- No database migration, reset or environment-variable changes.
+
 ## v1.4.0 — Focus-stable task search and responsive task controls
 - Replaced full-page re-render on every task-search keystroke with in-place filtering of already-mounted task rows. Search input retains focus and caret naturally; no focus restoration hack is needed for this field.
 - Search now includes task name, subgroup, category, current status and saved file path.
@@ -199,3 +207,33 @@
 - Typed restores validate matching backup type, validate the merged workspace, create automatic pre-restore safety snapshots and preserve the current Admin session.
 - Both Clean actions create an automatic pre-cleanup safety snapshot. Project cleanup clears jobs and forecasts while retaining audit history; User cleanup retains the current Admin and project records.
 - No normalized-table migration or replacement of the existing Neon JSONB workspace was performed.
+
+
+## v1.4.4 – Admin data management UI refinement
+
+- Fixed Light Mode styling for Admin Data Management with clean white surfaces, readable neutral text, balanced accent borders, and consistent button contrast.
+- Restored the upper full-workspace actions: Download Full Backup, Download Safety Copy, and Restore Full Workspace.
+- Reconnected the full restore file picker to the existing Admin-only validated restore API.
+- Kept separate Project Data and User Data Download / Restore / Clean actions.
+- No database schema or production data changes.
+
+
+## v1.4.4 – Admin Data Management UI fix
+
+- Reworked the light-theme Admin Data Management panel with white surfaces, clean neutral text, clear accent borders, and consistent action-button contrast.
+- Restored full-workspace actions above the typed data sections: Download Full Backup, Download Safety Copy, and Restore Full Workspace.
+- Reconnected full restore to the existing Admin-only validated `/api/admin/restore` endpoint.
+- Retained separate Project Data and User Data Download / Restore / Clean actions.
+- Updated asset cache-busting to v1.4.4.
+- No database schema, production data, or environment-variable changes.
+
+
+## v1.4.5 — Calendar, Forecast and Jobs View Refinements
+
+- Added an employee-specific List / Cards view toggle immediately to the left of **View Archived** on the Jobs & Tasks page. The selected layout is saved as a UI preference per employee; list and card modes share the same search/status/archive filters and existing open/delete permissions.
+- Added a calendar utility loaded before the application script. Weekly numeric targets are distributed as integer daily values across the dates inside the selected month; daily allocations sum exactly to each weekly target, including first/last partial calendar weeks. Holiday dates remain eligible for planning.
+- Marked every Sunday and the first and third Saturday of each month in red, with an explicit holiday legend. These dates remain clickable and available for planned work.
+- Reduced the three Forecast calendars to compact month cells while retaining the larger dedicated Delivery Calendar view.
+- Made the selected month and year explicit in the Delivery Calendar and Previous / Current / Upcoming Forecast sections; weekly chart labels now include full date ranges with year.
+- Added consistent Light Mode and Night Mode surfaces for Forecast panels, calendars, legends, daily targets and the List / Cards controls; restored/retained full-workspace Download Backup, Download Safety Copy and Restore Full Workspace actions above separate Project Data and User Data controls.
+- Retained the existing delivery-event history, weekly/monthly job delivery trend, typed Admin data controls and Neon JSONB storage. No production database migration or reset is required.
