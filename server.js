@@ -13,6 +13,7 @@ const { createAssignmentNotifications, backfillExistingAssignments, pendingAssig
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const { validateForecastPlans } = require('./forecast-planning');
 const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
+const { cleanGuideline } = require('./guidelines');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
