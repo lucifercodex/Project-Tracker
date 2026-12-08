@@ -5,12 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FiberOps — Task & Delivery Intelligence</title>
   <link rel="icon" type="image/png" href="/assets/fiberops-logo.png" />
-  <script>
-    // Tailwind's dark: utilities must follow FiberOps' Day/Night switch, not
-    // the operating system preference. The app sets data-theme on <html>.
-    window.tailwind = window.tailwind || {};
-    window.tailwind.config = { darkMode: ['selector', '[data-theme="dark"]'] };
-  </script>
+  <script src="/tailwind-config.js"></script>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
