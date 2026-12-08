@@ -1,5 +1,9 @@
 # FiberOps Web Release 2.3.0 — Horizon Workspace Redesign
 
+## Login screen regression correction
+
+The Horizon workspace uses a two-column CSS grid on the root `#app` element. Public authentication views now explicitly opt out of that workspace grid. This restores full-width rendering for the boot splash, login screen, first-administrator setup and forced password-change screen. The login panel is centered and fluid on phone/tablet widths and uses the two-panel layout on desktop. The authenticated workspace restores the Horizon grid after successful authentication. No login API or account behavior changed.
+
 ## Workspace and navigation
 - Reorganized the authenticated application into a persistent left-side workspace navigation and a clean top utility bar.
 - Added desktop sidebar collapse/expand with a per-browser saved preference.

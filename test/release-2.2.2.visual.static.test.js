@@ -38,7 +38,7 @@ test('2.3.0 removes the global Quick Actions button and modal without removing t
 });
 
 test('2.3.0 updates static asset cache keys and defines explicit light/dark tokens', () => {
-  assert.match(html, /app\.js\?v=2\.3\.0\.1/);
+  assert.match(html, /app\.js\?v=2\.3\.0\.2/);
   assert.match(html, /calendar-utils\.js\?v=2\.3\.0/);
   assert.match(html, /--fiber-page:/);
   assert.match(html, /html\[data-theme="dark"\] \{/);

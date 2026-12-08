@@ -1,3 +1,11 @@
+## FiberOps 2.3.0 — Login Layout Regression Fix
+
+- Fixed unauthenticated Login, first-admin Setup, boot splash and forced password-change screens being constrained by the authenticated Horizon two-column `#app` grid.
+- Added an explicit `fiber-public-page` app state that restores full-viewport block layout for public/authentication screens and removes it when the authenticated workspace is rendered.
+- Rebuilt the login layout with explicit desktop two-column sizing and a centered single-column form for tablet/mobile widths; inputs remain fluid and do not overflow narrow screens.
+- Added regression tests covering boot/setup/login/password-reset state transitions and desktop/mobile login layout rules. Updated the app JavaScript cache key to `2.3.0.2`.
+- No authentication API, credentials, permissions, workspace data, Neon storage or Render configuration was changed.
+
 ## FiberOps 2.3.0 — Market Intelligence & Smart Notifications
 
 - Expanded the Dashboard Market Wise view into Market Intelligence with State/Market filters, total/delivered/active/overdue counts, monthly delivery trends, side-by-side market comparisons, project drill-down and filtered CSV export.

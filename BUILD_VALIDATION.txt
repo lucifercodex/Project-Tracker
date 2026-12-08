@@ -1,31 +1,27 @@
-FiberOps Web Release 2.3.0 — Build Validation
+FiberOps Web Release 2.3.0 — Login Layout Regression Build Validation
 
-Feature scope
-- Market Intelligence Dashboard: City/Market + State grouping; State/Market filters; Total, Delivered, Active and Overdue job counts; 12-month delivery trend from recorded Job Status Updated → Completed activity history; Market A/B comparisons; individual project drill-down; filtered CSV export.
-- Smart Notification & Escalation: automated in-app reminders for unassigned tasks, overdue work, due-today/tomorrow tasks and unresolved doubts/queries; recipient-only acknowledgement; four-hour escalation for unacknowledged approaching/query reminders to enabled Admin/Moderator users; automatic resolution of stale reminders; acknowledgement/escalation history.
-- Backup and restore validation accepts Smart Reminder records, nullable task IDs for job-level reminders, historical reminders linked to deleted jobs, acknowledgement timestamps and escalation/history metadata.
-- Smart reminders are in-app Notification Centre messages only. No email, SMS, browser push or operating-system push is included.
-- Scheduler runs after storage initialization and then every 60 seconds using APP_TIME_ZONE. Render numInstances: 1 is retained; scaling to multiple instances requires distributed scheduler locking.
+Scope
+- Fixes the authentication/public screen being constrained by the authenticated Horizon #app two-column grid.
+- Boot splash, Login, first-admin Setup and forced Password Change now enter fiber-public-page layout state.
+- Authenticated workspace rendering removes fiber-public-page and restores the Horizon grid.
+- Desktop login retains the branded two-column layout; widths up to 1023px use a centered single-column sign-in panel; small phones receive compact top padding and fluid input widths.
+- No authentication endpoint, credential logic, user permission, Neon data model, SQL migration, Render service configuration or production data was changed.
 
 Automated validation
-- `npm run check`: PASSED.
-- `npm run test:unit`: 209 passed, 0 failed.
-- `npm test`: 209 passed, 1 HTTP integration test unable to start because `express` is declared in package.json but is not installed in this offline build workspace (`Cannot find module 'express'`). The integration server did not start.
-- Added tests cover reminder recipient rules, overdue/unassigned/approaching/query categories, four-hour escalation, idempotent notification generation, recipient-only acknowledgement, history persistence, stale reminder resolution, and full-backup restore validation including historical reminders.
-- Python HTML parser: PASSED.
+- npm run check: PASSED.
+- npm run test:unit: 212 passed, 0 failed (includes 3 new login-layout regression tests).
+- npm test: 212 passed, 1 HTTP integration test could not start because Express is declared in package.json but is not installed in this offline build workspace (Cannot find module 'express'). The integration server did not start.
+- HTML parser: PASSED.
 - Inline CSS parser (tinycss2): PASSED, zero parse errors.
-- ZIP CRC/integrity: PASSED after assembly; extracted package was rechecked.
-- `npm run check` and `npm run test:unit` were repeated against the extracted release package.
+- ZIP CRC/integrity: PASSED after assembly; the extracted package was rechecked.
 
 Not performed
-- Authenticated end-to-end browser tests for live Market Intelligence and Notification Centre.
-- Controlled four-hour wait test in a running staging service.
-- Render staging deployment or live Neon production verification.
+- Authenticated end-to-end login against a running FiberOps server.
+- Real-device Android/iOS browser verification. Chromium launch/navigation is blocked by the build environment's browser policy, so no live screenshot/browser QA is claimed.
+- Render staging or live Neon production verification.
 
 Deployment and data safety
-- Web-only release; no Android APK.
-- Existing Neon JSONB workspace is retained. No SQL schema migration, reset or destructive data cleanup was added.
-- Smart notifications use the existing `notifications` collection and server state synchronization.
-- Preserve the existing Render service, Neon project, DATABASE_URL and SETUP_KEY.
-- Take a Full Workspace Backup before deployment and verify new reminders are retained in a backup/restore test on staging.
-- Keep one Render instance while the in-process notification scheduler is enabled.
+- Web-only package; no Android APK.
+- No production database operation or schema migration was performed.
+- Preserve existing Render service, Neon project, DATABASE_URL and SETUP_KEY.
+- Take a Full Workspace Backup and verify login, first-admin setup (where applicable), forced password-change and authenticated workspace transition in staging before production.

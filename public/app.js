@@ -1434,8 +1434,18 @@
     }
 
 
-    function renderBootSplash() {
+    function preparePublicAppLayout() {
       const app = document.getElementById('app');
+      // The Horizon workspace turns #app into a two-column CSS grid. Public/auth
+      // screens must explicitly opt out of that shell so login/setup content uses
+      // the full viewport instead of being trapped in the 252px sidebar column.
+      app.classList.add('fiber-public-page');
+      app.classList.remove('fiber-sidebar-collapsed', 'fiber-mobile-open');
+      return app;
+    }
+
+    function renderBootSplash() {
+      const app = preparePublicAppLayout();
       app.innerHTML = `
         <section class="fiber-boot-screen">
           <div class="fiber-boot-grid"></div>
@@ -1602,7 +1612,7 @@
     }
 
     function renderSetupPage() {
-      const app = document.getElementById('app');
+      const app = preparePublicAppLayout();
       app.innerHTML = `
         <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 via-blue-50 to-slate-100 p-4">
           <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-lg w-full p-6 sm:p-8">
@@ -1637,7 +1647,7 @@
     }
 
     function renderLoginPage() {
-      const app = document.getElementById('app');
+      const app = preparePublicAppLayout();
       app.innerHTML = `
         <section class="fiber-login-shell min-h-screen relative flex items-center justify-center p-4 sm:p-6 overflow-hidden">
           <button id="login-theme-toggle" type="button" class="absolute top-4 right-4 z-20 inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-white/30 bg-white/80 text-slate-800 text-xs font-semibold shadow-lg backdrop-blur" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
@@ -1652,7 +1662,7 @@
               <div class="fiber-login-orbit orbit-a"></div><div class="fiber-login-orbit orbit-b"></div>
             </div>
             <div class="fiber-login-panel rounded-[2rem] bg-white/95 backdrop-blur-xl border border-white/70 shadow-2xl shadow-blue-950/15 p-6 sm:p-9 xl:p-11 flex flex-col justify-center">
-              <div class="flex items-center gap-3 mb-8 lg:hidden"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" class="w-14 h-14 object-contain"/><div><p class="font-bold text-slate-900 text-lg">FiberOps</p><p class="text-[10px] tracking-[.18em] text-blue-600 font-bold uppercase">Task & Delivery Intelligence</p></div></div>
+              <div class="fiber-login-mobile-brand flex items-center gap-3 mb-8 lg:hidden"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" class="w-14 h-14 object-contain"/><div><p class="font-bold text-slate-900 text-lg">FiberOps</p><p class="text-[10px] tracking-[.18em] text-blue-600 font-bold uppercase">Task & Delivery Intelligence</p></div></div>
               <div class="mb-7"><p class="text-[10px] font-bold tracking-[.22em] uppercase text-blue-600">Welcome back</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-950 mt-2">Sign in to your workspace</h2><p class="text-sm text-slate-500 mt-2">Use your employee credentials to continue.</p></div>
               <form id="page-login-form" class="space-y-5">
                 <div><label class="block text-xs font-bold text-slate-700 mb-2">Employee ID</label><div class="fiber-login-input-wrap"><i data-lucide="user-round" class="w-4 h-4"></i><input name="employeeId" required autocomplete="username" placeholder="e.g. EMP-001" class="w-full px-3.5 py-3 rounded-xl text-sm font-mono uppercase" /></div></div>
@@ -1710,7 +1720,7 @@
     }
 
     function renderSetPasswordPage(u) {
-      const app = document.getElementById('app');
+      const app = preparePublicAppLayout();
       app.innerHTML = `
         <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 via-blue-50 to-slate-100 p-4">
           <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 sm:p-8">
@@ -2208,6 +2218,7 @@
       const canManageShifts = u.role === 'Admin' || u.role === 'Moderator';
 
       const app = document.getElementById('app');
+      app.classList.remove('fiber-public-page');
       const sidebarCollapsed = localStorage.getItem('fiberops-sidebar-collapsed') === '1';
       app.classList.toggle('fiber-sidebar-collapsed', sidebarCollapsed);
       app.classList.remove('fiber-mobile-open');

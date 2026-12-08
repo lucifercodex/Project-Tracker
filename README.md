@@ -13,6 +13,12 @@
 
 See `RELEASE_NOTES.md` and `SMART_NOTIFICATION_RULES.md` for Market Intelligence and Smart Notification / Escalation behavior, reminder timing, supported in-app channels, backup compatibility and staging acceptance.
 
+## v2.3.0 login layout correction
+
+- Fixed the login screen being trapped in the left 252px workspace grid track. Boot, login, setup and forced password-change screens now use a full-width public layout.
+- Desktop retains the side-by-side branded welcome and sign-in panels; tablet and phone widths use a centered single-column sign-in panel with fluid inputs.
+- Authenticated rendering removes the public-page state and restores the normal Horizon workspace layout.
+
 ## v2.3.0 — FiberOps Horizon Workspace Redesign
 
 - Replaces the horizontal multi-page navigation with a persistent left sidebar grouped into Workspace, Operations, Resources and Administration.

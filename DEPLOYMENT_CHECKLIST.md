@@ -1,3 +1,10 @@
+## Login screen regression acceptance checks
+- Open the site in a signed-out browser at desktop width. Confirm the branded welcome panel and sign-in panel both fit the viewport with no narrow left-column clipping.
+- At phone widths (320px, 360px, 390px and 430px), confirm the sign-in panel is centered, the employee ID/password fields and Sign In button fit, and the theme control remains reachable.
+- Test the first-admin setup screen and forced password-change screen; both should use the full viewport rather than the Horizon sidebar grid.
+- Sign in and confirm the normal Horizon sidebar/header layout is restored.
+- Repeat the login check in Light and Dark modes and after a hard refresh.
+
 # FiberOps Web v2.3.0 — Staging & Deployment Checklist
 
 This checklist is for validating the packaged v2.3.0 update before promoting it to the existing Render production service. Packaging does not itself constitute browser QA or production verification.
