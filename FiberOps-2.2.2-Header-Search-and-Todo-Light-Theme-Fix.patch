@@ -1,0 +1,184 @@
+diff --git a/package.json b/package.json
+index b0c8332..6d6ea3d 100644
+--- a/package.json
++++ b/package.json
+@@ -9,9 +9,9 @@
+   },
+   "scripts": {
+     "start": "node server.js",
+-    "check": "node --check server.js && node --check guidelines.js && node --check forecast-planning.js && node --check admin-data-backups.js && node --check excel-export.js && node --check password-policy.js && node --check storage.js && node --check activity-history.js && node --check task-audit.js && node --check assignment-notifications.js && node --check public/output-path.js && node --check public/app.js && node --check test/app.integration.test.js && node --check test/storage.unit.test.js && node --check test/activity-history.unit.test.js && node --check test/task-audit.unit.test.js && node --check test/ui-delete.static.test.js && node --check test/password-policy.unit.test.js && node --check test/excel-export.unit.test.js && node --check test/user-edit.static.test.js && node --check test/output-path.static.test.js && node --check test/output-path.unit.test.js && node --check test/assignment-notifications.unit.test.js && node --check test/todo-and-brand.static.test.js && node --check test/theme-password.static.test.js && node --check test/admin-data-management.static.test.js && node --check backup-validation.js && node --check test/backup-validation.unit.test.js && node --check test/stabilization.static.test.js && node --check state-security.js && node --check test/state-security.unit.test.js && node --check test/graphs-stability.static.test.js && node --check test/render-markup-regression.test.js && node --check test/monitoring-interactions.static.test.js && node --check test/task-note-clear.unit.test.js && node --check test/search-input-focus.static.test.js && node --check test/task-search-live-filter.static.test.js && node --check test/partial-render-and-view-state.static.test.js && node --check test/forecast-planning.unit.test.js && node --check test/forecast-calendar.static.test.js && node --check test/admin-typed-backups.unit.test.js && node --check test/admin-typed-backups.static.test.js && node --check test/admin-full-backup-controls.static.test.js && node --check public/calendar-utils.js && node --check test/calendar-utils.unit.test.js && node --check test/job-list-layout.static.test.js && node --check test/profile-avatar-and-user-sort.static.test.js && node --check test/avatar-assignee-ui.static.test.js && node --check test/release-2.0-guidelines-login-revocation.static.test.js && node --check test/guidelines.unit.test.js && node --check test/release-2.0.2.static.test.js && node --check test/release-2.2.2.visual.static.test.js && node --check test/job-card-interaction.static.test.js",
++    "check": "node --check server.js && node --check guidelines.js && node --check forecast-planning.js && node --check admin-data-backups.js && node --check excel-export.js && node --check password-policy.js && node --check storage.js && node --check activity-history.js && node --check task-audit.js && node --check assignment-notifications.js && node --check public/output-path.js && node --check public/app.js && node --check test/app.integration.test.js && node --check test/storage.unit.test.js && node --check test/activity-history.unit.test.js && node --check test/task-audit.unit.test.js && node --check test/ui-delete.static.test.js && node --check test/password-policy.unit.test.js && node --check test/excel-export.unit.test.js && node --check test/user-edit.static.test.js && node --check test/output-path.static.test.js && node --check test/output-path.unit.test.js && node --check test/assignment-notifications.unit.test.js && node --check test/todo-and-brand.static.test.js && node --check test/theme-password.static.test.js && node --check test/admin-data-management.static.test.js && node --check backup-validation.js && node --check test/backup-validation.unit.test.js && node --check test/stabilization.static.test.js && node --check state-security.js && node --check test/state-security.unit.test.js && node --check test/graphs-stability.static.test.js && node --check test/render-markup-regression.test.js && node --check test/monitoring-interactions.static.test.js && node --check test/task-note-clear.unit.test.js && node --check test/search-input-focus.static.test.js && node --check test/task-search-live-filter.static.test.js && node --check test/partial-render-and-view-state.static.test.js && node --check test/forecast-planning.unit.test.js && node --check test/forecast-calendar.static.test.js && node --check test/admin-typed-backups.unit.test.js && node --check test/admin-typed-backups.static.test.js && node --check test/admin-full-backup-controls.static.test.js && node --check public/calendar-utils.js && node --check test/calendar-utils.unit.test.js && node --check test/job-list-layout.static.test.js && node --check test/profile-avatar-and-user-sort.static.test.js && node --check test/avatar-assignee-ui.static.test.js && node --check test/release-2.0-guidelines-login-revocation.static.test.js && node --check test/guidelines.unit.test.js && node --check test/release-2.0.2.static.test.js && node --check test/release-2.2.2.visual.static.test.js && node --check test/job-card-interaction.static.test.js && node --check test/horizon-header-and-todo-theme.static.test.js",
+     "test": "node --test",
+-    "test:unit": "node --test test/activity-history.unit.test.js test/task-audit.unit.test.js test/storage.unit.test.js test/ui-delete.static.test.js test/password-policy.unit.test.js test/excel-export.unit.test.js test/user-edit.static.test.js test/output-path.static.test.js test/output-path.unit.test.js test/assignment-notifications.unit.test.js test/todo-and-brand.static.test.js test/theme-password.static.test.js test/admin-data-management.static.test.js test/backup-validation.unit.test.js test/state-security.unit.test.js test/stabilization.static.test.js test/graphs-stability.static.test.js test/render-markup-regression.test.js test/monitoring-interactions.static.test.js test/task-note-clear.unit.test.js test/search-input-focus.static.test.js test/task-search-live-filter.static.test.js test/partial-render-and-view-state.static.test.js test/forecast-planning.unit.test.js test/forecast-calendar.static.test.js test/admin-typed-backups.unit.test.js test/admin-typed-backups.static.test.js test/admin-full-backup-controls.static.test.js test/calendar-utils.unit.test.js test/job-list-layout.static.test.js test/avatar-assignee-ui.static.test.js test/profile-avatar-and-user-sort.static.test.js test/release-2.0-guidelines-login-revocation.static.test.js test/guidelines.unit.test.js test/release-2.0.2.static.test.js test/release-2.2.2.visual.static.test.js test/job-card-interaction.static.test.js"
++    "test:unit": "node --test test/activity-history.unit.test.js test/task-audit.unit.test.js test/storage.unit.test.js test/ui-delete.static.test.js test/password-policy.unit.test.js test/excel-export.unit.test.js test/user-edit.static.test.js test/output-path.static.test.js test/output-path.unit.test.js test/assignment-notifications.unit.test.js test/todo-and-brand.static.test.js test/theme-password.static.test.js test/admin-data-management.static.test.js test/backup-validation.unit.test.js test/state-security.unit.test.js test/stabilization.static.test.js test/graphs-stability.static.test.js test/render-markup-regression.test.js test/monitoring-interactions.static.test.js test/task-note-clear.unit.test.js test/search-input-focus.static.test.js test/task-search-live-filter.static.test.js test/partial-render-and-view-state.static.test.js test/forecast-planning.unit.test.js test/forecast-calendar.static.test.js test/admin-typed-backups.unit.test.js test/admin-typed-backups.static.test.js test/admin-full-backup-controls.static.test.js test/calendar-utils.unit.test.js test/job-list-layout.static.test.js test/avatar-assignee-ui.static.test.js test/profile-avatar-and-user-sort.static.test.js test/release-2.0-guidelines-login-revocation.static.test.js test/guidelines.unit.test.js test/release-2.0.2.static.test.js test/release-2.2.2.visual.static.test.js test/job-card-interaction.static.test.js test/horizon-header-and-todo-theme.static.test.js"
+   },
+   "dependencies": {
+     "express": "4.22.3",
+diff --git a/public/app.js b/public/app.js
+index 5382ab5..307faac 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -2200,8 +2200,11 @@
+               </div>
+             </div>
+ 
++            <div class="fiber-header-search-slot">
++              <button type="button" id="global-search-btn" title="Search FiberOps (Ctrl+K)" aria-label="Search FiberOps" class="fiber-header-control fiber-search-control"><i data-lucide="search" class="w-4 h-4"></i><span>Search</span><kbd>Ctrl K</kbd></button>
++            </div>
++
+             <div class="fiber-header-actions flex items-center gap-2 min-w-0">
+-              <button type="button" id="global-search-btn" title="Search FiberOps (Ctrl+K)" class="fiber-header-control fiber-search-control"><i data-lucide="search" class="w-4 h-4"></i><span>Search</span><kbd>Ctrl K</kbd></button>
+               <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="inbox" class="w-4 h-4"></i><span class="fiber-header-control-label">Inbox</span>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
+               ${canManageUsers ? `<button id="export-workspace-excel" class="fiber-header-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Excel</span></button>` : ''}
+               <button id="punch-btn" class="fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${openPunch ? 'Punch Out' : 'Punch In'}</span></button>
+diff --git a/public/index.html b/public/index.html
+index fd8f0ad..873c66e 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -1534,6 +1534,92 @@
+       #app .fiber-sidebar-link:hover, #app .fiber-job-card:hover { transform: none !important; }
+     }
+ 
++
++
++    /* FiberOps Horizon corrective polish: centered search, right-aligned controls and To-Do hero contrast. */
++    #app > .fiber-app-header > .fiber-topbar-inner {
++      position: relative;
++      display: flex;
++      align-items: center;
++      justify-content: space-between;
++      overflow: visible;
++    }
++    #app .fiber-brand-group { position: relative; z-index: 1; flex: 0 1 auto; min-width: 0; }
++    #app .fiber-header-search-slot {
++      position: absolute;
++      left: 50%;
++      top: 50%;
++      z-index: 2;
++      width: clamp(190px, 23vw, 310px);
++      min-width: 180px;
++      max-width: calc(100% - 540px);
++      transform: translate(-50%, -50%);
++    }
++    #app .fiber-header-search-slot .fiber-search-control {
++      width: 100%;
++      min-width: 0;
++      min-height: 40px;
++      justify-content: flex-start;
++      padding: 0 13px;
++      border-radius: 11px;
++      background: #f7f9fc;
++    }
++    #app .fiber-header-search-slot .fiber-search-control span { display: inline; }
++    #app .fiber-header-search-slot .fiber-search-control kbd { margin-left: auto; }
++    #app .fiber-header-actions {
++      position: relative;
++      z-index: 3;
++      display: flex;
++      flex: 0 0 auto;
++      flex-wrap: nowrap !important;
++      align-items: center;
++      justify-content: flex-end;
++      width: auto;
++      max-width: 100%;
++      min-width: 0;
++      margin-left: auto;
++      overflow: visible;
++      gap: 6px;
++    }
++    #app .fiber-app-main .fiber-todo-hero h2 { color: #ffffff !important; }
++
++    @media (max-width: 1150px) and (min-width: 901px) {
++      #app .fiber-header-search-slot { width: 180px; min-width: 170px; max-width: calc(100% - 500px); }
++      #app .fiber-brand-group { max-width: 210px; }
++      #app .fiber-header-actions { gap: 5px; }
++      #app .fiber-export-control { width: 38px; min-width: 38px; padding: 0; justify-content: center; }
++      #app .fiber-export-control span { display: none; }
++      #app .fiber-account-control { max-width: 128px; }
++      #app .fiber-account-name { max-width: 66px; }
++      #app .fiber-account-role { display: none; }
++    }
++    @media (max-width: 900px) {
++      #app > .fiber-app-header > .fiber-topbar-inner { padding-left: 12px; padding-right: 12px; gap: 8px; }
++      #app .fiber-brand-group { flex: 0 1 auto; max-width: 185px; min-width: 0; }
++      #app .fiber-header-search-slot { width: 132px; min-width: 108px; max-width: 132px; }
++      #app .fiber-header-search-slot .fiber-search-control { width: 100% !important; min-width: 0 !important; min-height: 36px; height: 36px; padding: 0 9px !important; justify-content: center; }
++      #app .fiber-header-search-slot .fiber-search-control span { display: inline; }
++      #app .fiber-header-search-slot .fiber-search-control kbd { display: none; }
++      #app .fiber-header-actions { flex: 0 1 auto; max-width: calc(100vw - 190px); gap: 5px; margin-left: auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
++      #app .fiber-header-actions::-webkit-scrollbar { display: none; }
++    }
++    @media (max-width: 560px) {
++      #app .fiber-brand-group { max-width: 145px; }
++      #app .fiber-header-search-slot { width: 102px; min-width: 92px; max-width: 102px; }
++      #app .fiber-header-search-slot .fiber-search-control { min-width: 0 !important; padding: 0 7px !important; gap: 5px; }
++      #app .fiber-header-search-slot .fiber-search-control span { font-size: 10px; }
++      #app .fiber-header-actions { max-width: calc(100vw - 178px); gap: 4px; }
++    }
++    @media (max-width: 420px) {
++      #app .fiber-brand-group { max-width: 36vw; }
++      #app .fiber-header-search-slot { width: 36px; min-width: 36px; max-width: 36px; }
++      #app .fiber-header-search-slot .fiber-search-control { width: 36px !important; min-width: 36px !important; padding: 0 !important; }
++      #app .fiber-header-search-slot .fiber-search-control span,
++      #app .fiber-header-search-slot .fiber-search-control kbd { display: none; }
++      #app > .fiber-app-header > .fiber-topbar-inner > .fiber-header-actions { max-width: 44vw !important; }
++      #app .fiber-header-actions { gap: 3px; }
++    }
++
+   </style>
+ </head>
+ <body class="bg-slate-50 text-slate-900 min-h-screen">
+@@ -1547,6 +1633,6 @@
+ 
+   <script src="/output-path.js?v=2.2.2" defer></script>
+   <script src="/calendar-utils.js?v=2.2.2" defer></script>
+-  <script src="/app.js?v=2.2.2.1" defer></script>
++  <script src="/app.js?v=2.2.2.2" defer></script>
+ </body>
+ </html>
+diff --git a/test/horizon-header-and-todo-theme.static.test.js b/test/horizon-header-and-todo-theme.static.test.js
+new file mode 100644
+index 0000000..a0c8df0
+--- /dev/null
++++ b/test/horizon-header-and-todo-theme.static.test.js
+@@ -0,0 +1,27 @@
++'use strict';
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const root = path.join(__dirname, '..');
++const app = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
++const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
++
++test('Horizon header places search in a centered slot and other controls in the right action group', () => {
++  const searchSlot = app.indexOf('class="fiber-header-search-slot"');
++  const searchButton = app.indexOf('id="global-search-btn"');
++  const actionGroup = app.indexOf('class="fiber-header-actions flex items-center gap-2 min-w-0"');
++  const inboxButton = app.indexOf('id="notification-center-btn"');
++  assert.ok(searchSlot >= 0 && searchButton > searchSlot, 'center search slot and button should exist');
++  assert.ok(actionGroup > searchButton, 'right action group should follow the centered search slot');
++  assert.ok(inboxButton > actionGroup, 'Inbox should remain in the right action group');
++  assert.match(html, /\.fiber-header-search-slot\s*\{[^}]*position:\s*absolute;[^}]*left:\s*50%/s);
++  assert.match(html, /#app \.fiber-header-actions\s*\{[^}]*justify-content:\s*flex-end/s);
++  assert.match(html, /@media \(max-width: 900px\)/);
++  assert.match(html, /@media \(max-width: 420px\)/);
++});
++
++test('My To-Do hero heading remains white in Light and Dark themes', () => {
++  assert.match(app, /<h2 class="text-2xl sm:text-3xl font-bold mt-1">My To-Do List<\/h2>/);
++  assert.match(html, /#app \.fiber-app-main \.fiber-todo-hero h2\s*\{\s*color:\s*#ffffff\s*!important;\s*\}/);
++});
+diff --git a/test/release-2.2.2.visual.static.test.js b/test/release-2.2.2.visual.static.test.js
+index a9c28db..44c2a69 100644
+--- a/test/release-2.2.2.visual.static.test.js
++++ b/test/release-2.2.2.visual.static.test.js
+@@ -38,7 +38,7 @@ test('2.2.2 removes the global Quick Actions button and modal without removing t
+ });
+ 
+ test('2.2.2 updates static asset cache keys and defines explicit light/dark tokens', () => {
+-  assert.match(html, /app\.js\?v=2\.2\.2\.1/);
++  assert.match(html, /app\.js\?v=2\.2\.2\.2/);
+   assert.match(html, /calendar-utils\.js\?v=2\.2\.2/);
+   assert.match(html, /--fiber-page:/);
+   assert.match(html, /html\[data-theme="dark"\] \{/);
