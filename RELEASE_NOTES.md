@@ -5,6 +5,8 @@
 - Admin-only Activity Log cleanup modes: clear all records or clear records older than a selected date. A full safety snapshot is created before cleanup and a separate protected Admin audit record is retained.
 - Bulk task operations: bulk reassign, status update, priority update, archive and restore. Changes use existing role and assignment permissions and generate task Activity Log records. Archived tasks are hidden from active tasks and employee To-Do lists until restored.
 - Modern SaaS visual refresh across all pages and modules, with balanced/fluid animation, responsive layout, coordinated light/dark styles and reduced-motion support.
+- Delivery Calendar now shows every job with a due-date commitment in the selected month, regardless of job status, alongside delivery history.
+- Forecast & Planning now displays numeric monthly job totals and daily/weekly counts only; individual job names and project numbers are hidden from that module. Existing saved forecast data is retained.
 - Existing v2.0.0 Guidelines and login revocation features and prior application functionality retained.
 
 ## Data safety

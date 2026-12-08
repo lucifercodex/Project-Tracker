@@ -16,18 +16,22 @@ test('Calendar and Forecast pages are part of the authenticated app and remember
   assert.match(app, /state\.activeTab === 'forecast' \? renderForecastTab\(\)/);
 });
 
-test('Forecast supports monthly target counts, weekly target counts, and individually named planned jobs', () => {
+test('Forecast shows numeric monthly and weekly job totals without rendering job names', () => {
   assert.match(app, /data-forecast-monthly-target/);
   assert.match(app, /data-forecast-week-target/);
-  assert.match(app, /data-add-planned-job/);
-  assert.match(app, /data-edit-planned-job/);
-  assert.match(app, /data-delete-planned-job/);
-  assert.match(app, /Planned jobs/);
+  assert.match(app, /Jobs with due commitments/);
+  assert.match(app, /Monthly totals only/);
+  assert.match(app, /Daily cells show counts only; no job names are displayed/);
+  const forecast = app.match(/function renderForecastTab\(\) \{[\s\S]*?\n    function renderProfileTab/);
+  assert.ok(forecast);
+  assert.doesNotMatch(forecast[0], /job\.title|job\.projectNumber|data-edit-planned-job|data-add-planned-job/);
 });
 
-test('Calendar is Monday-first and includes interactive day cells for delivered, due and planned work', () => {
+test('Delivery Calendar is Monday-first and includes due commitments plus delivered work', () => {
   assert.match(app, /const headings = \['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'\]/);
   assert.match(app, /data-calendar-day=/);
+  assert.match(app, /function getMonthDueJobs\(monthKey\)/);
+  assert.match(app, /Due commitment/);
   assert.match(app, /Previous month · historical/);
   assert.match(app, /This month · live workload/);
   assert.match(app, /Upcoming month · forecast/);
