@@ -61,8 +61,8 @@ test('Forecast plans remain in the existing workspace JSONB model and are author
 
 test('calendar utility is loaded before the app and provides holiday and daily target logic', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  assert.match(html, /calendar-utils\.js\?v=2\.0\.1/);
-  assert.ok(html.indexOf('calendar-utils.js?v=2.0.1') < html.indexOf('app.js?v=2.0.1'));
+  assert.match(html, /calendar-utils\.js\?v=2\.0\.2/);
+  assert.ok(html.indexOf('calendar-utils.js?v=2.0.2') < html.indexOf('app.js?v=2.0.2'));
   assert.match(app, /FiberOpsCalendarUtils\.splitWeeklyTargetByDay/);
   assert.match(app, /FiberOpsCalendarUtils\?\.calendarHolidayLabel/);
   assert.match(app, /Daily allocation from weekly target/);

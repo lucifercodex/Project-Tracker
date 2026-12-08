@@ -37,5 +37,5 @@ test('task detail renders a permission-aware Clear Note action with a confirmati
   assert.match(app, /Its previous text will remain in the append-only Activity Log/);
   assert.match(app, /logActivity\('Task Note Cleared'/);
   assert.match(app, /button\.onclick = \(\) => clearTaskNote/);
-  assert.match(html, /app\.js\?v=2\.0\.1/);
+  assert.match(html, /app\.js\?v=2\.0\.2/);
 });

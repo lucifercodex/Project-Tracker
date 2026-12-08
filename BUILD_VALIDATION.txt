@@ -1,22 +1,29 @@
-FiberOps Web v2.0.1 — Build Validation
+FiberOps Web v2.0.2 — Build Validation
 
 Release type: Web-only. No Android/APK package is included.
+Baseline: User-provided FiberOps-Neon-Free-v2.0.1.zip.
 
 Passed:
-- npm run check (JavaScript syntax checks)
-- Focused calendar/forecast regression tests (14 passed, 0 failed)
-- npm run test:unit (166 passed, 0 failed)
-- public/index.html parsed successfully with Python HTMLParser
-- ZIP archive integrity is checked after packaging
+- `npm run check` — all listed JavaScript syntax checks passed.
+- Additional `node --check` checks for the updated server, browser app, backup validator and release tests passed.
+- `npm run test:unit` — 176 passed, 0 failed. Coverage includes existing regression tests plus v2.0.2 task planning/custom-task rules, backup compatibility, notification assignment, monitoring/reporting, reminders, Guidelines search/bookmarks and UI wiring.
+- `public/index.html` parsed successfully with Python HTMLParser.
+- Final ZIP integrity (`ZipFile.testzip`) is checked after packaging.
 
-Blocked / not completed in this build environment:
-- Full `npm test` includes one HTTP integration test that cannot start because the `express` dependency is not installed (`Cannot find module 'express'`). The remaining tests pass; the integration server did not start, so HTTP integration is not recorded as passed.
-- Dependency installation did not complete in this environment. Render is configured to install dependencies from package.json during deployment.
-- No browser-level manual QA or production Render deployment was performed during packaging.
+Blocked / not completed:
+- `npm test` — 177 total tests: 176 passed; the HTTP integration test could not start because Express was not installed (`Cannot find module 'express'`). The attempted `npm install --ignore-scripts --no-audit --no-fund` timed out before dependencies were installed. HTTP integration is not recorded as passed.
+- Browser-level manual QA was not completed in this environment.
+- No live Render deployment, Neon production connection or production-data verification was performed.
+
+Behavior notes:
+- Saved Views are stored in browser local storage and do not synchronize between devices.
+- Shift reminders are in-app only and require the user to be signed in with FiberOps open and visible. They do not generate OS/email notifications when the page is closed or inactive.
+- Monitoring's employee workload and completion comparison is a current assigned-task snapshot, not a historical date-filtered workload series.
+- New jobs continue to receive the standard 48-task template. Admin/Moderator can append custom tasks; task records cannot be removed through the workspace update flow, and each job is limited to 200 task records.
 
 Data safety / deployment notes:
-- Keep the existing Render service, DATABASE_URL, SETUP_KEY and Neon project unchanged.
+- Keep the existing Render service, `DATABASE_URL`, `SETUP_KEY` and Neon project unchanged.
 - Take a full workspace backup before deployment.
-- No database reset or destructive SQL migration is included.
-- Guidelines cleanup affects only Guidelines records.
-- Activity Log cleanup creates a pre-cleanup safety snapshot and retains a separate protected Admin audit record.
+- Existing Neon JSONB workspace and business records are retained. New notification, task-planning and per-user bookmark fields are additive/defaulted.
+- No SQL table migration, destructive migration, account recreation or workspace reset is included.
+- No live deployment was performed by this package build.

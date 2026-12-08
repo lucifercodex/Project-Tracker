@@ -13,7 +13,6 @@ const { createAssignmentNotifications, backfillExistingAssignments, pendingAssig
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const { validateForecastPlans } = require('./forecast-planning');
 const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
-const { cleanGuideline } = require('./guidelines');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
@@ -92,6 +91,7 @@ function publicState(db, viewer = null) {
     attendanceLogs: attendanceForViewer(db.attendanceLogs, viewer),
     forecastPlans: Array.isArray(db.forecastPlans) ? db.forecastPlans : [],
     guidelines: Array.isArray(db.guidelines) ? db.guidelines : [],
+    notifications: viewer ? (Array.isArray(db.notifications) ? db.notifications.filter(item => item.userId === viewer.id).slice(0, 300) : []) : [],
     appTimeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata'
   };
 }
@@ -271,8 +271,8 @@ function validateIncomingState(db, incoming, actor) {
   const admin = actor.role === 'Admin';
   const manager = admin || actor.role === 'Moderator';
   const jobFields = new Set(['id', 'state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'status', 'createdBy', 'createdAt', 'archivedAt', 'tasks']);
-  const taskFields = new Set(['id', 'category', 'subgroup', 'name', 'status', 'filePath', 'note', 'updatedBy', 'updatedAt', 'locked', 'assignedTo', 'priority', 'archivedAt']);
-  const attendanceFields = new Set(['id', 'userId', 'userName', 'shift', 'date', 'punchIn', 'punchOut', 'workedHours', 'scheduledHours', 'overtimeHours']);
+  const taskFields = new Set(['id', 'category', 'subgroup', 'name', 'status', 'filePath', 'note', 'updatedBy', 'updatedAt', 'locked', 'assignedTo', 'priority', 'archivedAt', 'dueDate', 'dependsOn']);
+  const attendanceFields = new Set(['id', 'userId', 'userName', 'shift', 'date', 'punchIn', 'punchOut', 'workedHours', 'scheduledHours', 'overtimeHours', 'overtimeStartedAt', 'overtimeExtensionAcknowledgedAt']);
   const oldJobs = new Map(db.jobs.map(j => [j.id, j]));
   const newJobs = new Map(incoming.jobs.map(j => [j.id, j]));
   if (newJobs.size !== incoming.jobs.length) return 'Duplicate job IDs are not allowed.';
@@ -280,7 +280,7 @@ function validateIncomingState(db, incoming, actor) {
   for (const oldJob of db.jobs) if (!newJobs.has(oldJob.id)) return 'Jobs cannot be deleted through this action.';
 
   for (const job of incoming.jobs) {
-    if (!job || !safeString(job.id, 100) || !/^[A-Za-z0-9_-]+$/.test(job.id) || Object.keys(job).some(k => !jobFields.has(k)) || !safeString(job.projectNumber, 100) || !job.projectNumber.trim() || !Array.isArray(job.tasks)) return 'A job contains invalid or unsupported fields.';
+    if (!job || !safeString(job.id, 100) || !/^[A-Za-z0-9_-]+$/.test(job.id) || Object.keys(job).some(k => !jobFields.has(k)) || !safeString(job.projectNumber, 100) || !job.projectNumber.trim() || !Array.isArray(job.tasks) || job.tasks.length > 200) return 'A job contains invalid or unsupported fields.';
     for (const field of ['state', 'cityName', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'createdBy', 'createdAt']) {
       if (!safeString(job[field] || '', field === 'inputDataPath' || field === 'outputFilePath' ? 4000 : 200)) return `Invalid job field: ${field}.`;
     }
@@ -301,13 +301,24 @@ function validateIncomingState(db, incoming, actor) {
       if (old.outputFilePath !== job.outputFilePath && !incoming.activityLogs.some(log => log && log.action === 'Job Output Path Updated' && log.projectNumber === old.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Changing the output path requires an activity log.';
       if (protectedJobKeys.some(k => !same(old[k], job[k])) && !incoming.activityLogs.some(log => log && log.action === 'Job Details Updated' && log.projectNumber === job.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Editing job details requires a Job Details Updated activity log.';
       if (job.archivedAt !== null && job.archivedAt !== undefined && !Number.isFinite(Date.parse(job.archivedAt))) return 'Invalid archive date.';
-      if (old.tasks.length !== job.tasks.length) return 'Task structure cannot be changed after job creation.';
+      if (job.tasks.length < old.tasks.length || job.tasks.length > 200) return 'Tasks cannot be removed and each job is limited to 200 task records.';
       const oldTasks = new Map(old.tasks.map(t => [t.id, t]));
       const newTasks = new Map(job.tasks.map(t => [t.id, t]));
-      if (newTasks.size !== oldTasks.size || job.tasks.some(t => !oldTasks.has(t.id))) return 'Task structure cannot be changed after job creation.';
+      if (newTasks.size !== job.tasks.length || old.tasks.some(t => !newTasks.has(t.id))) return 'Existing task records cannot be removed or duplicated.';
+      const addedTasks = job.tasks.filter(task => !oldTasks.has(task.id));
+      if (addedTasks.length && !manager) return 'Only Admin or Moderator can add tasks to an existing job.';
+      for (const task of addedTasks) {
+        if (!task || Object.keys(task).some(k => !taskFields.has(k)) || !safeString(task.id, 100) || !/^custom-[A-Za-z0-9_-]+$/.test(task.id) || !safeString(task.category, 120, true) || !old.tasks.some(item => item.category === task.category) || !safeString(task.subgroup, 160) || !task.subgroup.trim() || !safeString(task.name, 200) || !task.name.trim() || !TASK_STATUSES.has(task.status) || task.status !== 'Not Started' || task.locked !== false || !TASK_PRIORITIES.has(task.priority || 'Normal') || (task.priority || 'Normal') !== 'Normal' || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) || !safeString(task.assignedTo || '', 100) || (task.dueDate !== undefined && task.dueDate !== '' && !validIsoDateOnly(task.dueDate)) || (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length)) || (task.archivedAt !== null && task.archivedAt !== undefined)) return 'A new task must use an existing category, a valid name and subgroup, and a clean initial state.';
+        if (old.tasks.some(item => String(item.name || '').trim().toLowerCase() === task.name.trim().toLowerCase()) || addedTasks.some(item => item !== task && String(item.name || '').trim().toLowerCase() === task.name.trim().toLowerCase())) return 'A task with this name already exists in this job.';
+        if (task.assignedTo && !db.users.some(user => user.id === task.assignedTo && user.enabled !== false)) return 'New task assignment must reference an active employee account.';
+        if (!incoming.activityLogs.some(log => log && log.action === 'Task Created' && log.projectNumber === old.projectNumber && log.taskName === task.name && log.userName === actor.name && log.userRole === actor.role)) return 'Adding a task requires a Task Created activity log.';
+        task.updatedBy = actor.name;
+        task.updatedAt = new Date().toISOString();
+      }
       for (const task of job.tasks) {
         if (!task || Object.keys(task).some(k => !taskFields.has(k)) || !safeString(task.id, 100) || !/^[A-Za-z0-9_-]+$/.test(task.id)) return 'A task contains invalid or unsupported fields.';
         const previous = oldTasks.get(task.id);
+        if (!previous) continue;
         const immutableKeys = ['category', 'subgroup', 'name'];
         if (immutableKeys.some(k => !same(previous[k], task[k]))) return 'Task names and hierarchy are locked after job creation.';
         const previousAssignee = previous.assignedTo || '';
@@ -317,7 +328,8 @@ function validateIncomingState(db, incoming, actor) {
         // This is server-enforced so older clients cannot bypass or omit the claim.
         if (!previousAssignee && statusChanged && !task.assignedTo) task.assignedTo = actor.id;
         const mutableKeys = ['status', 'filePath', 'note', 'locked', 'assignedTo'];
-        const changed = mutableKeys.some(k => !same(previous[k], task[k])) ||
+        const planningChanged = (previous.dueDate || '') !== (task.dueDate || '') || !same(previous.dependsOn || [], task.dependsOn || []);
+        const changed = mutableKeys.some(k => !same(previous[k], task[k])) || planningChanged ||
           (previous.priority || 'Normal') !== (task.priority || 'Normal') ||
           (previous.archivedAt || null) !== (task.archivedAt || null);
         if (!changed) {
@@ -329,6 +341,14 @@ function validateIncomingState(db, incoming, actor) {
         if (!TASK_PRIORITIES.has(task.priority || 'Normal')) return 'Task priority must be Normal, Low, Medium, High or Critical.';
         if (task.archivedAt && !Number.isFinite(Date.parse(task.archivedAt))) return 'Task archive date is invalid.';
         const priorityChanged = (previous.priority || 'Normal') !== (task.priority || 'Normal');
+        if (task.dueDate !== undefined && task.dueDate !== '' && !validIsoDateOnly(task.dueDate)) return 'Task due date must be a valid calendar date.';
+        if (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length > 48 || new Set(task.dependsOn).size !== task.dependsOn.length || task.dependsOn.some(id => typeof id !== 'string' || id === task.id || !old.tasks.some(candidate => candidate.id === id)))) return 'Task dependencies must reference other tasks in the same job.';
+        if (planningChanged && !manager) return 'Only Admin or Moderator can change task deadlines or dependencies.';
+        if (statusChanged && task.status === 'Completed') {
+          const dependencyIds = Array.isArray(task.dependsOn) ? task.dependsOn : (previous.dependsOn || []);
+          const incomplete = dependencyIds.filter(id => { const dependency = job.tasks.find(candidate => candidate.id === id); return dependency && dependency.status !== 'Completed'; });
+          if (incomplete.length) return `Complete prerequisite task(s) before completing ${task.name}.`;
+        }
         const taskArchiveChanged = (previous.archivedAt || null) !== (task.archivedAt || null);
         if ((priorityChanged || taskArchiveChanged) && !manager) return 'Only Admin or Moderator can change task priority or archive tasks.';
         if (task.locked !== (task.status === 'Completed')) return 'Task lock must match its completion status.';
@@ -360,12 +380,24 @@ function validateIncomingState(db, incoming, actor) {
           !safeString(task.category || '', 120) || !safeString(task.subgroup || '', 160) || !safeString(task.name || '', 200) ||
           !TASK_STATUSES.has(task.status) || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) ||
           !TASK_PRIORITIES.has(task.priority || 'Normal') || (task.archivedAt && !Number.isFinite(Date.parse(task.archivedAt))) ||
+          (task.dueDate !== undefined && task.dueDate !== '' && !validIsoDateOnly(task.dueDate)) ||
+          (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length > 48 || new Set(task.dependsOn).size !== task.dependsOn.length || task.dependsOn.some(id => !job.tasks.some(candidate => candidate.id === id && candidate.id !== task.id)))) ||
           !safeString(task.updatedBy || '', 100) || !safeString(task.updatedAt || '', 60) ||
           task.locked !== (task.status === 'Completed') || !safeString(task.assignedTo || '', 100) ||
           (task.assignedTo && !db.users.some(u => u.id === task.assignedTo && u.enabled !== false))) {
         return 'The job contains an invalid task record or an assignment to an unavailable account.';
       }
     }
+    const dependencyGraph = new Map(job.tasks.map(task => [task.id, Array.isArray(task.dependsOn) ? task.dependsOn : []]));
+    const visitingDependencies = new Set(); const visitedDependencies = new Set();
+    const dependencyCycle = taskId => {
+      if (visitingDependencies.has(taskId)) return true;
+      if (visitedDependencies.has(taskId)) return false;
+      visitingDependencies.add(taskId);
+      for (const dependencyId of dependencyGraph.get(taskId) || []) if (dependencyCycle(dependencyId)) return true;
+      visitingDependencies.delete(taskId); visitedDependencies.add(taskId); return false;
+    };
+    if ([...dependencyGraph.keys()].some(dependencyCycle)) return `Task dependencies for ${job.projectNumber} contain a cycle.`;
   }
 
   const oldAttendanceIdExists = (id) => db.attendanceLogs.some(entry => entry.id === id);
@@ -385,12 +417,12 @@ function validateIncomingState(db, incoming, actor) {
   const clientActions = new Set([
     'Job Created', 'Job Details Updated', 'Job Output Path Updated', 'Job Status Updated',
     'Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated',
-    'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Task Priority Updated',
-    'Task Archived', 'Task Restored', 'Punch In', 'Punch Out'
+    'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Task Priority Updated', 'Task Planning Updated',
+    'Task Archived', 'Task Restored', 'Punch In', 'Punch Out', 'Shift Extended for Overtime'
   ]);
   const managerActions = new Set([
     'Job Created', 'Job Details Updated', 'Job Status Updated',
-    'Task Assigned', 'Task Reverted', 'Task Priority Updated', 'Task Archived', 'Task Restored'
+    'Task Assigned', 'Task Reverted', 'Task Priority Updated', 'Task Planning Updated', 'Task Archived', 'Task Restored'
   ]);
   for (const log of additions) {
     if (!log || !safeString(log.id, 100) || !/^[A-Za-z0-9_-]+$/.test(log.id) || log.userName !== actor.name || log.userRole !== actor.role || !safeString(log.action, 120) || !clientActions.has(log.action) || !safeString(log.projectNumber || '', 120) || !safeString(log.taskName || '', 200) || !safeString(log.note || '', 4000)) return 'Activity records must identify the signed-in user and use a supported action.';
@@ -399,6 +431,10 @@ function validateIncomingState(db, incoming, actor) {
     if (log.action === 'Punch In') {
       const hasPunch = incoming.attendanceLogs.some(entry => !oldAttendanceIdExists(entry.id) && entry.userId === actor.id && !entry.punchOut);
       if (!hasPunch) return 'Punch In activity must correspond to a new open attendance record.';
+    }
+    if (log.action === 'Shift Extended for Overtime') {
+      const hasExtension = incoming.attendanceLogs.some(entry => entry.userId === actor.id && !entry.punchOut && Boolean(entry.overtimeStartedAt));
+      if (!hasExtension) return 'Overtime extension activity must correspond to an open attendance record.';
     }
     if (log.action === 'Punch Out') {
       const hasPunch = incoming.attendanceLogs.some(entry => {
@@ -424,7 +460,7 @@ function validateIncomingState(db, incoming, actor) {
         log.note = `Due date at delivery: ${previousJob.dueDate || 'Unscheduled'}`;
       }
     }
-    if (['Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated', 'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Task Priority Updated', 'Task Archived', 'Task Restored'].includes(log.action)) {
+    if (['Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated', 'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Task Priority Updated', 'Task Planning Updated', 'Task Archived', 'Task Restored'].includes(log.action)) {
       const matched = [...oldJobs.entries()].some(([id, previousJob]) => {
         const nextJob = newJobs.get(id);
         if (!nextJob || (nextJob.projectNumber !== log.projectNumber && previousJob.projectNumber !== log.projectNumber)) return false;
@@ -433,6 +469,7 @@ function validateIncomingState(db, incoming, actor) {
           if (!nextTask || nextTask.name !== log.taskName) return false;
           if (log.action === 'Task Assigned') return previousTask.assignedTo !== nextTask.assignedTo;
           if (log.action === 'Task Priority Updated') return (previousTask.priority || 'Normal') !== (nextTask.priority || 'Normal');
+          if (log.action === 'Task Planning Updated') return (previousTask.dueDate || '') !== (nextTask.dueDate || '') || !same(previousTask.dependsOn || [], nextTask.dependsOn || []);
           if (log.action === 'Task Archived') return !(previousTask.archivedAt || null) && Boolean(nextTask.archivedAt);
           if (log.action === 'Task Restored') return Boolean(previousTask.archivedAt) && !(nextTask.archivedAt || null);
           if (log.action === 'Task Completed') return previousTask.status !== 'Completed' && nextTask.status === 'Completed';
@@ -460,13 +497,23 @@ function validateIncomingState(db, incoming, actor) {
       if (oldEntry.userId !== actor.id) return 'You can only punch out your own attendance record. Manager corrections require the audited correction workflow.';
       if (oldEntry.punchOut) return 'Closed attendance records cannot be changed through workspace updates.';
       if (next.userId !== oldEntry.userId || next.punchIn !== oldEntry.punchIn || next.date !== oldEntry.date || next.shift !== oldEntry.shift) return 'Punch-in details are immutable. Managers must use the audited correction workflow.';
+      const extensionChanged = (oldEntry.overtimeStartedAt || '') !== (next.overtimeStartedAt || '') || (oldEntry.overtimeExtensionAcknowledgedAt || '') !== (next.overtimeExtensionAcknowledgedAt || '');
+      if (!next.punchOut && extensionChanged) {
+        const extensionStartMs = Date.parse(next.overtimeStartedAt || ''); const acknowledgedMs = Date.parse(next.overtimeExtensionAcknowledgedAt || '');
+        if (oldEntry.overtimeStartedAt || !Number.isFinite(extensionStartMs) || !Number.isFinite(acknowledgedMs) || extensionStartMs < Date.parse(oldEntry.punchIn) || extensionStartMs > acknowledgedMs + 60000 || Math.abs(Date.now() - acknowledgedMs) > 5 * 60 * 1000) return 'A valid overtime extension acknowledgement is required.';
+        if (!incoming.activityLogs.some(log => log.action === 'Shift Extended for Overtime' && log.userName === actor.name && log.userRole === actor.role)) return 'Overtime extension requires an Activity Log record.';
+        next.userName = actor.name;
+        continue;
+      }
       const punchOutMs = Date.parse(next.punchOut || '');
       if (!Number.isFinite(punchOutMs) || Math.abs(Date.now() - punchOutMs) > 5 * 60 * 1000) return 'Punch-out must be recorded at the current time.';
       if (!incoming.activityLogs.some(log => log.action === 'Punch Out' && log.userName === actor.name && log.userRole === actor.role)) return 'Punch-out requires a Punch Out activity record.';
       const worked = Math.max(0, (punchOutMs - Date.parse(oldEntry.punchIn)) / 3600000);
       next.workedHours = Number(worked.toFixed(2));
       next.scheduledHours = shiftHours[oldEntry.shift] || shiftHours.General;
-      next.overtimeHours = Number(Math.max(0, worked - next.scheduledHours).toFixed(2));
+      const overtimeStartMs = next.overtimeStartedAt ? Date.parse(next.overtimeStartedAt) : NaN;
+      const calculatedOvertime = Number.isFinite(overtimeStartMs) ? Math.max(0, (punchOutMs - overtimeStartMs) / 3600000) : Math.max(0, worked - next.scheduledHours);
+      next.overtimeHours = Number(calculatedOvertime.toFixed(2));
       next.userName = actor.name;
     }
   }
@@ -492,7 +539,7 @@ function validateIncomingState(db, incoming, actor) {
     const previousAttendance = oldAttendance.get(entry.id);
     const userReferenceValid = db.users.some(u => u.id === entry.userId && u.enabled !== false) ||
       Boolean(previousAttendance && previousAttendance.userId === entry.userId);
-    if (!safeString(entry.id, 100) || !/^[A-Za-z0-9_-]+$/.test(entry.id) || !userReferenceValid || !safeString(entry.userName, 100) || !SHIFTS.has(entry.shift) || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date || '') || !Number.isFinite(punchInMs) || (entry.punchOut && (!Number.isFinite(punchOutMs) || punchOutMs < punchInMs))) return 'Attendance record contains invalid dates or employee details.';
+    if (!safeString(entry.id, 100) || !/^[A-Za-z0-9_-]+$/.test(entry.id) || !userReferenceValid || !safeString(entry.userName, 100) || !SHIFTS.has(entry.shift) || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date || '') || !Number.isFinite(punchInMs) || (entry.punchOut && (!Number.isFinite(punchOutMs) || punchOutMs < punchInMs)) || (entry.overtimeStartedAt && !Number.isFinite(Date.parse(entry.overtimeStartedAt))) || (entry.overtimeExtensionAcknowledgedAt && !Number.isFinite(Date.parse(entry.overtimeExtensionAcknowledgedAt)))) return 'Attendance record contains invalid dates or employee details.';
   }
   return null;
 }
@@ -634,6 +681,21 @@ app.post('/api/auth/password', requireAuth, async (req, res) => {
 });
 
 // Guidelines are stored in the same durable workspace as jobs and users.
+app.post('/api/my/guidelines/favorite', requireAuth, asyncRoute(async (req, res) => {
+  const id = String(req.body && req.body.id || '').trim();
+  if (!id || !Array.isArray(req.auth.db.guidelines) || !req.auth.db.guidelines.some(item => item.id === id)) return res.status(404).json({ ok: false, error: 'Guideline not found.' });
+  const user = req.auth.db.users.find(item => item.id === req.auth.user.id);
+  if (!user) return res.status(401).json({ ok: false, error: 'User account not found.' });
+  const favorites = new Set(Array.isArray(user.favoriteGuidelineIds) ? user.favoriteGuidelineIds : []);
+  const added = !favorites.has(id);
+  if (added) favorites.add(id); else favorites.delete(id);
+  user.favoriteGuidelineIds = [...favorites].slice(0, 1000);
+  req.auth.db.revision += 1;
+  await writeDB(req.auth.db);
+  emitStateSync(req.auth.db);
+  res.json({ ok: true, added, state: publicState(req.auth.db, user) });
+}));
+
 app.get('/api/guidelines', requireAuth, (req, res) => {
   const db = req.auth.db;
   res.json({ ok: true, guidelines: Array.isArray(db.guidelines) ? db.guidelines : [] });
@@ -930,6 +992,7 @@ app.delete('/api/users/:id', requireAuth, requireRole('Admin'), asyncRoute(async
   appendActivity(db, req.auth.user, 'User Removed', 'Admin', `${target.name} (${target.employeeId})`, target.role, 'Removed', '', 'Account removed; historical activity retained.');
   db.users = db.users.filter(u => u.id !== target.id);
   db.assignmentNotifications = (db.assignmentNotifications || []).filter(item => item.userId !== target.id);
+  db.notifications = (db.notifications || []).filter(item => item.userId !== target.id);
   db.sessions = db.sessions.filter(s => s.userId !== target.id);
   disconnectUserSockets(target.id);
   db.revision += 1;
@@ -1036,6 +1099,7 @@ app.post('/api/admin/data/:type/restore', requireAuth, requireRole('Admin'), asy
     restored.jobs = clone(data.jobs);
     restored.forecastPlans = clone(data.forecastPlans);
     restored.assignmentNotifications = clone(data.assignmentNotifications);
+    restored.notifications = mergeNewEntries(current.notifications || [], data.notifications || []);
     // Activity history is append-only: merge missing events without changing or removing current entries.
     restored.activityLogs = mergeNewEntries(current.activityLogs || [], data.activityLogs || []);
     const validationError = validateBackupData(restored, req.auth.user.id);
@@ -1054,6 +1118,7 @@ app.post('/api/admin/data/:type/restore', requireAuth, requireRole('Admin'), asy
         }
       }
     }
+    restored.notifications = (restored.notifications || []).filter(item => restoredUsers.has(item.userId));
     restored.assignmentNotifications = (restored.assignmentNotifications || []).filter(item => {
       const job = restored.jobs.find(candidate => candidate.id === item.jobId);
       const task = job && (job.tasks || []).find(candidate => candidate.id === item.taskId);
@@ -1182,6 +1247,7 @@ app.post('/api/admin/cleanup', requireAuth, requireRole('Admin'), asyncRoute(asy
     db.users = db.users.filter(user => user.id === admin.id);
     db.attendanceLogs = db.attendanceLogs.filter(log => log.userId === admin.id);
     db.assignmentNotifications = db.assignmentNotifications.filter(item => item.userId === admin.id);
+    db.notifications = (db.notifications || []).filter(item => item.userId === admin.id);
     db.sessions = db.sessions.filter(session => session.tokenHash === req.auth.session.tokenHash);
     for (const job of db.jobs) for (const task of job.tasks || []) if (removedIds.has(task.assignedTo)) task.assignedTo = '';
     appendActivity(db, admin, 'User Data Cleanup', '', '', '', '', '', `${removedCount} user accounts removed; project records retained`);
@@ -1265,6 +1331,27 @@ app.post('/api/my/assignment-notifications/ack', requireAuth, asyncRoute(async (
   res.json({ ok: true, acknowledged, revision: db.revision, notifications: pendingAssignmentNotifications(db, req.auth.user.id) });
 }));
 
+app.post('/api/my/notifications/read', requireAuth, asyncRoute(async (req, res) => {
+  const db = req.auth.db;
+  const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.slice(0, 500) : [];
+  const markAll = req.body && req.body.all === true;
+  const requested = new Set(ids);
+  const now = new Date().toISOString();
+  let changed = 0;
+  for (const item of db.notifications || []) {
+    if (item.userId === req.auth.user.id && !item.readAt && (markAll || requested.has(item.id))) {
+      item.readAt = now;
+      changed += 1;
+    }
+  }
+  if (changed) {
+    db.revision += 1;
+    await writeDB(db);
+    emitStateSync(db);
+  }
+  res.json({ ok: true, changed, state: publicState(db, req.auth.user) });
+}));
+
 app.get('/api/state', requireAuth, (req, res) => res.json({ ok: true, state: publicState(req.auth.db, req.auth.user) }));
 
 app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
@@ -1282,6 +1369,39 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     const validationError = validateIncomingState(db, effectiveState, req.auth.user);
     if (validationError) return res.status(403).json({ ok: false, error: validationError, state: publicState(db, req.auth.user) });
     const newAssignmentNotifications = createAssignmentNotifications(db.jobs, effectiveState.jobs, req.auth.user);
+    if (!Array.isArray(db.notifications)) db.notifications = [];
+    const persistentNotifications = [];
+    const makeNotification = (userId, type, title, message, job, task) => persistentNotifications.push({
+      id: `ntf-${crypto.randomUUID()}`, userId, type, title, message, jobId: job.id, taskId: task.id,
+      projectNumber: job.projectNumber, taskName: task.name, createdAt: new Date().toISOString(), readAt: null
+    });
+    for (const item of newAssignmentNotifications) {
+      const job = effectiveState.jobs.find(entry => entry.id === item.jobId);
+      const task = job && job.tasks.find(entry => entry.id === item.taskId);
+      if (job && task) makeNotification(item.userId, 'assignment', 'Task assigned to you', `${item.assignedByName} assigned ${task.name} to you in ${job.projectNumber}.`, job, task);
+    }
+    const previousTaskMap = new Map(db.jobs.flatMap(job => (job.tasks || []).map(task => [`${job.id}:${task.id}`, task])));
+    for (const job of effectiveState.jobs) for (const task of job.tasks || []) {
+      const previous = previousTaskMap.get(`${job.id}:${task.id}`);
+      if (!previous || String(previous.note || '') === String(task.note || '') || !String(task.note || '').trim()) continue;
+      const note = String(task.note);
+      for (const target of db.users) {
+        if (target.id === req.auth.user.id || target.enabled === false) continue;
+        const mentionNames = [target.name, target.employeeId].filter(Boolean);
+        const lowerNote = note.toLocaleLowerCase();
+        const isMentioned = mentionNames.some(name => {
+          const needle = `@${String(name).toLocaleLowerCase()}`;
+          let index = lowerNote.indexOf(needle);
+          while (index >= 0) {
+            const next = lowerNote[index + needle.length] || '';
+            if (!next || /[\s,.;:!?)}\]]/.test(next)) return true;
+            index = lowerNote.indexOf(needle, index + needle.length);
+          }
+          return false;
+        });
+        if (isMentioned) makeNotification(target.id, 'mention', 'You were mentioned in a task note', `${req.auth.user.name} mentioned you in ${task.name} (${job.projectNumber}).`, job, task);
+      }
+    }
     // If ownership moves away from an employee, remove the old pending popup so
     // their personal queue does not contain a task they no longer own.
     const nextTaskAssignments = new Map();
@@ -1314,6 +1434,7 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     }
     db.jobs = clone(effectiveState.jobs);
     db.assignmentNotifications = [...newAssignmentNotifications, ...(Array.isArray(db.assignmentNotifications) ? db.assignmentNotifications : [])];
+    db.notifications = [...persistentNotifications, ...db.notifications].slice(0, 50000);
     if (db.assignmentNotifications.length > 20000) {
       db.assignmentNotifications = db.assignmentNotifications.filter(item => !item.acknowledgedAt).concat(db.assignmentNotifications.filter(item => item.acknowledgedAt).slice(0, 5000));
     }

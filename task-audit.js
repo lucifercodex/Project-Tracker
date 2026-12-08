@@ -39,6 +39,9 @@ function requiredTaskAuditActions(previous, next, actorId) {
   if ((previous.priority || 'Normal') !== (next.priority || 'Normal')) {
     actions.push('Task Priority Updated');
   }
+  if ((previous.dueDate || '') !== (next.dueDate || '') || JSON.stringify(previous.dependsOn || []) !== JSON.stringify(next.dependsOn || [])) {
+    actions.push('Task Planning Updated');
+  }
   if (!(previous.archivedAt || null) && (next.archivedAt || null)) {
     actions.push('Task Archived');
   } else if ((previous.archivedAt || null) && !(next.archivedAt || null)) {

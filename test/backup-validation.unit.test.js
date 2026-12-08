@@ -8,7 +8,7 @@ function goodBackup() {
     schemaVersion: 2, revision: 9,
     users: [{ id: 'usr-admin', employeeId: 'ADM-001', name: 'Admin User', initials: 'AU', role: 'Admin', shift: 'General', enabled: true, mustChangePassword: false, passwordHash: 'a'.repeat(128), passwordSalt: 'b'.repeat(32) }],
     jobs: [{ id: 'job-1', projectNumber: 'PRJ-001', status: 'Not Started', archivedAt: null, tasks: [{ id: 'task-1', name: 'EOP Line', category: 'Network', subgroup: 'Road', status: 'Not Started', locked: false, filePath: '', note: '', assignedTo: '' }] }],
-    activityLogs: [], attendanceLogs: [], assignmentNotifications: [], sessions: []
+    activityLogs: [], attendanceLogs: [], assignmentNotifications: [], notifications: [], sessions: []
   };
 }
 
@@ -60,4 +60,35 @@ test('pre-restore safety backups can be validated and restored with the normal r
   const parsed = validateBackupEnvelope(envelope);
   assert.equal(parsed.error, undefined);
   assert.equal(validateBackupData(parsed.data, 'usr-admin'), null);
+});
+
+
+test('full workspace backup preserves task due dates, dependencies and personal notifications', () => {
+  const db = goodBackup();
+  db.jobs[0].tasks.push({ id: 'task-2', name: 'Cable QA', category: 'Network', subgroup: 'Road', status: 'Not Started', locked: false, filePath: '', note: '', assignedTo: '' });
+  db.jobs[0].tasks[0].dueDate = '2026-12-12';
+  db.jobs[0].tasks[0].dependsOn = ['task-2'];
+  db.notifications.push({ id: 'ntf-1', userId: 'usr-admin', type: 'mention', title: 'You were mentioned', message: 'A colleague mentioned you.', jobId: 'job-1', taskId: 'task-1', createdAt: new Date().toISOString(), readAt: null });
+  assert.equal(validateBackupData(db, 'usr-admin'), null);
+  const invalid = structuredClone(db);
+  invalid.jobs[0].tasks[1].dependsOn = ['task-1'];
+  assert.match(validateBackupData(invalid, 'usr-admin'), /circular task dependency/i);
+});
+
+
+test('task deadline validation rejects impossible calendar dates', () => {
+  const db = goodBackup();
+  db.jobs[0].tasks[0].dueDate = '2026-02-31';
+  assert.match(validateBackupData(db, 'usr-admin'), /invalid task due date/i);
+  const valid = goodBackup();
+  valid.jobs[0].tasks[0].dueDate = '2028-02-29';
+  assert.equal(validateBackupData(valid, 'usr-admin'), null);
+});
+
+
+test('backup validation enforces the supported per-job task limit', () => {
+  const db = goodBackup();
+  const template = db.jobs[0].tasks[0];
+  db.jobs[0].tasks = Array.from({ length: 201 }, (_, index) => ({ ...template, id: `task-${index + 1}`, name: `Task ${index + 1}` }));
+  assert.match(validateBackupData(db, 'usr-admin'), /invalid job record/i);
 });

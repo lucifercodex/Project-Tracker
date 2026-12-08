@@ -1,5 +1,18 @@
 # Changelog
 
+
+## 2.0.2
+- Added manager-controlled task due dates and same-job prerequisite dependencies, with server-side validation, cycle detection, completion blocking and Activity Log auditing.
+- Added advanced job/task filters and saved views for frequently used filtered lists. Admin/Moderator can create audited custom tasks within existing jobs (maximum 200 task records per job; existing records cannot be removed).
+- Added a persistent personal Notification Centre for task assignments and task-note @mentions, with read/unread state and backup/restore support.
+- Added Monitoring custom date ranges, weekly/monthly comparisons, employee workload/completion comparison, delivery performance, planned-versus-actual reporting and selected-report CSV export.
+- Added overdue and approaching-deadline delivery risk indicators.
+- Added shift-start Punch In and shift-end Punch Out reminders, five-minute snooze and explicit audited overtime extension.
+- Added Guidelines duplicate warnings, full-field/Special Requirements search and per-user bookmarks.
+- Added Global Search, Quick Actions, collapsible mobile navigation, table sorting/column visibility, skeleton/empty states, accessibility focus styling and Escape-key modal handling.
+- Added strict Gregorian date checks for task deadlines and included new task planning and notification data in full/typed backup workflows. Existing JSONB workspace and Neon production data are retained; no destructive SQL migration or reset.
+- Web-only release; no Android package.
+
 ## 2.0.1
 - Added all-user Guidelines export and Admin-only Guidelines backup, restore and scoped cleanup. The cleanup affects only Guidelines records and restore/cleanup create full safety snapshots.
 - Added Admin-only Clear All Activity Logs and Clear Logs Older Than a Selected Date, with full safety snapshots and a separate protected Admin audit trail.

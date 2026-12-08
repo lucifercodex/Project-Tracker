@@ -33,12 +33,13 @@ function validateBackupData(db, currentAdminId) {
     if (!Array.isArray(db[key])) return `Backup is missing the ${key} collection.`;
   }
   const notifications = Array.isArray(db.assignmentNotifications) ? db.assignmentNotifications : [];
+  const persistentNotifications = Array.isArray(db.notifications) ? db.notifications : [];
   const forecastError = validateForecastPlans(Array.isArray(db.forecastPlans) ? db.forecastPlans : [], [], 'Admin');
   if (forecastError) return `Backup forecast data is invalid: ${forecastError}`;
-  if (db.users.length < 1 || db.users.length > 5000 || db.jobs.length > 10000 || db.activityLogs.length > 500000 || db.attendanceLogs.length > 500000 || notifications.length > 50000) {
+  if (db.users.length < 1 || db.users.length > 5000 || db.jobs.length > 10000 || db.activityLogs.length > 500000 || db.attendanceLogs.length > 500000 || notifications.length > 50000 || persistentNotifications.length > 50000) {
     return 'Backup exceeds supported workspace limits.';
   }
-  if (!uniqueBy(db.users, 'id') || !uniqueBy(db.users, 'employeeId') || !uniqueBy(db.jobs, 'id') || !uniqueBy(db.activityLogs, 'id') || !uniqueBy(db.attendanceLogs, 'id') || !uniqueBy(notifications, 'id')) {
+  if (!uniqueBy(db.users, 'id') || !uniqueBy(db.users, 'employeeId') || !uniqueBy(db.jobs, 'id') || !uniqueBy(db.activityLogs, 'id') || !uniqueBy(db.attendanceLogs, 'id') || !uniqueBy(notifications, 'id') || !uniqueBy(persistentNotifications, 'id')) {
     return 'Backup contains duplicate user, job, activity, attendance or notification IDs.';
   }
 
@@ -60,7 +61,7 @@ function validateBackupData(db, currentAdminId) {
 
   const projectNumbers = new Set();
   for (const job of db.jobs) {
-    if (!job || !validId(job.id) || !text(job.projectNumber, 100, true) || !JOB_STATUSES.has(job.status) || !Array.isArray(job.tasks) || job.tasks.length > 1000) return 'Backup contains an invalid job record.';
+    if (!job || !validId(job.id) || !text(job.projectNumber, 100, true) || !JOB_STATUSES.has(job.status) || !Array.isArray(job.tasks) || job.tasks.length > 200) return 'Backup contains an invalid job record.';
     const project = job.projectNumber.trim().toLowerCase();
     if (projectNumbers.has(project)) return `Backup contains duplicate project number ${job.projectNumber}.`;
     projectNumbers.add(project);
@@ -71,7 +72,13 @@ function validateBackupData(db, currentAdminId) {
       taskIds.add(task.id);
       if (Boolean(task.locked) !== (task.status === 'Completed')) return `Backup contains an inconsistent completion lock in ${job.projectNumber}.`;
       if (task.assignedTo && (!users.has(task.assignedTo) || users.get(task.assignedTo).enabled === false)) return `Backup contains a task assigned to an unavailable user in ${job.projectNumber}.`;
+      if (task.dueDate !== undefined && task.dueDate !== '' && !validDateOnly(task.dueDate)) return `Backup contains an invalid task due date in ${job.projectNumber}.`;
+      if (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length > 48 || new Set(task.dependsOn).size !== task.dependsOn.length || task.dependsOn.some(id => typeof id !== 'string' || id === task.id || !job.tasks.some(candidate => candidate.id === id)))) return `Backup contains an invalid task dependency in ${job.projectNumber}.`;
     }
+    const dependencyGraph = new Map(job.tasks.map(task => [task.id, Array.isArray(task.dependsOn) ? task.dependsOn : []]));
+    const visiting = new Set(); const visited = new Set();
+    const hasDependencyCycle = id => { if (visiting.has(id)) return true; if (visited.has(id)) return false; visiting.add(id); for (const dependency of dependencyGraph.get(id) || []) if (hasDependencyCycle(dependency)) return true; visiting.delete(id); visited.add(id); return false; };
+    if ([...dependencyGraph.keys()].some(hasDependencyCycle)) return `Backup contains a circular task dependency in ${job.projectNumber}.`;
   }
 
   for (const log of db.activityLogs) {
@@ -88,6 +95,9 @@ function validateBackupData(db, currentAdminId) {
     if (!notification || !validId(notification.id) || !users.has(notification.userId) || !job || !task || !validDate(notification.assignedAt)) return 'Backup contains an invalid assignment notification.';
     if (!notification.acknowledgedAt && task.assignedTo !== notification.userId) return 'Backup contains an active notification for a task no longer assigned to that employee.';
     if (notification.acknowledgedAt && !validDate(notification.acknowledgedAt)) return 'Backup contains an invalid notification acknowledgement date.';
+  }
+  for (const notification of persistentNotifications) {
+    if (!notification || !validId(notification.id) || !validId(notification.userId) || !['assignment','mention'].includes(notification.type) || !text(notification.title, 200, true) || !text(notification.message, 1200, true) || !validDate(notification.createdAt) || (notification.readAt !== null && notification.readAt !== undefined && !validDate(notification.readAt)) || !validId(notification.jobId) || !validId(notification.taskId)) return 'Backup contains an invalid personal notification record.';
   }
   return null;
 }

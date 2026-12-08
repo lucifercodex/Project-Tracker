@@ -79,3 +79,14 @@ test('pending notifications are private to the employee and can be acknowledged'
   assert.equal(pendingAssignmentNotifications(db, employee.id).length, 1);
   assert.equal(pendingAssignmentNotifications(db, 'other-user').length, 1);
 });
+
+
+test('an assigned custom task appended to an existing job creates an assignment notification', () => {
+  const before = job();
+  const after = structuredClone(before);
+  after.tasks.push({ id: 'custom-1', name: 'Additional QC Review', status: 'Not Started', assignedTo: employee.id });
+  const notifications = createAssignmentNotifications([before], [after], admin, { createId: () => 'asn-custom' });
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].taskId, 'custom-1');
+  assert.equal(notifications[0].taskName, 'Additional QC Review');
+});

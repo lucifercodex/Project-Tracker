@@ -5,7 +5,7 @@ const { createTypedDataBackup, validateTypedDataBackup } = require('../admin-dat
 
 const sample = {
   jobs: [{ id: 'job-1' }], forecastPlans: [{ month: '2027-01' }],
-  assignmentNotifications: [{ id: 'n-1' }], activityLogs: [{ id: 'a-1' }],
+  assignmentNotifications: [{ id: 'n-1' }], notifications: [{ id: 'ntf-1', userId: 'user-1', type: 'mention', title: 'Mention', message: 'Hello', jobId: 'job-1', taskId: 'task-1', createdAt: '2026-12-08T00:00:00.000Z', readAt: null }], activityLogs: [{ id: 'a-1' }],
   users: [{ id: 'user-1', passwordHash: 'hash', passwordSalt: 'salt' }],
   attendanceLogs: [{ id: 'att-1' }], sessions: [{ tokenHash: 'never-export' }]
 };
@@ -13,7 +13,7 @@ const sample = {
 test('Project Data export contains only project collections and excludes sessions/users', () => {
   const backup = createTypedDataBackup('projects', sample, '2026-12-06T00:00:00.000Z');
   assert.equal(backup.format, 'fiberops-project-data-backup');
-  assert.deepEqual(Object.keys(backup.data).sort(), ['activityLogs', 'assignmentNotifications', 'forecastPlans', 'jobs']);
+  assert.deepEqual(Object.keys(backup.data).sort(), ['activityLogs', 'assignmentNotifications', 'forecastPlans', 'jobs', 'notifications']);
   assert.equal(validateTypedDataBackup(backup, 'projects').error, undefined);
 });
 

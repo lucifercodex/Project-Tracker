@@ -3,7 +3,7 @@
 const TYPES = Object.freeze({
   projects: {
     format: 'fiberops-project-data-backup',
-    collections: ['jobs', 'forecastPlans', 'assignmentNotifications', 'activityLogs']
+    collections: ['jobs', 'forecastPlans', 'assignmentNotifications', 'notifications', 'activityLogs']
   },
   users: {
     format: 'fiberops-user-data-backup',
@@ -47,12 +47,12 @@ function validateTypedDataBackup(input, expectedType) {
 
   const data = {};
   for (const collection of definition.collections) {
-    const fallback = (expectedType === 'projects' && ['forecastPlans', 'assignmentNotifications'].includes(collection)) ? [] : undefined;
+    const fallback = (expectedType === 'projects' && ['forecastPlans', 'assignmentNotifications', 'notifications'].includes(collection)) ? [] : undefined;
     const value = source[collection] === undefined ? fallback : source[collection];
     if (!Array.isArray(value)) return { error: `Backup is missing the ${collection} collection.` };
     data[collection] = value;
   }
-  if (expectedType === 'projects' && (data.jobs.length > 10000 || data.activityLogs.length > 500000 || data.assignmentNotifications.length > 50000)) {
+  if (expectedType === 'projects' && (data.jobs.length > 10000 || data.activityLogs.length > 500000 || data.assignmentNotifications.length > 50000 || data.notifications.length > 50000)) {
     return { error: 'Project backup exceeds supported limits.' };
   }
   if (expectedType === 'users' && (data.users.length < 1 || data.users.length > 5000 || data.attendanceLogs.length > 500000)) {

@@ -1,12 +1,24 @@
-# FiberOps Task Logger — v2.0.1 (Web-only)
+# FiberOps Task Logger — v2.0.2 (Web-only)
 
-## v2.0.1 — Bulk Operations, Data Maintenance & Modern SaaS Refresh
+## v2.0.2 — Task Planning, Notifications, Reporting & Workflow Refinements
 
-- Adds Guidelines Export for all signed-in users and Admin-only Guidelines Backup, Restore and Clean Database. These data tools are isolated to Guidelines records; every destructive/restore operation creates a full pre-operation safety copy.
-- Adds Admin-only Activity Log maintenance: Clear All Activity Logs or clear records older than a selected date. The operation is confirmed, creates a pre-cleanup safety copy and records the action in a separate protected Admin audit trail.
-- Adds bulk task selection and actions: reassign, status update, priority update (Normal/Low/Medium/High/Critical), archive and restore. Bulk changes retain server-side permission enforcement and append-only activity auditing. Archived tasks are hidden from active task views and employee To-Do lists until restored.
-- Applies a Modern SaaS visual refresh across all modules, with balanced transitions, refined surfaces, clearer hierarchy, responsive layouts, light/dark theme styling and reduced-motion support.
-- Preserves the v2.0.0 Guidelines knowledge base and Admin login revocation, plus existing v1.4.8 functionality. Web-only; no Android package.
+- Adds manager-controlled individual task due dates and prerequisite dependencies. The server validates dates, same-job references, dependency cycles and completion blocking; all changes are recorded in Activity Log. The standard 48-task template remains intact, and Admin/Moderator can append audited custom tasks (maximum 200 tasks per job; existing tasks cannot be removed).
+- Adds advanced Jobs & Tasks filters and saved views for jobs and task lists, plus a manager-only Create Task quick action that appends audited custom tasks to an existing job. Saved views are stored in the current browser profile/device using local storage; they are not synced between devices.
+- Adds a persistent personal Notification Centre for task assignment and task-note @mention notifications, read/unread status and direct links to related work. Notifications are included in full and Project Data backups/restores.
+- Adds Monitoring custom date ranges, this-week/last-week and this-month/last-month comparisons, employee workload/completion comparison, delivery performance and planned-versus-actual reporting, plus CSV export of the selected report. Employee workload is a current assigned-task snapshot rather than a historical date-filtered metric.
+- Adds overdue and approaching-deadline risk indicators to Delivery Calendar, with links to the affected jobs.
+- Adds in-app shift-start Punch In and shift-end Punch Out reminders. At shift end, employees can punch out, snooze for five minutes or explicitly extend the shift; an extension is audited and additional time is calculated as overtime when Punch Out is recorded. These reminders require the employee to be signed in with the FiberOps app open and visible; they are not OS/email notifications.
+- Adds Guidelines duplicate warnings for matching County + State + Market records, full-field search including Special Requirements and per-user Important Guidelines bookmarks.
+- Adds Global Search across Jobs, Tasks and Guidelines, Quick Actions, collapsible mobile navigation, improved table sorting/column visibility, skeleton and empty states, responsive forms/modals, keyboard focus refinements and Escape-to-close/cancel behavior with unsaved-change confirmation.
+- Retains the existing Modern SaaS design, role checks, append-only activity history, Guidelines data controls, Admin audit safeguards, Delivery Calendar/Forecast behavior, avatars, and existing workflows. Web-only; no Android package.
+
+## Deployment and data compatibility
+
+Take a full workspace backup before deployment. Replace the app files in the existing GitHub repository and deploy to the existing Render service. Keep `.git`, `DATABASE_URL`, `SETUP_KEY` and the existing Neon project unchanged. The existing Neon PostgreSQL `fiberops_state` JSONB workspace is retained. New `notifications`, task `dueDate` / `dependsOn`, and per-user `favoriteGuidelineIds` fields are additive and default safely for existing records. No SQL table migration, account recreation, workspace reset or destructive migration is included. Do not point testing or cleanup operations at production data.
+
+## Verification
+
+Run `npm install`, then `npm run check`, `npm run test:unit` and `npm test` in a dependency-installed environment. `npm test` includes an HTTP integration test and requires Express, Socket.IO and PostgreSQL dependencies. Refer to `BUILD_VALIDATION.txt` for the exact checks run for this archive. Browser-level QA and production deployment are not performed by packaging alone.
 
 ## Deployment
 
@@ -17,6 +29,11 @@ Take a full workspace backup, then replace the app files in the existing GitHub 
 Run `npm run check`, `npm run test:unit` and `npm test` in a network-enabled environment after installing dependencies. `npm test` includes an HTTP integration test and requires the Express runtime dependency.
 
 ---
+
+
+---
+
+Historical release notes below.
 
 ## v1.4.7 — Profile initials and alphabetical user directory
 
