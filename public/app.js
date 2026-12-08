@@ -523,7 +523,7 @@
       if (event.key === 'Escape') {
         const root = document.getElementById('modal-root');
         if (root && !root.classList.contains('hidden')) { event.preventDefault(); if (shiftReminderModalOpen && activeShiftReminderType === 'punch-out' && activeShiftReminderKey) { try { const reminder = JSON.parse(localStorage.getItem(activeShiftReminderKey) || '{}'); reminder.snoozeUntil = Date.now() + 5 * 60 * 1000; localStorage.setItem(activeShiftReminderKey, JSON.stringify(reminder)); } catch (_) {} } shiftReminderModalOpen = false; activeShiftReminderType = ''; activeShiftReminderKey = ''; closeModal('confirm'); }
-        else { const nav = document.querySelector('.fiber-app-nav'); if (nav && nav.classList.contains('is-open')) nav.classList.remove('is-open'); }
+        else { const app = document.getElementById('app'); if (app?.classList.contains('fiber-mobile-open')) { app.classList.remove('fiber-mobile-open'); document.getElementById('mobile-nav-toggle')?.setAttribute('aria-expanded', 'false'); } }
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && currentSessionUser) { event.preventDefault(); openGlobalSearch(); }
     });
@@ -2164,69 +2164,91 @@
       const canManageShifts = u.role === 'Admin' || u.role === 'Moderator';
 
       const app = document.getElementById('app');
+      const sidebarCollapsed = localStorage.getItem('fiberops-sidebar-collapsed') === '1';
+      app.classList.toggle('fiber-sidebar-collapsed', sidebarCollapsed);
+      app.classList.remove('fiber-mobile-open');
+      const todoCount = getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
+      const navProfile = { id: 'profile', label: 'My Profile' };
+      const navGroups = [
+        { label: 'Workspace', items: [
+          { id: 'dashboard', label: 'Dashboard', detail: 'Monitoring & performance', icon: 'layout-dashboard' },
+          { id: 'jobs', label: 'Jobs & Tasks', detail: 'Projects and assignments', icon: 'folder-kanban' },
+          { id: 'todo', label: 'My To-Do', detail: 'Your assigned work', icon: 'list-checks', count: todoCount }
+        ]},
+        { label: 'Operations', items: [
+          { id: 'calendar', label: 'Delivery Calendar', detail: 'Committed deliveries', icon: 'calendar-days' },
+          { id: 'forecast', label: 'Forecast & Planning', detail: 'Targets and planning', icon: 'calendar-range' },
+          { id: 'attendance', label: 'Shifts & Overtime', detail: 'Attendance and shifts', icon: 'clock-3' }
+        ]},
+        { label: 'Resources', items: [
+          { id: 'guidelines', label: 'Guidelines', detail: 'Knowledge library', icon: 'book-open-check' }
+        ]},
+        { label: 'Administration', items: [
+          { id: 'activity', label: 'Activity Logs', detail: 'Workspace history', icon: 'history' },
+          ...(canManageShifts ? [{ id: 'admin', label: canManageUsers ? 'Admin Panel' : 'Assign Shifts', detail: 'Users and controls', icon: 'shield-check' }] : [])
+        ]}
+      ];
       const pageMarkup = `
-        <header class="fiber-app-header bg-white border-b border-slate-200 sticky top-0 z-30">
-          <div class="w-full px-4 sm:px-6 xl:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-3">
-              <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-50 to-cyan-50 border border-blue-100 flex items-center justify-center overflow-hidden shadow-sm"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" class="w-full h-full object-contain" /></div>
-              <div>
-                <h1 class="text-base font-bold text-slate-900 leading-tight">FiberOps Task Logger</h1>
-                <p class="text-xs text-slate-500 flex items-center gap-1.5">
-                  <span id="sync-status-dot" class="inline-block w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                  <span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live Sync Connected' : 'Reconnecting…'}</span>
-                  <span>• ${state.jobs.length} Jobs</span>
-                </p>
+        <header class="fiber-app-header sticky top-0 z-40">
+          <div class="fiber-topbar-inner w-full px-4 sm:px-6 xl:px-7 flex items-center justify-between gap-3">
+            <div class="fiber-brand-group flex items-center gap-3 min-w-0">
+              <button type="button" id="mobile-nav-toggle" class="fiber-mobile-nav-toggle" aria-label="Open navigation" aria-expanded="false" title="Open navigation"><i data-lucide="menu" class="w-5 h-5"></i></button>
+              <div class="fiber-brand-mark"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" /></div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2"><h1 class="fiber-brand-title truncate">FiberOps</h1><span class="fiber-brand-version">WORKSPACE</span></div>
+                <p class="fiber-brand-status"><span id="sync-status-dot" class="fiber-sync-dot ${connectionState === 'connected' ? 'is-connected' : 'is-pending'}"></span><span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : 'Reconnecting…'}</span><span class="fiber-brand-separator">·</span><span>${state.jobs.length} jobs</span></p>
               </div>
             </div>
 
-            <button type="button" id="mobile-nav-toggle" class="fiber-mobile-nav-toggle px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold" aria-expanded="false">☰ Menu</button>
-            <nav class="fiber-app-nav flex items-center gap-1 bg-slate-100 p-1 rounded-lg overflow-x-auto">
-              ${[
-                { id: 'profile', label: 'My Profile', icon: 'user-round' },
-                { id: 'jobs', label: 'Jobs & Tasks', icon: 'folder-kanban' },
-                { id: 'guidelines', label: 'Guidelines', icon: 'book-open-check' },
-                { id: 'todo', label: 'My To-Do', icon: 'list-checks' },
-                { id: 'dashboard', label: 'Monitoring', icon: 'bar-chart-3' },
-                { id: 'calendar', label: 'Delivery Calendar', icon: 'calendar-days' },
-                { id: 'forecast', label: 'Forecast & Planning', icon: 'calendar-range' },
-                { id: 'activity', label: 'Activity Log', icon: 'history' },
-                { id: 'attendance', label: 'Shifts & OT', icon: 'clock' },
-                ...(canManageShifts ? [{ id: 'admin', label: canManageUsers ? 'Users & Shifts' : 'Assign Shifts', icon: 'users' }] : [])
-              ].map(t => `
-                <button data-tab="${t.id}" class="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition ${state.activeTab === t.id ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
-                  <i data-lucide="${t.icon}" class="w-3.5 h-3.5"></i>
-                  ${t.label}
-                  ${t.id === 'todo' ? `<span data-header-todo-count class="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] ${state.activeTab === 'todo' ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'}">${getMyTodoTasks().filter(item => item.task.status !== 'Completed').length}</span>` : ''}
-                </button>
-              `).join('')}
-            </nav>
-
-            <div class="flex items-center gap-2 fiber-header-actions">
-              <button type="button" id="global-search-btn" title="Search FiberOps (Ctrl+K)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold">⌕ Search</button>
-              <button type="button" id="notification-center-btn" title="Notification Centre" class="relative px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold">♧ Inbox${notificationCount() ? `<span class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] flex items-center justify-center">${notificationCount()}</span>` : ''}</button>
-              ${canManageUsers ? `<button id="export-workspace-excel" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Export Excel</span></button>` : ''}
-              <button id="punch-btn" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${openPunch ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
-                <i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-3.5 h-3.5"></i>
-                ${openPunch ? 'Punch Out' : 'Punch In'}
-              </button>
-              <button id="switch-user-btn" class="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs">
-                <span class="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">${esc(u.initials)}</span>
-                <span class="font-semibold text-slate-800">${esc(u.name)}</span>
-                <span class="font-mono text-[11px] text-slate-500">${esc(u.employeeId)}</span>
-                <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">${u.role}</span>
-                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400"></i>
-              </button>
-              <button id="theme-toggle-btn" title="Switch day/night mode" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold"></button>
-              <button id="self-password-btn" title="Change your password" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold"><i data-lucide="key-round" class="w-4 h-4"></i><span class="hidden sm:inline">Password</span></button>
-              <button id="signout-btn" title="Sign Out" class="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 text-slate-600 text-xs">
-                <i data-lucide="power" class="w-4 h-4"></i>
-              </button>
+            <div class="fiber-header-actions flex items-center gap-2 min-w-0">
+              <button type="button" id="global-search-btn" title="Search FiberOps (Ctrl+K)" class="fiber-header-control fiber-search-control"><i data-lucide="search" class="w-4 h-4"></i><span>Search</span><kbd>Ctrl K</kbd></button>
+              <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="inbox" class="w-4 h-4"></i><span class="fiber-header-control-label">Inbox</span>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
+              ${canManageUsers ? `<button id="export-workspace-excel" class="fiber-header-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Excel</span></button>` : ''}
+              <button id="punch-btn" class="fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${openPunch ? 'Punch Out' : 'Punch In'}</span></button>
+              <button id="switch-user-btn" title="${esc(u.name)} · ${esc(u.employeeId)} · ${esc(u.role)}" class="fiber-account-control"><span class="fiber-account-avatar">${esc(u.initials)}</span><span class="fiber-account-name">${esc(u.name)}</span><span class="fiber-account-role">${esc(u.role)}</span><i data-lucide="chevron-down" class="w-3.5 h-3.5"></i></button>
+              <span class="fiber-header-divider" aria-hidden="true"></span>
             </div>
           </div>
           <div class="fiber-global-progress ${savesPending > 0 ? 'is-active' : ''}"><span></span></div>
         </header>
 
-        <main id="fiber-main-content" class="fiber-app-main flex-1 w-full max-w-none min-w-0 px-3 sm:px-5 xl:px-8 2xl:px-10 py-4 sm:py-6">
+        <aside class="fiber-sidebar" aria-label="Primary navigation">
+          <div class="fiber-sidebar-topline">
+            <span class="fiber-sidebar-caption">NAVIGATION</span>
+            <button type="button" id="sidebar-collapse-toggle" class="fiber-sidebar-collapse" title="Collapse sidebar" aria-label="Collapse sidebar"><i data-lucide="panel-left-close" class="w-4 h-4"></i></button>
+          </div>
+          <nav class="fiber-app-nav custom-scroll" aria-label="Main navigation">
+            ${navGroups.map(group => `
+              <section class="fiber-nav-group">
+                <h2 class="fiber-sidebar-section-label">${group.label}</h2>
+                <div class="fiber-nav-group-items">
+                  ${group.items.map(item => `
+                    <button type="button" data-tab="${item.id}" title="${item.label}${item.detail ? ` · ${item.detail}` : ''}" aria-current="${state.activeTab === item.id ? 'page' : 'false'}" class="fiber-sidebar-link ${state.activeTab === item.id ? 'is-active' : ''}">
+                      <span class="fiber-sidebar-link-icon"><i data-lucide="${item.icon}" class="w-[18px] h-[18px]"></i></span>
+                      <span class="fiber-sidebar-link-text">${item.label}</span>
+                      ${item.count !== undefined ? `<span data-header-todo-count class="fiber-sidebar-count">${item.count}</span>` : ''}
+                    </button>
+                  `).join('')}
+                </div>
+              </section>
+            `).join('')}
+          </nav>
+          <div class="fiber-sidebar-footer">
+            <button type="button" data-tab="${navProfile.id}" title="${navProfile.label}" aria-current="${state.activeTab === navProfile.id ? 'page' : 'false'}" class="fiber-sidebar-profile ${state.activeTab === navProfile.id ? 'is-active' : ''}">
+              <span class="fiber-account-avatar">${esc(u.initials)}</span>
+              <span class="fiber-sidebar-profile-text"><strong>${esc(u.name)}</strong><small>${navProfile.label}</small></span>
+              <i data-lucide="chevron-right" class="w-4 h-4 fiber-sidebar-profile-chevron"></i>
+            </button>
+            <div class="fiber-sidebar-footer-actions" aria-label="Personal settings">
+              <button id="theme-toggle-btn" title="Switch day/night mode" class="fiber-sidebar-tool" aria-label="Switch theme"></button>
+              <button id="self-password-btn" title="Change your password" class="fiber-sidebar-tool" aria-label="Change password"><i data-lucide="key-round" class="w-4 h-4"></i></button>
+              <button id="signout-btn" title="Sign Out" class="fiber-sidebar-tool fiber-signout-control" aria-label="Sign out"><i data-lucide="power" class="w-4 h-4"></i></button>
+            </div>
+          </div>
+        </aside>
+        <button type="button" id="fiber-sidebar-backdrop" class="fiber-sidebar-backdrop" aria-label="Close navigation"></button>
+
+        <main id="fiber-main-content" class="fiber-app-main min-w-0">
           ${state.activeTab === 'profile' ? renderProfileTab() : ''}
           ${state.activeTab === 'jobs' ? renderJobsTab(canCreateJob) : ''}
           ${state.activeTab === 'guidelines' ? renderGuidelinesTab() : ''}
@@ -4293,7 +4315,29 @@ function openGuidelineForm(id = null) {
     // =========================================================================
     function bindEvents() {
       configureInteractiveTables();
-      document.getElementById('mobile-nav-toggle')?.addEventListener('click', () => { const nav=document.querySelector('.fiber-app-nav'); if(nav){const open=nav.classList.toggle('is-open');document.getElementById('mobile-nav-toggle').setAttribute('aria-expanded',String(open));} });
+      const appShell = document.getElementById('app');
+      const mobileNavToggle = document.getElementById('mobile-nav-toggle');
+      const closeMobileNavigation = () => {
+        appShell?.classList.remove('fiber-mobile-open');
+        mobileNavToggle?.setAttribute('aria-expanded', 'false');
+      };
+      mobileNavToggle?.addEventListener('click', () => {
+        const open = appShell?.classList.toggle('fiber-mobile-open') || false;
+        mobileNavToggle.setAttribute('aria-expanded', String(open));
+      });
+      document.getElementById('fiber-sidebar-backdrop')?.addEventListener('click', closeMobileNavigation);
+      document.getElementById('sidebar-collapse-toggle')?.addEventListener('click', () => {
+        if (!appShell) return;
+        const collapsed = appShell.classList.toggle('fiber-sidebar-collapsed');
+        localStorage.setItem('fiberops-sidebar-collapsed', collapsed ? '1' : '0');
+        const button = document.getElementById('sidebar-collapse-toggle');
+        if (button) {
+          button.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+          button.setAttribute('aria-label', button.title);
+          button.innerHTML = `<i data-lucide="${collapsed ? 'panel-left-open' : 'panel-left-close'}" class="w-4 h-4"></i>`;
+          if (window.lucide) lucide.createIcons();
+        }
+      });
       document.getElementById('global-search-btn')?.addEventListener('click', openGlobalSearch);
       document.getElementById('notification-center-btn')?.addEventListener('click', openNotificationCenter);
       document.getElementById('guideline-add')?.addEventListener('click',()=>openGuidelineForm());
@@ -4336,7 +4380,12 @@ function openGuidelineForm(id = null) {
       document.querySelectorAll('[data-guideline-edit]').forEach(b=>b.addEventListener('click',()=>openGuidelineForm(b.dataset.guidelineEdit)));
       document.querySelectorAll('[data-guideline-delete]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Delete this guideline permanently?'))return;try{const result=await apiRequest(`/api/guidelines/${encodeURIComponent(b.dataset.guidelineDelete)}`,{method:'DELETE'});applyServerState(result.state,true);closeModal();render();showToast('Guideline deleted.');}catch(err){showToast(err.message,'error');}}));
       document.querySelectorAll('[data-tab]').forEach(b => {
-        b.onclick = () => { state.activeTab = b.dataset.tab; saveState(false); render(); };
+        b.onclick = () => {
+          closeMobileNavigation();
+          state.activeTab = b.dataset.tab;
+          saveState(false);
+          render();
+        };
       });
       document.querySelectorAll('[data-calendar-nav]').forEach(button => {
         button.onclick = () => {

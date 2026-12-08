@@ -1,19 +1,21 @@
-# FiberOps Task Logger — v2.2.0 (Web-only)
+# FiberOps Task Logger — v2.2.2 (Web-only)
 
-## v2.2.0 — Premium Enterprise Visual Overhaul
+## v2.2.2 — FiberOps Horizon Workspace Redesign
 
-- Applies a shared enterprise visual system to the authenticated workspace: refined typography, spacing, surfaces, cards, tables, form controls, dialogs, status controls and notifications.
-- Reworks the authenticated header into a two-row workspace layout, separating page navigation from operational controls.
-- Refines Light and Dark theme surfaces, borders, text contrast, controls, hover states and keyboard focus feedback.
-- Improves responsive header/navigation behavior and adds reduced-motion handling.
-- Jobs & Tasks Card View uses consistent card heights and a reserved team row so jobs with and without assignees align evenly; the separate Delete control stays at the lower-right.
-- Removes the global **+ Actions / Quick Actions** button and menu as explicitly requested. No replacement global Quick Actions control is introduced.
+- Replaces the horizontal multi-page navigation with a persistent left sidebar grouped into Workspace, Operations, Resources and Administration.
+- Adds desktop sidebar collapse/expand with a saved per-browser preference and a responsive mobile off-canvas drawer with backdrop and Escape-key dismissal.
+- Simplifies the top utility bar to brand/sync status, Search, Inbox, authorized Excel export, Punch In/Out and account switching.
+- Moves Theme, Password and Sign Out to the sidebar personal-settings area while retaining their existing handlers.
+- Applies a shared Horizon visual system to dashboard panels, cards, tables, filters, forms, dialogs, notifications, typography, spacing and surfaces.
+- Refines Light and Dark theme surfaces independently, including sidebar, topbar, form controls, tables and hover states.
+- Jobs & Tasks Card View uses consistent card heights and a reserved team row; clicking the card opens details, while the independent Delete control remains at the lower-right.
+- Removes the global **+ Actions / Quick Actions** button and menu. No replacement global Quick Actions control is introduced.
 - Retains authorized custom-task creation contextually inside Jobs & Tasks through **Add Custom Task**, beside **New Job**.
-- Retains the operational features, permissions, backup workflows, notifications, calendar/forecast behavior and Neon JSONB persistence from the v2.0.2 baseline.
+- Retains the operational features, permissions, backup workflows, notifications, calendar/forecast behavior and Neon JSONB persistence from the approved v2.2.0 baseline.
 
 ## Compatibility and data safety
 
-This is a web-only application update. The 2.2.0 visual overhaul does not add a database migration, reset the workspace, recreate accounts or modify production data. Keep the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY` unchanged. Take a Full Workspace Backup before deployment and use a staging environment with a separate test workspace for acceptance checks.
+This is a web-only application update. The 2.2.2 visual overhaul does not add a database migration, reset the workspace, recreate accounts or modify production data. Keep the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY` unchanged. Take a Full Workspace Backup before deployment and use a staging environment with a separate test workspace for acceptance checks.
 
 ## Verification status
 
@@ -21,7 +23,7 @@ This is a web-only application update. The 2.2.0 visual overhaul does not add a 
 - `npm run test:unit` — 185 passed, 0 failed.
 - `npm test` — 185 passed, 1 HTTP integration test failed to start because Express is declared but not installed in this build workspace (`Cannot find module 'express'`); the test server did not start.
 - Python HTML parser — passed.
-- Final ZIP integrity — checked after the release archive was assembled.
+- Final ZIP integrity — verified after archive assembly.
 - Browser visual QA, Render staging and live Neon verification — not performed in this environment.
 
 To run the full verification in a dependency-enabled environment, install the declared dependencies and run `npm run check`, `npm run test:unit` and `npm test`. Do not use production Neon credentials for integration tests.

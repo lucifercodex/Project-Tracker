@@ -1,5 +1,28 @@
 # Changelog
 
+## FiberOps 2.2.2 — Horizon Workspace Redesign
+
+- Promoted the approved FiberOps Horizon visual overhaul to release version 2.2.2.
+- Added persistent collapsible desktop sidebar navigation and a responsive mobile drawer with backdrop and Escape-key dismissal.
+- Simplified the top utility bar and moved theme, password and sign-out controls into the sidebar personal-settings area while preserving their existing handlers.
+- Applied the Horizon visual system across dashboard surfaces, cards, tables, filters, controls, forms, dialogs and notifications, with separate Light and Dark theme refinements.
+- Kept the global **+ Actions / Quick Actions** button and menu removed; no replacement global Quick Actions control is included.
+- Preserved Jobs & Tasks card interactions: entire card opens details, cards use consistent sizing, and the separate Delete control remains at the lower-right.
+- Preserved current application workflows, permissions, existing workspace storage and Neon data; no database migration or reset.
+- Updated static asset cache keys to release 2.2.2.
+
+## FiberOps 2.2.0 — Horizon Workspace Redesign
+
+- Reorganized the authenticated application into a persistent left-side workspace navigation and a clean top utility bar.
+- Added desktop sidebar collapse/expand with a per-browser saved preference.
+- Added a responsive off-canvas mobile navigation drawer with backdrop and Escape-key dismissal.
+- Grouped existing pages into Workspace, Operations, Resources and Administration without changing role visibility or tab destinations.
+- Refined the dashboard, content surfaces, cards, tables, filters, controls and typography through a shared Horizon visual layer.
+- Preserved the removed global Quick Actions control; no replacement quick-action menu was introduced.
+- Preserved full-card job navigation, equal card sizing and the independent bottom-right Delete action.
+- Preserved existing data models, permissions, and operational workflows.
+- Updated the application script cache key to `2.2.0.3`.
+
 ## 2.2.0 — Uniform Job Cards
 - Standardized Jobs & Tasks Card View sizing so cards align consistently across the grid.
 - Reserved a consistent team/avatar row for jobs without assigned employees.

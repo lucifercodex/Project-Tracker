@@ -1,32 +1,33 @@
-FiberOps Web v2.2.0 — Refreshed Release ZIP Validation
+FiberOps Web v2.2.2 — FiberOps Horizon Release Validation
 
-Baseline: User-provided FiberOps-Neon-Free-v2.0.2.zip
-Release: FiberOps-Neon-Free-v2.2.0.zip
+Baseline: Approved FiberOps-Neon-Free-v2.2.0.zip (including approved card-interaction and uniform-card refinements)
+Release: FiberOps-Neon-Free-v2.2.2.zip
 Distribution: Web-only
 
-Included 2.2.0 updates:
-- Premium enterprise visual overhaul across the shared application shell and common UI surfaces.
-- Removed the global + Actions / Quick Actions toolbar button and global menu; no replacement global quick-actions control was added.
-- Preserved authorized custom-task creation contextually within Jobs & Tasks.
-- Removed the Open Details button from Jobs & Tasks Card View.
-- Clicking a job card opens its job details. Enter and Space also activate a focused card.
-- Added restrained card hover elevation/accent feedback, focus styling and reduced-motion handling in Light and Dark themes.
-- Kept the Admin/Moderator delete control outside the clickable card surface as a separate action, anchored at the lower-right corner.
-- Normalized card heights across the grid and reserved a consistent team/avatar row for jobs without assigned employees.
-- Updated the app.js cache key to 2.2.0.2.
+Included release updates:
+- Promoted the approved FiberOps Horizon visual redesign to release version 2.2.2.
+- Replaced the prior horizontal navigation layout with a persistent left sidebar grouped into Workspace, Operations, Resources and Administration.
+- Added desktop sidebar collapse/expand with browser-local preference storage.
+- Added responsive mobile off-canvas navigation with backdrop and Escape-key dismissal.
+- Simplified the top utility bar and moved Profile, Theme, Password and Sign Out into the sidebar footer/personal-settings area while retaining existing handlers.
+- Applied Horizon design tokens and shared visual styling to the dashboard, panels, cards, tables, filters, inputs, forms, dialogs and notifications.
+- Refined Light and Dark theme surfaces independently, including sidebar, topbar, controls, tables, borders, hover states and contrast.
+- Kept the global + Actions / Quick Actions button and menu removed; no replacement global Quick Actions feature is included.
+- Preserved contextual Add Custom Task in Jobs & Tasks for authorized users.
+- Preserved Jobs & Tasks Card View interactions: clicking the card opens Job Details; cards share consistent sizing and reserved team/avatar layout; Delete remains a separate lower-right action.
+- Updated static assets: output-path.js?v=2.2.2, calendar-utils.js?v=2.2.2 and app.js?v=2.2.2.1.
 
 Completed checks:
 - `npm run check` — passed.
 - `npm run test:unit` — 185 passed, 0 failed.
-- `npm test` — 185 passed, 1 HTTP integration test could not start because the `express` dependency is unavailable in this build workspace (`Cannot find module 'express'`).
-- Attempted dependency installation with npm; the registry could not be resolved (`EAI_AGAIN registry.npmjs.org`), so the integration test could not be rerun with dependencies installed.
-- Python HTMLParser — passed for `public/index.html`.
-- Static regression coverage verifies the global Quick Actions control is removed, contextual custom-task creation remains, the Card View Open Details button is absent, whole-card opening and keyboard activation are present, card rows use uniform sizing with a reserved team slot, and Delete remains a separate lower-right action.
-- ZIP archive integrity and extracted file count verified after packaging.
+- `npm test` — 185 passed, 1 HTTP integration test failed to start because the Express dependency is not installed in the build workspace (`Cannot find module 'express'`). The integration test server did not start; this is an environment blocker, not a passing integration test.
+- Python HTMLParser — passed.
+- Inline CSS parser (tinycss2) — passed; 0 parse errors.
+- ZIP integrity — passed (`unzip -t`); 88 application files in the packaged release.
 
 Not completed:
-- Browser-level visual QA and screenshot review.
-- Full HTTP integration execution in a dependency-installed environment.
+- Browser-level visual QA and screenshot review; Chromium screenshot rendering did not complete in this environment.
+- HTTP integration execution in a dependency-installed environment.
 - Render staging, production deployment or live Neon verification.
 
 Data and deployment safety:
@@ -35,6 +36,6 @@ Data and deployment safety:
 - Take a full workspace backup and validate in staging before production deployment.
 
 Distribution notes:
-- Web-only package; no Android source or APK included.
-- Install dependencies in the deployment environment using the declared package.json dependencies.
-- Keep node_modules out of the release ZIP; the deployment platform should install declared dependencies.
+- Web-only package; no Android project or APK included.
+- `node_modules`, `.git`, `.env` and local data are excluded from the archive.
+- Render/Docker install the declared production dependencies from `package.json`.

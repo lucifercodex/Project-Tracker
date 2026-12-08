@@ -1,6 +1,6 @@
-# FiberOps Web v2.2.0 — Staging & Deployment Checklist
+# FiberOps Web v2.2.2 — Staging & Deployment Checklist
 
-This checklist is for validating the packaged v2.2.0 update before promoting it to the existing Render production service. Packaging does not itself constitute browser QA or production verification.
+This checklist is for validating the packaged v2.2.2 update before promoting it to the existing Render production service. Packaging does not itself constitute browser QA or production verification.
 
 ## Before deployment
 1. Sign in as Admin and download a **Full Workspace Backup**.
@@ -9,7 +9,7 @@ This checklist is for validating the packaged v2.2.0 update before promoting it 
 4. Confirm `/healthz` reports healthy and sign in using test accounts for Admin, Moderator and Employee roles.
 5. Verify existing Jobs, Tasks, Guidelines, users, attendance, avatars, forecasts, Activity Logs, notifications and settings remain present.
 
-## 2.2.0 visual acceptance checks
+## 2.2.2 Horizon visual acceptance checks
 6. **Header:** Confirm the logo and application title remain clear, primary navigation is on the first row, operational controls are on the second row, and controls do not collide at common desktop widths.
 7. **Quick Actions removal:** Confirm the `+ Actions` button and its global menu are absent. Do not add another global Quick Actions button or menu. Confirm authorized Admin/Moderator users can still add a custom task contextually from Jobs & Tasks.
 8. **Responsive navigation:** Test the collapsible navigation at 320px, 375px, 390px, 768px, 1024px and 1440px widths. Confirm active navigation, badges and long labels remain usable.

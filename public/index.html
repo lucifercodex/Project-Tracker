@@ -665,7 +665,7 @@
     }
 
 
-    /* FiberOps 2.2.0 — premium enterprise visual system. This layer intentionally
+    /* FiberOps 2.2.2 — Horizon premium enterprise visual system. This layer intentionally
        restyles existing components without changing task, attendance or data rules. */
     :root {
       --fiber-page: #f4f7fb;
@@ -1156,6 +1156,384 @@
       #app button:not(:disabled):hover,
       #modal-root button:not(:disabled):hover { transform: none !important; }
     }
+
+
+    /* FiberOps Horizon — workspace shell, sidebar navigation and premium surfaces. */
+    :root {
+      --horizon-bg: #f3f6fb;
+      --horizon-panel: #ffffff;
+      --horizon-panel-soft: #f7f9fc;
+      --horizon-border: #e2e8f1;
+      --horizon-text: #17243a;
+      --horizon-muted: #718096;
+      --horizon-blue: #3478e5;
+      --horizon-blue-soft: #eaf2ff;
+      --horizon-sidebar: #ffffff;
+      --horizon-sidebar-muted: #8290a5;
+      --horizon-shadow: 0 8px 28px rgba(23, 44, 78, .055);
+      --horizon-shadow-hover: 0 16px 34px rgba(23, 44, 78, .10);
+      --horizon-header-height: 72px;
+    }
+    body.bg-slate-50 { background: var(--horizon-bg) !important; color: var(--horizon-text); }
+    #app {
+      display: grid !important;
+      grid-template-columns: 252px minmax(0, 1fr);
+      grid-template-rows: var(--horizon-header-height) minmax(0, 1fr);
+      align-items: stretch;
+      min-height: 100vh;
+      background: var(--horizon-bg);
+      color: var(--horizon-text);
+    }
+    #app > .fiber-app-header {
+      grid-column: 1 / -1;
+      grid-row: 1;
+      position: sticky;
+      top: 0;
+      height: var(--horizon-header-height);
+      min-height: var(--horizon-header-height);
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      background: rgba(255,255,255,.94);
+      border: 0;
+      border-bottom: 1px solid var(--horizon-border);
+      box-shadow: 0 4px 18px rgba(23,44,78,.035);
+      backdrop-filter: blur(20px) saturate(1.25);
+      -webkit-backdrop-filter: blur(20px) saturate(1.25);
+    }
+    #app > .fiber-app-header > .fiber-topbar-inner {
+      width: 100%;
+      max-width: none;
+      height: 100%;
+      min-height: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+      gap: clamp(.65rem, 1.4vw, 1.25rem);
+    }
+    #app .fiber-brand-group { flex: 0 0 auto; min-width: 210px; }
+    #app .fiber-brand-mark {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      border-radius: 13px;
+      overflow: hidden;
+      background: linear-gradient(145deg,#eff6ff,#dff4ff);
+      border: 1px solid #d7e7fb;
+      box-shadow: 0 3px 10px rgba(52,120,229,.10);
+    }
+    #app .fiber-brand-mark img { width: 100%; height: 100%; object-fit: contain; }
+    #app .fiber-brand-title { color: #18263d; font-size: 17px; line-height: 1.15; letter-spacing: -.045em; font-weight: 800; }
+    #app .fiber-brand-version { padding: 3px 6px; border: 1px solid #dce7f6; border-radius: 5px; color: #7890b0; background: #f5f8fd; font-size: 8px; font-weight: 800; letter-spacing: .12em; }
+    #app .fiber-brand-status { display: flex; align-items: center; gap: 6px; color: #78879d; font-size: 10px; font-weight: 600; margin-top: 4px; white-space: nowrap; }
+    #app .fiber-sync-dot { display: inline-block; width: 7px; height: 7px; border-radius: 999px; background: #d69b35; box-shadow: 0 0 0 3px rgba(214,155,53,.12); flex: 0 0 auto; }
+    #app .fiber-sync-dot.is-connected { background: #1bb981; box-shadow: 0 0 0 3px rgba(27,185,129,.13); }
+    #app .fiber-sync-dot.is-pending { animation: fiber-status-glow 1.8s ease-in-out infinite; }
+    #app .fiber-brand-separator { color: #c3cddd; }
+    #app .fiber-header-actions { margin-left: auto; justify-content: flex-end; flex: 0 1 auto; }
+    #app .fiber-header-control,
+    #app .fiber-header-icon-control,
+    #app .fiber-punch-control,
+    #app .fiber-account-control {
+      min-height: 38px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 0 11px;
+      border: 1px solid #e0e7f0;
+      border-radius: 10px;
+      background: #fff;
+      color: #52637a;
+      font-size: 11px;
+      line-height: 1;
+      font-weight: 700;
+      white-space: nowrap;
+      box-shadow: 0 1px 2px rgba(18,37,64,.025);
+      transition: background .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,transform .18s ease;
+    }
+    #app .fiber-header-control:hover,
+    #app .fiber-header-icon-control:hover,
+    #app .fiber-account-control:hover { border-color: #bdd0eb; background: #f8fbff; color: #245db3; box-shadow: 0 4px 12px rgba(35,88,158,.07); }
+    #app .fiber-search-control { background: #f8fafd; min-width: 112px; justify-content: flex-start; }
+    #app .fiber-search-control kbd { margin-left: auto; padding: 3px 5px; border: 1px solid #e1e8f1; border-radius: 5px; color: #97a4b7; background: #fff; font-size: 9px; font-weight: 600; }
+    #app .fiber-header-icon-control { width: 38px; min-width: 38px; padding: 0; position: relative; }
+    #app .fiber-notification-count { position: absolute; top: -6px; right: -6px; min-width: 17px; height: 17px; padding: 0 4px; border: 2px solid #fff; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; background: #ef476f; color: white; font-size: 9px; font-weight: 800; }
+    #app .fiber-export-control { color: #14764f; background: #edf9f3; border-color: #caead9; }
+    #app .fiber-export-control:hover { background: #e2f5eb; border-color: #a8ddc2; color: #0b6843; }
+    #app .fiber-punch-control { padding: 0 13px; color: white; border-color: transparent; background: #16865d; box-shadow: 0 4px 12px rgba(22,134,93,.13); }
+    #app .fiber-punch-control.is-punched-in { background: #df3154; box-shadow: 0 4px 12px rgba(223,49,84,.13); }
+    #app .fiber-punch-control:hover { color: white; filter: brightness(.97); transform: translateY(-1px); }
+    #app .fiber-account-control { gap: 8px; padding: 0 9px 0 6px; max-width: 220px; }
+    #app .fiber-account-avatar { width: 25px; height: 25px; min-width: 25px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; background: linear-gradient(145deg,#3478e5,#2054bc); font-size: 9px; font-weight: 800; box-shadow: 0 2px 6px rgba(52,120,229,.18); }
+    #app .fiber-account-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+    #app .fiber-account-role { padding: 4px 6px; border-radius: 5px; color: #49617e; background: #edf2f8; font-size: 9px; }
+    #app .fiber-header-divider { height: 25px; width: 1px; background: #e5eaf1; margin: 0 2px; }
+    #app .fiber-header-icon-control#theme-toggle-btn span { display: none; }
+    #app .fiber-mobile-nav-toggle { display: none; width: 38px; height: 38px; min-width: 38px; align-items: center; justify-content: center; border: 1px solid #e1e7f0; border-radius: 10px; color: #52637a; background: #fff; }
+
+    #app > .fiber-sidebar {
+      grid-column: 1;
+      grid-row: 2;
+      position: sticky;
+      top: var(--horizon-header-height);
+      height: calc(100vh - var(--horizon-header-height));
+      min-height: 0;
+      width: 252px;
+      display: flex;
+      flex-direction: column;
+      padding: 18px 12px 14px;
+      background: var(--horizon-sidebar);
+      border-right: 1px solid var(--horizon-border);
+      overflow: hidden;
+      z-index: 20;
+      transition: width .22s ease, transform .24s cubic-bezier(.2,.8,.2,1),background .2s ease,border-color .2s ease;
+    }
+    #app .fiber-sidebar-topline { display: flex; align-items: center; justify-content: space-between; min-height: 27px; padding: 0 8px; margin-bottom: 13px; }
+    #app .fiber-sidebar-caption { color: #9aa7b9; font-size: 9px; letter-spacing: .15em; font-weight: 800; }
+    #app .fiber-sidebar-collapse { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 8px; color: #8b99ad; background: transparent; }
+    #app .fiber-sidebar-collapse:hover { color: #245db3; background: #f0f5fc; border-color: #e2ebf7; }
+    #app .fiber-app-nav { width: 100%; max-width: none; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 17px; padding: 0 1px 12px; border: 0; border-radius: 0; background: transparent; overflow-x: hidden; overflow-y: auto; }
+    #app .fiber-nav-group { display: flex; flex-direction: column; gap: 6px; }
+    #app .fiber-sidebar-section-label { margin: 0 9px 3px; color: #9aa7b9; font-size: 9px; font-weight: 800; line-height: 1.5; letter-spacing: .14em; text-transform: uppercase; }
+    #app .fiber-nav-group-items { display: grid; gap: 3px; }
+    #app .fiber-sidebar-link { width: 100%; min-height: 42px; display: flex; align-items: center; gap: 11px; padding: 0 10px; border: 1px solid transparent; border-radius: 10px; color: #65758c; background: transparent; text-align: left; font-size: 11px; font-weight: 650; transition: color .16s ease,background .16s ease,border-color .16s ease,transform .16s ease; }
+    #app .fiber-sidebar-link:hover { color: #285fae; background: #f5f8fd; border-color: #eaf0f8; transform: translateX(2px); }
+    #app .fiber-sidebar-link.is-active { color: #1e5bb6; background: linear-gradient(100deg,#eaf2ff,#f2f7ff); border-color: #dce9fb; box-shadow: inset 3px 0 0 #3478e5; }
+    #app .fiber-sidebar-link-icon { width: 24px; min-width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; color: #8998ac; }
+    #app .fiber-sidebar-link.is-active .fiber-sidebar-link-icon { color: #3478e5; }
+    #app .fiber-sidebar-link-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #app .fiber-sidebar-count { margin-left: auto; min-width: 19px; height: 19px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; color: #49617e; background: #e9eef5; font-size: 9px; font-weight: 800; }
+    #app .fiber-sidebar-link.is-active .fiber-sidebar-count { color: #1d5dbb; background: #d7e8ff; }
+    #app .fiber-sidebar-footer { margin-top: auto; padding-top: 12px; border-top: 1px solid #edf1f6; }
+    #app .fiber-sidebar-footer-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin-top: 7px; }
+    #app .fiber-sidebar-tool { min-width: 0; height: 34px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #e3eaf3; border-radius: 9px; color: #78899f; background: #fff; }
+    #app .fiber-sidebar-tool:hover { color: #245db3; background: #f4f8fe; border-color: #cddcf0; }
+    #app .fiber-sidebar-tool span { display: none; }
+    #app .fiber-sidebar-tool.fiber-signout-control:hover { color: #d43c59; background: #fff5f6; border-color: #f2ccd3; }
+    #app .fiber-sidebar-profile { width: 100%; min-height: 54px; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: 1px solid transparent; border-radius: 11px; background: transparent; text-align: left; }
+    #app .fiber-sidebar-profile:hover, #app .fiber-sidebar-profile.is-active { border-color: #e2eaf5; background: #f7f9fc; }
+    #app .fiber-sidebar-profile-text { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
+    #app .fiber-sidebar-profile-text strong { overflow: hidden; color: #40516a; font-size: 10px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+    #app .fiber-sidebar-profile-text small { color: #94a2b6; font-size: 9px; }
+    #app .fiber-sidebar-profile-chevron { color: #9aa8bb; }
+    #app > .fiber-sidebar-backdrop { display: none; }
+    #app > .fiber-app-main {
+      grid-column: 2;
+      grid-row: 2;
+      width: 100%;
+      max-width: none;
+      min-width: 0;
+      min-height: calc(100vh - var(--horizon-header-height));
+      padding: clamp(18px,2.2vw,32px) clamp(18px,2.6vw,38px) 42px;
+      background: var(--horizon-bg);
+      color: var(--horizon-text);
+      animation: fiber-page-in .28s ease both;
+    }
+    #app .fiber-app-main h2 { color: var(--horizon-text); font-weight: 780; letter-spacing: -.045em; }
+    #app .fiber-app-main h3 { letter-spacing: -.025em; }
+    #app .fiber-app-main .bg-white.rounded-xl.border,
+    #app .fiber-app-main .bg-white.rounded-2xl.border,
+    #app .fiber-app-main .fiber-data-panel,
+    #app .fiber-app-main .fiber-chart-panel,
+    #app .fiber-app-main .fiber-kpi-card,
+    #app .fiber-app-main .fiber-guideline-card,
+    #app .fiber-app-main .fiber-job-card {
+      border-color: var(--horizon-border);
+      border-radius: 15px;
+      box-shadow: var(--horizon-shadow);
+    }
+    #app .fiber-app-main .fiber-kpi-card { min-height: 132px; padding: 18px; }
+    #app .fiber-app-main .fiber-chart-panel { border-radius: 16px; }
+    #app .fiber-app-main .fiber-data-panel { border-radius: 16px; }
+    #app .fiber-app-main input:not([type="checkbox"]):not([type="radio"]),
+    #app .fiber-app-main select,
+    #app .fiber-app-main textarea { border-color: #dce4ee; border-radius: 10px; background-color: #fff; }
+    #app .fiber-app-main input:focus,
+    #app .fiber-app-main select:focus,
+    #app .fiber-app-main textarea:focus { border-color: #8db2ed; box-shadow: 0 0 0 3px rgba(52,120,229,.12); }
+    #app .fiber-app-main table thead th { letter-spacing: .055em; font-size: 9px; font-weight: 800; }
+    #app .fiber-app-main table tbody td { line-height: 1.55; }
+    #app .fiber-job-card-grid { grid-auto-rows: 1fr; align-items: stretch; gap: 16px; }
+    #app .fiber-job-card-shell { min-width: 0; height: 100%; }
+    #app .fiber-job-card { border-radius: 17px !important; padding: 18px !important; min-height: 286px; height: 100%; box-shadow: 0 6px 20px rgba(23,44,78,.045) !important; }
+    #app .fiber-job-card:hover { transform: translateY(-3px); border-color: #99b8e8 !important; box-shadow: var(--horizon-shadow-hover) !important; }
+    #app .fiber-job-card-delete { right: 14px !important; bottom: 14px !important; width: 34px !important; height: 34px !important; border-radius: 10px !important; }
+    #app .fiber-empty-state { border: 1px dashed #d4deeb; border-radius: 14px; padding: 30px 18px; background: rgba(255,255,255,.65); text-align: center; }
+    #app .fiber-app-main .fiber-bulk-toolbar { border-radius: 13px; box-shadow: 0 8px 22px rgba(52,120,229,.09); }
+    #app button:focus-visible, #app a:focus-visible, #modal-root button:focus-visible, #modal-root input:focus-visible { outline: 3px solid rgba(52,120,229,.28); outline-offset: 2px; }
+
+    /* Compact desktop sidebar mode. */
+    #app.fiber-sidebar-collapsed { grid-template-columns: 78px minmax(0,1fr); }
+    #app.fiber-sidebar-collapsed > .fiber-sidebar { width: 78px; padding-left: 9px; padding-right: 9px; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-topline { justify-content: center; padding: 0; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-caption,
+    #app.fiber-sidebar-collapsed .fiber-sidebar-section-label,
+    #app.fiber-sidebar-collapsed .fiber-sidebar-link-text,
+    #app.fiber-sidebar-collapsed .fiber-sidebar-profile-text,
+    #app.fiber-sidebar-collapsed .fiber-sidebar-profile-chevron { display: none; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-collapse { transform: rotate(180deg); }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-link { justify-content: center; gap: 0; padding: 0; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-link-icon { width: 34px; height: 34px; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-count { position: absolute; margin: -24px 0 0 28px; min-width: 15px; height: 15px; font-size: 8px; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-profile { justify-content: center; padding: 6px 0; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-footer-actions { grid-template-columns: 1fr; }
+
+    /* Dark theme uses separate surfaces rather than a simple color inversion. */
+    html[data-theme="dark"] body.bg-slate-50 { background: #0b1422 !important; }
+    html[data-theme="dark"] #app { background: #0b1422; color: #e5edf8; }
+    html[data-theme="dark"] #app > .fiber-app-header { background: rgba(14,25,42,.96); border-bottom-color: #26374f; box-shadow: 0 5px 20px rgba(0,0,0,.2); }
+    html[data-theme="dark"] #app .fiber-brand-mark { background: linear-gradient(145deg,#162b49,#1d395c); border-color: #2e4869; }
+    html[data-theme="dark"] #app .fiber-brand-title { color: #edf4fc; }
+    html[data-theme="dark"] #app .fiber-brand-version { color: #91a9c8; border-color: #31455f; background: #17283f; }
+    html[data-theme="dark"] #app .fiber-brand-status { color: #9fb0c7; }
+    html[data-theme="dark"] #app .fiber-header-control,
+    html[data-theme="dark"] #app .fiber-header-icon-control,
+    html[data-theme="dark"] #app .fiber-account-control,
+    html[data-theme="dark"] #app .fiber-mobile-nav-toggle { color: #c5d3e5; background: #142238; border-color: #2a3e58; box-shadow: none; }
+    html[data-theme="dark"] #app .fiber-header-control:hover,
+    html[data-theme="dark"] #app .fiber-header-icon-control:hover,
+    html[data-theme="dark"] #app .fiber-account-control:hover { color: #dcecff; background: #1b304c; border-color: #3a5b83; }
+    html[data-theme="dark"] #app .fiber-search-control { background: #132137; }
+    html[data-theme="dark"] #app .fiber-search-control kbd { color: #91a5c0; border-color: #344861; background: #0e1b2e; }
+    html[data-theme="dark"] #app .fiber-export-control { color: #8ee0b6; background: #12352d; border-color: #245846; }
+    html[data-theme="dark"] #app .fiber-punch-control { color: #fff; }
+    html[data-theme="dark"] #app .fiber-account-role { color: #c0d0e4; background: #26374f; }
+    html[data-theme="dark"] #app .fiber-header-divider { background: #2a3b53; }
+    html[data-theme="dark"] #app .fiber-notification-count { border-color: #142238; }
+    html[data-theme="dark"] #app > .fiber-sidebar { background: #101d30; border-right-color: #26374f; }
+    html[data-theme="dark"] #app .fiber-sidebar-caption,
+    html[data-theme="dark"] #app .fiber-sidebar-section-label { color: #71849f; }
+    html[data-theme="dark"] #app .fiber-sidebar-collapse { color: #8ea2bc; }
+    html[data-theme="dark"] #app .fiber-sidebar-collapse:hover { color: #a9ccff; background: #192d48; border-color: #2b4566; }
+    html[data-theme="dark"] #app .fiber-sidebar-link { color: #a9bad0; }
+    html[data-theme="dark"] #app .fiber-sidebar-link:hover { color: #d8eaff; background: #172a43; border-color: #223b5a; }
+    html[data-theme="dark"] #app .fiber-sidebar-link.is-active { color: #d9eaff; background: linear-gradient(100deg,#19385f,#172d4b); border-color: #284b75; box-shadow: inset 3px 0 0 #5b9bfa; }
+    html[data-theme="dark"] #app .fiber-sidebar-link.is-active .fiber-sidebar-link-icon { color: #83b6ff; }
+    html[data-theme="dark"] #app .fiber-sidebar-count { color: #d6e5f8; background: #2a3f5b; }
+    html[data-theme="dark"] #app .fiber-sidebar-link.is-active .fiber-sidebar-count { color: #dcecff; background: #2b4d77; }
+    html[data-theme="dark"] #app .fiber-sidebar-footer { border-top-color: #26374f; }
+    html[data-theme="dark"] #app .fiber-sidebar-tool { color: #9fb0c7; border-color: #2a3e58; background: #142238; }
+    html[data-theme="dark"] #app .fiber-sidebar-tool:hover { color: #d9eaff; border-color: #3a5b83; background: #1b304c; }
+    html[data-theme="dark"] #app .fiber-sidebar-tool.fiber-signout-control:hover { color: #ff9aac; background: #321d2c; border-color: #744052; }
+    html[data-theme="dark"] #app .fiber-sidebar-profile:hover,
+    html[data-theme="dark"] #app .fiber-sidebar-profile.is-active { background: #172a43; border-color: #2a4566; }
+    html[data-theme="dark"] #app .fiber-sidebar-profile-text strong { color: #d9e5f3; }
+    html[data-theme="dark"] #app .fiber-sidebar-profile-text small,
+    html[data-theme="dark"] #app .fiber-sidebar-profile-chevron { color: #8fa3bd; }
+    html[data-theme="dark"] #app > .fiber-app-main { background: #0b1422; color: #e5edf8; }
+    html[data-theme="dark"] #app .fiber-app-main h2,
+    html[data-theme="dark"] #app .fiber-app-main h3 { color: #e8f0fa; }
+    html[data-theme="dark"] #app .fiber-app-main .bg-white.rounded-xl.border,
+    html[data-theme="dark"] #app .fiber-app-main .bg-white.rounded-2xl.border,
+    html[data-theme="dark"] #app .fiber-app-main .fiber-data-panel,
+    html[data-theme="dark"] #app .fiber-app-main .fiber-chart-panel,
+    html[data-theme="dark"] #app .fiber-app-main .fiber-kpi-card,
+    html[data-theme="dark"] #app .fiber-app-main .fiber-guideline-card,
+    html[data-theme="dark"] #app .fiber-app-main .fiber-job-card { border-color: #2a3c55; box-shadow: 0 10px 28px rgba(0,0,0,.18); }
+    html[data-theme="dark"] #app .fiber-app-main input:not([type="checkbox"]):not([type="radio"]),
+    html[data-theme="dark"] #app .fiber-app-main select,
+    html[data-theme="dark"] #app .fiber-app-main textarea { color: #e2ebf6; background: #111f33; border-color: #344861; }
+    html[data-theme="dark"] #app .fiber-app-main .fiber-job-card:hover { border-color: #588bc9 !important; box-shadow: 0 18px 36px rgba(0,0,0,.34) !important; }
+    html[data-theme="dark"] #app .fiber-app-main .fiber-empty-state { color: #aebed3; background: rgba(17,31,51,.55); border-color: #344861; }
+    html[data-theme="dark"] #app .fiber-app-main table thead { background: #17283f !important; border-color: #2a3c55 !important; color: #aebed3 !important; }
+    html[data-theme="dark"] #app .fiber-app-main table tbody tr { border-color: #25374f !important; }
+    html[data-theme="dark"] #app .fiber-app-main table tbody td { color: #c6d3e4; }
+
+    @media (max-width: 1150px) and (min-width: 901px) {
+      #app { grid-template-columns: 220px minmax(0,1fr); }
+      #app.fiber-sidebar-collapsed { grid-template-columns: 76px minmax(0,1fr); }
+      #app > .fiber-sidebar { width: 220px; }
+      #app .fiber-header-actions { gap: 6px; }
+      #app .fiber-search-control kbd,
+      #app .fiber-account-role { display: none; }
+      #app .fiber-account-name { max-width: 90px; }
+      #app .fiber-header-control { padding-left: 9px; padding-right: 9px; }
+    }
+    @media (max-width: 900px) {
+      :root { --horizon-header-height: 66px; }
+      #app, #app.fiber-sidebar-collapsed { grid-template-columns: minmax(0,1fr); grid-template-rows: var(--horizon-header-height) minmax(0,1fr); }
+      #app > .fiber-app-header { grid-column: 1; grid-row: 1; }
+      #app > .fiber-app-header > .fiber-topbar-inner { padding-left: 12px; padding-right: 12px; }
+      #app .fiber-brand-group { min-width: 0; gap: 9px; }
+      #app .fiber-brand-mark { width: 37px; height: 37px; border-radius: 11px; }
+      #app .fiber-brand-title { font-size: 15px; }
+      #app .fiber-brand-version { display: none; }
+      #app .fiber-brand-status { font-size: 9px; }
+      #app .fiber-mobile-nav-toggle { display: inline-flex; }
+      #app > .fiber-app-header > .fiber-topbar-inner > .fiber-header-actions { width: auto !important; max-width: calc(100vw - 158px); flex: 0 1 auto; flex-wrap: nowrap !important; justify-content: flex-end; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin-left: auto; }
+      #app > .fiber-app-header > .fiber-topbar-inner > .fiber-header-actions::-webkit-scrollbar { display: none; }
+      #app .fiber-brand-group { flex: 1 1 auto; min-width: 0; }
+      #app .fiber-header-actions { gap: 5px; }
+      #app .fiber-header-control,
+      #app .fiber-header-icon-control,
+      #app .fiber-punch-control,
+      #app .fiber-account-control { min-height: 36px; }
+      #app .fiber-header-control { width: 36px; min-width: 36px; padding: 0; }
+      #app .fiber-search-control span,
+      #app .fiber-search-control kbd,
+      #app .fiber-export-control span,
+      #app .fiber-header-control-label,
+      #app .fiber-account-name,
+      #app .fiber-account-role,
+      #app .fiber-account-control > i { display: none; }
+      #app .fiber-punch-control { width: 36px; min-width: 36px; padding: 0; }
+      #app .fiber-punch-control span { display: none; }
+      #app .fiber-account-control { width: 36px; min-width: 36px; padding: 0; justify-content: center; }
+      #app .fiber-header-divider { display: none; }
+      #app > .fiber-sidebar {
+        position: fixed;
+        left: 0;
+        top: var(--horizon-header-height);
+        bottom: 0;
+        width: min(290px, 86vw);
+        height: auto;
+        max-height: none;
+        padding: 18px 13px 16px;
+        z-index: 70;
+        box-shadow: 18px 0 45px rgba(10,24,44,.18);
+        transform: translateX(-105%);
+      }
+      #app.fiber-mobile-open > .fiber-sidebar { transform: translateX(0); }
+      #app.fiber-sidebar-collapsed > .fiber-sidebar { width: min(290px,86vw); padding: 18px 13px 16px; }
+      #app.fiber-sidebar-collapsed .fiber-sidebar-caption,
+      #app.fiber-sidebar-collapsed .fiber-sidebar-section-label,
+      #app.fiber-sidebar-collapsed .fiber-sidebar-link-text,
+      #app.fiber-sidebar-collapsed .fiber-sidebar-profile-text,
+      #app.fiber-sidebar-collapsed .fiber-sidebar-profile-chevron { display: initial; }
+      #app.fiber-sidebar-collapsed .fiber-sidebar-topline { justify-content: space-between; padding: 0 8px; }
+      #app.fiber-sidebar-collapsed .fiber-sidebar-link { justify-content: flex-start; gap: 11px; padding: 0 10px; }
+      #app.fiber-sidebar-collapsed .fiber-sidebar-profile { justify-content: flex-start; padding: 7px 8px; }
+      #app .fiber-sidebar-collapse { display: none; }
+      #app > .fiber-sidebar-backdrop { display: none; position: fixed; inset: var(--horizon-header-height) 0 0; z-index: 65; border: 0; border-radius: 0; background: rgba(6,17,32,.43); backdrop-filter: blur(2px); }
+      #app.fiber-mobile-open > .fiber-sidebar-backdrop { display: block; }
+      #app > .fiber-app-main { grid-column: 1; grid-row: 2; min-height: calc(100vh - var(--horizon-header-height)); padding: 20px 16px 34px; }
+    }
+    @media (max-width: 560px) {
+      #app .fiber-brand-group { gap: 7px; }
+      #app .fiber-brand-mark { width: 34px; height: 34px; }
+      #app .fiber-brand-status { display: none; }
+      #app > .fiber-app-header > .fiber-topbar-inner > .fiber-header-actions { max-width: calc(100vw - 145px); }
+      #app .fiber-brand-title { font-size: 13px; }
+      #app .fiber-brand-status { font-size: 8px; gap: 4px; }
+      #app .fiber-header-actions { gap: 4px; }
+      #app .fiber-header-control,
+      #app .fiber-header-icon-control,
+      #app .fiber-punch-control,
+      #app .fiber-account-control,
+      #app .fiber-mobile-nav-toggle { width: 33px; min-width: 33px; height: 34px; min-height: 34px; border-radius: 9px; }
+      #app .fiber-account-avatar { width: 22px; min-width: 22px; height: 22px; }
+      #app > .fiber-app-main { padding: 16px 11px 28px; }
+      #app .fiber-job-card { min-height: 278px; }
+      #app .fiber-app-main .fiber-kpi-card { min-height: 112px; padding: 13px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #app > .fiber-sidebar, #app .fiber-sidebar-link, #app .fiber-header-control,
+      #app .fiber-header-icon-control, #app .fiber-job-card { transition: none !important; }
+      #app .fiber-sidebar-link:hover, #app .fiber-job-card:hover { transform: none !important; }
+    }
+
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -1167,8 +1545,8 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/output-path.js?v=2.2.0" defer></script>
-  <script src="/calendar-utils.js?v=2.2.0" defer></script>
-  <script src="/app.js?v=2.2.0.2" defer></script>
+  <script src="/output-path.js?v=2.2.2" defer></script>
+  <script src="/calendar-utils.js?v=2.2.2" defer></script>
+  <script src="/app.js?v=2.2.2.1" defer></script>
 </body>
 </html>

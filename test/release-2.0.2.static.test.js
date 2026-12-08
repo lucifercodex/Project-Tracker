@@ -54,12 +54,12 @@ test('Modern SaaS visual refresh covers the app shell, modules, themes and respo
   assert.match(html, /fiber-app-header/);
   assert.match(html, /fiber-app-nav/);
   assert.match(html, /fiber-app-main/);
-  assert.match(html, /FiberOps 2\.2\.0 — premium enterprise visual system/);
+  assert.match(html, /FiberOps 2\.2\.2 — Horizon premium enterprise visual system/);
   assert.match(html, /prefers-reduced-motion/);
   assert.match(html, /data-theme="dark"/);
   assert.match(html, /@media\s*\(max-width:/);
-  assert.match(html, /app\.js\?v=2\.2\.0/);
-  assert.equal(pkg.version, '2.2.0');
+  assert.match(html, /app\.js\?v=2\.2\.2/);
+  assert.equal(pkg.version, '2.2.2');
 });
 
 
@@ -122,7 +122,7 @@ test('2.0.2 validates task due dates as real calendar dates and Escape snoozes s
 });
 
 
-test('2.2.0 removes global Quick Actions but keeps contextual custom task creation', () => {
+test('2.2.2 removes global Quick Actions but keeps contextual custom task creation', () => {
   assert.doesNotMatch(app, /quick-actions-btn|openQuickActions|data-quick-action/);
   assert.match(app, /id=\"add-custom-task-btn\"/);
   assert.match(app, /closest\('#add-custom-task-btn'\)/);
