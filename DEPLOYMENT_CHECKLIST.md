@@ -10,10 +10,10 @@ This checklist is for validating the packaged v2.2.2 update before promoting it 
 5. Verify existing Jobs, Tasks, Guidelines, users, attendance, avatars, forecasts, Activity Logs, notifications and settings remain present.
 
 ## 2.2.2 Horizon visual acceptance checks
-6. **Header:** Confirm the logo and application title remain clear, primary navigation is on the first row, operational controls are on the second row, and controls do not collide at common desktop widths.
+6. **Header:** Confirm the logo and application title remain clear, Search is centered in the header, and Inbox, Export Excel, Punch In/Out and profile/account controls remain grouped at the top-right. Check common desktop/tablet widths for collision and verify search compacts to an icon on narrow screens.
 7. **Quick Actions removal:** Confirm the `+ Actions` button and its global menu are absent. Do not add another global Quick Actions button or menu. Confirm authorized Admin/Moderator users can still add a custom task contextually from Jobs & Tasks.
 8. **Responsive navigation:** Test the collapsible navigation at 320px, 375px, 390px, 768px, 1024px and 1440px widths. Confirm active navigation, badges and long labels remain usable.
-9. **Light Mode:** Review every page, card, table, dropdown, form, chart, calendar cell, modal, drawer and toast for readable contrast and consistent surfaces.
+9. **Light Mode:** Review every page, card, table, dropdown, form, chart, calendar cell, modal, drawer and toast for readable contrast and consistent surfaces. Confirm the My To-Do List hero heading remains white against its blue gradient.
 10. **Dark Mode:** Repeat the same page-by-page check. Pay particular attention to select menus, date inputs, hover states, disabled controls, chart labels and empty/loading states.
 11. **Tables and cards:** Check spacing, sorting, column controls, list/card views, priority chips, status labels, overflow and row hover behavior.
 12. **Forms and dialogs:** Check form validation, unsaved-change warnings, modal sizing, keyboard focus, Escape handling and confirmation dialogs.

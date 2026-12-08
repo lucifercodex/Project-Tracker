@@ -4,12 +4,12 @@
 
 - Promoted the approved FiberOps Horizon visual overhaul to release version 2.2.2.
 - Added persistent collapsible desktop sidebar navigation and a responsive mobile drawer with backdrop and Escape-key dismissal.
-- Simplified the top utility bar and moved theme, password and sign-out controls into the sidebar personal-settings area while preserving their existing handlers.
-- Applied the Horizon visual system across dashboard surfaces, cards, tables, filters, controls, forms, dialogs and notifications, with separate Light and Dark theme refinements.
+- Refined the top utility bar with centered Search and right-aligned Inbox, authorized Excel export, Punch In/Out and account controls; moved theme, password and sign-out controls into the sidebar personal-settings area while preserving their existing handlers.
+- Applied the Horizon visual system across dashboard surfaces, cards, tables, filters, controls, forms, dialogs and notifications, with separate Light and Dark theme refinements. Fixed the My To-Do List hero heading contrast in Light Mode.
 - Kept the global **+ Actions / Quick Actions** button and menu removed; no replacement global Quick Actions control is included.
 - Preserved Jobs & Tasks card interactions: entire card opens details, cards use consistent sizing, and the separate Delete control remains at the lower-right.
 - Preserved current application workflows, permissions, existing workspace storage and Neon data; no database migration or reset.
-- Updated static asset cache keys to release 2.2.2.
+- Updated static asset cache keys to release 2.2.2.2 for the corrected app.js bundle.
 
 ## FiberOps 2.2.0 — Horizon Workspace Redesign
 

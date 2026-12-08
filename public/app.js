@@ -2200,8 +2200,11 @@
               </div>
             </div>
 
+            <div class="fiber-header-search-slot">
+              <button type="button" id="global-search-btn" title="Search FiberOps (Ctrl+K)" aria-label="Search FiberOps" class="fiber-header-control fiber-search-control"><i data-lucide="search" class="w-4 h-4"></i><span>Search</span><kbd>Ctrl K</kbd></button>
+            </div>
+
             <div class="fiber-header-actions flex items-center gap-2 min-w-0">
-              <button type="button" id="global-search-btn" title="Search FiberOps (Ctrl+K)" class="fiber-header-control fiber-search-control"><i data-lucide="search" class="w-4 h-4"></i><span>Search</span><kbd>Ctrl K</kbd></button>
               <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="inbox" class="w-4 h-4"></i><span class="fiber-header-control-label">Inbox</span>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
               ${canManageUsers ? `<button id="export-workspace-excel" class="fiber-header-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Excel</span></button>` : ''}
               <button id="punch-btn" class="fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${openPunch ? 'Punch Out' : 'Punch In'}</span></button>

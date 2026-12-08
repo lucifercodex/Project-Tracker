@@ -1,41 +1,41 @@
-FiberOps Web v2.2.2 — FiberOps Horizon Release Validation
+FiberOps Web v2.2.2 — Horizon Release Validation (corrective UI build)
 
-Baseline: Approved FiberOps-Neon-Free-v2.2.0.zip (including approved card-interaction and uniform-card refinements)
+Baseline: Approved FiberOps v2.2.2 Horizon source and approved Jobs & Tasks card refinements
 Release: FiberOps-Neon-Free-v2.2.2.zip
 Distribution: Web-only
 
 Included release updates:
-- Promoted the approved FiberOps Horizon visual redesign to release version 2.2.2.
-- Replaced the prior horizontal navigation layout with a persistent left sidebar grouped into Workspace, Operations, Resources and Administration.
-- Added desktop sidebar collapse/expand with browser-local preference storage.
-- Added responsive mobile off-canvas navigation with backdrop and Escape-key dismissal.
-- Simplified the top utility bar and moved Profile, Theme, Password and Sign Out into the sidebar footer/personal-settings area while retaining existing handlers.
-- Applied Horizon design tokens and shared visual styling to the dashboard, panels, cards, tables, filters, inputs, forms, dialogs and notifications.
-- Refined Light and Dark theme surfaces independently, including sidebar, topbar, controls, tables, borders, hover states and contrast.
-- Kept the global + Actions / Quick Actions button and menu removed; no replacement global Quick Actions feature is included.
-- Preserved contextual Add Custom Task in Jobs & Tasks for authorized users.
-- Preserved Jobs & Tasks Card View interactions: clicking the card opens Job Details; cards share consistent sizing and reserved team/avatar layout; Delete remains a separate lower-right action.
-- Updated static assets: output-path.js?v=2.2.2, calendar-utils.js?v=2.2.2 and app.js?v=2.2.2.1.
+- Includes the approved FiberOps Horizon persistent sidebar, responsive mobile drawer and compact utility header.
+- Centers the global Search control within the top header.
+- Groups Inbox, authorized Export Excel, Punch In/Out and account controls at the top-right.
+- Adds responsive header sizing so toolbar groups do not wrap over page content; Search becomes icon-only on very narrow screens.
+- Fixes the My To-Do List hero heading so it remains white and readable in Light Mode.
+- Retains the FiberOps Horizon Light/Dark visual system, page layout, sidebar controls and existing route/role behavior.
+- Retains equal-height Jobs & Tasks cards, full-card Job Details navigation, hover/focus feedback and the independent bottom-right Delete action.
+- Keeps the global + Actions / Quick Actions button and menu removed; no replacement global Quick Actions control is included.
+- Preserves contextual Add Custom Task for authorized users inside Jobs & Tasks.
+- Uses app.js cache key 2.2.2.2; package version remains 2.2.2.
 
-Completed checks:
+Completed checks (executed against release source):
 - `npm run check` — passed.
-- `npm run test:unit` — 185 passed, 0 failed.
-- `npm test` — 185 passed, 1 HTTP integration test failed to start because the Express dependency is not installed in the build workspace (`Cannot find module 'express'`). The integration test server did not start; this is an environment blocker, not a passing integration test.
+- `npm run test:unit` — 187 passed, 0 failed.
+- `npm test` — 187 passed, 1 HTTP integration test failed to start because Express is declared in package.json but is not installed in this build workspace (`Cannot find module 'express'`). The integration server did not start; this is an environment blocker, not a successful integration test.
 - Python HTMLParser — passed.
-- Inline CSS parser (tinycss2) — passed; 0 parse errors.
-- ZIP integrity — passed (`unzip -t`); 88 application files in the packaged release.
+- Inline CSS parser (tinycss2) — 0 parse errors.
+- ZIP integrity — passed after archive assembly.
+- Package content scan — no `.git`, `node_modules`, `.env`, local data or backup folders included.
 
 Not completed:
-- Browser-level visual QA and screenshot review; Chromium screenshot rendering did not complete in this environment.
+- Browser-level visual QA and live screenshot review; Chromium rendering is unavailable in this build environment.
 - HTTP integration execution in a dependency-installed environment.
 - Render staging, production deployment or live Neon verification.
 
 Data and deployment safety:
 - No SQL migration, Neon data modification, workspace reset, account recreation or production deployment was performed.
 - Preserve the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY`.
-- Take a full workspace backup and validate in staging before production deployment.
+- Take a Full Workspace Backup and validate in staging before production deployment.
 
 Distribution notes:
 - Web-only package; no Android project or APK included.
-- `node_modules`, `.git`, `.env` and local data are excluded from the archive.
-- Render/Docker install the declared production dependencies from `package.json`.
+- `node_modules`, `.git`, `.env` and local data/backups are excluded from the archive.
+- Render/Docker install declared production dependencies from `package.json`.

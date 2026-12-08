@@ -1534,6 +1534,92 @@
       #app .fiber-sidebar-link:hover, #app .fiber-job-card:hover { transform: none !important; }
     }
 
+
+
+    /* FiberOps Horizon corrective polish: centered search, right-aligned controls and To-Do hero contrast. */
+    #app > .fiber-app-header > .fiber-topbar-inner {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      overflow: visible;
+    }
+    #app .fiber-brand-group { position: relative; z-index: 1; flex: 0 1 auto; min-width: 0; }
+    #app .fiber-header-search-slot {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      z-index: 2;
+      width: clamp(190px, 23vw, 310px);
+      min-width: 180px;
+      max-width: calc(100% - 540px);
+      transform: translate(-50%, -50%);
+    }
+    #app .fiber-header-search-slot .fiber-search-control {
+      width: 100%;
+      min-width: 0;
+      min-height: 40px;
+      justify-content: flex-start;
+      padding: 0 13px;
+      border-radius: 11px;
+      background: #f7f9fc;
+    }
+    #app .fiber-header-search-slot .fiber-search-control span { display: inline; }
+    #app .fiber-header-search-slot .fiber-search-control kbd { margin-left: auto; }
+    #app .fiber-header-actions {
+      position: relative;
+      z-index: 3;
+      display: flex;
+      flex: 0 0 auto;
+      flex-wrap: nowrap !important;
+      align-items: center;
+      justify-content: flex-end;
+      width: auto;
+      max-width: 100%;
+      min-width: 0;
+      margin-left: auto;
+      overflow: visible;
+      gap: 6px;
+    }
+    #app .fiber-app-main .fiber-todo-hero h2 { color: #ffffff !important; }
+
+    @media (max-width: 1150px) and (min-width: 901px) {
+      #app .fiber-header-search-slot { width: 180px; min-width: 170px; max-width: calc(100% - 500px); }
+      #app .fiber-brand-group { max-width: 210px; }
+      #app .fiber-header-actions { gap: 5px; }
+      #app .fiber-export-control { width: 38px; min-width: 38px; padding: 0; justify-content: center; }
+      #app .fiber-export-control span { display: none; }
+      #app .fiber-account-control { max-width: 128px; }
+      #app .fiber-account-name { max-width: 66px; }
+      #app .fiber-account-role { display: none; }
+    }
+    @media (max-width: 900px) {
+      #app > .fiber-app-header > .fiber-topbar-inner { padding-left: 12px; padding-right: 12px; gap: 8px; }
+      #app .fiber-brand-group { flex: 0 1 auto; max-width: 185px; min-width: 0; }
+      #app .fiber-header-search-slot { width: 132px; min-width: 108px; max-width: 132px; }
+      #app .fiber-header-search-slot .fiber-search-control { width: 100% !important; min-width: 0 !important; min-height: 36px; height: 36px; padding: 0 9px !important; justify-content: center; }
+      #app .fiber-header-search-slot .fiber-search-control span { display: inline; }
+      #app .fiber-header-search-slot .fiber-search-control kbd { display: none; }
+      #app .fiber-header-actions { flex: 0 1 auto; max-width: calc(100vw - 190px); gap: 5px; margin-left: auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+      #app .fiber-header-actions::-webkit-scrollbar { display: none; }
+    }
+    @media (max-width: 560px) {
+      #app .fiber-brand-group { max-width: 145px; }
+      #app .fiber-header-search-slot { width: 102px; min-width: 92px; max-width: 102px; }
+      #app .fiber-header-search-slot .fiber-search-control { min-width: 0 !important; padding: 0 7px !important; gap: 5px; }
+      #app .fiber-header-search-slot .fiber-search-control span { font-size: 10px; }
+      #app .fiber-header-actions { max-width: calc(100vw - 178px); gap: 4px; }
+    }
+    @media (max-width: 420px) {
+      #app .fiber-brand-group { max-width: 36vw; }
+      #app .fiber-header-search-slot { width: 36px; min-width: 36px; max-width: 36px; }
+      #app .fiber-header-search-slot .fiber-search-control { width: 36px !important; min-width: 36px !important; padding: 0 !important; }
+      #app .fiber-header-search-slot .fiber-search-control span,
+      #app .fiber-header-search-slot .fiber-search-control kbd { display: none; }
+      #app > .fiber-app-header > .fiber-topbar-inner > .fiber-header-actions { max-width: 44vw !important; }
+      #app .fiber-header-actions { gap: 3px; }
+    }
+
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -1547,6 +1633,6 @@
 
   <script src="/output-path.js?v=2.2.2" defer></script>
   <script src="/calendar-utils.js?v=2.2.2" defer></script>
-  <script src="/app.js?v=2.2.2.1" defer></script>
+  <script src="/app.js?v=2.2.2.2" defer></script>
 </body>
 </html>
