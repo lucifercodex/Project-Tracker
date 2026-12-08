@@ -4206,11 +4206,11 @@ function openGuidelineForm(id = null) {
               </div>
             ` : ''}
 
-            <div class="${canManageUsers ? 'lg:col-span-8' : 'lg:col-span-12'} bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-xs">
+            <div class="fiber-admin-user-directory ${canManageUsers ? 'lg:col-span-8' : 'lg:col-span-12'} bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-xs">
               <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
                 <h3 class="text-sm font-bold text-slate-900">User Directory & Shift Assignments</h3>
               </div>
-              <table class="w-full text-left text-xs">
+              <table class="fiber-admin-user-table w-full text-left text-xs">
                 <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
                   <tr>
                     <th class="px-4 py-3">User Name</th>
@@ -4225,10 +4225,10 @@ function openGuidelineForm(id = null) {
                 <tbody class="divide-y divide-slate-100">
                   ${usersSortedByName().map(usr => `
                     <tr class="hover:bg-slate-50">
-                      <td class="px-4 py-3 font-semibold text-slate-900"><span class="inline-flex items-center gap-2">${avatarMarkup(usr, 'w-8 h-8')}<span>${esc(usr.name)} ${usr.id === currentU.id ? '<span class="text-[10px] text-blue-600 font-bold">(You)</span>' : ''}</span></span></td>
-                      <td class="px-4 py-3 font-mono text-slate-700 font-semibold">${esc(usr.employeeId)}</td>
-                      <td class="px-4 py-3"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-bold">${esc(usr.initials)}</span></td>
-                      <td class="px-4 py-3">
+                      <td data-label="User Name" class="px-4 py-3 font-semibold text-slate-900"><span class="inline-flex items-center gap-2">${avatarMarkup(usr, 'w-8 h-8')}<span>${esc(usr.name)} ${usr.id === currentU.id ? '<span class="text-[10px] text-blue-600 font-bold">(You)</span>' : ''}</span></span></td>
+                      <td data-label="Employee ID" class="px-4 py-3 font-mono text-slate-700 font-semibold">${esc(usr.employeeId)}</td>
+                      <td data-label="Initials" class="px-4 py-3"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-bold">${esc(usr.initials)}</span></td>
+                      <td data-label="Account Role" class="px-4 py-3">
                         ${canManageUsers ? `
                           <select data-change-role="${usr.id}" ${usr.id === currentU.id ? 'disabled' : ''} class="px-2 py-1 border border-slate-300 rounded-md text-xs bg-white font-semibold">
                             <option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option>
@@ -4237,14 +4237,14 @@ function openGuidelineForm(id = null) {
                           </select>
                         ` : `<span class="font-semibold">${esc(usr.role)}</span>`}
                       </td>
-                      <td class="px-4 py-3">
+                      <td data-label="Shift" class="px-4 py-3">
                         <select data-assign-shift="${usr.id}" ${!canManageShifts ? 'disabled' : ''} class="px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white">
                           ${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}
                         </select>
                       </td>
-                      ${canManageUsers ? `<td class="px-4 py-3"><span class="px-2 py-1 rounded-md text-[10px] font-bold ${usr.enabled === false ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">${usr.enabled === false ? 'REVOKED' : 'ACTIVE'}</span></td>` : ''}
+                      ${canManageUsers ? `<td data-label="Login Access" class="px-4 py-3"><span class="px-2 py-1 rounded-md text-[10px] font-bold ${usr.enabled === false ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">${usr.enabled === false ? 'REVOKED' : 'ACTIVE'}</span></td>` : ''}
                       ${canManageUsers ? `
-                        <td class="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                        <td data-label="Actions" class="px-4 py-3 text-right whitespace-nowrap space-x-1">
                           <button data-edit-user="${usr.id}" class="px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold">Edit</button>
                           ${usr.id !== currentU.id ? `<button data-toggle-login="${usr.id}" class="px-2.5 py-1 rounded-md ${usr.enabled === false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'} border text-xs font-semibold">${usr.enabled === false ? 'Restore Login' : 'Revoke Login'}</button>` : ''}
                           <button data-reset-pw="${usr.id}" ${usr.id === currentU.id ? 'disabled title="Use Change Password for your own account"' : ''} class="px-2.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold">Reset PW</button>
@@ -4303,7 +4303,7 @@ function openGuidelineForm(id = null) {
             </section>
             <section class="fiber-admin-audit rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-3">
               <div><h3 class="text-base font-bold text-slate-900">Protected Admin Audit Trail</h3><p class="text-xs text-slate-500 mt-1">Separate from the employee Activity Log. Activity Log cleanup does not erase these administrative records.</p></div>
-              <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-slate-500 uppercase"><tr><th class="px-3 py-2">Date</th><th class="px-3 py-2">Administrator</th><th class="px-3 py-2">Action</th><th class="px-3 py-2">Details</th></tr></thead><tbody class="divide-y divide-slate-100">${(state.adminAuditLogs || []).slice(0,100).map(entry => `<tr><td class="px-3 py-2 whitespace-nowrap text-slate-500">${formatDT(entry.timestamp)}</td><td class="px-3 py-2 font-semibold text-slate-700">${esc(entry.adminName || 'Admin')}</td><td class="px-3 py-2 font-semibold text-slate-800">${esc(entry.action || '')}</td><td class="px-3 py-2 text-slate-600">${esc(entry.details || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="px-3 py-5 text-center text-slate-400">No protected Admin actions recorded yet.</td></tr>'}</tbody></table></div>
+              <div class="overflow-x-auto"><table class="fiber-admin-audit-table w-full text-left text-xs"><thead class="bg-slate-50 text-slate-500 uppercase"><tr><th class="px-3 py-2">Date</th><th class="px-3 py-2">Administrator</th><th class="px-3 py-2">Action</th><th class="px-3 py-2">Details</th></tr></thead><tbody class="divide-y divide-slate-100">${(state.adminAuditLogs || []).slice(0,100).map(entry => `<tr><td class="px-3 py-2 whitespace-nowrap text-slate-500">${formatDT(entry.timestamp)}</td><td class="px-3 py-2 font-semibold text-slate-700">${esc(entry.adminName || 'Admin')}</td><td class="px-3 py-2 font-semibold text-slate-800">${esc(entry.action || '')}</td><td class="px-3 py-2 text-slate-600">${esc(entry.details || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="px-3 py-5 text-center text-slate-400">No protected Admin actions recorded yet.</td></tr>'}</tbody></table></div>
             </section>` : ''}
         </div>
       `;

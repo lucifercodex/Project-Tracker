@@ -1,23 +1,31 @@
 FiberOps 2.2.2 — Build Validation
 
-Latest Admin Panel shift display correction:
-- Add User, User Directory & Shift Assignments, and Edit User shift selectors display only the shift name: Morning, General, Evening, or Night.
-- Scheduled time ranges are not shown in these Admin Panel controls.
-- Underlying shift start/end values and scheduled hours remain unchanged for shift-start/end reminders, attendance, and overtime calculations.
-- App cache-busting updated to app.js?v=2.2.2.4.
+Latest correction: Header overlap and phone Admin Panel layout
+- Root cause identified: an earlier high-priority `display: grid !important` rule defined the obsolete two-row `brand/nav` + `actions` layout. The previous later `display:flex` declaration could not override it. This left the controls visually spilling below the fixed-height header and overlapping page content.
+- Replaced the header layout with explicit desktop grid areas: Brand | centered Search | right-side Actions, all in one header row.
+- At tablet/mobile widths, the header intentionally becomes two rows: Brand + compact Bell / Export / Punch / Avatar controls on row one, centered Search on row two. Header height and app grid row are synchronized at each breakpoint.
+- Export and Punch labels collapse to icons on narrow screens; the bell and avatar remain compact individual controls.
+- Admin Panel User Directory switches to labeled employee cards at phone widths. User name, employee ID, initials, account role, shift, login access and actions are individually labeled; actions wrap instead of overflowing.
+- Add New User Employee ID and Initials fields stack on narrow phones. Protected Admin Audit Trail remains a separately scrollable table.
+- Shift selectors show only Morning, General, Evening or Night. Actual schedule definitions and attendance/overtime calculations are unchanged.
+- App cache-busting: `app.js?v=2.2.2.5`.
 
-Automated validation:
-- npm run check: PASSED.
-- npm run test:unit: 192 passed, 0 failed.
-- npm test: 192 passed, 1 HTTP integration test blocked because Express is not installed in the build workspace (Cannot find module 'express'); the integration server did not start.
-- Targeted Admin shift display regression tests: 2 passed, 0 failed.
-- ZIP integrity: verified after packaging.
+Automated validation
+- `npm run check`: PASSED.
+- `npm run test:unit`: 194 passed, 0 failed.
+- `npm test`: 194 passed, 1 HTTP integration test could not start because Express is not installed in the build workspace (`Cannot find module 'express'`); the integration server did not start.
+- Targeted header/Admin mobile regression tests: passed.
+- HTML parser: PASSED.
+- Inline CSS parsed with PostCSS: PASSED, no parse errors.
+- ZIP integrity: checked after packaging.
 
-Not performed:
-- Browser-level visual QA.
-- Render deployment or live Neon production verification.
+Not performed
+- Chromium browser visual QA could not complete in this environment; therefore live browser screenshot verification is not claimed.
+- Render deployment or live Neon production verification was not performed.
 
-Deployment safety:
+Deployment safety
 - No production workspace or Neon database was accessed or modified.
 - No destructive database migration or workspace reset was added.
-- Preserve existing Render service configuration and DATABASE_URL / SETUP_KEY values.
+- Preserve existing Render service configuration and `DATABASE_URL` / `SETUP_KEY` values.
+- Take a Full Workspace Backup and validate in staging before promoting to production.
+- Web-only release; no Android APK included.

@@ -50,3 +50,13 @@
 ## Admin Panel shift display correction
 - Admin Panel shift selectors now display only the shift name (Morning, General, Evening, or Night), without showing the scheduled time range.
 - Underlying shift start/end times and hours remain unchanged for attendance, reminders, and overtime calculations.
+
+## 2.2.2 Responsive Header and Admin Mobile Layout Correction
+
+- Fixed the root header layout conflict: the old two-row `display:grid !important` rule was overriding the later flex correction and forcing header actions below the header's fixed height. The header now explicitly lays out Brand, centered Search and right-side controls in one desktop row.
+- At tablet and phone widths, the header has an intentional two-row layout: brand plus compact icon controls on the first row, centered Search on the second row. Bell, Export Excel, Punch In/Out and the signed-in user's avatar remain separate, non-overlapping controls.
+- Added responsive control sizing and breakpoints for narrow phones; Export and Punch labels collapse to icons while retaining accessible control titles/labels.
+- Reworked the Admin Panel User Directory into labeled employee cards on phone widths. User details, role, shift, login access and actions are readable without forcing the full desktop table width; action buttons wrap safely.
+- Changed the Add New User Employee ID / Initials row to a single column on narrow phones. The Protected Admin Audit Trail remains a separate horizontally scrollable table.
+- Shift selectors continue to display only Morning, General, Evening or Night; scheduled time values remain unchanged.
+- Updated app.js cache-busting to `v=2.2.2.5`.

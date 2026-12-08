@@ -330,3 +330,9 @@
 ### Admin Panel shift display correction
 - Admin Panel shift selectors now display only the shift name (Morning, General, Evening, or Night), without showing the scheduled time range.
 - Underlying shift start/end times and hours remain unchanged for attendance, reminders, and overtime calculations.
+
+## v2.2.2 — Responsive Header and Admin Mobile Layout Correction
+- Corrected the cascade conflict that kept the header action controls in a second overflowing row. Desktop now uses explicit Brand / centered Search / right Actions grid areas.
+- Added an intentional compact two-row tablet/phone header: brand and icon-only actions above, Search centered below; no overlap with page content.
+- Reworked the Admin Panel user directory into responsive labeled employee cards on phones, wrapped user actions, and stacked the Add New User ID/Initials fields.
+- Kept the protected Admin Audit Trail separately scrollable and preserved shift schedule times behind name-only shift labels.
