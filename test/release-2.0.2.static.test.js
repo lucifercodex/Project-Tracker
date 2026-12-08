@@ -54,12 +54,12 @@ test('Modern SaaS visual refresh covers the app shell, modules, themes and respo
   assert.match(html, /fiber-app-header/);
   assert.match(html, /fiber-app-nav/);
   assert.match(html, /fiber-app-main/);
-  assert.match(html, /2\.0\.2 Modern SaaS visual system/);
+  assert.match(html, /FiberOps 2\.2\.0 — premium enterprise visual system/);
   assert.match(html, /prefers-reduced-motion/);
   assert.match(html, /data-theme="dark"/);
   assert.match(html, /@media\s*\(max-width:/);
-  assert.match(html, /app\.js\?v=2\.0\.2/);
-  assert.equal(pkg.version, '2.0.2');
+  assert.match(html, /app\.js\?v=2\.2\.0/);
+  assert.equal(pkg.version, '2.2.0');
 });
 
 
@@ -106,7 +106,7 @@ test('2.0.2 Guidelines and usability improvements include search, bookmarks, dup
   assert.match(app, /similar Guideline already exists/);
   assert.match(app, /global-search-btn/);
   assert.match(app, /mobile-nav-toggle/);
-  assert.match(app, /quick-actions-btn/);
+  assert.doesNotMatch(app, /quick-actions-btn|openQuickActions|data-quick-action/);
   assert.match(app, /closeModal\('confirm'\)/);
   assert.match(html, /fiber-skeleton/);
   assert.match(html, /fiber-empty-state/);
@@ -122,8 +122,10 @@ test('2.0.2 validates task due dates as real calendar dates and Escape snoozes s
 });
 
 
-test('2.0.2 Quick Actions can create audited custom tasks without replacing the standard task template', () => {
-  assert.match(app, /data-quick-action=\"create-task\"/);
+test('2.2.0 removes global Quick Actions but keeps contextual custom task creation', () => {
+  assert.doesNotMatch(app, /quick-actions-btn|openQuickActions|data-quick-action/);
+  assert.match(app, /id=\"add-custom-task-btn\"/);
+  assert.match(app, /closest\('#add-custom-task-btn'\)/);
   assert.match(app, /function openCreateTaskModal\(\)/);
   assert.match(app, /Custom task added under/);
   assert.match(server, /Only Admin or Moderator can add tasks to an existing job/);

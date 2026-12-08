@@ -1,29 +1,39 @@
-FiberOps Web v2.0.2 — Build Validation
+FiberOps Web v2.2.0 — Refreshed Release ZIP Validation
 
-Release type: Web-only. No Android/APK package is included.
-Baseline: User-provided FiberOps-Neon-Free-v2.0.1.zip.
+Baseline: User-provided FiberOps-Neon-Free-v2.0.2.zip
+Release: FiberOps-Neon-Free-v2.2.0.zip
+Distribution: Web-only
 
-Passed:
-- `npm run check` — all listed JavaScript syntax checks passed.
-- Additional `node --check` checks for the updated server, browser app, backup validator and release tests passed.
-- `npm run test:unit` — 176 passed, 0 failed. Coverage includes existing regression tests plus v2.0.2 task planning/custom-task rules, backup compatibility, notification assignment, monitoring/reporting, reminders, Guidelines search/bookmarks and UI wiring.
-- `public/index.html` parsed successfully with Python HTMLParser.
-- Final ZIP integrity (`ZipFile.testzip`) is checked after packaging.
+Included 2.2.0 updates:
+- Premium enterprise visual overhaul across the shared application shell and common UI surfaces.
+- Removed the global + Actions / Quick Actions toolbar button and global menu; no replacement global quick-actions control was added.
+- Preserved authorized custom-task creation contextually within Jobs & Tasks.
+- Removed the Open Details button from Jobs & Tasks Card View.
+- Clicking a job card opens its job details. Enter and Space also activate a focused card.
+- Added restrained card hover elevation/accent feedback, focus styling and reduced-motion handling in Light and Dark themes.
+- Kept the Admin/Moderator delete control outside the clickable card surface as a separate action.
+- Updated the app.js cache key to 2.2.0.1.
 
-Blocked / not completed:
-- `npm test` — 177 total tests: 176 passed; the HTTP integration test could not start because Express was not installed (`Cannot find module 'express'`). The attempted `npm install --ignore-scripts --no-audit --no-fund` timed out before dependencies were installed. HTTP integration is not recorded as passed.
-- Browser-level manual QA was not completed in this environment.
-- No live Render deployment, Neon production connection or production-data verification was performed.
+Completed checks:
+- `npm run check` — passed.
+- `npm run test:unit` — 183 passed, 0 failed.
+- `npm test` — 183 passed, 1 HTTP integration test could not start because the `express` dependency is unavailable in this build workspace (`Cannot find module 'express'`).
+- Attempted dependency installation with npm; the registry could not be resolved (`EAI_AGAIN registry.npmjs.org`), so the integration test could not be rerun with dependencies installed.
+- Python HTMLParser — passed for `public/index.html`.
+- Static regression coverage verifies the global Quick Actions control is removed, contextual custom-task creation remains, the Card View Open Details button is absent, whole-card opening and keyboard activation are present, and Delete remains a separate action.
+- ZIP archive integrity and extracted file count verified after packaging.
 
-Behavior notes:
-- Saved Views are stored in browser local storage and do not synchronize between devices.
-- Shift reminders are in-app only and require the user to be signed in with FiberOps open and visible. They do not generate OS/email notifications when the page is closed or inactive.
-- Monitoring's employee workload and completion comparison is a current assigned-task snapshot, not a historical date-filtered workload series.
-- New jobs continue to receive the standard 48-task template. Admin/Moderator can append custom tasks; task records cannot be removed through the workspace update flow, and each job is limited to 200 task records.
+Not completed:
+- Browser-level visual QA and screenshot review.
+- Full HTTP integration execution in a dependency-installed environment.
+- Render staging, production deployment or live Neon verification.
 
-Data safety / deployment notes:
-- Keep the existing Render service, `DATABASE_URL`, `SETUP_KEY` and Neon project unchanged.
-- Take a full workspace backup before deployment.
-- Existing Neon JSONB workspace and business records are retained. New notification, task-planning and per-user bookmark fields are additive/defaulted.
-- No SQL table migration, destructive migration, account recreation or workspace reset is included.
-- No live deployment was performed by this package build.
+Data and deployment safety:
+- No SQL migration, Neon data modification, workspace reset, account recreation or production deployment was performed.
+- Preserve the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY`.
+- Take a full workspace backup and validate in staging before production deployment.
+
+Distribution notes:
+- Web-only package; no Android source or APK included.
+- Install dependencies in the deployment environment using the declared package.json dependencies.
+- Keep node_modules out of the release ZIP; the deployment platform should install declared dependencies.

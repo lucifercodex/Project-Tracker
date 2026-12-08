@@ -1,25 +1,41 @@
-# FiberOps Web Release 2.0.2 Deployment Checklist
+# FiberOps Web v2.2.0 — Staging & Deployment Checklist
+
+This checklist is for validating the packaged v2.2.0 update before promoting it to the existing Render production service. Packaging does not itself constitute browser QA or production verification.
 
 ## Before deployment
-1. Sign in as Admin and download a **Full Workspace Backup**. Keep the existing GitHub repository, Render service, `DATABASE_URL`, `SETUP_KEY` and Neon project unchanged.
-2. Replace the application files with the v2.0.2 web source package and deploy through the existing Render workflow. Do not include an Android build.
-3. Confirm `/healthz` reports healthy and sign in with an existing Admin account. Verify the current Jobs, Tasks, Guidelines, users, attendance, avatars, forecasts, Activity Logs and settings remain present.
+1. Sign in as Admin and download a **Full Workspace Backup**.
+2. Keep the existing Git repository, Render service, `DATABASE_URL`, `SETUP_KEY` and Neon project unchanged.
+3. Deploy first to a staging service or isolated test environment using a copy of the workspace, never production data.
+4. Confirm `/healthz` reports healthy and sign in using test accounts for Admin, Moderator and Employee roles.
+5. Verify existing Jobs, Tasks, Guidelines, users, attendance, avatars, forecasts, Activity Logs, notifications and settings remain present.
 
-## Functional smoke tests
-4. **Jobs & Tasks:** Test search, status, employee, priority, due-date and task-category filters; save and reapply saved job/task views; create an audited custom task as Admin/Moderator and verify the standard task records remain; set and clear an individual task due date; add prerequisites; confirm dependency cycles are rejected and a task cannot be completed before its prerequisites. Confirm each planning change is audited.
-5. **Notification Centre:** Assign a task to another employee and add a task note with an @mention. Sign in as the target employee, confirm notifications are private to that employee, open related tasks, mark individual/all notifications read, and verify the unread count.
-6. **Monitoring:** Select a custom range, review the weekly/monthly comparisons, employee workload snapshot, delivery performance and planned-versus-actual figures; export the selected report to CSV and check the downloaded range/filters.
-7. **Delivery Calendar:** Confirm overdue and approaching-deadline jobs appear with appropriate risk labels and that Open navigates to the selected job.
-8. **Attendance:** With a test account, confirm the Punch In reminder appears after shift start when no attendance exists. At shift end, test Punch Out, five-minute snooze, Escape-key snooze and explicit Extend Shift (OT). Verify the extension audit entry and overtime duration after Punch Out. Do not test using production attendance records.
-9. **Guidelines:** Test duplicate County + State + Market warning, full-field and Special Requirements search, per-user bookmarks and Important Guidelines filter. Confirm a legitimate duplicate can still be saved after the warning.
-10. **UI/UX:** Test Global Search across Jobs, Tasks and Guidelines; Quick Actions; collapsible mobile navigation; tables; skeleton/empty states; Escape-key modal close; unsaved-change confirmation; and Light/Dark appearance at desktop and mobile widths.
-11. **Backup/restore:** Take a test Full Workspace and Project Data backup, verify notification records and task planning fields are present, and test restore only in a non-production environment. Older backups without the new `notifications` collection should still be accepted.
+## 2.2.0 visual acceptance checks
+6. **Header:** Confirm the logo and application title remain clear, primary navigation is on the first row, operational controls are on the second row, and controls do not collide at common desktop widths.
+7. **Quick Actions removal:** Confirm the `+ Actions` button and its global menu are absent. Do not add another global Quick Actions button or menu. Confirm authorized Admin/Moderator users can still add a custom task contextually from Jobs & Tasks.
+8. **Responsive navigation:** Test the collapsible navigation at 320px, 375px, 390px, 768px, 1024px and 1440px widths. Confirm active navigation, badges and long labels remain usable.
+9. **Light Mode:** Review every page, card, table, dropdown, form, chart, calendar cell, modal, drawer and toast for readable contrast and consistent surfaces.
+10. **Dark Mode:** Repeat the same page-by-page check. Pay particular attention to select menus, date inputs, hover states, disabled controls, chart labels and empty/loading states.
+11. **Tables and cards:** Check spacing, sorting, column controls, list/card views, priority chips, status labels, overflow and row hover behavior.
+12. **Forms and dialogs:** Check form validation, unsaved-change warnings, modal sizing, keyboard focus, Escape handling and confirmation dialogs.
+13. **Motion/accessibility:** Check keyboard navigation, visible focus, reduced-motion preference, scroll behavior and ensure hover/entry animation does not cause layout shifts or interfere with data entry.
 
-## Build checks
-12. Run `npm install`, `npm run check`, `npm run test:unit` and `npm test` in an environment with the declared dependencies installed. See `BUILD_VALIDATION.txt` for the checks completed before deployment.
+## Existing workflow regression checks
+14. **Jobs & Tasks:** Test search, filters, saved views, task due dates, dependencies, dependency cycle rejection, completion blocking, bulk operations and task creation. Confirm the standard task template remains unchanged.
+15. **Notification Centre:** Test private assignment and @mention notifications, unread/read behavior, acknowledgement and direct links to associated tasks.
+16. **Monitoring:** Test date ranges, weekly/monthly comparisons, employee workload snapshots, delivery performance, planned-versus-actual figures and CSV exports.
+17. **Delivery Calendar & Forecast:** Confirm due commitments, delivered history, numeric Forecast cells, overdue labels and delivery-risk navigation remain correct.
+18. **Attendance:** With test accounts, verify shift-start Punch In reminder, shift-end Punch Out reminder, five-minute snooze, explicit OT extension, audit entry and overtime duration.
+19. **Guidelines:** Test duplicate warning, full-field/Special Requirements search, bookmarks and role-based editing.
+20. **Admin/data protection:** Test backups, restore preview/workflow, Guidelines-only cleanup, Activity Log cleanup, Admin audit safeguards and permissions in an isolated environment.
 
-## Safety reminders
-- Saved Views live in local browser storage and are not shared across devices.
-- Shift reminders run only while the user is signed in and the FiberOps page is open/visible; they are not OS notifications.
-- Employee workload comparison is a current assigned-task snapshot.
-- No destructive database migration or workspace reset is part of this release. Take and retain a backup before deployment.
+## Build and release checks
+21. Install the declared dependencies, then run `npm run check`, `npm run test:unit` and `npm test`. The packaging environment reported 179 passing unit tests; the HTTP integration test was blocked because Express was not installed there.
+22. Perform browser-level QA on current Chromium/Firefox and at least one mobile browser or responsive emulator. Record screenshots for Light and Dark modes.
+23. Review all staging results before promoting the release to the existing Render service.
+
+## Production safety
+- Keep the existing Neon project and current `fiberops_state` JSONB workspace.
+- Do not reset the workspace, recreate accounts, rotate deployment secrets or run destructive SQL as part of this visual release.
+- Keep `DATABASE_URL` and `SETUP_KEY` unchanged.
+- Take and retain a Full Workspace Backup before deployment.
+- Production deployment must be a normal code update and should occur only after staging acceptance.

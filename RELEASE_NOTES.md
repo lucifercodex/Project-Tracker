@@ -1,30 +1,27 @@
-# FiberOps Web Release 2.0.2
+# FiberOps Web Release 2.2.0 — Premium Enterprise Visual Overhaul
 
-## Included
-- **Jobs & Tasks:** Advanced filters (project/city search plus status, employee, priority, due date and task category filters), saved job/task views, an Admin/Moderator Create Task quick action for audited custom tasks, individual task deadlines and prerequisite dependencies. Prerequisite completion is enforced by the server. Task planning changes are audited.
-- **Employee productivity:** Persistent personal Notification Centre for assignments and task-note @mentions, unread/read state, mark-all-read and links to associated tasks.
-- **Monitoring:** Custom date-range reports, this week vs last week, this month vs last month, employee workload and completion comparison, delivery performance percentage, planned-versus-actual delivery and CSV export of the currently selected report. Employee workload is explicitly labelled as the current assigned-task snapshot.
-- **Delivery planning:** Overdue and approaching-deadline risk indicators on the Delivery Calendar with direct navigation to jobs.
-- **Attendance:** In-app reminder after shift start for employees who have not punched in; shift-end Punch Out reminder with five-minute snooze, immediate Punch Out or explicit shift extension. Explicit extension is Activity Log audited and overtime is calculated from the extension start through Punch Out.
-- **Guidelines:** Duplicate warning for matching County + State + Market, search across all guideline fields including Special Requirements, and personal bookmarks under Important Guidelines.
-- **UI/UX:** Global Search across Jobs, Tasks and Guidelines; Quick Actions; collapsible mobile navigation; improved table sorting and column visibility; skeleton loading and empty states; responsive modal/form styling; keyboard focus visibility; Escape to close/cancel, with unsaved-change confirmation.
-- **Data protection:** Task deadline/dependency data and persistent personal notifications are included in full and Project Data backup/restore validation. Older backups without the new notification collection remain compatible.
+## Visual changes
+- Reworked the authenticated application header into a two-row workspace header, with primary navigation on the first row and operational controls on the second.
+- Standardized typography, spacing, surface hierarchy, borders, corner radii, shadows, form controls, tables, cards, dialogs and toast styling.
+- Refined Light and Dark theme tokens and shared component treatment.
+- Improved mobile header wrapping and responsive/collapsible navigation behavior.
+- Added reduced-motion handling and clearer focus and hover feedback.
+- Jobs & Tasks Card View now opens details when the card itself is clicked; the redundant Open Details button is removed. Cards have restrained hover elevation, accent feedback, focus-visible styling and keyboard activation. The Admin/Moderator delete control remains separate from the clickable card.
+- Removed the global **+ Actions / Quick Actions** toolbar button and its global menu. It is intentionally not replaced by another global quick-actions control.
+- Preserved authorized custom-task creation in its natural context inside Jobs & Tasks using **Add Custom Task** beside **New Job**.
 
-## Important behavior notes
-- Saved Views are stored locally in the browser/device and do not synchronize between devices.
-- Shift reminders are in-app reminders and require the user to be signed in with FiberOps open and visible. They do not send operating-system or email notifications when the browser is closed or the app is not active.
-- Employee workload figures in Monitoring are a current snapshot, not historical workload reconstructed for the selected date range.
-- The standard 48-task job template remains intact. Admin/Moderator can append up to 200 total task records per job; existing task records cannot be removed. Custom task additions are audited.
+## Compatibility and deployment safety
+- Web-only; no Android package is included.
+- No SQL migration, database reset, workspace recreation or destructive data operation is included in this visual update.
+- Preserve the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY`.
+- Take a Full Workspace Backup before deployment and validate the update in staging before promoting it to production.
 
-## Data safety
-- Keep the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY` unchanged.
-- Existing Neon PostgreSQL JSONB workspace and production records are retained. New `notifications`, task `dueDate` / `dependsOn` and per-user `favoriteGuidelineIds` fields default safely for existing records.
-- No destructive SQL migration, workspace reset, account recreation or production deployment is performed by packaging.
-- Take a full workspace backup before deploying the release.
-
-## Verification
+## Verification results
 - `npm run check`: passed.
-- `npm run test:unit`: **176 passed, 0 failed**.
-- `npm test`: HTTP integration test blocked because Express was not installed in the build environment; dependency installation timed out. Do not interpret the full integration suite as passed.
-- `public/index.html` parsed successfully with Python HTMLParser. Final ZIP integrity is checked after packaging and recorded in `BUILD_VALIDATION.txt`.
-- Browser-level manual QA and production Render deployment were not performed during packaging.
+- `npm run test:unit`: 183 passed, 0 failed.
+- `npm test`: 183 passed; 1 HTTP integration test was blocked because Express was not installed in the build workspace. The test server did not start.
+- Python HTML parser: passed.
+- Browser-level visual QA: not completed.
+- Render staging and live Neon verification: not performed.
+
+The integration test should be run after installing the declared dependencies in a network-enabled development or CI environment. Browser-based Light/Dark and responsive review remains a recommended staging acceptance step.

@@ -1353,12 +1353,6 @@
       };
       input.oninput=draw; input.focus();
     }
-    function openQuickActions() {
-      const canCreateTasks = ['Admin','Moderator'].includes(getCurrentUser()?.role);
-      openModal(`<section class="w-full max-w-md bg-white rounded-2xl shadow-2xl p-5"><div class="flex items-center justify-between"><h3 class="font-bold text-slate-900">Quick Actions</h3><button type="button" id="quick-actions-close" class="text-xl text-slate-400">×</button></div><div class="grid grid-cols-2 gap-2 mt-4">${canCreateTasks?'<button type="button" data-quick-action="new-job" class="p-4 rounded-xl bg-blue-600 text-white text-sm font-semibold">＋ New Job</button>':''}${canCreateTasks?'<button type="button" data-quick-action="create-task" class="p-4 rounded-xl border text-sm font-semibold">＋ Create Task</button>':''}<button type="button" data-quick-action="search" class="p-4 rounded-xl border text-sm font-semibold">Search Workspace</button><button type="button" data-quick-action="tasks" class="p-4 rounded-xl border text-sm font-semibold">Jobs & Tasks</button><button type="button" data-quick-action="todo" class="p-4 rounded-xl border text-sm font-semibold">My To-Do</button><button type="button" data-quick-action="guidelines" class="p-4 rounded-xl border text-sm font-semibold">Guidelines</button><button type="button" data-quick-action="monitoring" class="p-4 rounded-xl border text-sm font-semibold">Monitoring</button></div></section>`);
-      document.getElementById('quick-actions-close').onclick=closeModal;
-      document.querySelectorAll('[data-quick-action]').forEach(button=>button.onclick=()=>{const action=button.dataset.quickAction;closeModal();if(action==='new-job'){openCreateJobModal();return;}if(action==='create-task'){openCreateTaskModal();return;}if(action==='search'){openGlobalSearch();return;}state.activeTab=action==='tasks'?'jobs':action==='todo'?'todo':action==='guidelines'?'guidelines':'dashboard';if(action==='tasks')state.jobViewMode='list';render();});
-    }
     function riskForJob(job, today = isoDaysOffset(0)) {
       if (!job || job.status === 'Completed' || !job.dueDate) return 'None';
       const left = Math.round((Date.parse(`${job.dueDate}T12:00:00`) - Date.parse(`${today}T12:00:00`)) / 86400000);
@@ -2210,7 +2204,6 @@
             <div class="flex items-center gap-2 fiber-header-actions">
               <button type="button" id="global-search-btn" title="Search FiberOps (Ctrl+K)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold">⌕ Search</button>
               <button type="button" id="notification-center-btn" title="Notification Centre" class="relative px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold">♧ Inbox${notificationCount() ? `<span class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] flex items-center justify-center">${notificationCount()}</span>` : ''}</button>
-              <button type="button" id="quick-actions-btn" title="Quick Actions" class="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold">＋ Actions</button>
               ${canManageUsers ? `<button id="export-workspace-excel" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Export Excel</span></button>` : ''}
               <button id="punch-btn" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${openPunch ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
                 <i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-3.5 h-3.5"></i>
@@ -2937,6 +2930,9 @@ function openGuidelineForm(id = null) {
                 </div>
                 <button id="toggle-archived-jobs" class="px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold">${showArchived ? 'View Active Jobs' : 'View Archived'}</button>
               ${canCreateJob && !showArchived ? `
+                <button type="button" id="add-custom-task-btn" class="fiber-context-action inline-flex items-center gap-1.5 px-3.5 py-2 border border-blue-200 bg-blue-50 text-blue-700 rounded-lg text-xs font-semibold">
+                  <i data-lucide="list-plus" class="w-4 h-4"></i> Add Custom Task
+                </button>
                 <button type="button" id="new-job-btn" class="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs">
                   <i data-lucide="plus" class="w-4 h-4"></i> New Job
                 </button>
@@ -2968,14 +2964,17 @@ function openGuidelineForm(id = null) {
                   const total = j.tasks.length || 0;
                   const pct = total ? Math.round((done / total) * 100) : 0;
                   const doubts = j.tasks.filter(t => t.status === 'Have Doubt' || t.status === 'Need Query Raise').length;
-                  return `<article class="fiber-job-card rounded-xl border p-4 min-w-0 flex flex-col gap-3" data-job-card="${esc(j.id)}">
-                    <div class="flex items-start justify-between gap-2"><div class="min-w-0"><button type="button" data-open-job="${esc(j.id)}" class="fiber-job-card-project text-left font-bold text-sm hover:underline break-words">${esc(j.projectNumber)}</button><p class="fiber-job-card-location text-xs mt-1">${esc(j.cityName)}, ${esc(j.state)}</p></div><span class="fiber-job-card-status px-2 py-1 rounded-full border text-[10px] font-semibold shrink-0">${esc(j.status)}</span></div>
-                    <div class="fiber-job-card-meta grid grid-cols-2 gap-2 text-[11px]"><div><span class="block">HUB ID</span><strong>${esc(j.hubId || '—')}</strong></div><div><span class="block">Due date</span><strong>${esc(j.dueDate || '—')}</strong></div><div><span class="block">Infinium</span><strong>${esc(j.infiniumId || '—')}</strong></div><div><span class="block">CLLI</span><strong>${esc(j.clliCode || '—')}</strong></div></div>
-                    ${jobAssigneeAvatarsMarkup(j)}
-                    <p class="text-[11px] text-slate-500">Active workload: <strong>${j.tasks.filter(task=>task.status!=='Completed'&&!task.archivedAt).length}</strong> tasks across this job</p>
-                    <div><div class="flex items-center justify-between text-[11px] mb-1"><span class="fiber-job-card-meta-label">Task progress</span><strong>${done}/${total} · ${pct}%</strong></div><div class="fiber-job-card-progress rounded-full h-2 overflow-hidden"><div class="bg-blue-600 h-full rounded-full" style="width:${pct}%"></div></div></div>
-                    <div class="flex items-center justify-between gap-2 mt-auto"><span class="text-[10px] ${doubts ? 'text-amber-700 font-semibold' : 'text-slate-400'}">${doubts ? `${doubts} Doubt/Query` : 'No open doubts'}</span><div class="flex items-center gap-1"><button type="button" data-open-job="${esc(j.id)}" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-blue-600 text-white text-xs font-semibold">Open Details</button>${canDeleteJobs ? `<button type="button" data-delete-job="${esc(j.id)}" title="Permanently delete ${esc(j.projectNumber)}" aria-label="Permanently delete ${esc(j.projectNumber)}" class="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}</div></div>
-                  </article>`;
+                  return `<div class="fiber-job-card-shell relative min-w-0">
+                    <article class="fiber-job-card rounded-xl border p-4 min-w-0 flex flex-col gap-3" data-job-card="${esc(j.id)}" data-open-job="${esc(j.id)}" role="button" tabindex="0" aria-label="Open details for ${esc(j.projectNumber)}">
+                      <div class="flex items-start justify-between gap-2"><div class="min-w-0"><h3 class="fiber-job-card-project text-left font-bold text-sm break-words">${esc(j.projectNumber)}</h3><p class="fiber-job-card-location text-xs mt-1">${esc(j.cityName)}, ${esc(j.state)}</p></div><span class="fiber-job-card-status px-2 py-1 rounded-full border text-[10px] font-semibold shrink-0">${esc(j.status)}</span></div>
+                      <div class="fiber-job-card-meta grid grid-cols-2 gap-2 text-[11px]"><div><span class="block">HUB ID</span><strong>${esc(j.hubId || '—')}</strong></div><div><span class="block">Due date</span><strong>${esc(j.dueDate || '—')}</strong></div><div><span class="block">Infinium</span><strong>${esc(j.infiniumId || '—')}</strong></div><div><span class="block">CLLI</span><strong>${esc(j.clliCode || '—')}</strong></div></div>
+                      ${jobAssigneeAvatarsMarkup(j)}
+                      <p class="text-[11px] text-slate-500">Active workload: <strong>${j.tasks.filter(task=>task.status!=='Completed'&&!task.archivedAt).length}</strong> tasks across this job</p>
+                      <div><div class="flex items-center justify-between text-[11px] mb-1"><span class="fiber-job-card-meta-label">Task progress</span><strong>${done}/${total} · ${pct}%</strong></div><div class="fiber-job-card-progress rounded-full h-2 overflow-hidden"><div class="bg-blue-600 h-full rounded-full" style="width:${pct}%"></div></div></div>
+                      <div class="flex items-center justify-between gap-2 mt-auto"><span class="text-[10px] ${doubts ? 'text-amber-700 font-semibold' : 'text-slate-400'} ${canDeleteJobs ? 'pr-10' : ''}">${doubts ? `${doubts} Doubt/Query` : 'No open doubts'}</span></div>
+                    </article>
+                    ${canDeleteJobs ? `<button type="button" data-delete-job="${esc(j.id)}" title="Permanently delete ${esc(j.projectNumber)}" aria-label="Permanently delete ${esc(j.projectNumber)}" class="fiber-job-card-delete absolute right-4 bottom-4 inline-flex items-center justify-center w-8 h-8 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}
+                  </div>`;
                 }).join('') || '<div class="fiber-empty-state fiber-job-card-empty col-span-full text-sm">No jobs match your filter.</div>'}
               </div>
             ` : `
@@ -4297,7 +4296,6 @@ function openGuidelineForm(id = null) {
       document.getElementById('mobile-nav-toggle')?.addEventListener('click', () => { const nav=document.querySelector('.fiber-app-nav'); if(nav){const open=nav.classList.toggle('is-open');document.getElementById('mobile-nav-toggle').setAttribute('aria-expanded',String(open));} });
       document.getElementById('global-search-btn')?.addEventListener('click', openGlobalSearch);
       document.getElementById('notification-center-btn')?.addEventListener('click', openNotificationCenter);
-      document.getElementById('quick-actions-btn')?.addEventListener('click', openQuickActions);
       document.getElementById('guideline-add')?.addEventListener('click',()=>openGuidelineForm());
       const downloadGuidelines = async (url, fallbackName, label) => {
         try {
@@ -4438,7 +4436,9 @@ function openGuidelineForm(id = null) {
         if (job) openDeleteJobModal(job);
       };
       document.querySelectorAll('[data-delete-job]').forEach(button => {
-        button.onclick = () => {
+        button.onclick = event => {
+          // The delete control is a separate action inside a clickable job card.
+          event.stopPropagation();
           const job = state.jobs.find(item => item.id === button.dataset.deleteJob);
           if (job) openDeleteJobModal(job);
         };
@@ -4460,7 +4460,25 @@ function openGuidelineForm(id = null) {
       if (punchBtn) punchBtn.onclick = togglePunch;
 
       document.querySelectorAll('[data-open-job]').forEach(b => {
-        b.onclick = () => { state.selectedJobId = b.dataset.openJob; state.selectedTaskIds = []; state.showArchivedTasks = false; state.jobViewMode = 'detail'; saveState(false); render(); };
+        const openJob = () => {
+          state.selectedJobId = b.dataset.openJob;
+          state.selectedTaskIds = [];
+          state.showArchivedTasks = false;
+          state.jobViewMode = 'detail';
+          saveState(false);
+          render();
+        };
+        b.onclick = event => {
+          if (b.matches('[data-job-card]') && event.target instanceof Element && event.target.closest('button, a, input, select, textarea, [data-no-card-open]')) return;
+          openJob();
+        };
+        if (b.matches('[data-job-card]')) {
+          b.onkeydown = event => {
+            if (event.target !== b || (event.key !== 'Enter' && event.key !== ' ')) return;
+            event.preventDefault();
+            openJob();
+          };
+        }
       });
       const backBtn = document.getElementById('back-to-jobs-btn');
       if (backBtn) backBtn.onclick = () => { state.jobViewMode = 'list'; saveState(false); render(); };
@@ -5005,6 +5023,13 @@ function openGuidelineForm(id = null) {
       if (!target) return;
       event.preventDefault();
       openCreateJobModal();
+    }, true);
+
+    document.addEventListener('click', event => {
+      const target = event.target instanceof Element ? event.target.closest('#add-custom-task-btn') : null;
+      if (!target) return;
+      event.preventDefault();
+      openCreateTaskModal();
     }, true);
 
     window.addEventListener('pagehide', persistViewState);

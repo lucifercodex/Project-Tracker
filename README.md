@@ -1,35 +1,33 @@
-# FiberOps Task Logger — v2.0.2 (Web-only)
+# FiberOps Task Logger — v2.2.0 (Web-only)
 
-## v2.0.2 — Task Planning, Notifications, Reporting & Workflow Refinements
+## v2.2.0 — Premium Enterprise Visual Overhaul
 
-- Adds manager-controlled individual task due dates and prerequisite dependencies. The server validates dates, same-job references, dependency cycles and completion blocking; all changes are recorded in Activity Log. The standard 48-task template remains intact, and Admin/Moderator can append audited custom tasks (maximum 200 tasks per job; existing tasks cannot be removed).
-- Adds advanced Jobs & Tasks filters and saved views for jobs and task lists, plus a manager-only Create Task quick action that appends audited custom tasks to an existing job. Saved views are stored in the current browser profile/device using local storage; they are not synced between devices.
-- Adds a persistent personal Notification Centre for task assignment and task-note @mention notifications, read/unread status and direct links to related work. Notifications are included in full and Project Data backups/restores.
-- Adds Monitoring custom date ranges, this-week/last-week and this-month/last-month comparisons, employee workload/completion comparison, delivery performance and planned-versus-actual reporting, plus CSV export of the selected report. Employee workload is a current assigned-task snapshot rather than a historical date-filtered metric.
-- Adds overdue and approaching-deadline risk indicators to Delivery Calendar, with links to the affected jobs.
-- Adds in-app shift-start Punch In and shift-end Punch Out reminders. At shift end, employees can punch out, snooze for five minutes or explicitly extend the shift; an extension is audited and additional time is calculated as overtime when Punch Out is recorded. These reminders require the employee to be signed in with the FiberOps app open and visible; they are not OS/email notifications.
-- Adds Guidelines duplicate warnings for matching County + State + Market records, full-field search including Special Requirements and per-user Important Guidelines bookmarks.
-- Adds Global Search across Jobs, Tasks and Guidelines, Quick Actions, collapsible mobile navigation, improved table sorting/column visibility, skeleton and empty states, responsive forms/modals, keyboard focus refinements and Escape-to-close/cancel behavior with unsaved-change confirmation.
-- Retains the existing Modern SaaS design, role checks, append-only activity history, Guidelines data controls, Admin audit safeguards, Delivery Calendar/Forecast behavior, avatars, and existing workflows. Web-only; no Android package.
+- Applies a shared enterprise visual system to the authenticated workspace: refined typography, spacing, surfaces, cards, tables, form controls, dialogs, status controls and notifications.
+- Reworks the authenticated header into a two-row workspace layout, separating page navigation from operational controls.
+- Refines Light and Dark theme surfaces, borders, text contrast, controls, hover states and keyboard focus feedback.
+- Improves responsive header/navigation behavior and adds reduced-motion handling.
+- Removes the global **+ Actions / Quick Actions** button and menu as explicitly requested. No replacement global Quick Actions control is introduced.
+- Retains authorized custom-task creation contextually inside Jobs & Tasks through **Add Custom Task**, beside **New Job**.
+- Retains the operational features, permissions, backup workflows, notifications, calendar/forecast behavior and Neon JSONB persistence from the v2.0.2 baseline.
 
-## Deployment and data compatibility
+## Compatibility and data safety
 
-Take a full workspace backup before deployment. Replace the app files in the existing GitHub repository and deploy to the existing Render service. Keep `.git`, `DATABASE_URL`, `SETUP_KEY` and the existing Neon project unchanged. The existing Neon PostgreSQL `fiberops_state` JSONB workspace is retained. New `notifications`, task `dueDate` / `dependsOn`, and per-user `favoriteGuidelineIds` fields are additive and default safely for existing records. No SQL table migration, account recreation, workspace reset or destructive migration is included. Do not point testing or cleanup operations at production data.
+This is a web-only application update. The 2.2.0 visual overhaul does not add a database migration, reset the workspace, recreate accounts or modify production data. Keep the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY` unchanged. Take a Full Workspace Backup before deployment and use a staging environment with a separate test workspace for acceptance checks.
 
-## Verification
+## Verification status
 
-Run `npm install`, then `npm run check`, `npm run test:unit` and `npm test` in a dependency-installed environment. `npm test` includes an HTTP integration test and requires Express, Socket.IO and PostgreSQL dependencies. Refer to `BUILD_VALIDATION.txt` for the exact checks run for this archive. Browser-level QA and production deployment are not performed by packaging alone.
+- `npm run check` — passed.
+- `npm run test:unit` — 179 passed, 0 failed.
+- `npm test` — 179 passed, 1 HTTP integration test blocked because Express is declared but not installed in this build workspace; the test server did not start.
+- Python HTML parser — passed.
+- Final ZIP integrity — checked after the release archive was assembled.
+- Browser visual QA, Render staging and live Neon verification — not performed in this environment.
 
-## Deployment
+To run the full verification in a dependency-enabled environment, install the declared dependencies and run `npm run check`, `npm run test:unit` and `npm test`. Do not use production Neon credentials for integration tests.
 
-Take a full workspace backup, then replace the app files in the existing GitHub repository and deploy to the existing Render service. Keep `.git`, `DATABASE_URL`, `SETUP_KEY` and the existing Neon project unchanged. The existing Neon JSONB workspace is extended with a defaulted `adminAuditLogs` collection; no SQL table migration, account recreation or workspace reset is required. Do not point testing or cleanup operations at production data.
+## Deployment guidance
 
-## Verification
-
-Run `npm run check`, `npm run test:unit` and `npm test` in a network-enabled environment after installing dependencies. `npm test` includes an HTTP integration test and requires the Express runtime dependency.
-
----
-
+Replace the application files in the existing Git repository and deploy to the existing Render service only after staging checks. Preserve `.git`, `DATABASE_URL`, `SETUP_KEY` and the existing Neon project. No Android project or APK is included.
 
 ---
 

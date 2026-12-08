@@ -663,6 +663,462 @@
       #app .fiber-app-main, #app .fiber-app-main button, #app .fiber-app-main .fiber-guideline-card { animation:none !important; transition:none !important; }
       #app .fiber-app-main button:hover { transform:none !important; }
     }
+
+
+    /* FiberOps 2.2.0 — premium enterprise visual system. This layer intentionally
+       restyles existing components without changing task, attendance or data rules. */
+    :root {
+      --fiber-page: #f4f7fb;
+      --fiber-panel: #ffffff;
+      --fiber-panel-soft: #f8faff;
+      --fiber-border: #e2e9f2;
+      --fiber-ink-strong: #17253a;
+      --fiber-ink: #33445c;
+      --fiber-ink-muted: #718198;
+      --fiber-brand: #315fd3;
+      --fiber-brand-soft: #edf3ff;
+      --fiber-shadow-soft: 0 6px 22px rgba(23, 45, 79, .045);
+      --fiber-shadow-hover: 0 14px 32px rgba(23, 45, 79, .09);
+      --fiber-control-radius: 11px;
+      --fiber-card-radius: 16px;
+    }
+    html { background: var(--fiber-page); }
+    body {
+      background: linear-gradient(180deg, #f8faff 0%, var(--fiber-page) 290px, var(--fiber-page) 100%);
+      color: var(--fiber-ink-strong);
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      letter-spacing: -.006em;
+    }
+    #app { min-height: 100vh; }
+    #app > .fiber-app-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(255,255,255,.94);
+      border-color: var(--fiber-border);
+      box-shadow: 0 5px 22px rgba(21, 43, 75, .055);
+      backdrop-filter: blur(20px) saturate(1.18);
+      -webkit-backdrop-filter: blur(20px) saturate(1.18);
+    }
+    #app > .fiber-app-header > div:first-child {
+      display: grid !important;
+      grid-template-columns: minmax(205px, 245px) minmax(0, 1fr);
+      grid-template-areas: "brand nav" "actions actions";
+      align-items: center;
+      column-gap: 1.25rem;
+      row-gap: .65rem;
+      padding: .65rem clamp(1rem, 2vw, 2rem) .7rem;
+    }
+    #app > .fiber-app-header > div:first-child > div:first-child {
+      grid-area: brand;
+      min-width: 0;
+    }
+    #app > .fiber-app-header > div:first-child > div:first-child > div:first-child {
+      width: 42px;
+      height: 42px;
+      border-radius: 13px;
+      background: linear-gradient(145deg, #eff5ff, #e8f7ff);
+      border-color: #dce8f8;
+      box-shadow: 0 3px 10px rgba(34, 81, 150, .08);
+    }
+    #app > .fiber-app-header h1 {
+      color: var(--fiber-ink-strong);
+      font-size: 15px;
+      font-weight: 750;
+      letter-spacing: -.035em;
+    }
+    #app > .fiber-app-header .fiber-app-nav {
+      grid-area: nav;
+      justify-self: end;
+      display: flex;
+      min-width: 0;
+      max-width: 100%;
+      gap: 3px;
+      padding: 4px;
+      overflow-x: auto;
+      border: 1px solid #e8edf5;
+      border-radius: 13px;
+      background: #f4f7fb;
+      scrollbar-width: thin;
+    }
+    #app > .fiber-app-header .fiber-app-nav button {
+      flex: 0 0 auto;
+      min-height: 36px;
+      padding: .55rem .72rem;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      color: #66758b;
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: -.01em;
+    }
+    #app > .fiber-app-header .fiber-app-nav button:hover {
+      background: #eaf0f8;
+      color: #243b5c;
+      transform: none;
+    }
+    #app > .fiber-app-header .fiber-app-nav button.bg-white {
+      background: #fff;
+      border-color: #e6ebf3;
+      color: #244b9c;
+      box-shadow: 0 2px 7px rgba(25, 48, 82, .07);
+    }
+    #app > .fiber-app-header .fiber-header-actions {
+      grid-area: actions;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: .45rem;
+      min-width: 0;
+      margin: 0;
+      padding-top: .6rem;
+      border-top: 1px solid #edf1f6;
+    }
+    #app > .fiber-app-header .fiber-header-actions > button {
+      min-height: 34px;
+      border-radius: 9px;
+      padding: .48rem .72rem;
+      font-size: 11px;
+      font-weight: 650;
+      box-shadow: none;
+    }
+    #app > .fiber-app-header .fiber-header-actions > button:not(#punch-btn):not(#export-workspace-excel) {
+      background: #fff;
+      border-color: #dfe6ef;
+      color: #465872;
+    }
+    #app > .fiber-app-header .fiber-header-actions > button:not(#punch-btn):not(#export-workspace-excel):hover {
+      background: #f4f7fb;
+      border-color: #c9d5e5;
+      color: #203d68;
+    }
+    #app > .fiber-app-header .fiber-header-actions #punch-btn {
+      padding-left: .9rem;
+      padding-right: .9rem;
+      box-shadow: 0 3px 9px rgba(15, 23, 42, .09);
+    }
+    #app > .fiber-app-header .fiber-header-actions #export-workspace-excel {
+      border-radius: 9px;
+      box-shadow: none;
+    }
+    #app > .fiber-app-header .fiber-header-actions #switch-user-btn {
+      gap: .5rem;
+      max-width: min(330px, 38vw);
+      background: #f7f9fc;
+    }
+    #app > .fiber-app-header .fiber-header-actions #switch-user-btn > span:nth-child(2),
+    #app > .fiber-app-header .fiber-header-actions #switch-user-btn > span:nth-child(3) {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #app > .fiber-app-header .fiber-global-progress { height: 2px; }
+    #app .fiber-mobile-nav-toggle { display: none; }
+
+    #app > .fiber-app-main {
+      width: 100%;
+      max-width: none;
+      min-width: 0;
+      padding: clamp(1rem, 2vw, 1.8rem) clamp(1rem, 2vw, 2rem) 2.5rem;
+      color: var(--fiber-ink);
+    }
+    #app > .fiber-app-main h2 {
+      color: var(--fiber-ink-strong);
+      font-size: clamp(1.25rem, 1.6vw, 1.65rem);
+      font-weight: 750;
+      letter-spacing: -.04em;
+      line-height: 1.2;
+    }
+    #app > .fiber-app-main h3 { letter-spacing: -.025em; }
+    #app > .fiber-app-main .bg-white.rounded-xl.border,
+    #app > .fiber-app-main .bg-white.rounded-2xl.border,
+    #app > .fiber-app-main .fiber-data-panel,
+    #app > .fiber-app-main .fiber-chart-panel,
+    #app > .fiber-app-main .fiber-kpi-card,
+    #app > .fiber-app-main .fiber-job-card,
+    #app > .fiber-app-main .fiber-guideline-card {
+      border-color: var(--fiber-border);
+      border-radius: var(--fiber-card-radius);
+      box-shadow: var(--fiber-shadow-soft);
+    }
+    #app > .fiber-app-main .fiber-chart-panel,
+    #app > .fiber-app-main .fiber-kpi-card,
+    #app > .fiber-app-main .fiber-job-card,
+    #app > .fiber-app-main .fiber-guideline-card {
+      transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+    }
+    #app > .fiber-app-main .fiber-chart-panel:hover,
+    #app > .fiber-app-main .fiber-guideline-card:hover {
+      border-color: #d2def0;
+      box-shadow: var(--fiber-shadow-hover);
+    }
+    #app > .fiber-app-main input:not([type="checkbox"]):not([type="radio"]),
+    #app > .fiber-app-main select,
+    #app > .fiber-app-main textarea,
+    #modal-root input:not([type="checkbox"]):not([type="radio"]),
+    #modal-root select,
+    #modal-root textarea {
+      min-height: 38px;
+      border-radius: var(--fiber-control-radius);
+      border-color: #dce4ee;
+      color: #26374e;
+      box-shadow: none;
+    }
+    #app > .fiber-app-main textarea, #modal-root textarea { min-height: 90px; }
+    #app > .fiber-app-main input:focus,
+    #app > .fiber-app-main select:focus,
+    #app > .fiber-app-main textarea:focus,
+    #modal-root input:focus,
+    #modal-root select:focus,
+    #modal-root textarea:focus {
+      border-color: #83a7ed;
+      box-shadow: 0 0 0 3px rgba(49, 95, 211, .11);
+      outline: none;
+    }
+    #app > .fiber-app-main button,
+    #modal-root button { border-radius: 10px; }
+    #app > .fiber-app-main button:not(:disabled):hover,
+    #modal-root button:not(:disabled):hover { transform: translateY(-1px); }
+    #app > .fiber-app-main button:active,
+    #modal-root button:active { transform: translateY(0) scale(.99); }
+    #app .fiber-context-action {
+      background: var(--fiber-brand-soft) !important;
+      border-color: #d8e4ff !important;
+      color: #3158aa !important;
+    }
+    #app .fiber-context-action:hover { background: #e3edff !important; }
+    #app .fiber-app-main table {
+      overflow: hidden;
+      border: 1px solid var(--fiber-border);
+      border-radius: 13px;
+      background: var(--fiber-panel);
+    }
+    #app .fiber-app-main table thead th {
+      background: #f5f8fc;
+      color: #66768d;
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: .055em;
+      text-transform: uppercase;
+      border-bottom: 1px solid var(--fiber-border);
+    }
+    #app .fiber-app-main table tbody td {
+      border-bottom: 1px solid #edf1f6;
+      color: #43536a;
+      font-size: 11px;
+    }
+    #app .fiber-app-main table tbody tr:last-child td { border-bottom: 0; }
+    #app .fiber-app-main table tbody tr:hover { background: #f8faff; }
+    #app .fiber-empty-state { background: rgba(255,255,255,.58); }
+    #modal-root:not(.hidden) > div,
+    .fiber-guideline-modal > div,
+    .fiber-bulk-modal {
+      border-radius: 20px;
+      box-shadow: 0 24px 70px rgba(13, 31, 58, .22);
+    }
+    #toast-container > div { border-radius: 12px; box-shadow: 0 12px 30px rgba(16, 34, 62, .16); }
+
+    html[data-theme="dark"] {
+      --fiber-page: #0b1422;
+      --fiber-panel: #111e30;
+      --fiber-panel-soft: #16263b;
+      --fiber-border: #2a3c55;
+      --fiber-ink-strong: #e8eef8;
+      --fiber-ink: #c7d4e5;
+      --fiber-ink-muted: #9aacc3;
+      --fiber-brand: #79a5ff;
+      --fiber-brand-soft: #1b3152;
+      --fiber-shadow-soft: 0 8px 26px rgba(0,0,0,.14);
+      --fiber-shadow-hover: 0 16px 34px rgba(0,0,0,.24);
+      color-scheme: dark;
+      background: var(--fiber-page);
+    }
+    html[data-theme="dark"] body {
+      background: radial-gradient(ellipse at 12% 0%, rgba(39, 76, 133, .18), transparent 38%), var(--fiber-page);
+      color: var(--fiber-ink);
+    }
+    html[data-theme="dark"] #app > .fiber-app-header {
+      background: rgba(13, 25, 42, .95);
+      border-color: #283b55;
+      box-shadow: 0 8px 28px rgba(0,0,0,.2);
+    }
+    html[data-theme="dark"] #app > .fiber-app-header h1 { color: #eef4fc; }
+    html[data-theme="dark"] #app > .fiber-app-header .fiber-app-nav {
+      background: #15253a;
+      border-color: #2c405d;
+    }
+    html[data-theme="dark"] #app > .fiber-app-header .fiber-app-nav button { color: #aebed3; }
+    html[data-theme="dark"] #app > .fiber-app-header .fiber-app-nav button:hover { background: #1d314c; color: #eff6ff; }
+    html[data-theme="dark"] #app > .fiber-app-header .fiber-app-nav button.bg-white {
+      background: #263e60;
+      border-color: #39577f;
+      color: #eaf2ff;
+      box-shadow: none;
+    }
+    html[data-theme="dark"] #app > .fiber-app-header .fiber-header-actions { border-color: #263950; }
+    html[data-theme="dark"] #app > .fiber-app-header .fiber-header-actions > button:not(#punch-btn):not(#export-workspace-excel) {
+      background: #15253a;
+      border-color: #344963;
+      color: #d0dceb;
+    }
+    html[data-theme="dark"] #app > .fiber-app-header .fiber-header-actions > button:not(#punch-btn):not(#export-workspace-excel):hover {
+      background: #1d314b;
+      border-color: #486486;
+      color: #f2f6fc;
+    }
+    html[data-theme="dark"] #app > .fiber-app-header .fiber-header-actions #switch-user-btn { background: #15253a; }
+    html[data-theme="dark"] #app > .fiber-app-main h2 { color: #eef4fc; }
+    html[data-theme="dark"] #app > .fiber-app-main .bg-white.rounded-xl.border,
+    html[data-theme="dark"] #app > .fiber-app-main .bg-white.rounded-2xl.border,
+    html[data-theme="dark"] #app > .fiber-app-main .fiber-data-panel,
+    html[data-theme="dark"] #app > .fiber-app-main .fiber-chart-panel,
+    html[data-theme="dark"] #app > .fiber-app-main .fiber-kpi-card,
+    html[data-theme="dark"] #app > .fiber-app-main .fiber-job-card,
+    html[data-theme="dark"] #app > .fiber-app-main .fiber-guideline-card {
+      background-color: var(--fiber-panel);
+      border-color: var(--fiber-border);
+      color: #dce6f3;
+    }
+    html[data-theme="dark"] #app > .fiber-app-main input:not([type="checkbox"]):not([type="radio"]),
+    html[data-theme="dark"] #app > .fiber-app-main select,
+    html[data-theme="dark"] #app > .fiber-app-main textarea,
+    html[data-theme="dark"] #modal-root input:not([type="checkbox"]):not([type="radio"]),
+    html[data-theme="dark"] #modal-root select,
+    html[data-theme="dark"] #modal-root textarea {
+      background: #0d1929;
+      border-color: #3a4e69;
+      color: #e5edf8;
+    }
+    html[data-theme="dark"] #app > .fiber-app-main table { background: #111e30; border-color: #2b3e58; }
+    html[data-theme="dark"] #app > .fiber-app-main table thead th { background: #192a41; color: #aabbd0; border-color: #2a3c55; }
+    html[data-theme="dark"] #app > .fiber-app-main table tbody td { color: #c8d5e5; border-color: #25374e; }
+    html[data-theme="dark"] #app > .fiber-app-main table tbody tr:hover { background: #172940; }
+    html[data-theme="dark"] #app .fiber-context-action { background: #1b3152 !important; border-color: #355782 !important; color: #c5dcff !important; }
+    html[data-theme="dark"] #app .fiber-context-action:hover { background: #223e65 !important; }
+    html[data-theme="dark"] #app .fiber-empty-state { background: rgba(18, 31, 49, .68); border-color: #40536d; color: #aebed3; }
+    html[data-theme="dark"] #modal-root:not(.hidden) > div,
+    html[data-theme="dark"] .fiber-guideline-modal > div,
+    html[data-theme="dark"] .fiber-bulk-modal { box-shadow: 0 24px 70px rgba(0,0,0,.48); }
+
+    @media (max-width: 1100px) {
+      #app > .fiber-app-header > div:first-child {
+        grid-template-columns: minmax(190px, 220px) minmax(0, 1fr);
+        column-gap: .8rem;
+      }
+      #app > .fiber-app-header .fiber-app-nav { justify-self: end; }
+      #app > .fiber-app-header .fiber-header-actions { gap: .4rem; }
+    }
+    @media (max-width: 760px) {
+      #app > .fiber-app-header > div:first-child {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "brand toggle" "nav nav" "actions actions";
+        row-gap: .6rem;
+        padding: .7rem .85rem;
+      }
+      #app .fiber-mobile-nav-toggle {
+        grid-area: toggle;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: .4rem;
+        min-height: 36px;
+        border-radius: 9px;
+        border-color: #dce4ee;
+        background: #fff;
+        color: #3e5069;
+      }
+      #app > .fiber-app-header .fiber-app-nav {
+        display: none;
+        grid-area: nav;
+        width: 100%;
+        max-width: 100%;
+        justify-self: stretch;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        overflow: visible;
+        padding: .45rem;
+      }
+      #app > .fiber-app-header .fiber-app-nav.is-open { display: flex; }
+      #app > .fiber-app-header .fiber-app-nav button { flex: 1 1 auto; justify-content: flex-start; }
+      #app > .fiber-app-header .fiber-header-actions {
+        justify-content: flex-start;
+        flex-wrap: wrap;
+        gap: .4rem;
+        padding-top: .55rem;
+      }
+      #app > .fiber-app-header .fiber-header-actions #switch-user-btn { max-width: 100%; }
+      #app > .fiber-app-main { padding: 1rem .85rem 2rem; }
+    }
+    @media (max-width: 440px) {
+      #app > .fiber-app-header h1 { font-size: 13px; }
+      #app > .fiber-app-header .fiber-header-actions > button { min-height: 33px; padding: .42rem .58rem; }
+      #app > .fiber-app-header .fiber-header-actions #switch-user-btn { order: -1; width: 100%; justify-content: flex-start; }
+      #app > .fiber-app-header .fiber-header-actions #switch-user-btn > span:nth-child(3) { display: none; }
+      #app > .fiber-app-main { padding-left: .7rem; padding-right: .7rem; }
+      #app .fiber-app-main .fiber-kpi-card { min-width: 0; }
+    }
+    /* Clickable job cards: clear affordance, restrained pointer animation and keyboard focus. */
+    #app .fiber-job-card {
+      position: relative;
+      cursor: pointer;
+      isolation: isolate;
+      outline: none;
+      transition: transform .22s cubic-bezier(.2,.75,.25,1), box-shadow .22s ease, border-color .22s ease, background-color .22s ease;
+    }
+    #app .fiber-job-card::after {
+      content: "";
+      position: absolute;
+      inset: 13px auto 13px 0;
+      width: 3px;
+      border-radius: 0 4px 4px 0;
+      background: linear-gradient(180deg, #60a5fa, #2563eb);
+      opacity: 0;
+      transform: scaleY(.55);
+      transform-origin: center;
+      transition: opacity .22s ease, transform .22s ease;
+      pointer-events: none;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      #app .fiber-job-card:hover {
+        transform: translateY(-4px);
+        border-color: #8bb8f5 !important;
+        box-shadow: 0 17px 34px rgba(31, 70, 130, .13), 0 3px 8px rgba(31, 70, 130, .06) !important;
+      }
+      #app .fiber-job-card:hover::after { opacity: 1; transform: scaleY(1); }
+      #app .fiber-job-card:hover .fiber-job-card-project { color: #1d4ed8; }
+    }
+    #app .fiber-job-card:focus-visible {
+      outline: 3px solid rgba(59,130,246,.58);
+      outline-offset: 3px;
+      border-color: #60a5fa !important;
+      box-shadow: 0 0 0 5px rgba(59,130,246,.12), 0 12px 26px rgba(31,70,130,.10) !important;
+    }
+    #app .fiber-job-card:active { transform: translateY(-1px) scale(.998); }
+    #app .fiber-job-card-delete { z-index: 2; cursor: pointer; box-shadow: 0 2px 8px rgba(15,23,42,.08); transition: transform .16s ease, background-color .16s ease, box-shadow .16s ease; }
+    #app .fiber-job-card-delete:hover { transform: translateY(-1px); box-shadow: 0 5px 12px rgba(190,24,93,.13); }
+    #app .fiber-job-card-delete:focus-visible { outline: 2px solid #fb7185; outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { #app .fiber-job-card-delete { transition: none !important; } #app .fiber-job-card-delete:hover { transform: none !important; } }
+    html[data-theme="dark"] #app .fiber-job-card:hover { border-color: #5488c8 !important; box-shadow: 0 18px 36px rgba(0,0,0,.34), 0 0 0 1px rgba(96,165,250,.10) !important; }
+    html[data-theme="dark"] #app .fiber-job-card:hover .fiber-job-card-project { color: #93c5fd !important; }
+    html[data-theme="dark"] #app .fiber-job-card:focus-visible { outline-color: rgba(96,165,250,.8); box-shadow: 0 0 0 5px rgba(59,130,246,.20), 0 14px 28px rgba(0,0,0,.32) !important; }
+    @media (hover: none) {
+      #app .fiber-job-card:hover { transform: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #app .fiber-job-card, #app .fiber-job-card::after { transition: none !important; }
+      #app .fiber-job-card:hover, #app .fiber-job-card:active { transform: none !important; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #app > .fiber-app-header,
+      #app > .fiber-app-header *,
+      #app > .fiber-app-main *,
+      #modal-root *,
+      #toast-container * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+      #app button:not(:disabled):hover,
+      #modal-root button:not(:disabled):hover { transform: none !important; }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -674,8 +1130,8 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/output-path.js?v=2.0.2" defer></script>
-  <script src="/calendar-utils.js?v=2.0.2" defer></script>
-  <script src="/app.js?v=2.0.2" defer></script>
+  <script src="/output-path.js?v=2.2.0" defer></script>
+  <script src="/calendar-utils.js?v=2.2.0" defer></script>
+  <script src="/app.js?v=2.2.0.1" defer></script>
 </body>
 </html>
