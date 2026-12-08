@@ -2083,26 +2083,444 @@
       return `<section class="fiber-module-page fiber-guidelines-page space-y-5"><div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] tracking-[.22em] uppercase text-blue-600 font-bold">Knowledge base · Field reference</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Guidelines</h2><p class="text-sm text-slate-500 mt-1">County, city and village standards, websites and special requirements.</p></div><div class="flex flex-wrap gap-2">${canManageGuidelines()?'<button id="guideline-add" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">＋ Add Guideline</button>':''}<button type="button" id="guidelines-export" class="px-3 py-2.5 rounded-xl border border-blue-200 bg-white text-blue-700 text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Export</button>${isAdmin?'<button type="button" id="guidelines-backup" class="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold"><i data-lucide="shield-check" class="w-3.5 h-3.5 inline mr-1"></i>Backup</button><button type="button" id="guidelines-restore" class="px-3 py-2.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-bold"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button><input id="guidelines-restore-file" type="file" accept="application/json,.json" class="hidden"><button type="button" id="guidelines-clean" class="px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean Database</button>':''}</div></div><div class="flex flex-wrap gap-3"><input id="guideline-search" placeholder="Search county, market, state, engineer, template…" class="flex-1 min-w-[220px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"><span class="px-3 py-2.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold">${items.length} Guidelines</span></div><div id="guideline-card-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">${cards || '<div class="col-span-full rounded-2xl border border-dashed border-slate-300 p-10 text-center text-slate-500"><p class="font-semibold">No guidelines added yet</p><p class="text-sm mt-1">Admin or Moderator can add the first guideline.</p></div>'}</div></section>`;
     }
     function guidelineCard(g) { return `<article data-guideline-search="${esc(Object.values(g).join(' '))}" class="fiber-guideline-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm hover:shadow-md transition"><div class="flex items-start justify-between gap-3"><div><span class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">${esc(g.authority||'Authority not set')}</span><h3 class="text-lg font-bold text-slate-900 mt-1">${esc(g.market||'Unnamed market')}</h3><p class="text-xs text-slate-500">${esc(g.county||'County not specified')} · ${esc(g.state||'')}</p></div><button data-guideline-open="${esc(g.id)}" class="text-blue-600 text-xs font-bold">Open ↗</button></div><div class="mt-4 space-y-1.5 text-xs text-slate-600"><p><b>Template:</b> ${esc(g.template||'—')}</p><p><b>Engineer:</b> ${esc(g.engineer||'—')}</p><p><b>Scale:</b> ${esc(g.scale||'—')}</p></div><div class="mt-4 pt-3 border-t border-slate-100 flex justify-between gap-2 text-[10px] text-slate-400"><span>Added ${esc((g.createdAt||'').slice(0,10)||'—')}</span><span>Updated ${esc(g.updationDate||'—')}</span></div><button data-guideline-open="${esc(g.id)}" class="w-full mt-3 py-2 rounded-lg bg-slate-50 hover:bg-blue-50 text-blue-700 text-xs font-semibold">View guideline details</button></article>`; }
-    function openGuidelineDetail(id) {
-      const g=(state.guidelines||[]).find(x=>x.id===id); if(!g)return;
-      const links=[['County GIS Website','countyGis'],['Utility Website','utility'],['Plats Download Website','plats'],['Jurisdiction Verification Website','jurisdiction']];
-      const fields=[['Authority',g.authority],['Market',g.market],['State',g.state],['Template',g.template],['Engineer Name',g.engineer],['Engineer Phone Number',g.phone],['CO Area',g.coArea],['EXCH Code',g.exch],['Tax District',g.taxDistrict],['County Name',g.county],['Drawing Scale',g.scale]];
-      const details=fields.map(([label,value])=>`<div class="rounded-xl bg-slate-50 p-3"><p class="text-[10px] uppercase tracking-wide text-slate-500">${label}</p><div class="flex items-center justify-between gap-2 mt-1"><span class="text-sm font-semibold text-slate-800 break-words">${esc(value||'—')}</span>${value?`<button data-copy-value="${esc(value)}" class="text-blue-600 text-xs font-bold">Copy</button>`:''}</div></div>`).join('');
-      const website=links.map(([label,key])=>g[key]?`<a href="${esc(g[key])}" target="_blank" rel="noopener noreferrer" class="block rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm font-semibold text-blue-700 hover:bg-blue-100">${label} ↗</a>`:'').join('');
-      openModal(`<div class="fiber-guideline-modal fixed inset-0 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 z-50"><div class="w-full max-w-4xl max-h-[94vh] overflow-y-auto bg-white rounded-2xl shadow-2xl"><div class="sticky top-0 bg-white/95 backdrop-blur border-b border-slate-200 p-5 flex justify-between gap-3 z-10"><div><p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">${esc(g.authority||'Guideline')}</p><h3 class="text-xl font-bold text-slate-900">${esc(g.market||'Market')} · ${esc(g.state||'')}</h3><p class="text-xs text-slate-500">${esc(g.county||'')}</p></div><button id="close-modal-btn" class="text-2xl text-slate-500">×</button></div><div class="p-5 space-y-5"><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">${details}</div><div><h4 class="text-sm font-bold text-slate-900 mb-3">Reference Websites</h4><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${website||'<p class="text-sm text-slate-400">No website links provided.</p>'}</div></div><section class="rounded-xl border border-slate-200 p-4"><div class="flex flex-wrap justify-between gap-2"><h4 class="text-sm font-bold">Special Requirements</h4><button data-copy-value="${esc((g.requirements||'').replace(/<[^>]*>/g,' '))}" class="text-xs text-blue-600 font-bold">Copy text</button></div><div class="prose prose-sm max-w-none mt-3 text-slate-700">${g.requirements||'<p>No special requirements specified.</p>'}</div></section><div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><div class="rounded-xl bg-slate-50 p-3"><p class="text-[10px] uppercase text-slate-500">Added Date · system generated</p><div class="flex justify-between gap-2"><p class="text-sm font-semibold mt-1">${esc((g.createdAt||'').slice(0,10)||'—')}</p><button data-copy-value="${esc((g.createdAt||'').slice(0,10))}" class="text-blue-600 text-xs font-bold">Copy</button></div></div><div class="rounded-xl bg-blue-50 p-3"><p class="text-[10px] uppercase text-blue-600">Updation Date · team communication</p><div class="flex justify-between gap-2"><p class="text-sm font-semibold mt-1">${esc(g.updationDate||'Not specified')}</p>${g.updationDate?`<button data-copy-value="${esc(g.updationDate)}" class="text-blue-600 text-xs font-bold">Copy</button>`:''}</div></div></div>${canManageGuidelines()?`<div class="flex justify-end gap-2"><button data-guideline-edit="${esc(g.id)}" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">Edit</button><button data-guideline-delete="${esc(g.id)}" class="px-4 py-2 rounded-lg bg-rose-50 text-rose-700 text-sm font-semibold">Delete</button></div>`:''}</div></div></div>`);
-      document.getElementById('close-modal-btn')?.addEventListener('click',closeModal);
-      document.querySelector('[data-guideline-edit]')?.addEventListener('click',e=>openGuidelineForm(e.currentTarget.dataset.guidelineEdit));
-      document.querySelector('[data-guideline-delete]')?.addEventListener('click',async e=>{if(!confirm('Delete this guideline permanently?'))return;try{const result=await apiRequest(`/api/guidelines/${encodeURIComponent(e.currentTarget.dataset.guidelineDelete)}`,{method:'DELETE'});applyServerState(result.state,true);closeModal();render();showToast('Guideline deleted.');}catch(err){showToast(err.message,'error');}});
-      document.querySelectorAll('[data-copy-value]').forEach(b=>b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(b.dataset.copyValue);showToast('Copied to clipboard.');}catch(_){showToast('Clipboard access was blocked.','error');}}));
+    
+function openGuidelineDetail(id) {
+  const g = (state.guidelines || []).find(x => x.id === id);
+  if (!g) return;
+
+  const links = [
+    ['County GIS Website', 'countyGis'],
+    ['Utility Website', 'utility'],
+    ['Plats Download Website', 'plats'],
+    ['Other Website 1', 'otherWebsite1'],
+    ['Other Website 2', 'otherWebsite2'],
+    ['Jurisdiction Verification Website', 'jurisdiction']
+  ];
+
+  // Validate external links before rendering them.
+  const safeWebsiteUrl = value => {
+    try {
+      const url = new URL(String(value || '').trim());
+      return ['http:', 'https:'].includes(url.protocol)
+        ? esc(url.href)
+        : '';
+    } catch (_) {
+      return '';
     }
-    function openGuidelineForm(id=null) {
-      const g=(state.guidelines||[]).find(x=>x.id===id)||{}; const names=[['authority','Authority','select'],['market','Market (City Name)'],['state','State'],['template','Template'],['county','County Name'],['countyGis','County GIS Website'],['utility','Utility Website'],['plats','Plats Download Website'],['jurisdiction','Jurisdiction Verification Website'],['engineer','Engineer Name'],['phone','Engineer Phone Number'],['coArea','CO Area'],['exch','EXCH Code'],['taxDistrict','Tax District'],['scale','Drawing Scale'],['updationDate','Updation Date','date']];
-      const fields=names.map(([key,label,type])=>`<label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1">${label}</span>${type==='select'?`<select name="${key}" class="fiber-guideline-input w-full rounded-lg border border-slate-200 p-2.5 text-sm"><option value="">Select authority</option><option ${g[key]==='Village'?'selected':''}>Village</option><option ${g[key]==='City'?'selected':''}>City</option></select>`:`<input name="${key}" ${type==='date'?'type="date"':(key==='countyGis'||key==='utility'||key==='plats'||key==='jurisdiction'?'type="url"':'type="text"')} value="${esc(g[key]||'')}" class="fiber-guideline-input w-full rounded-lg border border-slate-200 p-2.5 text-sm">`}</label>`).join('');
-      openModal(`<div class="fiber-guideline-modal fixed inset-0 bg-slate-950/50 flex items-center justify-center p-3 z-50"><div class="w-full max-w-4xl max-h-[94vh] overflow-y-auto bg-white rounded-2xl shadow-2xl"><div class="p-5 border-b flex justify-between"><h3 class="text-lg font-bold">${id?'Edit':'Add'} Guideline</h3><button id="close-modal-btn" class="text-2xl">×</button></div><form id="guideline-form" class="p-5 space-y-4"><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">${fields}</div><section><label class="text-xs font-bold text-slate-700">Special Requirements · Rich Text</label><div class="flex gap-1 mt-2 mb-1">${[['bold','B'],['italic','I'],['underline','U'],['insertUnorderedList','• List'],['insertOrderedList','1. List']].map(([cmd,label])=>`<button type="button" data-editor-command="${cmd}" class="px-3 py-1.5 border rounded text-xs">${label}</button>`).join('')}</div><div id="guideline-requirements" contenteditable="true" class="fiber-guideline-editor min-h-[260px] max-h-[460px] overflow-y-auto border border-slate-200 rounded-xl p-4 text-sm prose max-w-none" data-placeholder="Enter detailed requirements…">${g.requirements||''}</div></section><div class="flex justify-end gap-2"><button type="button" id="close-form" class="px-4 py-2 rounded-lg border text-sm">Cancel</button><button type="submit" class="px-5 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">Save Guideline</button></div></form></div></div>`);
-      document.getElementById('close-modal-btn')?.addEventListener('click',closeModal); document.getElementById('close-form')?.addEventListener('click',closeModal);
-      document.querySelectorAll('[data-editor-command]').forEach(b=>b.onclick=()=>{document.getElementById('guideline-requirements').focus();document.execCommand(b.dataset.editorCommand,false,null);});
-      document.getElementById('guideline-form')?.addEventListener('submit',async e=>{e.preventDefault();const form=new FormData(e.currentTarget),data=Object.fromEntries(form.entries());data.requirements=document.getElementById('guideline-requirements').innerHTML;try{const result=await apiRequest(id?`/api/guidelines/${encodeURIComponent(id)}`:'/api/guidelines',{method:id?'PATCH':'POST',body:JSON.stringify(data)});applyServerState(result.state,true);closeModal();render();showToast('Guideline saved successfully.');}catch(err){showToast(err.message,'error');}});
+  };
+
+  const websiteLinks = links.map(([label, key]) => {
+    const href = safeWebsiteUrl(g[key]);
+    if (!href) return '';
+
+    return `
+      <a href="${href}"
+         target="_blank"
+         rel="noopener noreferrer"
+         class="block rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm font-semibold text-blue-700 hover:bg-blue-100">
+        ${label} ↗
+      </a>
+    `;
+  });
+
+  // Retain support for records created with the older Other Plat Links field.
+  const legacyOtherPlatLinks = String(g.otherPlatLinks || '')
+    .split(/\r?\n/)
+    .map(link => link.trim())
+    .filter(Boolean);
+
+  legacyOtherPlatLinks.forEach((link, index) => {
+    const href = safeWebsiteUrl(link);
+    if (!href) return;
+
+    websiteLinks.push(`
+      <a href="${href}"
+         target="_blank"
+         rel="noopener noreferrer"
+         class="block rounded-xl border border-cyan-100 bg-cyan-50 p-3 text-sm font-semibold text-cyan-800 hover:bg-cyan-100">
+        Other Plat Link ${index + 1} ↗
+      </a>
+    `);
+  });
+
+  const website = websiteLinks.join('');
+
+  const fields = [
+    ['Authority', g.authority],
+    ['Market', g.market],
+    ['State', g.state],
+    ['Template', g.template],
+    ['Engineer Name', g.engineer],
+    ['Engineer Phone Number', g.phone],
+    ['CO Area', g.coArea],
+    ['EXCH Code', g.exch],
+    ['Tax District', g.taxDistrict],
+    ['County Name', g.county],
+    ['Drawing Scale', g.scale]
+  ];
+
+  const details = fields.map(([label, value]) => `
+    <div class="rounded-xl bg-slate-50 p-3">
+      <p class="text-[10px] uppercase tracking-wide text-slate-500">
+        ${label}
+      </p>
+      <div class="flex items-center justify-between gap-2 mt-1">
+        <span class="text-sm font-semibold text-slate-800 break-words">
+          ${esc(value || '—')}
+        </span>
+        ${value ? `
+          <button data-copy-value="${esc(value)}"
+                  class="text-blue-600 text-xs font-bold">
+            Copy
+          </button>
+        ` : ''}
+      </div>
+    </div>
+  `).join('');
+
+  openModal(`
+    <div class="fiber-guideline-modal fixed inset-0 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 z-50">
+      <div class="w-full max-w-4xl max-h-[94vh] overflow-y-auto bg-white rounded-2xl shadow-2xl">
+
+        <div class="sticky top-0 bg-white/95 backdrop-blur border-b border-slate-200 p-5 flex justify-between gap-3 z-10">
+          <div>
+            <p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">
+              ${esc(g.authority || 'Guideline')}
+            </p>
+            <h3 class="text-xl font-bold text-slate-900">
+              ${esc(g.market || 'Market')} · ${esc(g.state || '')}
+            </h3>
+            <p class="text-xs text-slate-500">
+              ${esc(g.county || '')}
+            </p>
+          </div>
+
+          <button id="close-modal-btn" class="text-2xl text-slate-500">
+            ×
+          </button>
+        </div>
+
+        <div class="p-5 space-y-5">
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            ${details}
+          </div>
+
+          <div>
+            <h4 class="text-sm font-bold text-slate-900 mb-3">
+              Reference Websites
+            </h4>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              ${website || '<p class="text-sm text-slate-400">No website links provided.</p>'}
+            </div>
+          </div>
+
+          <section class="rounded-xl border border-slate-200 p-4">
+            <div class="flex flex-wrap justify-between gap-2">
+              <h4 class="text-sm font-bold">Special Requirements</h4>
+
+              <button data-copy-value="${esc((g.requirements || '').replace(/<[^>]*>/g, ' '))}"
+                      class="text-xs text-blue-600 font-bold">
+                Copy text
+              </button>
+            </div>
+
+            <div class="prose prose-sm max-w-none mt-3 text-slate-700">
+              ${g.requirements || '<p>No special requirements specified.</p>'}
+            </div>
+          </section>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+            <div class="rounded-xl bg-slate-50 p-3">
+              <p class="text-[10px] uppercase text-slate-500">
+                Added Date · system generated
+              </p>
+
+              <div class="flex justify-between gap-2">
+                <p class="text-sm font-semibold mt-1">
+                  ${esc((g.createdAt || '').slice(0, 10) || '—')}
+                </p>
+
+                <button data-copy-value="${esc((g.createdAt || '').slice(0, 10))}"
+                        class="text-blue-600 text-xs font-bold">
+                  Copy
+                </button>
+              </div>
+            </div>
+
+            <div class="rounded-xl bg-blue-50 p-3">
+              <p class="text-[10px] uppercase text-blue-600">
+                Updation Date · team communication
+              </p>
+
+              <div class="flex justify-between gap-2">
+                <p class="text-sm font-semibold mt-1">
+                  ${esc(g.updationDate || 'Not specified')}
+                </p>
+
+                ${g.updationDate ? `
+                  <button data-copy-value="${esc(g.updationDate)}"
+                          class="text-blue-600 text-xs font-bold">
+                    Copy
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+
+          </div>
+
+          ${canManageGuidelines() ? `
+            <div class="flex justify-end gap-2">
+              <button data-guideline-edit="${esc(g.id)}"
+                      class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">
+                Edit
+              </button>
+
+              <button data-guideline-delete="${esc(g.id)}"
+                      class="px-4 py-2 rounded-lg bg-rose-50 text-rose-700 text-sm font-semibold">
+                Delete
+              </button>
+            </div>
+          ` : ''}
+
+        </div>
+      </div>
+    </div>
+  `);
+
+  document.getElementById('close-modal-btn')
+    ?.addEventListener('click', closeModal);
+
+  document.querySelector('[data-guideline-edit]')
+    ?.addEventListener('click', e =>
+      openGuidelineForm(e.currentTarget.dataset.guidelineEdit)
+    );
+
+  document.querySelector('[data-guideline-delete]')
+    ?.addEventListener('click', async e => {
+      if (!confirm('Delete this guideline permanently?')) return;
+
+      try {
+        const result = await apiRequest(
+          `/api/guidelines/${encodeURIComponent(e.currentTarget.dataset.guidelineDelete)}`,
+          { method: 'DELETE' }
+        );
+
+        applyServerState(result.state, true);
+        closeModal();
+        render();
+        showToast('Guideline deleted.');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+  document.querySelectorAll('[data-copy-value]')
+    .forEach(button => {
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(button.dataset.copyValue);
+          showToast('Copied to clipboard.');
+        } catch (_) {
+          showToast('Clipboard access was blocked.', 'error');
+        }
+      });
+    });
+}
+
+
+function openGuidelineForm(id = null) {
+  const g = (state.guidelines || []).find(x => x.id === id) || {};
+
+  // Guideline form fields.
+  const names = [
+    ['authority', 'Authority', 'select'],
+    ['market', 'Market (City Name)'],
+    ['state', 'State'],
+    ['template', 'Template'],
+    ['county', 'County Name'],
+    ['countyGis', 'County GIS Website'],
+    ['utility', 'Utility Website'],
+    ['plats', 'Plats Download Website'],
+    ['jurisdiction', 'Jurisdiction Verification Website'],
+    ['engineer', 'Engineer Name'],
+    ['phone', 'Engineer Phone Number'],
+    ['coArea', 'CO Area'],
+    ['exch', 'EXCH Code'],
+    ['taxDistrict', 'Tax District'],
+    ['scale', 'Drawing Scale'],
+    ['updationDate', 'Updation Date', 'date'],
+
+    // Two additional optional website fields.
+    ['otherWebsite1', 'Other Website 1', 'url'],
+    ['otherWebsite2', 'Other Website 2', 'url']
+  ];
+
+  const fields = names.map(([key, label, type]) => {
+    let inputType = 'text';
+
+    if (type === 'date') {
+      inputType = 'date';
+    } else if (
+      type === 'url' ||
+      ['countyGis', 'utility', 'plats', 'jurisdiction'].includes(key)
+    ) {
+      inputType = 'url';
     }
+
+    if (type === 'select') {
+      return `
+        <label class="block">
+          <span class="block text-xs font-semibold text-slate-600 mb-1">
+            ${label}
+          </span>
+
+          <select name="${key}"
+                  class="fiber-guideline-input w-full rounded-lg border border-slate-200 p-2.5 text-sm">
+            <option value="">Select authority</option>
+            <option value="Village" ${g[key] === 'Village' ? 'selected' : ''}>
+              Village
+            </option>
+            <option value="City" ${g[key] === 'City' ? 'selected' : ''}>
+              City
+            </option>
+          </select>
+        </label>
+      `;
+    }
+
+    return `
+      <label class="block">
+        <span class="block text-xs font-semibold text-slate-600 mb-1">
+          ${label}
+        </span>
+
+        <input
+          name="${key}"
+          type="${inputType}"
+          value="${esc(g[key] || '')}"
+          ${inputType === 'url' ? 'placeholder="https://example.com"' : ''}
+          class="fiber-guideline-input w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+        />
+      </label>
+    `;
+  }).join('');
+
+  openModal(`
+    <div class="fiber-guideline-modal fixed inset-0 bg-slate-950/50 flex items-center justify-center p-3 z-50">
+      <div class="w-full max-w-4xl max-h-[94vh] overflow-y-auto bg-white rounded-2xl shadow-2xl">
+
+        <div class="p-5 border-b flex justify-between">
+          <h3 class="text-lg font-bold">
+            ${id ? 'Edit' : 'Add'} Guideline
+          </h3>
+
+          <button id="close-modal-btn" class="text-2xl">
+            ×
+          </button>
+        </div>
+
+        <form id="guideline-form" class="p-5 space-y-4">
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            ${fields}
+          </div>
+
+          <section>
+            <label class="text-xs font-bold text-slate-700">
+              Special Requirements · Rich Text
+            </label>
+
+            <div class="flex gap-1 mt-2 mb-1">
+              ${[
+                ['bold', 'B'],
+                ['italic', 'I'],
+                ['underline', 'U'],
+                ['insertUnorderedList', '• List'],
+                ['insertOrderedList', '1. List']
+              ].map(([cmd, label]) => `
+                <button type="button"
+                        data-editor-command="${cmd}"
+                        class="px-3 py-1.5 border rounded text-xs">
+                  ${label}
+                </button>
+              `).join('')}
+            </div>
+
+            <div
+              id="guideline-requirements"
+              contenteditable="true"
+              class="fiber-guideline-editor min-h-[260px] max-h-[460px] overflow-y-auto border border-slate-200 rounded-xl p-4 text-sm prose max-w-none"
+              data-placeholder="Enter detailed requirements…"
+            >${g.requirements || ''}</div>
+          </section>
+
+          <div class="flex justify-end gap-2">
+            <button type="button"
+                    id="close-form"
+                    class="px-4 py-2 rounded-lg border text-sm">
+              Cancel
+            </button>
+
+            <button type="submit"
+                    class="px-5 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">
+              Save Guideline
+            </button>
+          </div>
+
+        </form>
+      </div>
+    </div>
+  `);
+
+  document.getElementById('close-modal-btn')
+    ?.addEventListener('click', closeModal);
+
+  document.getElementById('close-form')
+    ?.addEventListener('click', closeModal);
+
+  document.querySelectorAll('[data-editor-command]')
+    .forEach(button => {
+      button.onclick = () => {
+        document.getElementById('guideline-requirements').focus();
+        document.execCommand(button.dataset.editorCommand, false, null);
+      };
+    });
+
+  document.getElementById('guideline-form')
+    ?.addEventListener('submit', async e => {
+      e.preventDefault();
+
+      const form = new FormData(e.currentTarget);
+      const data = Object.fromEntries(form.entries());
+
+      data.requirements = document.getElementById(
+        'guideline-requirements'
+      ).innerHTML;
+
+      try {
+        const result = await apiRequest(
+          id
+            ? `/api/guidelines/${encodeURIComponent(id)}`
+            : '/api/guidelines',
+          {
+            method: id ? 'PATCH' : 'POST',
+            body: JSON.stringify(data)
+          }
+        );
+
+        applyServerState(result.state, true);
+        closeModal();
+        render();
+        showToast('Guideline saved successfully.');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+}
+
 
     function updateBulkTaskToolbar() {
       const toolbar = document.getElementById('bulk-task-toolbar');
