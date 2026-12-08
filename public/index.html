@@ -1582,6 +1582,17 @@
       gap: 6px;
     }
     #app .fiber-app-main .fiber-todo-hero h2 { color: #ffffff !important; }
+    #app > .fiber-app-header > .fiber-topbar-inner { min-height: 68px; flex-wrap: nowrap !important; }
+    #app .fiber-brand-group { flex: 0 1 235px; }
+    #app .fiber-header-actions { flex: 0 0 auto !important; width: max-content !important; max-width: none !important; flex-wrap: nowrap !important; white-space: nowrap; }
+    #app .fiber-header-icon-control { width: 40px; min-width: 40px; height: 40px; justify-content: center; padding: 0; }
+    #app .fiber-account-avatar-only { width: 42px; min-width: 42px; height: 42px; padding: 2px; border-radius: 999px; justify-content: center; }
+    #app .fiber-account-avatar-only img, #app .fiber-account-avatar-only span { width: 36px; height: 36px; }
+    #app .fiber-header-actions #punch-btn, #app .fiber-header-actions #export-workspace-excel { white-space: nowrap; }
+    @media (max-width: 1150px) and (min-width: 901px) {
+      #app .fiber-brand-group { flex-basis: 190px; }
+      #app .fiber-header-search-slot { max-width: calc(100% - 460px); }
+    }
 
     @media (max-width: 1150px) and (min-width: 901px) {
       #app .fiber-header-search-slot { width: 180px; min-width: 170px; max-width: calc(100% - 500px); }
@@ -1600,7 +1611,7 @@
       #app .fiber-header-search-slot .fiber-search-control { width: 100% !important; min-width: 0 !important; min-height: 36px; height: 36px; padding: 0 9px !important; justify-content: center; }
       #app .fiber-header-search-slot .fiber-search-control span { display: inline; }
       #app .fiber-header-search-slot .fiber-search-control kbd { display: none; }
-      #app .fiber-header-actions { flex: 0 1 auto; max-width: calc(100vw - 190px); gap: 5px; margin-left: auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+      #app .fiber-header-actions { flex: 0 0 auto !important; width: max-content !important; max-width: calc(100vw - 150px) !important; gap: 5px; margin-left: auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
       #app .fiber-header-actions::-webkit-scrollbar { display: none; }
     }
     @media (max-width: 560px) {
@@ -1608,7 +1619,7 @@
       #app .fiber-header-search-slot { width: 102px; min-width: 92px; max-width: 102px; }
       #app .fiber-header-search-slot .fiber-search-control { min-width: 0 !important; padding: 0 7px !important; gap: 5px; }
       #app .fiber-header-search-slot .fiber-search-control span { font-size: 10px; }
-      #app .fiber-header-actions { max-width: calc(100vw - 178px); gap: 4px; }
+      #app .fiber-header-actions { max-width: calc(100vw - 150px) !important; gap: 4px; }
     }
     @media (max-width: 420px) {
       #app .fiber-brand-group { max-width: 36vw; }
@@ -1616,7 +1627,7 @@
       #app .fiber-header-search-slot .fiber-search-control { width: 36px !important; min-width: 36px !important; padding: 0 !important; }
       #app .fiber-header-search-slot .fiber-search-control span,
       #app .fiber-header-search-slot .fiber-search-control kbd { display: none; }
-      #app > .fiber-app-header > .fiber-topbar-inner > .fiber-header-actions { max-width: 44vw !important; }
+      #app > .fiber-app-header > .fiber-topbar-inner > .fiber-header-actions { max-width: 48vw !important; }
       #app .fiber-header-actions { gap: 3px; }
     }
 
@@ -1633,6 +1644,6 @@
 
   <script src="/output-path.js?v=2.2.2" defer></script>
   <script src="/calendar-utils.js?v=2.2.2" defer></script>
-  <script src="/app.js?v=2.2.2.2" defer></script>
+  <script src="/app.js?v=2.2.2.4" defer></script>
 </body>
 </html>

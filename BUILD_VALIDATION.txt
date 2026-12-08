@@ -1,41 +1,23 @@
-FiberOps Web v2.2.2 — Horizon Release Validation (corrective UI build)
+FiberOps 2.2.2 — Build Validation
 
-Baseline: Approved FiberOps v2.2.2 Horizon source and approved Jobs & Tasks card refinements
-Release: FiberOps-Neon-Free-v2.2.2.zip
-Distribution: Web-only
+Latest Admin Panel shift display correction:
+- Add User, User Directory & Shift Assignments, and Edit User shift selectors display only the shift name: Morning, General, Evening, or Night.
+- Scheduled time ranges are not shown in these Admin Panel controls.
+- Underlying shift start/end values and scheduled hours remain unchanged for shift-start/end reminders, attendance, and overtime calculations.
+- App cache-busting updated to app.js?v=2.2.2.4.
 
-Included release updates:
-- Includes the approved FiberOps Horizon persistent sidebar, responsive mobile drawer and compact utility header.
-- Centers the global Search control within the top header.
-- Groups Inbox, authorized Export Excel, Punch In/Out and account controls at the top-right.
-- Adds responsive header sizing so toolbar groups do not wrap over page content; Search becomes icon-only on very narrow screens.
-- Fixes the My To-Do List hero heading so it remains white and readable in Light Mode.
-- Retains the FiberOps Horizon Light/Dark visual system, page layout, sidebar controls and existing route/role behavior.
-- Retains equal-height Jobs & Tasks cards, full-card Job Details navigation, hover/focus feedback and the independent bottom-right Delete action.
-- Keeps the global + Actions / Quick Actions button and menu removed; no replacement global Quick Actions control is included.
-- Preserves contextual Add Custom Task for authorized users inside Jobs & Tasks.
-- Uses app.js cache key 2.2.2.2; package version remains 2.2.2.
+Automated validation:
+- npm run check: PASSED.
+- npm run test:unit: 192 passed, 0 failed.
+- npm test: 192 passed, 1 HTTP integration test blocked because Express is not installed in the build workspace (Cannot find module 'express'); the integration server did not start.
+- Targeted Admin shift display regression tests: 2 passed, 0 failed.
+- ZIP integrity: verified after packaging.
 
-Completed checks (executed against release source):
-- `npm run check` — passed.
-- `npm run test:unit` — 187 passed, 0 failed.
-- `npm test` — 187 passed, 1 HTTP integration test failed to start because Express is declared in package.json but is not installed in this build workspace (`Cannot find module 'express'`). The integration server did not start; this is an environment blocker, not a successful integration test.
-- Python HTMLParser — passed.
-- Inline CSS parser (tinycss2) — 0 parse errors.
-- ZIP integrity — passed after archive assembly.
-- Package content scan — no `.git`, `node_modules`, `.env`, local data or backup folders included.
+Not performed:
+- Browser-level visual QA.
+- Render deployment or live Neon production verification.
 
-Not completed:
-- Browser-level visual QA and live screenshot review; Chromium rendering is unavailable in this build environment.
-- HTTP integration execution in a dependency-installed environment.
-- Render staging, production deployment or live Neon verification.
-
-Data and deployment safety:
-- No SQL migration, Neon data modification, workspace reset, account recreation or production deployment was performed.
-- Preserve the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY`.
-- Take a Full Workspace Backup and validate in staging before production deployment.
-
-Distribution notes:
-- Web-only package; no Android project or APK included.
-- `node_modules`, `.git`, `.env` and local data/backups are excluded from the archive.
-- Render/Docker install declared production dependencies from `package.json`.
+Deployment safety:
+- No production workspace or Neon database was accessed or modified.
+- No destructive database migration or workspace reset was added.
+- Preserve existing Render service configuration and DATABASE_URL / SETUP_KEY values.

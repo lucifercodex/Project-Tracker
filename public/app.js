@@ -369,7 +369,7 @@
       state.jobStatusFilter = JOB_STATUSES.includes(saved.jobStatusFilter) || saved.jobStatusFilter === 'All' ? saved.jobStatusFilter : 'All';
       state.showArchivedJobs = Boolean(saved.showArchivedJobs);
       state.showArchivedTasks = Boolean(saved.showArchivedTasks);
-      const dashboardModes = new Set(['job', 'task', 'delivery', 'employee', 'weekly', 'monthly']);
+      const dashboardModes = new Set(['job', 'task', 'delivery', 'market', 'employee', 'weekly', 'monthly']);
       state.dashboardMode = dashboardModes.has(saved.dashboardMode) ? saved.dashboardMode : 'job';
       state.calendarMonthKey = validMonthKey(saved.calendarMonthKey) ? saved.calendarMonthKey : currentMonthKey();
       state.searchQuery = typeof saved.searchQuery === 'string' ? saved.searchQuery.slice(0, 250) : '';
@@ -2205,10 +2205,10 @@
             </div>
 
             <div class="fiber-header-actions flex items-center gap-2 min-w-0">
-              <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="inbox" class="w-4 h-4"></i><span class="fiber-header-control-label">Inbox</span>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
+              <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="bell" class="w-4 h-4"></i>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
               ${canManageUsers ? `<button id="export-workspace-excel" class="fiber-header-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Excel</span></button>` : ''}
               <button id="punch-btn" class="fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${openPunch ? 'Punch Out' : 'Punch In'}</span></button>
-              <button id="switch-user-btn" title="${esc(u.name)} · ${esc(u.employeeId)} · ${esc(u.role)}" class="fiber-account-control"><span class="fiber-account-avatar">${esc(u.initials)}</span><span class="fiber-account-name">${esc(u.name)}</span><span class="fiber-account-role">${esc(u.role)}</span><i data-lucide="chevron-down" class="w-3.5 h-3.5"></i></button>
+              <button id="switch-user-btn" type="button" title="${esc(u.name)} · ${esc(u.employeeId)} · ${esc(u.role)}" aria-label="Profile menu for ${esc(u.name)}" class="fiber-account-control fiber-account-avatar-only">${avatarMarkup(u, 'w-9 h-9')}</button>
               <span class="fiber-header-divider" aria-hidden="true"></span>
             </div>
           </div>
@@ -3369,6 +3369,7 @@ function openGuidelineForm(id = null) {
         { id: 'job', label: 'Job Wise', icon: 'briefcase-business' },
         { id: 'task', label: 'Task Wise', icon: 'list-checks' },
         { id: 'delivery', label: 'Delivery Wise', icon: 'truck' },
+        { id: 'market', label: 'Market Wise', icon: 'map-pinned' },
         { id: 'employee', label: 'Employee Wise', icon: 'users' },
         { id: 'weekly', label: 'Weekly', icon: 'calendar-days' },
         { id: 'monthly', label: 'Monthly', icon: 'calendar-range' }
@@ -3376,6 +3377,14 @@ function openGuidelineForm(id = null) {
       if (!modes.some(mode => mode.id === state.dashboardMode)) state.dashboardMode = 'job';
 
       const jobs = state.jobs;
+      const marketGroups = Object.values(jobs.reduce((groups, job) => {
+        const marketName = String(job.cityName || '').trim() || 'Unspecified Market';
+        const marketState = String(job.state || '').trim();
+        const key = `${marketName.toLocaleLowerCase()}|${marketState.toLocaleLowerCase()}`;
+        if (!groups[key]) groups[key] = { name: marketName, state: marketState, jobs: [] };
+        groups[key].jobs.push(job);
+        return groups;
+      }, {})).sort((a, b) => a.name.localeCompare(b.name) || a.state.localeCompare(b.state));
       const allTasks = jobs.flatMap(job => (job.tasks || []).map(task => ({ ...task, projectNumber: job.projectNumber, dueDate: job.dueDate })));
       const totalJobs = jobs.length;
       const totalTasks = allTasks.length;
@@ -3397,6 +3406,27 @@ function openGuidelineForm(id = null) {
               ${jobs.map(job => { const tasks = job.tasks || []; const done = tasks.filter(task => task.status === 'Completed').length; const inProgress = tasks.filter(task => task.status === 'In Progress').length; const attention = tasks.filter(task => ['Have Doubt', 'Need Query Raise'].includes(task.status)).length; return `<tr class="hover:bg-blue-50/50"><td class="px-4 py-3 font-bold text-slate-900"><button type="button" data-monitor-open-job="${esc(job.id)}" class="text-blue-700 hover:underline font-bold">${esc(job.projectNumber)}</button></td><td class="px-4 py-3">${esc(job.cityName)}, ${esc(job.state)}</td><td class="px-4 py-3"><span class="px-2 py-1 rounded-full border text-[11px] font-semibold ${statusBadgeClass(job.status)}">${esc(job.status)}</span></td><td class="px-4 py-3">${esc(job.dueDate || '—')}</td><td class="px-4 py-3 text-emerald-700 font-bold">${done}/${tasks.length}</td><td class="px-4 py-3 text-blue-700 font-semibold">${inProgress}</td><td class="px-4 py-3 text-amber-700 font-semibold"><button type="button" data-monitor-job-doubts="${esc(job.id)}" class="hover:underline">${attention}</button></td></tr>`; }).join('')}
               ${jobs.length === 0 ? '<tr><td colspan="7" class="px-4 py-10 text-center text-slate-500">No job data available yet. Create a job to populate monitoring.</td></tr>' : ''}
             </tbody></table></div>
+          </section>
+        `;
+      } else if (state.dashboardMode === 'market') {
+        const marketJobCount = marketGroups.reduce((sum, market) => sum + market.jobs.length, 0);
+        const marketDeliveredCount = marketGroups.reduce((sum, market) => sum + market.jobs.filter(job => job.status === 'Completed').length, 0);
+        contentHtml = `
+          <section class="fiber-data-panel rounded-2xl border border-slate-200 bg-white overflow-hidden min-w-0">
+            <div class="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2"><div><h3 class="text-sm font-bold text-slate-900">Market-wise Job Overview</h3><p class="text-xs text-slate-500 mt-1">Jobs grouped by their City / Market and State. Select any job to open its details.</p></div><span class="text-xs font-semibold text-slate-500">${marketGroups.length} markets · ${marketJobCount} jobs</span></div>
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 p-3 sm:p-4">
+              ${marketGroups.map(market => {
+                const delivered = market.jobs.filter(job => job.status === 'Completed').length;
+                const active = market.jobs.length - delivered;
+                const marketLabel = `${market.name}${market.state ? `, ${market.state}` : ''}`;
+                return `<article class="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+                  <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80"><div class="min-w-0"><h4 class="text-sm font-bold text-slate-900">${esc(marketLabel)}</h4><p class="text-[11px] text-slate-500 mt-0.5">${market.jobs.length} ${market.jobs.length === 1 ? 'job' : 'jobs'} in this market</p></div><div class="flex items-center gap-2"><span class="rounded-lg bg-blue-100 text-blue-800 px-2.5 py-1 text-xs font-bold">${market.jobs.length} Total</span><span class="rounded-lg bg-emerald-100 text-emerald-800 px-2.5 py-1 text-xs font-bold">${delivered} Delivered</span><span class="rounded-lg bg-amber-100 text-amber-800 px-2.5 py-1 text-xs font-bold">${active} Active</span></div></div>
+                  <div class="divide-y divide-slate-200/80">${market.jobs.slice().sort((a,b)=>String(a.projectNumber||'').localeCompare(String(b.projectNumber||''))).map(job => { const tasks = job.tasks || []; const done = tasks.filter(task => task.status === 'Completed').length; const pct = tasks.length ? Math.round(done / tasks.length * 100) : 0; return `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><button type="button" data-monitor-open-job="${esc(job.id)}" class="text-xs font-bold text-blue-700 hover:underline text-left">${esc(job.projectNumber || 'Unnamed Job')}</button><p class="text-[11px] text-slate-500 mt-0.5">Hub ${esc(job.hubId || '—')} · Due ${esc(job.dueDate || 'Unscheduled')} · ${done}/${tasks.length} tasks</p></div><div class="flex items-center gap-2"><span class="text-[10px] font-semibold px-2 py-1 rounded-full border ${statusBadgeClass(job.status)}">${esc(job.status || 'Not Started')}</span><span class="text-[11px] font-bold text-slate-600">${pct}%</span></div></div>`; }).join('')}</div>
+                </article>`;
+              }).join('')}
+              ${marketGroups.length === 0 ? '<div class="col-span-full py-12 text-center text-sm text-slate-500">No jobs available to group by market yet.</div>' : ''}
+            </div>
+            <div class="px-4 py-3 border-t border-slate-100 text-[11px] text-slate-500">Summary: ${marketJobCount} jobs across ${marketGroups.length} markets, including ${marketDeliveredCount} delivered jobs.</div>
           </section>
         `;
       } else if (state.dashboardMode === 'task') {
@@ -3603,6 +3633,9 @@ function openGuidelineForm(id = null) {
         mount('dash-delivery-status', 'doughnut', { labels: order, datasets: [{ data: counts, backgroundColor: [palette.green, palette.rose, palette.violet, palette.blue, palette.slate], borderWidth: 0, hoverOffset: 0 }] }, { ...doughnutOptions, ...monitoringChartClickOptions((active, chart) => { const bucket = chart.data.labels[active.index]; openMonitoringJobDrilldown(`Delivery · ${bucket}`, state.jobs.filter(job => deliveryBucketForJob(job, today) === bucket)); }) });
         const jobs = [...state.jobs].sort((a, b) => String(a.dueDate || '9999-99-99').localeCompare(String(b.dueDate || '9999-99-99'))).slice(0, 30);
         mount('dash-delivery-readiness', 'bar', { labels: jobs.map(job => `${job.projectNumber}${job.dueDate ? ` · ${job.dueDate}` : ''}`), datasets: [{ label: 'Task completion %', data: jobs.map(job => { const tasks = job.tasks || []; return tasks.length ? Math.round(tasks.filter(task => task.status === 'Completed').length / tasks.length * 100) : 0; }), backgroundColor: jobs.map(job => { const bucket = deliveryBucketForJob(job, today); return bucket === 'Delivered' ? palette.green : bucket === 'Overdue' ? palette.rose : bucket === 'Due Today' ? palette.violet : palette.blue; }), borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, max: 100, ticks: { callback: value => `${value}%` }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: context => ` ${context.parsed.x}% complete` } } }, ...monitoringChartClickOptions((active) => { const job = jobs[active.index]; if (job) openMonitoringJob(job.id); }) });
+      } else if (state.dashboardMode === 'market') {
+        // Market Wise is rendered as grouped, directly actionable job panels.
+        // No chart is needed for this detail-first dashboard view.
       } else if (state.dashboardMode === 'employee') {
         const employees = buildEmployeeMetrics().slice(0, 25);
         mount('dash-employee-productivity', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Tasks Completed', data: employees.map(employee => employee.completed), backgroundColor: palette.green, borderRadius: 4 }, { label: 'Tracked Updates', data: employees.map(employee => employee.updates), backgroundColor: palette.blue, borderRadius: 4 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const user = state.users.find(item => item.name === name); if (user) openMonitoringTaskDrilldown(`${name} · Assigned Tasks`, monitoringTaskRefs(task => task.assignedTo === user.id)); else openMonitoringActivityDrilldown(`${name} · Activity`, state.activityLogs.filter(log => log.userName === name)); }) });
@@ -4165,7 +4198,7 @@ function openGuidelineForm(id = null) {
                   <div>
                     <label class="block text-xs font-semibold text-slate-600 mb-1">Assigned Shift</label>
                     <select name="shift" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                      ${Object.keys(SHIFTS).map(st => `<option value="${st}">${SHIFTS[st].label}</option>`).join('')}
+                      ${Object.keys(SHIFTS).map(st => `<option value="${st}">${SHIFTS[st].name}</option>`).join('')}
                     </select>
                   </div>
                   <button type="submit" class="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold">Add User Account</button>
@@ -4206,7 +4239,7 @@ function openGuidelineForm(id = null) {
                       </td>
                       <td class="px-4 py-3">
                         <select data-assign-shift="${usr.id}" ${!canManageShifts ? 'disabled' : ''} class="px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white">
-                          ${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].label}</option>`).join('')}
+                          ${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}
                         </select>
                       </td>
                       ${canManageUsers ? `<td class="px-4 py-3"><span class="px-2 py-1 rounded-md text-[10px] font-bold ${usr.enabled === false ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">${usr.enabled === false ? 'REVOKED' : 'ACTIVE'}</span></td>` : ''}
@@ -4946,7 +4979,7 @@ function openGuidelineForm(id = null) {
                   <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Employee ID *</span><input name="employeeId" required minlength="3" maxlength="40" value="${esc(usr.employeeId)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase" /></label>
                   <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Initials *</span><input name="initials" required minlength="1" maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" value="${esc(usr.initials)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm uppercase" /></label>
                   <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Account Role</span><select name="role" ${selfEdit ? 'disabled' : ''} class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white"><option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option><option value="Moderator" ${usr.role === 'Moderator' ? 'selected' : ''}>Moderator</option><option value="Admin" ${usr.role === 'Admin' ? 'selected' : ''}>Admin</option></select>${selfEdit ? '<span class="text-[10px] text-slate-400">You cannot change your own role.</span>' : ''}</label>
-                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Assigned Shift</span><select name="shift" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].label}</option>`).join('')}</select></label>
+                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Assigned Shift</span><select name="shift" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}</select></label>
                 </div>
                 <div class="rounded-xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs text-blue-800 flex gap-2"><i data-lucide="shield-check" class="w-4 h-4 shrink-0 mt-0.5"></i><span>The account ID stays unchanged. Existing task assignments, attendance, passwords and historical activity remain linked to this account.</span></div>
                 <div class="flex justify-end gap-2 pt-2"><button type="button" id="cancel-edit-user" class="px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-700">Cancel</button><button type="submit" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold">Save Changes</button></div>

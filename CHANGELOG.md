@@ -4,12 +4,12 @@
 
 - Promoted the approved FiberOps Horizon visual overhaul to release version 2.2.2.
 - Added persistent collapsible desktop sidebar navigation and a responsive mobile drawer with backdrop and Escape-key dismissal.
-- Refined the top utility bar with centered Search and right-aligned Inbox, authorized Excel export, Punch In/Out and account controls; moved theme, password and sign-out controls into the sidebar personal-settings area while preserving their existing handlers.
-- Applied the Horizon visual system across dashboard surfaces, cards, tables, filters, controls, forms, dialogs and notifications, with separate Light and Dark theme refinements. Fixed the My To-Do List hero heading contrast in Light Mode.
+- Simplified the top utility bar and moved theme, password and sign-out controls into the sidebar personal-settings area while preserving their existing handlers.
+- Applied the Horizon visual system across dashboard surfaces, cards, tables, filters, controls, forms, dialogs and notifications, with separate Light and Dark theme refinements.
 - Kept the global **+ Actions / Quick Actions** button and menu removed; no replacement global Quick Actions control is included.
 - Preserved Jobs & Tasks card interactions: entire card opens details, cards use consistent sizing, and the separate Delete control remains at the lower-right.
 - Preserved current application workflows, permissions, existing workspace storage and Neon data; no database migration or reset.
-- Updated static asset cache keys to release 2.2.2.2 for the corrected app.js bundle.
+- Updated static asset cache keys to release 2.2.2.
 
 ## FiberOps 2.2.0 — Horizon Workspace Redesign
 
@@ -321,3 +321,12 @@
 - Made the selected month and year explicit in the Delivery Calendar and Previous / Current / Upcoming Forecast sections; weekly chart labels now include full date ranges with year.
 - Added consistent Light Mode and Night Mode surfaces for Forecast panels, calendars, legends, daily targets and the List / Cards controls; restored/retained full-workspace Download Backup, Download Safety Copy and Restore Full Workspace actions above separate Project Data and User Data controls.
 - Retained the existing delivery-event history, weekly/monthly job delivery trend, typed Admin data controls and Neon JSONB storage. No production database migration or reset is required.
+
+## 2.2.2 — Dashboard and Header Refinements
+- Added Market Wise dashboard monitoring with market job counts and direct links to the jobs in each market (City/Market + State grouping).
+- Moved all header actions into a single non-wrapping top row; changed Inbox to a bell icon and profile to the signed-in user's avatar.
+
+
+### Admin Panel shift display correction
+- Admin Panel shift selectors now display only the shift name (Morning, General, Evening, or Night), without showing the scheduled time range.
+- Underlying shift start/end times and hours remain unchanged for attendance, reminders, and overtime calculations.

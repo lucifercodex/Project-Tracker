@@ -37,3 +37,16 @@
 - Inline CSS parsing with tinycss2: 0 parse errors.
 - Final ZIP integrity: passed; extracted package rechecked.
 - Browser-level visual QA, Render staging and live Neon verification were not performed.
+
+## 2.2.2 Dashboard and Header Refinements
+
+- Added a **Market Wise** Dashboard view that groups jobs by City/Market and State, displays per-market total, active and delivered counts, and lists the job numbers in each market.
+- Each listed job number opens its existing Job Details view; the view uses the existing job data and does not add or migrate database fields.
+- Kept Dashboard view selection compatible with saved view state.
+- Corrected the Horizon header so Search remains centered and Inbox (bell), Export Excel, Punch In/Out and the avatar-only profile control stay in the top header row.
+- Replaced the Inbox text label with a bell icon and the profile text block with the signed-in user's configured avatar.
+
+
+## Admin Panel shift display correction
+- Admin Panel shift selectors now display only the shift name (Morning, General, Evening, or Night), without showing the scheduled time range.
+- Underlying shift start/end times and hours remain unchanged for attendance, reminders, and overtime calculations.
