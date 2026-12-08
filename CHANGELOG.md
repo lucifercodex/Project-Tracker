@@ -1,10 +1,41 @@
-## v1.4.6 — Evening Shift and Delivery Calendar due-date fix
+# Changelog
 
-- Corrected Evening Shift to 2:30 PM–10:30 PM (8 scheduled hours) in the employee UI, attendance punch-out calculation and manager attendance-correction calculation. Historical closed records are unchanged.
-- Delivery Calendar now displays open jobs due in the selected month alongside actual delivery events, using the same month-filtering rules as Forecast & Planning's current-month calendar.
-- Added due-job KPI counts and an Open Jobs and Due Dates detail table. Calendar date drill-down opens both delivery events and due jobs.
-- Added regression coverage for month filtering, completed-job exclusion, shift-duration consistency and calendar rendering.
-- No database migration, reset or environment-variable changes.
+## 2.0.1
+- Added all-user Guidelines export and Admin-only Guidelines backup, restore and scoped cleanup. The cleanup affects only Guidelines records and restore/cleanup create full safety snapshots.
+- Added Admin-only Clear All Activity Logs and Clear Logs Older Than a Selected Date, with full safety snapshots and a separate protected Admin audit trail.
+- Added bulk task reassignment, status update, priority update, archive and restore. Bulk changes are audited and use existing task authorization rules; archived tasks leave active employee To-Do lists.
+- Applied a full-app Modern SaaS visual refresh with balanced animations, responsive refinements and light/dark theme styling.
+- Retained existing Guidelines, login revocation, jobs, tasks, avatars, attendance, dashboards, forecasts and deployment configuration. Web-only release.
+
+
+## 2.0.0
+- Added persistent Guidelines knowledge base with County + State grouped market cards, searchable cards, market chooser, detail modal, copy controls, four external website links, rich-text Special Requirements, and separate system Added Date / manually entered Updation Date.
+- Admin and Moderator can add, edit and delete Guidelines; all signed-in roles can search and view.
+- Added Admin login revocation and restoration controls. Revocation disables authentication, deletes all active sessions, disconnects active sockets, and protects the last active Admin account.
+- Existing v1.4.8 functionality retained.
+
+# Changelog
+
+## 1.4.8
+- Replaced the emoji profile presets with 20 custom 3D avatar images (10 male and 10 female).
+- Added avatar selection grid with image previews and selection highlighting.
+- Displayed each task assignee avatar beside the task title in task detail and personal To-Do cards.
+- Added hover/focus name tooltips and accessible title/label fallback for touch devices.
+- Added assigned-team avatar stacks to Jobs & Tasks card view.
+- Expanded server-side avatar validation to accept the 20 preset IDs while retaining the initials fallback.
+
+
+- Fixed initials validation to accept dots in initials such as `A.M`, while enforcing the 1–4 character limit.
+- Added eight built-in general avatars (4 male, 4 female) and a self-service avatar picker on the Profile page.
+- Added server-side avatar allow-list validation and ownership checks; avatar changes are audited.
+- Sorted User Directory & Shift Assignments alphabetically by user name (case-insensitive), with Employee ID as tie-breaker.
+
+## v1.4.6 — Theme selection and restore-date validation
+- Configured Tailwind's dark variant to follow the FiberOps `data-theme` selector instead of the operating-system `prefers-color-scheme` setting.
+- Light Mode therefore stays visually light on devices whose system appearance is Dark; Night Mode remains controlled by the in-app toggle.
+- Backup validation now round-trips date-only values through the Gregorian calendar, rejecting dates such as February 31 while accepting valid leap days.
+- No Neon workspace schema, production records, or database migration changes. Web-only patch release.
+- Added regression coverage for explicit theme selection and strict backup date validation.
 
 ## v1.4.0 — Focus-stable task search and responsive task controls
 - Replaced full-page re-render on every task-search keystroke with in-place filtering of already-mounted task rows. Search input retains focus and caret naturally; no focus restoration hack is needed for this field.

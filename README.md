@@ -1,11 +1,36 @@
-## v1.4.6 — Evening shift and Delivery Calendar due-date alignment
+# FiberOps Task Logger — v2.0.1 (Web-only)
 
-- Updated Evening Shift to 2:30 PM–10:30 PM with an 8-hour scheduled duration. New punches, punch-out overtime calculations and manager attendance corrections use the same eight-hour standard. Historical closed attendance records are not rewritten.
-- Delivery Calendar now shows both actual delivery events and open, non-completed jobs due in the selected month. The calendar displays both types on their due/delivery dates, day details include both, and a separate Open Jobs and Due Dates table lists every matching job.
-- Added calendar due-job filtering with valid Gregorian date checks and deterministic due-date/project sorting. Completed jobs remain exclusively in delivery history and are not counted as open dues.
-- No Neon schema or production data migration is required.
+## v2.0.1 — Bulk Operations, Data Maintenance & Modern SaaS Refresh
 
-# FiberOps Task Logger — v1.4.6 (Web-only)
+- Adds Guidelines Export for all signed-in users and Admin-only Guidelines Backup, Restore and Clean Database. These data tools are isolated to Guidelines records; every destructive/restore operation creates a full pre-operation safety copy.
+- Adds Admin-only Activity Log maintenance: Clear All Activity Logs or clear records older than a selected date. The operation is confirmed, creates a pre-cleanup safety copy and records the action in a separate protected Admin audit trail.
+- Adds bulk task selection and actions: reassign, status update, priority update (Normal/Low/Medium/High/Critical), archive and restore. Bulk changes retain server-side permission enforcement and append-only activity auditing. Archived tasks are hidden from active task views and employee To-Do lists until restored.
+- Applies a Modern SaaS visual refresh across all modules, with balanced transitions, refined surfaces, clearer hierarchy, responsive layouts, light/dark theme styling and reduced-motion support.
+- Preserves the v2.0.0 Guidelines knowledge base and Admin login revocation, plus existing v1.4.8 functionality. Web-only; no Android package.
+
+## Deployment
+
+Take a full workspace backup, then replace the app files in the existing GitHub repository and deploy to the existing Render service. Keep `.git`, `DATABASE_URL`, `SETUP_KEY` and the existing Neon project unchanged. The existing Neon JSONB workspace is extended with a defaulted `adminAuditLogs` collection; no SQL table migration, account recreation or workspace reset is required. Do not point testing or cleanup operations at production data.
+
+## Verification
+
+Run `npm run check`, `npm run test:unit` and `npm test` in a network-enabled environment after installing dependencies. `npm test` includes an HTTP integration test and requires the Express runtime dependency.
+
+---
+
+## v1.4.7 — Profile initials and alphabetical user directory
+
+- Accepts dotted initials such as `A.M` (still limited to 1–4 characters).
+- Adds eight initial built-in avatar choices (four male and four female); v1.4.8 upgrades these to 20 custom 3D portraits.
+- User Directory & Shift Assignments is sorted alphabetically by employee name, with Employee ID as a stable tie-breaker.
+
+
+## v1.4.6 — Theme selection and restore-date validation
+
+- Bound Tailwind `dark:` utilities to FiberOps' explicit `data-theme` setting so Light Mode remains light even when the device/browser prefers dark appearance.
+- Kept the existing Night Mode palette and the app's current Day/Night preference storage.
+- Tightened backup attendance date validation to reject impossible Gregorian dates while preserving valid leap days.
+- No changes to Neon workspace structure or business records; no production data reset or migration. Web-only release.
 
 ## v1.4.0 — Search and compact-window layout
 Task text search now filters existing rows without replacing the active input element, so continuous typing does not lose focus. It searches task name, subgroup, category, status and file path. Task search/filter controls have consistent heights and responsive grid breakpoints; row controls reflow on tablets and narrow phones to avoid uneven input boundaries and overflow.
@@ -27,7 +52,7 @@ Monitoring charts now animate smoothly when the dashboard is first opened or whe
 This release fixes the critical page-rendering regression in v1.3.4. The authenticated render path now defines its HTML markup before the standard or chart-preserving DOM update. The boot splash also correctly writes to the app root. v1.3.4 chart stability behavior is retained.
 
 
-A secure multi-user task, job, attendance, monitoring, delivery-calendar and forecasting application. This distribution is **web-only**; no Android project or APK is included. It supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development. The current v1.4.6 release keeps the existing Neon JSONB workspace and requires no production database migration.
+A secure multi-user task, job, attendance, monitoring, delivery-calendar and forecasting application. This distribution is **web-only**; no Android project or APK is included. It supports **Neon PostgreSQL** for cloud persistence and local JSON-file storage for Windows development. The current v1.4.5 release keeps the existing Neon JSONB workspace and requires no production database migration.
 
 ## v1.3.4 — Stable Monitoring graphs
 

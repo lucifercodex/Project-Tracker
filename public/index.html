@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FiberOps — Task & Delivery Intelligence</title>
   <link rel="icon" type="image/png" href="/assets/fiberops-logo.png" />
+  <script>
+    // Tailwind's dark: utilities must follow FiberOps' Day/Night switch, not
+    // the operating system preference. The app sets data-theme on <html>.
+    window.tailwind = window.tailwind || {};
+    window.tailwind.config = { darkMode: ['selector', '[data-theme="dark"]'] };
+  </script>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -517,6 +523,117 @@
       #app .fiber-job-card:hover { transform:none !important; }
     }
 
+
+    /* Guidelines page and dialogs follow the app's explicit Day/Night theme. */
+    html[data-theme="dark"] #app .fiber-guideline-card { background:#111c2e !important; border-color:#30415a !important; color:#e5edf8 !important; box-shadow:0 8px 20px rgba(0,0,0,.17); }
+    html[data-theme="dark"] #app .fiber-guideline-card h3,
+    html[data-theme="dark"] #app .fiber-guideline-card strong { color:#e5edf8 !important; }
+    html[data-theme="dark"] #app .fiber-guideline-card p,
+    html[data-theme="dark"] #app .fiber-guideline-card span { color:#aebed3; }
+    html[data-theme="dark"] #app #guideline-search { background:#111c2e !important; border-color:#30415a !important; color:#e5edf8 !important; }
+    html[data-theme="dark"] .fiber-guideline-modal > div { background:#111c2e !important; color:#e5edf8 !important; border:1px solid #30415a; }
+    html[data-theme="dark"] .fiber-guideline-modal .bg-white,
+    html[data-theme="dark"] .fiber-guideline-modal .bg-white\/95 { background:#111c2e !important; }
+    html[data-theme="dark"] .fiber-guideline-modal .bg-slate-50 { background:#18263b !important; }
+    html[data-theme="dark"] .fiber-guideline-modal .text-slate-900,
+    html[data-theme="dark"] .fiber-guideline-modal .text-slate-800,
+    html[data-theme="dark"] .fiber-guideline-modal .text-slate-700 { color:#e5edf8 !important; }
+    html[data-theme="dark"] .fiber-guideline-modal .text-slate-600,
+    html[data-theme="dark"] .fiber-guideline-modal .text-slate-500 { color:#aebed3 !important; }
+    html[data-theme="dark"] .fiber-guideline-modal .border-slate-200 { border-color:#30415a !important; }
+    html[data-theme="dark"] .fiber-guideline-modal .fiber-guideline-input,
+    html[data-theme="dark"] .fiber-guideline-modal .fiber-guideline-editor,
+    html[data-theme="dark"] .fiber-guideline-modal select { background:#0d1727 !important; border-color:#40536d !important; color:#e5edf8 !important; }
+    html[data-theme="dark"] .fiber-guideline-modal .prose { color:#dbe7f5 !important; }
+
+    /* 2.0.1 Modern SaaS visual system: soft layered surfaces, clearer hierarchy,
+       balanced motion and explicit light/dark palettes across every module. */
+    :root {
+      --fiber-surface: rgba(255,255,255,.92);
+      --fiber-surface-muted: #f5f8fd;
+      --fiber-panel-border: #e3eaf4;
+      --fiber-text-muted: #718096;
+      --fiber-accent: #3868dc;
+      --fiber-radius: 18px;
+      --fiber-card-shadow: 0 10px 30px rgba(29, 55, 95, .055);
+    }
+    body { background: radial-gradient(ellipse at 12% 0%, rgba(219,234,254,.56), transparent 34%), radial-gradient(ellipse at 92% 12%, rgba(207,250,254,.32), transparent 28%), #f6f8fc; }
+    #app > .fiber-app-header {
+      background: rgba(255,255,255,.9);
+      border-color: #e6edf6;
+      backdrop-filter: blur(18px) saturate(1.2);
+      -webkit-backdrop-filter: blur(18px) saturate(1.2);
+      box-shadow: 0 8px 28px rgba(22, 45, 82, .055);
+    }
+    #app .fiber-app-nav { border: 1px solid rgba(219,228,241,.85); background: rgba(241,245,251,.88); border-radius: 14px; }
+    #app .fiber-app-nav button { border-radius: 10px; padding: .55rem .78rem; }
+    #app .fiber-app-nav button.bg-white { box-shadow: 0 3px 10px rgba(28,53,92,.08); }
+    #app .fiber-app-main { animation: fiber-page-in .34s cubic-bezier(.2,.75,.25,1) both; }
+    #app .fiber-app-main .bg-white.rounded-xl.border,
+    #app .fiber-app-main .bg-white.rounded-2xl.border,
+    #app .fiber-app-main .fiber-guideline-card,
+    #app .fiber-app-main .fiber-job-card {
+      border-color: var(--fiber-panel-border);
+      border-radius: var(--fiber-radius);
+      box-shadow: var(--fiber-card-shadow);
+    }
+    #app .fiber-app-main .bg-slate-50.rounded-xl,
+    #app .fiber-app-main .bg-slate-50.rounded-2xl { background: var(--fiber-surface-muted); }
+    #app .fiber-app-main h2 { letter-spacing: -.035em; }
+    #app .fiber-app-main h3 { letter-spacing: -.02em; }
+    #app .fiber-app-main input:not([type="checkbox"]),
+    #app .fiber-app-main select,
+    #app .fiber-app-main textarea { border-radius: 11px; }
+    #app .fiber-app-main button { border-radius: 11px; }
+    #app .fiber-app-main .fiber-bulk-toolbar { border-radius: 15px; box-shadow: 0 8px 20px rgba(37,99,235,.07); }
+    #app .fiber-priority-chip { border: 1px solid transparent; }
+    #app .fiber-priority-normal { color:#53647a; background:#eef2f7; border-color:#e0e7ef; }
+    #app .fiber-priority-low { color:#0369a1; background:#e0f2fe; border-color:#bae6fd; }
+    #app .fiber-priority-medium { color:#9a6700; background:#fef3c7; border-color:#fde68a; }
+    #app .fiber-priority-high { color:#c2410c; background:#ffedd5; border-color:#fed7aa; }
+    #app .fiber-priority-critical { color:#be123c; background:#ffe4e6; border-color:#fecdd3; }
+    html[data-theme="dark"] body { background: radial-gradient(ellipse at 12% 0%, rgba(30,64,112,.22), transparent 36%), #0b1422; }
+    html[data-theme="dark"] #app > .fiber-app-header { background: rgba(14,25,42,.94); border-color:#25364e; box-shadow:0 8px 28px rgba(0,0,0,.2); }
+    html[data-theme="dark"] #app .fiber-app-nav { background:#142238; border-color:#2b3e58; }
+    html[data-theme="dark"] #app .fiber-app-nav button { color:#b8c8dd; }
+    html[data-theme="dark"] #app .fiber-app-nav button.bg-white { background:#263d5c; color:#f1f5f9; box-shadow:none; }
+    html[data-theme="dark"] #app .fiber-app-main .bg-white.rounded-xl.border,
+    html[data-theme="dark"] #app .fiber-app-main .bg-white.rounded-2xl.border,
+    html[data-theme="dark"] #app .fiber-app-main .fiber-guideline-card,
+    html[data-theme="dark"] #app .fiber-app-main .fiber-job-card { border-color:#2c405c; box-shadow:0 10px 28px rgba(0,0,0,.16); }
+    html[data-theme="dark"] #app .fiber-app-main .fiber-bulk-toolbar { background:#162b49; border-color:#345783; }
+    html[data-theme="dark"] #app .fiber-app-main .fiber-priority-normal { color:#d2dbea; background:#29384d; border-color:#3a4b62; }
+    html[data-theme="dark"] #app .fiber-app-main .fiber-priority-low { color:#bae6fd; background:#123651; border-color:#1e5576; }
+    html[data-theme="dark"] #app .fiber-app-main .fiber-priority-medium { color:#fde68a; background:#4d3b17; border-color:#70561e; }
+    html[data-theme="dark"] #app .fiber-app-main .fiber-priority-high { color:#fed7aa; background:#552d18; border-color:#77401f; }
+    html[data-theme="dark"] #app .fiber-app-main .fiber-priority-critical { color:#fecdd3; background:#512438; border-color:#76344f; }
+    html[data-theme="dark"] #app .fiber-admin-maintenance,
+    html[data-theme="dark"] #app .fiber-admin-audit { background:#111e31; border-color:#33465f; }
+    html[data-theme="dark"] #app .fiber-admin-maintenance .bg-white { background:#16263c; border-color:#3a4b62; }
+    html[data-theme="dark"] #app .fiber-admin-maintenance h3,
+    html[data-theme="dark"] #app .fiber-admin-maintenance p,
+    html[data-theme="dark"] #app .fiber-admin-maintenance div,
+    html[data-theme="dark"] #app .fiber-admin-audit h3,
+    html[data-theme="dark"] #app .fiber-admin-audit td { color:#d8e3f1; }
+    html[data-theme="dark"] #app .fiber-admin-audit th { color:#aebed3; background:#17283f; }
+    html[data-theme="dark"] .fiber-bulk-modal { background:#111e31; border:1px solid #33465f; color:#e5edf8; }
+    html[data-theme="dark"] .fiber-bulk-modal .text-slate-900,
+    html[data-theme="dark"] .fiber-bulk-modal .text-slate-600,
+    html[data-theme="dark"] .fiber-bulk-modal .text-slate-500 { color:#c4d2e3; }
+    html[data-theme="dark"] .fiber-bulk-modal .bg-slate-50 { background:#192b43; border-color:#33465f; }
+    html[data-theme="dark"] .fiber-bulk-modal select,
+    html[data-theme="dark"] .fiber-bulk-modal textarea { background:#0c1727; border-color:#3a4c65; color:#e5edf8; }
+    @media (max-width: 760px) {
+      #app .fiber-app-header > div { align-items:flex-start; }
+      #app .fiber-app-nav { max-width:100%; width:100%; order:3; }
+      #app .fiber-app-nav button { flex:0 0 auto; }
+      #app .fiber-app-main { padding-left: .8rem; padding-right: .8rem; }
+      #app .fiber-app-main .fiber-bulk-toolbar { align-items:flex-start; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #app .fiber-app-main, #app .fiber-app-main button, #app .fiber-app-main .fiber-guideline-card { animation:none !important; transition:none !important; }
+      #app .fiber-app-main button:hover { transform:none !important; }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -528,8 +645,8 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/output-path.js?v=1.4.6" defer></script>
-  <script src="/calendar-utils.js?v=1.4.6" defer></script>
-  <script src="/app.js?v=1.4.6" defer></script>
+  <script src="/output-path.js?v=2.0.1" defer></script>
+  <script src="/calendar-utils.js?v=2.0.1" defer></script>
+  <script src="/app.js?v=2.0.1" defer></script>
 </body>
 </html>

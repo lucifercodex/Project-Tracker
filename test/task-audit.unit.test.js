@@ -68,3 +68,19 @@ test('file-path-only and note-only changes keep their expected audit actions', (
     ['Task Status Updated']
   );
 });
+
+
+test('bulk priority and archive changes require dedicated management audit actions', () => {
+  assert.deepEqual(
+    requiredTaskAuditActions(task({ assignedTo: actorId, priority: 'Normal' }), task({ assignedTo: actorId, priority: 'High' }), actorId),
+    ['Task Priority Updated']
+  );
+  assert.deepEqual(
+    requiredTaskAuditActions(task({ assignedTo: actorId }), task({ assignedTo: actorId, archivedAt: '2026-12-08T00:00:00.000Z' }), actorId),
+    ['Task Archived']
+  );
+  assert.deepEqual(
+    requiredTaskAuditActions(task({ assignedTo: actorId, archivedAt: '2026-12-08T00:00:00.000Z' }), task({ assignedTo: actorId, archivedAt: null }), actorId),
+    ['Task Restored']
+  );
+});

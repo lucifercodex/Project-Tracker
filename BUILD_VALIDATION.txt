@@ -1,0 +1,21 @@
+FiberOps Web v2.0.1 — Build Validation
+
+Release type: Web-only. No Android/APK package is included.
+
+Passed:
+- npm run check (JavaScript syntax checks)
+- npm run test:unit (166 passed, 0 failed)
+- public/index.html parsed successfully with Python HTMLParser
+- ZIP archive integrity is checked after packaging
+
+Blocked / not completed in this build environment:
+- npm test: 166 passed, 1 failed because the HTTP integration test could not load the missing `express` dependency (`Cannot find module 'express'`). The integration server did not start, so this is not recorded as an application test failure or a pass.
+- Dependency installation did not complete in this environment. Render is configured to install dependencies from package.json during deployment.
+- No browser-level manual QA or production Render deployment was performed during packaging.
+
+Data safety / deployment notes:
+- Keep the existing Render service, DATABASE_URL, SETUP_KEY and Neon project unchanged.
+- Take a full workspace backup before deployment.
+- No database reset or destructive SQL migration is included.
+- Guidelines cleanup affects only Guidelines records.
+- Activity Log cleanup creates a pre-cleanup safety snapshot and retains a separate protected Admin audit record.

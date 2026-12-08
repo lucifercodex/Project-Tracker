@@ -36,6 +36,15 @@ function requiredTaskAuditActions(previous, next, actorId) {
     actions.push('Task Assigned');
   }
 
+  if ((previous.priority || 'Normal') !== (next.priority || 'Normal')) {
+    actions.push('Task Priority Updated');
+  }
+  if (!(previous.archivedAt || null) && (next.archivedAt || null)) {
+    actions.push('Task Archived');
+  } else if ((previous.archivedAt || null) && !(next.archivedAt || null)) {
+    actions.push('Task Restored');
+  }
+
   // File-path-only edits have their own audit action. A path supplied as part
   // of a status/completion change is covered by that status event.
   if (!statusChanged && previous.filePath !== next.filePath && previous.note === next.note) {

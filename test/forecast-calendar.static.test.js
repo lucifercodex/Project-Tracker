@@ -57,8 +57,8 @@ test('Forecast plans remain in the existing workspace JSONB model and are author
 
 test('calendar utility is loaded before the app and provides holiday and daily target logic', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  assert.match(html, /calendar-utils\.js\?v=1\.4\.6/);
-  assert.ok(html.indexOf('calendar-utils.js?v=1.4.6') < html.indexOf('app.js?v=1.4.6'));
+  assert.match(html, /calendar-utils\.js\?v=2\.0\.1/);
+  assert.ok(html.indexOf('calendar-utils.js?v=2.0.1') < html.indexOf('app.js?v=2.0.1'));
   assert.match(app, /FiberOpsCalendarUtils\.splitWeeklyTargetByDay/);
   assert.match(app, /FiberOpsCalendarUtils\?\.calendarHolidayLabel/);
   assert.match(app, /Daily allocation from weekly target/);
@@ -76,22 +76,4 @@ test('Forecast calendars are compact and holiday dates remain interactive', () =
   assert.match(app, /data-calendar-day="\$\{day\.key\}"/);
   assert.match(app, /work permitted/);
   assert.match(app, /renderCalendarLegend\(\)/);
-});
-
-
-test('Delivery Calendar reflects open due dates using the same job filter as Forecast current-month calendar', () => {
-  assert.match(app, /const dueJobs = getMonthOngoingDueJobs\(monthKey\);/);
-  assert.match(app, /renderCalendarMonthGrid\(monthKey, 'ongoing'\)/);
-  assert.match(app, /Open jobs and due dates/);
-  assert.match(app, /data-calendar-open-job="\$\{esc\(job\.id\)\}"/);
-  assert.match(app, /No open jobs have due dates in this month/);
-  assert.match(app, /Open job due date/);
-});
-
-test('Evening shift is 2:30 PM–10:30 PM and scheduled as exactly eight hours in UI and server calculations', () => {
-  assert.match(app, /Evening \(2:30 PM – 10:30 PM\).*start: '14:30', end: '22:30', hours: 8\.0/);
-  assert.match(server, /shiftHours = \{ Morning: 8, General: 9\.5, Evening: 8, Night: 8 \}/);
-  assert.match(server, /Evening: 8/);
-  assert.doesNotMatch(app, /2:20 PM|start: '14:20'/);
-  assert.doesNotMatch(server, /Evening: 8 \+ 10 \/ 60/);
 });

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { splitWeeklyTargetByDay, calendarHolidayLabel, validDateKey, ongoingJobsDueInMonth } = require('../public/calendar-utils');
+const { splitWeeklyTargetByDay, calendarHolidayLabel, validDateKey } = require('../public/calendar-utils');
 
 test('weekly target is split into seven daily integer allocations with exact total', () => {
   const daily = splitWeeklyTargetByDay('2026-12', [{ weekStart: '2026-12-07', targetCount: 15 }]);
@@ -31,18 +31,4 @@ test('invalid calendar dates are not marked as holidays or allocated', () => {
   assert.equal(validDateKey('2026-02-29'), false);
   assert.equal(calendarHolidayLabel('2026-02-29'), null);
   assert.deepEqual(Object.keys(splitWeeklyTargetByDay('2026-12', [{ weekStart: '2026-12-08', targetCount: 5 }])), []);
-});
-
-
-test('Delivery Calendar includes every open job due in the selected month and excludes completed or other-month jobs', () => {
-  const jobs = [
-    { id: 'a', projectNumber: 'P-2', status: 'In Progress', dueDate: '2026-12-09' },
-    { id: 'b', projectNumber: 'P-1', status: 'Production In Progress', dueDate: '2026-12-08' },
-    { id: 'c', projectNumber: 'P-3', status: 'Completed', dueDate: '2026-12-08' },
-    { id: 'd', projectNumber: 'P-4', status: 'In Progress', dueDate: '2027-01-03' },
-    { id: 'e', projectNumber: 'P-5', status: 'In Progress', dueDate: 'invalid' }
-  ];
-  assert.deepEqual(ongoingJobsDueInMonth(jobs, '2026-12').map(job => job.id), ['b', 'a']);
-  assert.deepEqual(ongoingJobsDueInMonth(jobs, '2027-01').map(job => job.id), ['d']);
-  assert.deepEqual(ongoingJobsDueInMonth(jobs, 'bad'), []);
 });

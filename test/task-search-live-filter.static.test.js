@@ -17,7 +17,7 @@ test('task search filters mounted rows without a full application render', () =>
 });
 
 test('task rows expose searchable task text and categories update visible counts', () => {
-  assert.match(app, /data-task-search="\$\{esc\(\[t\.name, t\.subgroup, t\.category, t\.status, t\.filePath, t\.note\]/);
+  assert.match(app, /data-task-search="\$\{esc\(\[t\.name, t\.subgroup, t\.category, t\.status, t\.filePath, t\.note, t\.priority/);
   assert.match(app, /data-task-category-card/);
   assert.match(app, /data-task-category-count/);
   assert.match(app, /task-search-empty-state/);
@@ -39,6 +39,6 @@ test('task row controls switch to aligned grid on narrower windows', () => {
 });
 
 test('asset cache bust uses the current release version', () => {
-  assert.match(html, /app\.js\?v=1\.4\.6/);
-  assert.match(html, /output-path\.js\?v=1\.4\.6/);
+  assert.match(html, /app\.js\?v=2\.0\.1/);
+  assert.match(html, /output-path\.js\?v=2\.0\.1/);
 });

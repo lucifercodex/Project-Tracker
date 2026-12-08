@@ -14,9 +14,11 @@ function emptyDB() {
     users: [],
     jobs: [],
     activityLogs: [],
+    adminAuditLogs: [],
     attendanceLogs: [],
     assignmentNotifications: [],
     forecastPlans: [],
+    guidelines: [],
     sessions: [],
     createdAt: now,
     updatedAt: now
@@ -25,7 +27,7 @@ function emptyDB() {
 
 function normalizeDB(value) {
   const db = { ...emptyDB(), ...(value && typeof value === 'object' ? value : {}) };
-  for (const key of ['users', 'jobs', 'activityLogs', 'attendanceLogs', 'assignmentNotifications', 'forecastPlans', 'sessions']) {
+  for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'assignmentNotifications', 'forecastPlans', 'guidelines', 'sessions']) {
     if (!Array.isArray(db[key])) db[key] = [];
   }
   db.revision = Number.isFinite(Number(db.revision)) ? Number(db.revision) : 0;

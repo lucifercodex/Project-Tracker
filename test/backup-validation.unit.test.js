@@ -47,6 +47,12 @@ test('restore rejects malformed activity and attendance records', () => {
   const db2 = goodBackup();
   db2.attendanceLogs.push({ id: 'att-1', userId: 'usr-admin', userName: 'Admin User', shift: 'General', date: '2026-99-99', punchIn: 'bad-date', punchOut: null });
   assert.match(validateBackupData(db2, 'usr-admin'), /attendance record/i);
+  const db3 = goodBackup();
+  db3.attendanceLogs.push({ id: 'att-2', userId: 'usr-admin', userName: 'Admin User', shift: 'General', date: '2026-02-31', punchIn: '2026-03-03T08:00:00.000Z', punchOut: null });
+  assert.match(validateBackupData(db3, 'usr-admin'), /attendance record/i, 'impossible Gregorian dates must be rejected');
+  const db4 = goodBackup();
+  db4.attendanceLogs.push({ id: 'att-3', userId: 'usr-admin', userName: 'Admin User', shift: 'General', date: '2028-02-29', punchIn: '2028-02-29T08:00:00.000Z', punchOut: null });
+  assert.equal(validateBackupData(db4, 'usr-admin'), null, 'valid leap days must remain restorable');
 });
 
 test('pre-restore safety backups can be validated and restored with the normal restore workflow', () => {

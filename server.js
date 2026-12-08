@@ -28,6 +28,7 @@ let storage = null;
 const SESSION_COOKIE = 'fiberops_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
+const TASK_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed']);
 const ROLES = new Set(['Admin', 'Moderator', 'User']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
@@ -85,9 +86,11 @@ function publicState(db, viewer = null) {
     users: db.users.map(publicUser),
     jobs: db.jobs,
     activityLogs: activityLogsForViewer(db.activityLogs, viewer),
+    ...(viewer && viewer.role === 'Admin' ? { adminAuditLogs: Array.isArray(db.adminAuditLogs) ? db.adminAuditLogs.slice(0, 500) : [] } : {}),
     // Attendance is private by default. Only managers receive the full team view.
     attendanceLogs: attendanceForViewer(db.attendanceLogs, viewer),
     forecastPlans: Array.isArray(db.forecastPlans) ? db.forecastPlans : [],
+    guidelines: Array.isArray(db.guidelines) ? db.guidelines : [],
     appTimeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata'
   };
 }
@@ -185,6 +188,19 @@ function appendActivity(db, actor, action, projectNumber, taskName, oldStatus, n
   });
 }
 
+function appendAdminAudit(db, actor, action, details = '') {
+  db.adminAuditLogs = Array.isArray(db.adminAuditLogs) ? db.adminAuditLogs : [];
+  db.adminAuditLogs.unshift({
+    id: 'adm-' + crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    adminId: actor.id,
+    adminName: actor.name,
+    action: String(action).slice(0, 120),
+    details: String(details).slice(0, 2000)
+  });
+  if (db.adminAuditLogs.length > 2000) db.adminAuditLogs.length = 2000;
+}
+
 function findUserById(db, id) {
   return db.users.find(u => u.id === id);
 }
@@ -254,7 +270,7 @@ function validateIncomingState(db, incoming, actor) {
   const admin = actor.role === 'Admin';
   const manager = admin || actor.role === 'Moderator';
   const jobFields = new Set(['id', 'state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'status', 'createdBy', 'createdAt', 'archivedAt', 'tasks']);
-  const taskFields = new Set(['id', 'category', 'subgroup', 'name', 'status', 'filePath', 'note', 'updatedBy', 'updatedAt', 'locked', 'assignedTo']);
+  const taskFields = new Set(['id', 'category', 'subgroup', 'name', 'status', 'filePath', 'note', 'updatedBy', 'updatedAt', 'locked', 'assignedTo', 'priority', 'archivedAt']);
   const attendanceFields = new Set(['id', 'userId', 'userName', 'shift', 'date', 'punchIn', 'punchOut', 'workedHours', 'scheduledHours', 'overtimeHours']);
   const oldJobs = new Map(db.jobs.map(j => [j.id, j]));
   const newJobs = new Map(incoming.jobs.map(j => [j.id, j]));
@@ -295,17 +311,25 @@ function validateIncomingState(db, incoming, actor) {
         if (immutableKeys.some(k => !same(previous[k], task[k]))) return 'Task names and hierarchy are locked after job creation.';
         const previousAssignee = previous.assignedTo || '';
         const statusChanged = previous.status !== task.status;
+        if (!manager && previous.archivedAt) return 'Archived tasks can only be changed by an Admin or Moderator until restored.';
         // First status update claims an unassigned task for the signed-in user.
         // This is server-enforced so older clients cannot bypass or omit the claim.
         if (!previousAssignee && statusChanged && !task.assignedTo) task.assignedTo = actor.id;
         const mutableKeys = ['status', 'filePath', 'note', 'locked', 'assignedTo'];
-        const changed = mutableKeys.some(k => !same(previous[k], task[k]));
+        const changed = mutableKeys.some(k => !same(previous[k], task[k])) ||
+          (previous.priority || 'Normal') !== (task.priority || 'Normal') ||
+          (previous.archivedAt || null) !== (task.archivedAt || null);
         if (!changed) {
           task.updatedBy = previous.updatedBy || '';
           task.updatedAt = previous.updatedAt || '';
           continue;
         }
         if (!TASK_STATUSES.has(task.status) || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) || !safeString(task.assignedTo || '', 100)) return 'A task contains invalid status, path, assignment or note data.';
+        if (!TASK_PRIORITIES.has(task.priority || 'Normal')) return 'Task priority must be Normal, Low, Medium, High or Critical.';
+        if (task.archivedAt && !Number.isFinite(Date.parse(task.archivedAt))) return 'Task archive date is invalid.';
+        const priorityChanged = (previous.priority || 'Normal') !== (task.priority || 'Normal');
+        const taskArchiveChanged = (previous.archivedAt || null) !== (task.archivedAt || null);
+        if ((priorityChanged || taskArchiveChanged) && !manager) return 'Only Admin or Moderator can change task priority or archive tasks.';
         if (task.locked !== (task.status === 'Completed')) return 'Task lock must match its completion status.';
         const automaticSelfClaim = !previousAssignee && statusChanged && task.assignedTo === actor.id;
         if (!manager && task.assignedTo !== previousAssignee && !automaticSelfClaim) return 'Only Admin or Moderator can manually assign tasks.';
@@ -334,6 +358,7 @@ function validateIncomingState(db, incoming, actor) {
       if (!task || !Object.keys(task).every(k => taskFields.has(k)) || !safeString(task.id, 100) || !/^[A-Za-z0-9_-]+$/.test(task.id) ||
           !safeString(task.category || '', 120) || !safeString(task.subgroup || '', 160) || !safeString(task.name || '', 200) ||
           !TASK_STATUSES.has(task.status) || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) ||
+          !TASK_PRIORITIES.has(task.priority || 'Normal') || (task.archivedAt && !Number.isFinite(Date.parse(task.archivedAt))) ||
           !safeString(task.updatedBy || '', 100) || !safeString(task.updatedAt || '', 60) ||
           task.locked !== (task.status === 'Completed') || !safeString(task.assignedTo || '', 100) ||
           (task.assignedTo && !db.users.some(u => u.id === task.assignedTo && u.enabled !== false))) {
@@ -359,11 +384,12 @@ function validateIncomingState(db, incoming, actor) {
   const clientActions = new Set([
     'Job Created', 'Job Details Updated', 'Job Output Path Updated', 'Job Status Updated',
     'Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated',
-    'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Punch In', 'Punch Out'
+    'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Task Priority Updated',
+    'Task Archived', 'Task Restored', 'Punch In', 'Punch Out'
   ]);
   const managerActions = new Set([
     'Job Created', 'Job Details Updated', 'Job Status Updated',
-    'Task Assigned', 'Task Reverted'
+    'Task Assigned', 'Task Reverted', 'Task Priority Updated', 'Task Archived', 'Task Restored'
   ]);
   for (const log of additions) {
     if (!log || !safeString(log.id, 100) || !/^[A-Za-z0-9_-]+$/.test(log.id) || log.userName !== actor.name || log.userRole !== actor.role || !safeString(log.action, 120) || !clientActions.has(log.action) || !safeString(log.projectNumber || '', 120) || !safeString(log.taskName || '', 200) || !safeString(log.note || '', 4000)) return 'Activity records must identify the signed-in user and use a supported action.';
@@ -397,7 +423,7 @@ function validateIncomingState(db, incoming, actor) {
         log.note = `Due date at delivery: ${previousJob.dueDate || 'Unscheduled'}`;
       }
     }
-    if (['Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated', 'Task Note Cleared', 'Task Reverted', 'Query Resolved'].includes(log.action)) {
+    if (['Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated', 'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Task Priority Updated', 'Task Archived', 'Task Restored'].includes(log.action)) {
       const matched = [...oldJobs.entries()].some(([id, previousJob]) => {
         const nextJob = newJobs.get(id);
         if (!nextJob || (nextJob.projectNumber !== log.projectNumber && previousJob.projectNumber !== log.projectNumber)) return false;
@@ -405,6 +431,9 @@ function validateIncomingState(db, incoming, actor) {
           const nextTask = nextJob.tasks.find(task => task.id === previousTask.id);
           if (!nextTask || nextTask.name !== log.taskName) return false;
           if (log.action === 'Task Assigned') return previousTask.assignedTo !== nextTask.assignedTo;
+          if (log.action === 'Task Priority Updated') return (previousTask.priority || 'Normal') !== (nextTask.priority || 'Normal');
+          if (log.action === 'Task Archived') return !(previousTask.archivedAt || null) && Boolean(nextTask.archivedAt);
+          if (log.action === 'Task Restored') return Boolean(previousTask.archivedAt) && !(nextTask.archivedAt || null);
           if (log.action === 'Task Completed') return previousTask.status !== 'Completed' && nextTask.status === 'Completed';
           if (log.action === 'Task Reverted') return previousTask.status === 'Completed' && nextTask.status !== 'Completed';
           if (log.action === 'Query Resolved') return ['Have Doubt', 'Need Query Raise'].includes(previousTask.status) && !['Have Doubt', 'Need Query Raise'].includes(nextTask.status);
@@ -421,7 +450,7 @@ function validateIncomingState(db, incoming, actor) {
   const oldAttendance = new Map(db.attendanceLogs.map(a => [a.id, a]));
   const newAttendance = new Map(incoming.attendanceLogs.map(a => [a.id, a]));
   if (newAttendance.size !== incoming.attendanceLogs.length) return 'Duplicate attendance record IDs are not allowed.';
-  const shiftHours = { Morning: 8, General: 9.5, Evening: 8, Night: 8 };
+  const shiftHours = { Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 };
   for (const oldEntry of db.attendanceLogs) {
     const next = newAttendance.get(oldEntry.id);
     if (!next) return 'Attendance records cannot be removed through workspace updates. Use the audited Admin attendance correction workflow.';
@@ -603,6 +632,103 @@ app.post('/api/auth/password', requireAuth, async (req, res) => {
   }
 });
 
+// Guidelines are stored in the same durable workspace as jobs and users.
+app.get('/api/guidelines', requireAuth, (req, res) => {
+  const db = req.auth.db;
+  res.json({ ok: true, guidelines: Array.isArray(db.guidelines) ? db.guidelines : [] });
+});
+app.post('/api/guidelines', requireAuth, requireRole('Admin','Moderator'), asyncRoute(async (req, res) => {
+  let fields; try { fields = cleanGuideline(req.body || {}); } catch (error) { return res.status(400).json({ok:false,error:error.message}); }
+  const db = readDB(); const actor = activeSessionUser(db, req.auth.session.tokenHash);
+  if (!actor || !['Admin','Moderator'].includes(actor.role)) return res.status(403).json({ok:false,error:'Only Admin or Moderator can manage Guidelines.'});
+  const now = new Date().toISOString(); const item = { id:'gdl-'+crypto.randomUUID(), ...fields, createdAt:now, createdBy:actor.id };
+  db.guidelines = Array.isArray(db.guidelines) ? db.guidelines : []; db.guidelines.push(item); db.revision += 1;
+  appendActivity(db, actor, 'Guideline Added', item.market || item.county, item.template, '', 'Added'); await writeDB(db); emitStateSync(db);
+  res.json({ok:true,guideline:item,state:publicState(db,actor)});
+}));
+app.patch('/api/guidelines/:id', requireAuth, requireRole('Admin','Moderator'), asyncRoute(async (req,res) => {
+  let fields; try { fields = cleanGuideline(req.body || {}, true); } catch(error) { return res.status(400).json({ok:false,error:error.message}); }
+  const db=readDB(); const actor=activeSessionUser(db,req.auth.session.tokenHash);
+  if(!actor || !['Admin','Moderator'].includes(actor.role)) return res.status(403).json({ok:false,error:'Only Admin or Moderator can manage Guidelines.'});
+  const item=(db.guidelines||[]).find(x=>x.id===req.params.id); if(!item) return res.status(404).json({ok:false,error:'Guideline not found.'});
+  Object.assign(item,fields); item.updatedAt=new Date().toISOString(); item.updatedBy=actor.id; db.revision+=1;
+  appendActivity(db,actor,'Guideline Updated',item.market||item.county,item.template,'','Updated'); await writeDB(db); emitStateSync(db); res.json({ok:true,guideline:item,state:publicState(db,actor)});
+}));
+app.delete('/api/guidelines/:id', requireAuth, requireRole('Admin','Moderator'), asyncRoute(async(req,res)=>{
+  const db=readDB(); const actor=activeSessionUser(db,req.auth.session.tokenHash);
+  if(!actor || !['Admin','Moderator'].includes(actor.role)) return res.status(403).json({ok:false,error:'Only Admin or Moderator can manage Guidelines.'});
+  const item=(db.guidelines||[]).find(x=>x.id===req.params.id); if(!item) return res.status(404).json({ok:false,error:'Guideline not found.'});
+  db.guidelines=db.guidelines.filter(x=>x.id!==item.id); db.revision+=1; appendActivity(db,actor,'Guideline Deleted',item.market||item.county,item.template,'Present','Deleted'); await writeDB(db); emitStateSync(db); res.json({ok:true,state:publicState(db,actor)});
+}));
+
+// Guidelines data tools are isolated from all other workspace collections.
+function guidelineBackupEnvelope(guidelines, format = 'fiberops-guidelines-backup') {
+  return { format, version: 1, exportedAt: new Date().toISOString(), data: { guidelines: Array.isArray(guidelines) ? guidelines : [] } };
+}
+
+function validateGuidelineBackup(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !['fiberops-guidelines-backup', 'fiberops-guidelines-export'].includes(input.format) || input.version !== 1 || !input.data || !Array.isArray(input.data.guidelines)) return { error: 'Choose a valid FiberOps Guidelines backup or export file.' };
+  if (Object.keys(input.data).some(key => key !== 'guidelines') || input.data.guidelines.length > 5000) return { error: 'The backup contains unsupported data or too many Guidelines records.' };
+  const { cleanGuideline } = require('./guidelines');
+  const seen = new Set(); const guidelines = [];
+  for (const source of input.data.guidelines) {
+    if (!source || typeof source !== 'object' || Array.isArray(source) || typeof source.id !== 'string' || !/^gdl-[A-Za-z0-9-]{8,120}$/.test(source.id) || seen.has(source.id)) return { error: 'A Guidelines record has an invalid or duplicate ID.' };
+    let fields; try { fields = cleanGuideline(source); } catch (error) { return { error: `Guidelines backup rejected: ${error.message}` }; }
+    if (!source.createdAt || !Number.isFinite(Date.parse(source.createdAt)) || !safeString(source.createdBy || '', 100) || (source.updatedAt && !Number.isFinite(Date.parse(source.updatedAt))) || !safeString(source.updatedBy || '', 100)) return { error: 'A Guidelines record has invalid creation or update metadata.' };
+    seen.add(source.id);
+    guidelines.push({ id: source.id, ...fields, createdAt: source.createdAt, createdBy: source.createdBy, ...(source.updatedAt ? { updatedAt: source.updatedAt } : {}), ...(source.updatedBy ? { updatedBy: source.updatedBy } : {}) });
+  }
+  return { guidelines };
+}
+
+app.get('/api/guidelines/export', requireAuth, (req, res) => {
+  const db = readDB();
+  const backup = guidelineBackupEnvelope(db.guidelines, 'fiberops-guidelines-export');
+  const body = Buffer.from(JSON.stringify(backup, null, 2), 'utf8');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="fiberops-guidelines-export-${stamp}.json"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Length', String(body.length));
+  res.send(body);
+});
+
+app.get('/api/admin/guidelines/backup', requireAuth, requireRole('Admin'), (req, res) => {
+  const db = readDB();
+  const backup = guidelineBackupEnvelope(db.guidelines);
+  const body = Buffer.from(JSON.stringify(backup, null, 2), 'utf8');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="fiberops-guidelines-backup-${stamp}.json"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Length', String(body.length));
+  res.send(body);
+});
+
+app.post('/api/admin/guidelines/restore', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const checked = validateGuidelineBackup(req.body);
+  if (checked.error) return res.status(400).json({ ok: false, error: checked.error });
+  const current = readDB();
+  const safetyBackup = await storage.createSafetyBackup(current, 'pre-guidelines-restore');
+  const restored = { ...current, guidelines: checked.guidelines, revision: Number(current.revision || 0) + 1 };
+  appendActivity(restored, req.auth.user, 'Guidelines Restored', '', '', '', '', '', `${checked.guidelines.length} Guidelines records restored.`);
+  appendAdminAudit(restored, req.auth.user, 'Guidelines Restored', `${checked.guidelines.length} records; pre-restore safety copy created.`);
+  await writeDB(restored);
+  emitStateSync(restored);
+  res.json({ ok: true, state: publicState(restored, req.auth.user), message: `Restored ${checked.guidelines.length} Guidelines records. A full pre-restore safety copy was created.`, safetyBackupId: safetyBackup.id });
+}));
+
+app.post('/api/admin/guidelines/cleanup', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  if (String(req.body && req.body.confirmation || '') !== 'DELETE GUIDELINES') return res.status(400).json({ ok: false, error: 'Type DELETE GUIDELINES exactly to confirm.' });
+  const db = readDB(); const count = (db.guidelines || []).length;
+  const safetyBackup = await storage.createSafetyBackup(db, 'pre-guidelines-cleanup');
+  db.guidelines = []; db.revision += 1;
+  appendActivity(db, req.auth.user, 'Guidelines Database Cleaned', '', '', '', '', '', `${count} Guidelines records removed; all other workspace collections retained.`);
+  appendAdminAudit(db, req.auth.user, 'Guidelines Database Cleaned', `${count} Guidelines records removed; pre-cleanup safety copy created.`);
+  await writeDB(db); emitStateSync(db);
+  res.json({ ok: true, state: publicState(db, req.auth.user), message: `${count} Guidelines records deleted. Jobs, Tasks, Users and other FiberOps data were not changed. A full safety copy was created.`, removedCount: count, safetyBackupId: safetyBackup.id });
+}));
+
 app.post('/api/users', requireAuth, requireRole('Admin'), async (req, res) => {
   try {
     const db = req.auth.db;
@@ -639,7 +765,7 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
   const target = findUserById(db, req.params.id);
   if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
   const changes = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const allowedFields = new Set(['name', 'employeeId', 'initials', 'role', 'shift']);
+  const allowedFields = new Set(['name', 'employeeId', 'initials', 'role', 'shift', 'avatar', 'enabled']);
   if (Object.keys(changes).length === 0 || Object.keys(changes).some(key => !allowedFields.has(key))) {
     return res.status(400).json({ ok: false, error: 'Provide supported user details to update.' });
   }
@@ -650,9 +776,14 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
   if (profileFields.some(field => Object.hasOwn(changes, field)) && actor.role !== 'Admin') {
     return res.status(403).json({ ok: false, error: 'Only Admin can edit employee name, employee ID or initials.' });
   }
+  if (Object.hasOwn(changes, 'avatar') && target.id !== actor.id && actor.role !== 'Admin') {
+    return res.status(403).json({ ok: false, error: 'You can only change your own avatar.' });
+  }
   if (Object.hasOwn(changes, 'role') && actor.role !== 'Admin') {
     return res.status(403).json({ ok: false, error: 'Only Admin can change roles.' });
   }
+  if (Object.hasOwn(changes, 'enabled') && actor.role !== 'Admin') return res.status(403).json({ ok: false, error: 'Only Admin can revoke or restore login access.' });
+  if (Object.hasOwn(changes, 'enabled') && target.id === actor.id) return res.status(400).json({ ok: false, error: 'You cannot revoke your own login access.' });
   if (Object.hasOwn(changes, 'shift') && !['Admin', 'Moderator'].includes(actor.role)) {
     return res.status(403).json({ ok: false, error: 'Only Admin or Moderator can assign shifts.' });
   }
@@ -661,8 +792,10 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
     name: target.name,
     employeeId: target.employeeId,
     initials: target.initials,
+    avatar: target.avatar || '',
     role: target.role,
-    shift: target.shift
+    shift: target.shift,
+    enabled: target.enabled !== false
   };
   const next = { ...before };
 
@@ -684,7 +817,12 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
   if (Object.hasOwn(changes, 'initials')) {
     if (typeof changes.initials !== 'string') return res.status(400).json({ ok: false, error: 'Initials must be text.' });
     next.initials = changes.initials.trim().toUpperCase();
-    if (!/^[A-Z0-9]{1,4}$/.test(next.initials)) return res.status(400).json({ ok: false, error: 'Initials must contain 1–4 letters or numbers.' });
+    if (!/^(?=.{1,4}$)[A-Z0-9]+(?:\.[A-Z0-9]+)*$/.test(next.initials)) return res.status(400).json({ ok: false, error: 'Initials must contain 1–4 letters or numbers, with optional dots (for example A.M).' });
+  }
+  if (Object.hasOwn(changes, 'avatar')) {
+    const allowedAvatars = new Set([...Array.from({ length: 10 }, (_, index) => `male-${index + 1}`), ...Array.from({ length: 10 }, (_, index) => `female-${index + 1}`), '']);
+    if (typeof changes.avatar !== 'string' || !allowedAvatars.has(changes.avatar)) return res.status(400).json({ ok: false, error: 'Choose one of the available profile avatars.' });
+    next.avatar = changes.avatar;
   }
   if (Object.hasOwn(changes, 'role')) {
     if (!ROLES.has(changes.role)) return res.status(400).json({ ok: false, error: 'Invalid account role.' });
@@ -694,15 +832,22 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
     }
     next.role = changes.role;
   }
+  if (Object.hasOwn(changes, 'enabled')) {
+    if (typeof changes.enabled !== 'boolean') return res.status(400).json({ ok: false, error: 'Login access state must be true or false.' });
+    if (target.role === 'Admin' && changes.enabled === false && db.users.filter(user => user.role === 'Admin' && user.enabled !== false).length <= 1) return res.status(400).json({ ok: false, error: 'At least one active Admin account must remain.' });
+    next.enabled = changes.enabled;
+  }
   if (Object.hasOwn(changes, 'shift')) {
     if (!SHIFTS.has(changes.shift)) return res.status(400).json({ ok: false, error: 'Invalid shift.' });
     next.shift = changes.shift;
   }
 
   const profileChanged = profileFields.filter(field => before[field] !== next[field]);
+  const avatarChanged = before.avatar !== next.avatar;
   const roleChanged = before.role !== next.role;
   const shiftChanged = before.shift !== next.shift;
-  const changed = profileChanged.length > 0 || roleChanged || shiftChanged;
+  const enabledChanged = before.enabled !== next.enabled;
+  const changed = profileChanged.length > 0 || avatarChanged || roleChanged || shiftChanged || enabledChanged;
   if (!changed) return res.json({ ok: true, user: publicUser(target), state: publicState(db, actor) });
 
   Object.assign(target, next);
@@ -715,12 +860,17 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
       '', 'Employee profile updated without removing or recreating the account. Historical attendance and task ownership remain linked to the same user ID.'
     );
   }
+  if (avatarChanged) appendActivity(db, actor, 'Profile Avatar Updated', 'Users', target.name, before.avatar || 'Initials', next.avatar || 'Initials');
   if (roleChanged) appendActivity(db, actor, 'User Role Updated', 'Admin', target.name, before.role, target.role);
   if (shiftChanged) appendActivity(db, actor, 'Shift Assigned', 'Shifts', target.name, before.shift, target.shift);
+  if (enabledChanged) {
+    if (!next.enabled) db.sessions = db.sessions.filter(session => session.userId !== target.id);
+    appendActivity(db, actor, next.enabled ? 'Login Access Restored' : 'Login Access Revoked', 'Admin', target.name, before.enabled ? 'Enabled' : 'Revoked', next.enabled ? 'Enabled' : 'Revoked', '', next.enabled ? 'User may sign in again.' : 'All active sessions were revoked and connected sockets disconnected.');
+  }
 
   db.revision += 1;
   await writeDB(db);
-  if (roleChanged) disconnectUserSockets(target.id);
+  if (roleChanged || (enabledChanged && !next.enabled)) disconnectUserSockets(target.id);
   emitStateSync(db);
   res.json({ ok: true, user: publicUser(target), state: publicState(db, actor) });
 }));
@@ -929,6 +1079,43 @@ app.post('/api/admin/data/:type/restore', requireAuth, requireRole('Admin'), asy
   res.json({ ok: true, type, state: publicState(restored, req.auth.user), safetyBackupId: safetyBackup.id, message: `${type === 'projects' ? 'Project' : 'User'} data restored successfully. An automatic pre-restore safety copy was created. ${note}` });
 }));
 
+// Admin-only Activity Log retention controls. A separate protected Admin audit
+// collection records who performed a clear operation, even when all activity rows
+// are removed. The pre-operation snapshot remains independently restorable.
+function validIsoDateOnly(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const test = new Date(Date.UTC(y, m - 1, d));
+  return test.getUTCFullYear() === y && test.getUTCMonth() === m - 1 && test.getUTCDate() === d;
+}
+
+app.post('/api/admin/activity-logs/clear', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const mode = String(req.body && req.body.mode || '');
+  const beforeDate = String(req.body && req.body.beforeDate || '');
+  const confirmation = String(req.body && req.body.confirmation || '');
+  if (mode === 'all') {
+    if (confirmation !== 'CLEAR ALL ACTIVITY LOGS') return res.status(400).json({ ok: false, error: 'Type CLEAR ALL ACTIVITY LOGS exactly to confirm.' });
+  } else if (mode === 'before') {
+    if (!validIsoDateOnly(beforeDate)) return res.status(400).json({ ok: false, error: 'Choose a valid date.' });
+    if (confirmation !== `CLEAR LOGS BEFORE ${beforeDate}`) return res.status(400).json({ ok: false, error: `Type CLEAR LOGS BEFORE ${beforeDate} exactly to confirm.` });
+  } else return res.status(400).json({ ok: false, error: 'Choose Clear All or Clear Older Than a Date.' });
+
+  const db = readDB();
+  const currentLogs = Array.isArray(db.activityLogs) ? db.activityLogs : [];
+  const safetyBackup = await storage.createSafetyBackup(db, `pre-activity-log-clear-${mode}`);
+  const keep = mode === 'all' ? [] : currentLogs.filter(log => {
+    const timestamp = Date.parse(log.timestamp || '');
+    return !Number.isFinite(timestamp) || appDateFor(new Date(timestamp)) >= beforeDate;
+  });
+  const removedCount = currentLogs.length - keep.length;
+  db.activityLogs = keep;
+  appendAdminAudit(db, req.auth.user, mode === 'all' ? 'All Activity Logs Cleared' : 'Older Activity Logs Cleared', `${removedCount} records removed${mode === 'before' ? ` before ${beforeDate}` : ''}; pre-clear safety copy created.`);
+  db.revision += 1;
+  await writeDB(db);
+  emitStateSync(db);
+  res.json({ ok: true, state: publicState(db, req.auth.user), removedCount, remainingCount: keep.length, safetyBackupId: safetyBackup.id, message: mode === 'all' ? `Cleared all ${removedCount} Activity Log records. A protected Admin audit record and safety copy were retained.` : `Cleared ${removedCount} Activity Log records dated before ${beforeDate}. ${keep.length} newer records were retained.` });
+}));
+
 // Admin-only full workspace backup, restore and typed cleanup.
 app.get('/api/admin/backup', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
   const db = readDB();
@@ -1025,7 +1212,7 @@ app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Mode
   }
   const previous = { date: record.date, shift: record.shift, punchIn: record.punchIn, punchOut: record.punchOut || null };
   const worked = punchOut ? Math.max(0, (Date.parse(punchOut) - Date.parse(punchIn)) / 3600000) : 0;
-  const scheduled = ({ Morning: 8, General: 9.5, Evening: 8, Night: 8 })[shift];
+  const scheduled = ({ Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 })[shift];
   Object.assign(record, {
     date, shift, punchIn, punchOut,
     workedHours: Number(worked.toFixed(2)),
