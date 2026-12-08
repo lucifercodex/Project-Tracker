@@ -1110,6 +1110,43 @@
       #app .fiber-job-card:hover, #app .fiber-job-card:active { transform: none !important; }
     }
 
+    /* Keep every Job card aligned to a consistent grid row height. The reserved
+       team slot avoids height changes when a job has no assigned avatars. */
+    #app .fiber-job-card-grid {
+      align-items: stretch;
+      grid-auto-rows: 1fr;
+    }
+    #app .fiber-job-card-shell {
+      height: 100%;
+      min-width: 0;
+      min-height: 286px;
+    }
+    #app .fiber-job-card {
+      height: 100%;
+      min-height: 286px;
+      box-sizing: border-box;
+    }
+    #app .fiber-job-card-team-slot {
+      display: flex;
+      align-items: center;
+      min-height: 28px;
+    }
+    #app .fiber-job-card-team-placeholder {
+      display: block;
+      width: 1px;
+      height: 28px;
+    }
+    #app .fiber-job-card-delete {
+      position: absolute;
+      right: 1rem;
+      bottom: 1rem;
+      z-index: 3;
+    }
+    @media (max-width: 640px) {
+      #app .fiber-job-card-shell,
+      #app .fiber-job-card { min-height: 278px; }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       #app > .fiber-app-header,
       #app > .fiber-app-header *,
@@ -1132,6 +1169,6 @@
 
   <script src="/output-path.js?v=2.2.0" defer></script>
   <script src="/calendar-utils.js?v=2.2.0" defer></script>
-  <script src="/app.js?v=2.2.0.1" defer></script>
+  <script src="/app.js?v=2.2.0.2" defer></script>
 </body>
 </html>

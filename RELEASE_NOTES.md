@@ -6,7 +6,8 @@
 - Refined Light and Dark theme tokens and shared component treatment.
 - Improved mobile header wrapping and responsive/collapsible navigation behavior.
 - Added reduced-motion handling and clearer focus and hover feedback.
-- Jobs & Tasks Card View now opens details when the card itself is clicked; the redundant Open Details button is removed. Cards have restrained hover elevation, accent feedback, focus-visible styling and keyboard activation. The Admin/Moderator delete control remains separate from the clickable card.
+- Jobs & Tasks Card View now opens details when the card itself is clicked; the redundant Open Details button is removed. Cards have restrained hover elevation, accent feedback, focus-visible styling and keyboard activation.
+- Normalized Card View sizing across the grid and reserved a consistent team/avatar row even when a job has no assigned employees. The Admin/Moderator Delete control is placed at the lower-right and remains independent from card navigation.
 - Removed the global **+ Actions / Quick Actions** toolbar button and its global menu. It is intentionally not replaced by another global quick-actions control.
 - Preserved authorized custom-task creation in its natural context inside Jobs & Tasks using **Add Custom Task** beside **New Job**.
 
@@ -18,8 +19,8 @@
 
 ## Verification results
 - `npm run check`: passed.
-- `npm run test:unit`: 183 passed, 0 failed.
-- `npm test`: 183 passed; 1 HTTP integration test was blocked because Express was not installed in the build workspace. The test server did not start.
+- `npm run test:unit`: 185 passed, 0 failed.
+- `npm test`: 185 passed; 1 HTTP integration test failed to start because Express was not installed in the build workspace (`Cannot find module 'express'`). The test server did not start.
 - Python HTML parser: passed.
 - Browser-level visual QA: not completed.
 - Render staging and live Neon verification: not performed.

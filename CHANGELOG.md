@@ -1,23 +1,26 @@
 # Changelog
 
-## 2.2.0 — Job Card Interaction Refinement
-- Removed the redundant Open Details button from Jobs & Tasks Card View; clicking the card opens its details.
-- Added mouse-hover elevation, refined focus styling and responsive pressed feedback for job cards.
-- Preserved the Admin/Moderator delete control as a separate action that does not open the card.
-- Added keyboard activation for focused cards and respected reduced-motion preferences.
-- Bumped the app.js cache key to 2.2.0.1 so browsers receive the updated interaction.
+## 2.2.0 — Uniform Job Cards
+- Standardized Jobs & Tasks Card View sizing so cards align consistently across the grid.
+- Reserved a consistent team/avatar row for jobs without assigned employees.
+- Kept the whole card as the Job Details target and the separate Delete control at the lower-right corner.
+- Preserved Delete as an independent action that does not trigger card navigation.
+- Updated the app.js cache key to 2.2.0.2.
 
+## 2.2.0 — Job Card Interaction Refinement
+- Removed the redundant Open Details button; clicking a card opens its Job Details.
+- Added restrained hover elevation, accent feedback, focus-visible styling and keyboard activation.
+- Preserved the Admin/Moderator Delete control as a separate action.
+- Respected reduced-motion preferences.
+- Updated the app.js cache key to 2.2.0.1.
 
 ## 2.2.0 — Premium Enterprise Visual Overhaul
 - Established a unified visual system for typography, spacing, surfaces, borders, controls, tables, cards, dialogs and status presentation.
 - Refined the authenticated header into a two-row workspace layout with primary navigation and a separate operational toolbar.
-- Improved responsive header behavior, mobile navigation, light/dark theme consistency, focus visibility and reduced-motion handling.
-- Removed the global **+ Actions / Quick Actions** button and its menu, as explicitly requested. No replacement global Quick Actions control is introduced.
-- Kept custom task creation available contextually inside Jobs & Tasks for Admin/Moderator users.
+- Improved responsive header behavior, mobile navigation, Light/Dark theme consistency, focus visibility and reduced-motion handling.
+- Removed the global **+ Actions / Quick Actions** button and its menu. No replacement global Quick Actions control is introduced.
+- Kept authorized custom-task creation contextually inside Jobs & Tasks.
 - Preserved the existing Neon workspace model and operational business rules; no destructive database migration or workspace reset.
-- Packaged as the web-only FiberOps 2.2.0 release.
-
-
 
 ## 2.0.2
 - Added manager-controlled task due dates and same-job prerequisite dependencies, with server-side validation, cycle detection, completion blocking and Activity Log auditing.
@@ -44,15 +47,6 @@
 - Admin and Moderator can add, edit and delete Guidelines; all signed-in roles can search and view.
 - Added Admin login revocation and restoration controls. Revocation disables authentication, deletes all active sessions, disconnects active sockets, and protects the last active Admin account.
 - Existing v1.4.8 functionality retained.
-
-# Changelog
-
-## 2.2.0 — Job Card Interaction Refinement
-- Removed the redundant Open Details button from Jobs & Tasks Card View; clicking the card opens its details.
-- Added mouse-hover elevation, refined focus styling and responsive pressed feedback for job cards.
-- Preserved the Admin/Moderator delete control as a separate action that does not open the card.
-- Added keyboard activation for focused cards and respected reduced-motion preferences.
-- Bumped the app.js cache key to 2.2.0.1 so browsers receive the updated interaction.
 
 
 ## 1.4.8
@@ -85,15 +79,6 @@
 - Task row assignment, file-path and status controls use a responsive two-column layout on compact windows and a single column on narrow phones, preventing uneven wrapping and clipped boundaries.
 - Preserved task ownership, audit history, status permissions, Neon storage and all existing data. Updated asset cache-busting to v1.4.0.
 
-# Changelog
-
-## 2.2.0 — Job Card Interaction Refinement
-- Removed the redundant Open Details button from Jobs & Tasks Card View; clicking the card opens its details.
-- Added mouse-hover elevation, refined focus styling and responsive pressed feedback for job cards.
-- Preserved the Admin/Moderator delete control as a separate action that does not open the card.
-- Added keyboard activation for focused cards and respected reduced-motion preferences.
-- Bumped the app.js cache key to 2.2.0.1 so browsers receive the updated interaction.
-
 
 ## 1.3.9 - Search Focus Fix
 - Fixed task, job and My To-Do search inputs losing focus after the first character.
@@ -125,15 +110,6 @@
 - Kept live Socket.IO refreshes and theme updates non-animated to avoid flicker and jitter.
 - Preserved zero-duration resize transitions, fixed chart hosts, debounced resizing and reduced-motion support.
 - Added regression tests distinguishing entrance animation from silent live refresh behavior.
-
-# Changelog
-
-## 2.2.0 — Job Card Interaction Refinement
-- Removed the redundant Open Details button from Jobs & Tasks Card View; clicking the card opens its details.
-- Added mouse-hover elevation, refined focus styling and responsive pressed feedback for job cards.
-- Preserved the Admin/Moderator delete control as a separate action that does not open the card.
-- Added keyboard activation for focused cards and respected reduced-motion preferences.
-- Bumped the app.js cache key to 2.2.0.1 so browsers receive the updated interaction.
 
 
 ## v1.3.5 — Render regression hotfix
@@ -206,15 +182,6 @@
 - Enforced auto-claim server-side and added a server-generated `Task Auto-Assigned` activity event.
 - Kept assigned tasks restricted to their assignee and managers; other employees cannot take over an assigned task.
 - Added UI ownership/claim hints and integration scenarios for first claim, another employee claiming a separate task, and cross-user takeover rejection.
-
-# Changelog
-
-## 2.2.0 — Job Card Interaction Refinement
-- Removed the redundant Open Details button from Jobs & Tasks Card View; clicking the card opens its details.
-- Added mouse-hover elevation, refined focus styling and responsive pressed feedback for job cards.
-- Preserved the Admin/Moderator delete control as a separate action that does not open the card.
-- Added keyboard activation for focused cards and respected reduced-motion preferences.
-- Bumped the app.js cache key to 2.2.0.1 so browsers receive the updated interaction.
 
 
 ## 1.2.3 — Task dropdown save reliability

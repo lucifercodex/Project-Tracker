@@ -36,3 +36,17 @@ test('Card hover, focus and reduced-motion styles are available in both themes',
   assert.match(html, /html\[data-theme=\"dark\"\] #app \.fiber-job-card:hover/);
   assert.match(html, /prefers-reduced-motion: reduce[\s\S]*?\.fiber-job-card/);
 });
+
+
+test('Card view keeps job cards at a consistent height with a reserved team row', () => {
+  assert.match(app, /fiber-job-card-team-slot/);
+  assert.match(app, /fiber-job-card-team-placeholder/);
+  assert.match(html, /\.fiber-job-card-grid\s*\{[\s\S]*?grid-auto-rows:\s*1fr/);
+  assert.match(html, /\.fiber-job-card-shell\s*\{[\s\S]*?height:\s*100%[\s\S]*?min-height:\s*286px/);
+  assert.match(html, /\.fiber-job-card\s*\{[\s\S]*?height:\s*100%[\s\S]*?min-height:\s*286px/);
+});
+
+test('Card delete button is anchored at the lower-right corner', () => {
+  assert.match(app, /fiber-job-card-delete absolute right-4 bottom-4/);
+  assert.match(html, /\.fiber-job-card-delete\s*\{[\s\S]*?right:\s*1rem[\s\S]*?bottom:\s*1rem/);
+});

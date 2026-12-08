@@ -6,6 +6,7 @@
 - Reworks the authenticated header into a two-row workspace layout, separating page navigation from operational controls.
 - Refines Light and Dark theme surfaces, borders, text contrast, controls, hover states and keyboard focus feedback.
 - Improves responsive header/navigation behavior and adds reduced-motion handling.
+- Jobs & Tasks Card View uses consistent card heights and a reserved team row so jobs with and without assignees align evenly; the separate Delete control stays at the lower-right.
 - Removes the global **+ Actions / Quick Actions** button and menu as explicitly requested. No replacement global Quick Actions control is introduced.
 - Retains authorized custom-task creation contextually inside Jobs & Tasks through **Add Custom Task**, beside **New Job**.
 - Retains the operational features, permissions, backup workflows, notifications, calendar/forecast behavior and Neon JSONB persistence from the v2.0.2 baseline.
@@ -17,8 +18,8 @@ This is a web-only application update. The 2.2.0 visual overhaul does not add a 
 ## Verification status
 
 - `npm run check` — passed.
-- `npm run test:unit` — 179 passed, 0 failed.
-- `npm test` — 179 passed, 1 HTTP integration test blocked because Express is declared but not installed in this build workspace; the test server did not start.
+- `npm run test:unit` — 185 passed, 0 failed.
+- `npm test` — 185 passed, 1 HTTP integration test failed to start because Express is declared but not installed in this build workspace (`Cannot find module 'express'`); the test server did not start.
 - Python HTML parser — passed.
 - Final ZIP integrity — checked after the release archive was assembled.
 - Browser visual QA, Render staging and live Neon verification — not performed in this environment.

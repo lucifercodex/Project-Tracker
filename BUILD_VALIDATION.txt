@@ -11,16 +11,17 @@ Included 2.2.0 updates:
 - Removed the Open Details button from Jobs & Tasks Card View.
 - Clicking a job card opens its job details. Enter and Space also activate a focused card.
 - Added restrained card hover elevation/accent feedback, focus styling and reduced-motion handling in Light and Dark themes.
-- Kept the Admin/Moderator delete control outside the clickable card surface as a separate action.
-- Updated the app.js cache key to 2.2.0.1.
+- Kept the Admin/Moderator delete control outside the clickable card surface as a separate action, anchored at the lower-right corner.
+- Normalized card heights across the grid and reserved a consistent team/avatar row for jobs without assigned employees.
+- Updated the app.js cache key to 2.2.0.2.
 
 Completed checks:
 - `npm run check` — passed.
-- `npm run test:unit` — 183 passed, 0 failed.
-- `npm test` — 183 passed, 1 HTTP integration test could not start because the `express` dependency is unavailable in this build workspace (`Cannot find module 'express'`).
+- `npm run test:unit` — 185 passed, 0 failed.
+- `npm test` — 185 passed, 1 HTTP integration test could not start because the `express` dependency is unavailable in this build workspace (`Cannot find module 'express'`).
 - Attempted dependency installation with npm; the registry could not be resolved (`EAI_AGAIN registry.npmjs.org`), so the integration test could not be rerun with dependencies installed.
 - Python HTMLParser — passed for `public/index.html`.
-- Static regression coverage verifies the global Quick Actions control is removed, contextual custom-task creation remains, the Card View Open Details button is absent, whole-card opening and keyboard activation are present, and Delete remains a separate action.
+- Static regression coverage verifies the global Quick Actions control is removed, contextual custom-task creation remains, the Card View Open Details button is absent, whole-card opening and keyboard activation are present, card rows use uniform sizing with a reserved team slot, and Delete remains a separate lower-right action.
 - ZIP archive integrity and extracted file count verified after packaging.
 
 Not completed:
