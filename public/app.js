@@ -214,6 +214,10 @@
         taskDueFilter: 'All',
         dashboardDateFrom: '',
         dashboardDateTo: '',
+        marketFilterState: 'All',
+        marketFilterCity: 'All',
+        marketCompareA: '',
+        marketCompareB: '',
         mobileNavOpen: false
       };
     }
@@ -310,6 +314,10 @@
         taskDueFilter: viewSource.taskDueFilter || 'All',
         dashboardDateFrom: viewSource.dashboardDateFrom || '',
         dashboardDateTo: viewSource.dashboardDateTo || '',
+        marketFilterState: viewSource.marketFilterState || 'All',
+        marketFilterCity: viewSource.marketFilterCity || 'All',
+        marketCompareA: viewSource.marketCompareA || '',
+        marketCompareB: viewSource.marketCompareB || '',
         mobileNavOpen: false
       };
       state = { ...serverState, notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
@@ -342,6 +350,10 @@
         categoryFilter: state.categoryFilter || 'All',
         todoFilter: state.todoFilter || 'active',
         todoSearchQuery: state.todoSearchQuery || '',
+        marketFilterState: state.marketFilterState || 'All',
+        marketFilterCity: state.marketFilterCity || 'All',
+        marketCompareA: state.marketCompareA || '',
+        marketCompareB: state.marketCompareB || '',
         // While a refresh is restoring a saved position, keep the original value
         // until the browser has applied it; otherwise the first render would store 0.
         scrollY: pendingViewScrollRestore !== null
@@ -377,6 +389,10 @@
       state.categoryFilter = TASK_TEMPLATE.some(item => item.category === saved.categoryFilter) || saved.categoryFilter === 'All' ? saved.categoryFilter : 'All';
       state.todoFilter = ['active', 'completed', 'all'].includes(saved.todoFilter) ? saved.todoFilter : 'active';
       state.todoSearchQuery = typeof saved.todoSearchQuery === 'string' ? saved.todoSearchQuery.slice(0, 250) : '';
+      state.marketFilterState = typeof saved.marketFilterState === 'string' ? saved.marketFilterState : 'All';
+      state.marketFilterCity = typeof saved.marketFilterCity === 'string' ? saved.marketFilterCity : 'All';
+      state.marketCompareA = typeof saved.marketCompareA === 'string' ? saved.marketCompareA : '';
+      state.marketCompareB = typeof saved.marketCompareB === 'string' ? saved.marketCompareB : '';
       pendingViewScrollRestore = Number.isFinite(Number(saved.scrollY)) ? Math.max(0, Number(saved.scrollY)) : 0;
       return true;
     }
@@ -1333,11 +1349,39 @@
       try { const result = await apiRequest('/api/my/notifications/read', { method: 'POST', body: JSON.stringify({ ids, all }) }); if (result.state) applyServerState(result.state, true); return true; }
       catch (error) { showToast(error.message || 'Could not update notifications.', 'error'); return false; }
     }
+    async function acknowledgeNotification(ids) {
+      try {
+        const result = await apiRequest('/api/my/notifications/ack', { method: 'POST', body: JSON.stringify({ ids }) });
+        if (result.state) applyServerState(result.state, true);
+        return Number(result.acknowledged || 0);
+      } catch (error) {
+        showToast(error.message || 'Could not acknowledge the reminder.', 'error');
+        return 0;
+      }
+    }
     function openNotificationCenter() {
       const notifications = [...(state.notifications || [])].sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
-      openModal(`<section class="w-full max-w-2xl max-h-[88vh] overflow-hidden bg-white rounded-2xl shadow-2xl border border-slate-200"><header class="p-5 border-b border-slate-200 flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-wider text-blue-600 font-bold">Personal inbox</p><h3 class="text-lg font-bold text-slate-900">Notification Centre</h3><p class="text-xs text-slate-500 mt-1">Assignments and @mentions stay here until you clear their unread status.</p></div><div class="flex items-center gap-2"><button type="button" id="notifications-mark-all" class="px-3 py-2 rounded-lg border text-xs font-semibold">Mark all read</button><button type="button" id="notifications-close" class="text-xl text-slate-400" aria-label="Close">×</button></div></header><div class="max-h-[68vh] overflow-y-auto divide-y divide-slate-100">${notifications.length ? notifications.map(item=>`<article class="p-4 flex items-start gap-3 ${item.readAt?'bg-white':'bg-blue-50/60'}"><span class="w-9 h-9 rounded-xl ${item.type==='mention'?'bg-violet-100 text-violet-700':'bg-blue-100 text-blue-700'} flex items-center justify-center shrink-0"><i data-lucide="${item.type==='mention'?'at-sign':'list-checks'}" class="w-4 h-4"></i></span><div class="min-w-0 flex-1"><div class="flex items-start justify-between gap-2"><h4 class="text-sm font-bold text-slate-900">${esc(item.title||'Notification')}</h4>${item.readAt?'':'<span class="w-2 h-2 rounded-full bg-blue-600 mt-1 shrink-0" aria-label="Unread"></span>'}</div><p class="text-xs text-slate-600 mt-1">${esc(item.message||'')}</p><p class="text-[10px] text-slate-400 mt-1">${esc(item.projectNumber||'')} · ${esc(item.createdAt ? formatDT(item.createdAt) : '')}</p><button type="button" data-notification-open="${esc(item.id)}" data-job-id="${esc(item.jobId||'')}" data-task-name="${esc(item.taskName||'')}" class="mt-2 text-xs text-blue-700 font-semibold hover:underline">Open related task →</button></div></article>`).join('') : '<div class="fiber-empty-state m-3"><p class="text-sm font-semibold text-slate-700">No notifications yet</p><p class="text-xs text-slate-500 mt-1">New assignments and task mentions will appear here.</p></div>'}</div></section>`);
+      const historyMarkup = item => {
+        const history = Array.isArray(item.history) ? item.history : [];
+        if (!history.length) return '';
+        return `<details class="mt-2 text-[10px] text-slate-500"><summary class="cursor-pointer font-semibold hover:text-blue-700">Acknowledgement & escalation history (${history.length})</summary><ol class="mt-2 ml-4 list-decimal space-y-1">${history.map(entry=>`<li><span class="font-semibold">${esc(String(entry.action||'event').replace(/-/g,' '))}</span> · ${esc(entry.at ? formatDT(entry.at) : '')}${entry.actor ? ` · ${esc(entry.actor)}` : ''}${entry.note ? `<p class="mt-0.5">${esc(entry.note)}</p>` : ''}</li>`).join('')}</ol></details>`;
+      };
+      openModal(`<section class="w-full max-w-2xl max-h-[88vh] overflow-hidden bg-white rounded-2xl shadow-2xl border border-slate-200"><header class="p-5 border-b border-slate-200 flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-wider text-blue-600 font-bold">Personal inbox</p><h3 class="text-lg font-bold text-slate-900">Notification Centre</h3><p class="text-xs text-slate-500 mt-1">Assignments, mentions, automatic reminders and their acknowledgement / escalation history.</p></div><div class="flex items-center gap-2"><button type="button" id="notifications-mark-all" class="px-3 py-2 rounded-lg border text-xs font-semibold">Mark all read</button><button type="button" id="notifications-close" class="text-xl text-slate-400" aria-label="Close">×</button></div></header><div class="max-h-[68vh] overflow-y-auto divide-y divide-slate-100">${notifications.length ? notifications.map(item=>{
+        const smart = item.type === 'smart-reminder';
+        const icon = item.type === 'mention' ? 'at-sign' : smart ? 'bell-ring' : 'list-checks';
+        const iconStyle = item.type === 'mention' ? 'bg-violet-100 text-violet-700' : smart ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-700';
+        const acknowledged = Boolean(item.acknowledgedAt);
+        const resolved = Boolean(item.resolvedAt);
+        const escalationLabel = item.category === 'escalation' || Number(item.escalationLevel || 0) > 0 ? '<span class="inline-flex px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[9px] font-bold">Escalated</span>' : '';
+        const severityLabel = smart ? `<span class="inline-flex px-2 py-0.5 rounded-full ${item.severity==='critical'?'bg-rose-100 text-rose-700':item.severity==='high'?'bg-amber-100 text-amber-800':'bg-blue-100 text-blue-700'} text-[9px] font-bold">${esc(item.severity || 'reminder')}</span>` : '';
+        return `<article class="p-4 flex items-start gap-3 ${item.readAt?'bg-white':'bg-blue-50/60'}"><span class="w-9 h-9 rounded-xl ${iconStyle} flex items-center justify-center shrink-0"><i data-lucide="${icon}" class="w-4 h-4"></i></span><div class="min-w-0 flex-1"><div class="flex flex-wrap items-start justify-between gap-2"><h4 class="text-sm font-bold text-slate-900">${esc(item.title||'Notification')}</h4><div class="flex flex-wrap items-center gap-1">${severityLabel}${escalationLabel}${item.readAt?'':'<span class="w-2 h-2 rounded-full bg-blue-600 mt-1 shrink-0" aria-label="Unread"></span>'}</div></div><p class="text-xs text-slate-600 mt-1">${esc(item.message||'')}</p><p class="text-[10px] text-slate-400 mt-1">${esc(item.projectNumber||'')} ${item.taskName?`· ${esc(item.taskName)}`:''} · ${esc(item.createdAt ? formatDT(item.createdAt) : '')}</p>${acknowledged?`<p class="mt-2 text-[10px] font-semibold text-emerald-700">Acknowledged ${esc(formatDT(item.acknowledgedAt))}</p>`:''}${resolved?`<p class="mt-2 text-[10px] font-semibold text-slate-500">Resolved ${esc(formatDT(item.resolvedAt))}</p>`:''}${historyMarkup(item)}<div class="flex flex-wrap items-center gap-2 mt-2"><button type="button" data-notification-open="${esc(item.id)}" data-job-id="${esc(item.jobId||'')}" data-task-name="${esc(item.taskName||'')}" class="text-xs text-blue-700 font-semibold hover:underline">Open related task →</button>${smart&&!acknowledged&&!resolved?`<button type="button" data-notification-ack="${esc(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-700">Acknowledge</button>`:''}</div></div></article>`;
+      }).join('') : '<div class="fiber-empty-state m-3"><p class="text-sm font-semibold text-slate-700">No notifications yet</p><p class="text-xs text-slate-500 mt-1">Assignments, mentions and automatic reminders will appear here.</p></div>'}</div></section>`);
       document.getElementById('notifications-close').onclick = closeModal;
       document.getElementById('notifications-mark-all').onclick = async () => { if (await markNotificationsRead([], true)) { closeModal(); render(); showToast('Notifications marked as read.'); } };
+      document.querySelectorAll('[data-notification-ack]').forEach(button => button.onclick = async () => {
+        const count = await acknowledgeNotification([button.dataset.notificationAck]);
+        if (count) { closeModal(); openNotificationCenter(); showToast('Reminder acknowledged. Its history has been saved.'); }
+      });
       document.querySelectorAll('[data-notification-open]').forEach(button => button.onclick = async () => { const item = (state.notifications||[]).find(entry=>entry.id===button.dataset.notificationOpen); await markNotificationsRead([button.dataset.notificationOpen]); closeModal(); const job=state.jobs.find(entry=>entry.id===button.dataset.jobId); if(job){state.activeTab='jobs';state.jobViewMode='detail';state.selectedJobId=job.id;state.searchQuery=button.dataset.taskName||'';state.statusFilter='All';state.categoryFilter='All';render();} else showToast('The related job is no longer available.', 'info'); });
       if (window.lucide) lucide.createIcons();
     }
@@ -3377,14 +3421,19 @@ function openGuidelineForm(id = null) {
       if (!modes.some(mode => mode.id === state.dashboardMode)) state.dashboardMode = 'job';
 
       const jobs = state.jobs;
-      const marketGroups = Object.values(jobs.reduce((groups, job) => {
+      const marketGroups = Object.entries(jobs.reduce((groups, job) => {
         const marketName = String(job.cityName || '').trim() || 'Unspecified Market';
-        const marketState = String(job.state || '').trim();
+        const marketState = String(job.state || '').trim() || 'Unspecified State';
         const key = `${marketName.toLocaleLowerCase()}|${marketState.toLocaleLowerCase()}`;
-        if (!groups[key]) groups[key] = { name: marketName, state: marketState, jobs: [] };
+        if (!groups[key]) groups[key] = { key, name: marketName, state: marketState, jobs: [] };
         groups[key].jobs.push(job);
         return groups;
-      }, {})).sort((a, b) => a.name.localeCompare(b.name) || a.state.localeCompare(b.state));
+      }, {})).map(([, market]) => market).sort((a, b) => a.name.localeCompare(b.name) || a.state.localeCompare(b.state));
+      const marketStateOptions = [...new Set(marketGroups.map(market => market.state))].sort((a, b) => a.localeCompare(b));
+      const filteredMarketGroups = marketGroups.filter(market =>
+        (state.marketFilterState === 'All' || market.state === state.marketFilterState)
+        && (state.marketFilterCity === 'All' || market.key === state.marketFilterCity)
+      );
       const allTasks = jobs.flatMap(job => (job.tasks || []).map(task => ({ ...task, projectNumber: job.projectNumber, dueDate: job.dueDate })));
       const totalJobs = jobs.length;
       const totalTasks = allTasks.length;
@@ -3409,24 +3458,66 @@ function openGuidelineForm(id = null) {
           </section>
         `;
       } else if (state.dashboardMode === 'market') {
-        const marketJobCount = marketGroups.reduce((sum, market) => sum + market.jobs.length, 0);
-        const marketDeliveredCount = marketGroups.reduce((sum, market) => sum + market.jobs.filter(job => job.status === 'Completed').length, 0);
+        const today = isoDaysOffset(0);
+        const marketMetrics = market => {
+          const delivered = market.jobs.filter(job => job.status === 'Completed').length;
+          const overdue = market.jobs.filter(job => job.status !== 'Completed' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today).length;
+          const active = market.jobs.length - delivered - overdue;
+          return { total: market.jobs.length, delivered, active, overdue };
+        };
+        const allMarketCount = marketGroups.length;
+        const marketJobCount = filteredMarketGroups.reduce((sum, market) => sum + market.jobs.length, 0);
+        const filteredDeliveredCount = filteredMarketGroups.reduce((sum, market) => sum + marketMetrics(market).delivered, 0);
+        const filteredActiveCount = filteredMarketGroups.reduce((sum, market) => sum + marketMetrics(market).active, 0);
+        const filteredOverdueCount = filteredMarketGroups.reduce((sum, market) => sum + marketMetrics(market).overdue, 0);
+        const selectedCompareA = marketGroups.some(market => market.key === state.marketCompareA) ? state.marketCompareA : (marketGroups[0]?.key || '');
+        const selectedCompareB = marketGroups.some(market => market.key === state.marketCompareB && market.key !== selectedCompareA)
+          ? state.marketCompareB : (marketGroups.find(market => market.key !== selectedCompareA)?.key || '');
+        state.marketCompareA = selectedCompareA;
+        state.marketCompareB = selectedCompareB;
+        const comparisonMarkets = [selectedCompareA, selectedCompareB].filter(Boolean).map(key => marketGroups.find(market => market.key === key)).filter(Boolean);
+        const monthKeys = Array.from({ length: 12 }, (_, index) => addMonthsToKey(today.slice(0, 7), index - 11));
+        const marketDeliveryEvents = getJobDeliveryEvents();
+        const trendMarketGroups = comparisonMarkets.length ? comparisonMarkets : [...marketGroups].sort((a, b) => marketMetrics(b).delivered - marketMetrics(a).delivered).slice(0, 5);
+        const monthLabels = monthKeys.map(key => formatMonthLabel(key));
+        const monthlyMarketTrend = trendMarketGroups.map(market => ({
+          key: market.key,
+          label: `${market.name}, ${market.state}`,
+          values: monthKeys.map(month => marketDeliveryEvents.filter(event => event.deliveryDate.slice(0, 7) === month
+            && event.job && String(event.job.cityName || 'Unspecified Market').trim().toLocaleLowerCase() === market.name.toLocaleLowerCase()
+            && String(event.job.state || 'Unspecified State').trim().toLocaleLowerCase() === market.state.toLocaleLowerCase()).length)
+        }));
+        const comparisonRows = comparisonMarkets.map(market => ({ market, ...marketMetrics(market) }));
+        const option = (value, label, selected) => `<option value="${esc(value)}" ${selected === value ? 'selected' : ''}>${esc(label)}</option>`;
         contentHtml = `
           <section class="fiber-data-panel rounded-2xl border border-slate-200 bg-white overflow-hidden min-w-0">
-            <div class="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2"><div><h3 class="text-sm font-bold text-slate-900">Market-wise Job Overview</h3><p class="text-xs text-slate-500 mt-1">Jobs grouped by their City / Market and State. Select any job to open its details.</p></div><span class="text-xs font-semibold text-slate-500">${marketGroups.length} markets · ${marketJobCount} jobs</span></div>
+            <div class="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2"><div><h3 class="text-sm font-bold text-slate-900">Market Intelligence</h3><p class="text-xs text-slate-500 mt-1">Job counts, delivery health, historical market trends and project drill-down.</p></div><button type="button" id="export-market-report" class="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold"><i data-lucide="download" class="w-3.5 h-3.5"></i> Export filtered markets</button></div>
+            <div class="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+              <label class="text-[11px] font-semibold text-slate-600">Filter by State<select id="market-filter-state" class="block w-full mt-1 rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white">${option('All','All States',state.marketFilterState)}${marketStateOptions.map(value=>option(value,value,state.marketFilterState)).join('')}</select></label>
+              <label class="text-[11px] font-semibold text-slate-600">Filter by Market<select id="market-filter-city" class="block w-full mt-1 rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white">${option('All','All Markets',state.marketFilterCity)}${marketGroups.filter(market=>state.marketFilterState==='All'||market.state===state.marketFilterState).map(market=>option(market.key,`${market.name}, ${market.state}`,state.marketFilterCity)).join('')}</select></label>
+              <label class="text-[11px] font-semibold text-slate-600">Compare Market A<select id="market-compare-a" class="block w-full mt-1 rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white">${marketGroups.map(market=>option(market.key,`${market.name}, ${market.state}`,selectedCompareA)).join('') || '<option value="">No markets</option>'}</select></label>
+              <label class="text-[11px] font-semibold text-slate-600">Compare Market B<select id="market-compare-b" class="block w-full mt-1 rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white">${option('','None',selectedCompareB)}${marketGroups.filter(market=>market.key!==selectedCompareA).map(market=>option(market.key,`${market.name}, ${market.state}`,selectedCompareB)).join('')}</select></label>
+            </div>
+            <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 px-3 sm:px-4 pb-4">
+              ${[['Markets',filteredMarketGroups.length,'map-pinned','blue'],['Total Jobs',marketJobCount,'briefcase-business','slate'],['Delivered',filteredDeliveredCount,'package-check','emerald'],['Active',filteredActiveCount,'activity','blue'],['Overdue',filteredOverdueCount,'alarm-clock','rose']].map(([label,value,icon,color])=>`<div class="rounded-xl border border-slate-200 bg-slate-50/80 p-3"><div class="flex items-center justify-between gap-2"><span class="text-[11px] font-semibold text-slate-500">${label}</span><i data-lucide="${icon}" class="w-4 h-4 text-${color}-600"></i></div><p class="text-2xl font-bold text-slate-900 mt-1">${value}</p></div>`).join('')}
+            </div>
+            <div class="grid grid-cols-1 2xl:grid-cols-2 gap-4 px-3 sm:px-4 pb-4">
+              ${dashboardChartPanel('Monthly Market Delivery Trends', 'Delivered jobs per month, based on recorded Job Completed history', 'dash-market-trend', 'h-72 sm:h-80')}
+              <section class="fiber-chart-panel rounded-xl border border-slate-200 bg-white p-3 sm:p-4 min-w-0"><div class="mb-3"><h4 class="text-sm font-bold text-slate-900">Market-to-Market Comparison</h4><p class="text-[11px] text-slate-500 mt-1">Compare total, delivered, active and overdue projects.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[420px] text-xs"><thead class="text-slate-500 bg-slate-50"><tr><th class="text-left p-2.5">Market</th><th class="text-right p-2.5">Total</th><th class="text-right p-2.5">Delivered</th><th class="text-right p-2.5">Active</th><th class="text-right p-2.5">Overdue</th></tr></thead><tbody class="divide-y divide-slate-100">${comparisonRows.map(row=>`<tr><td class="p-2.5 font-semibold text-slate-800">${esc(row.market.name)}, ${esc(row.market.state)}</td><td class="p-2.5 text-right">${row.total}</td><td class="p-2.5 text-right text-emerald-700 font-bold">${row.delivered}</td><td class="p-2.5 text-right text-blue-700 font-semibold">${row.active}</td><td class="p-2.5 text-right text-rose-700 font-semibold">${row.overdue}</td></tr>`).join('') || '<tr><td colspan="5" class="p-5 text-center text-slate-500">Select markets to compare.</td></tr>'}</tbody></table></div></section>
+            </div>
+            <div class="px-4 py-3 border-y border-slate-100 bg-slate-50/60 flex flex-wrap justify-between gap-2"><div><h4 class="text-sm font-bold text-slate-900">Market Job Directory</h4><p class="text-[11px] text-slate-500">${marketJobCount} projects across ${filteredMarketGroups.length} filtered markets · select a project number to open details.</p></div><span class="text-[11px] text-slate-500">${allMarketCount} markets overall</span></div>
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 p-3 sm:p-4">
-              ${marketGroups.map(market => {
-                const delivered = market.jobs.filter(job => job.status === 'Completed').length;
-                const active = market.jobs.length - delivered;
-                const marketLabel = `${market.name}${market.state ? `, ${market.state}` : ''}`;
+              ${filteredMarketGroups.map(market => {
+                const metrics = marketMetrics(market);
+                const marketLabel = `${market.name}, ${market.state}`;
                 return `<article class="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
-                  <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80"><div class="min-w-0"><h4 class="text-sm font-bold text-slate-900">${esc(marketLabel)}</h4><p class="text-[11px] text-slate-500 mt-0.5">${market.jobs.length} ${market.jobs.length === 1 ? 'job' : 'jobs'} in this market</p></div><div class="flex items-center gap-2"><span class="rounded-lg bg-blue-100 text-blue-800 px-2.5 py-1 text-xs font-bold">${market.jobs.length} Total</span><span class="rounded-lg bg-emerald-100 text-emerald-800 px-2.5 py-1 text-xs font-bold">${delivered} Delivered</span><span class="rounded-lg bg-amber-100 text-amber-800 px-2.5 py-1 text-xs font-bold">${active} Active</span></div></div>
-                  <div class="divide-y divide-slate-200/80">${market.jobs.slice().sort((a,b)=>String(a.projectNumber||'').localeCompare(String(b.projectNumber||''))).map(job => { const tasks = job.tasks || []; const done = tasks.filter(task => task.status === 'Completed').length; const pct = tasks.length ? Math.round(done / tasks.length * 100) : 0; return `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><button type="button" data-monitor-open-job="${esc(job.id)}" class="text-xs font-bold text-blue-700 hover:underline text-left">${esc(job.projectNumber || 'Unnamed Job')}</button><p class="text-[11px] text-slate-500 mt-0.5">Hub ${esc(job.hubId || '—')} · Due ${esc(job.dueDate || 'Unscheduled')} · ${done}/${tasks.length} tasks</p></div><div class="flex items-center gap-2"><span class="text-[10px] font-semibold px-2 py-1 rounded-full border ${statusBadgeClass(job.status)}">${esc(job.status || 'Not Started')}</span><span class="text-[11px] font-bold text-slate-600">${pct}%</span></div></div>`; }).join('')}</div>
+                  <div class="px-4 py-3 border-b border-slate-200/80"><div class="flex flex-wrap items-start justify-between gap-2"><div class="min-w-0"><h4 class="text-sm font-bold text-slate-900">${esc(marketLabel)}</h4><p class="text-[11px] text-slate-500 mt-0.5">${metrics.total} ${metrics.total === 1 ? 'job' : 'jobs'} in this market</p></div><span class="rounded-lg bg-blue-100 text-blue-800 px-2.5 py-1 text-xs font-bold">${metrics.total} Total</span></div><div class="grid grid-cols-3 gap-2 mt-3"><span class="rounded-lg bg-emerald-50 text-emerald-800 px-2 py-1.5 text-center text-[10px] font-bold">${metrics.delivered} Delivered</span><span class="rounded-lg bg-blue-50 text-blue-800 px-2 py-1.5 text-center text-[10px] font-bold">${metrics.active} Active</span><span class="rounded-lg bg-rose-50 text-rose-800 px-2 py-1.5 text-center text-[10px] font-bold">${metrics.overdue} Overdue</span></div></div>
+                  <div class="divide-y divide-slate-200/80">${market.jobs.slice().sort((a,b)=>String(a.projectNumber||'').localeCompare(String(b.projectNumber||''))).map(job => { const tasks = job.tasks || []; const done = tasks.filter(task => task.status === 'Completed').length; const pct = tasks.length ? Math.round(done / tasks.length * 100) : 0; const isOverdue = job.status !== 'Completed' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today; return `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><button type="button" data-monitor-open-job="${esc(job.id)}" class="text-xs font-bold text-blue-700 hover:underline text-left">${esc(job.projectNumber || 'Unnamed Job')}</button><p class="text-[11px] text-slate-500 mt-0.5">Hub ${esc(job.hubId || '—')} · Due ${esc(job.dueDate || 'Unscheduled')} · ${done}/${tasks.length} tasks</p></div><div class="flex items-center gap-2"><span class="text-[10px] font-semibold px-2 py-1 rounded-full border ${statusBadgeClass(job.status)}">${isOverdue ? 'Overdue' : esc(job.status || 'Not Started')}</span><span class="text-[11px] font-bold text-slate-600">${pct}%</span></div></div>`; }).join('')}</div>
                 </article>`;
               }).join('')}
-              ${marketGroups.length === 0 ? '<div class="col-span-full py-12 text-center text-sm text-slate-500">No jobs available to group by market yet.</div>' : ''}
+              ${filteredMarketGroups.length === 0 ? '<div class="col-span-full py-12 text-center text-sm text-slate-500">No jobs match the selected State / Market filters.</div>' : ''}
             </div>
-            <div class="px-4 py-3 border-t border-slate-100 text-[11px] text-slate-500">Summary: ${marketJobCount} jobs across ${marketGroups.length} markets, including ${marketDeliveredCount} delivered jobs.</div>
+            <div class="px-4 py-3 border-t border-slate-100 text-[11px] text-slate-500">Filtered summary: ${marketJobCount} jobs across ${filteredMarketGroups.length} markets · ${filteredDeliveredCount} delivered · ${filteredActiveCount} active · ${filteredOverdueCount} overdue.</div>
           </section>
         `;
       } else if (state.dashboardMode === 'task') {
@@ -3634,8 +3725,31 @@ function openGuidelineForm(id = null) {
         const jobs = [...state.jobs].sort((a, b) => String(a.dueDate || '9999-99-99').localeCompare(String(b.dueDate || '9999-99-99'))).slice(0, 30);
         mount('dash-delivery-readiness', 'bar', { labels: jobs.map(job => `${job.projectNumber}${job.dueDate ? ` · ${job.dueDate}` : ''}`), datasets: [{ label: 'Task completion %', data: jobs.map(job => { const tasks = job.tasks || []; return tasks.length ? Math.round(tasks.filter(task => task.status === 'Completed').length / tasks.length * 100) : 0; }), backgroundColor: jobs.map(job => { const bucket = deliveryBucketForJob(job, today); return bucket === 'Delivered' ? palette.green : bucket === 'Overdue' ? palette.rose : bucket === 'Due Today' ? palette.violet : palette.blue; }), borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, max: 100, ticks: { callback: value => `${value}%` }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: context => ` ${context.parsed.x}% complete` } } }, ...monitoringChartClickOptions((active) => { const job = jobs[active.index]; if (job) openMonitoringJob(job.id); }) });
       } else if (state.dashboardMode === 'market') {
-        // Market Wise is rendered as grouped, directly actionable job panels.
-        // No chart is needed for this detail-first dashboard view.
+        const groups = Object.values((state.jobs || []).reduce((map, job) => {
+          const name = String(job.cityName || '').trim() || 'Unspecified Market';
+          const region = String(job.state || '').trim() || 'Unspecified State';
+          const key = `${name.toLocaleLowerCase()}|${region.toLocaleLowerCase()}`;
+          if (!map[key]) map[key] = { name, state: region, key };
+          return map;
+        }, {}));
+        const selectedKeys = [state.marketCompareA, state.marketCompareB].filter((key, index, all) => key && all.indexOf(key) === index);
+        const selectedGroups = selectedKeys.map(key => groups.find(group => group.key === key)).filter(Boolean);
+        const trendGroups = selectedGroups.length ? selectedGroups : groups.slice(0, 5);
+        const todayKey = dateKeyInAppTime(new Date());
+        const months = Array.from({ length: 12 }, (_, index) => addMonthsToKey(todayKey.slice(0, 7), index - 11));
+        const labels = months.map(formatMonthLabel);
+        const deliveries = getJobDeliveryEvents();
+        mount('dash-market-trend', 'line', {
+          labels,
+          datasets: trendGroups.map((market, index) => ({
+            label: `${market.name}, ${market.state}`,
+            data: months.map(month => deliveries.filter(event => event.deliveryDate.slice(0, 7) === month && event.job
+              && String(event.job.cityName || 'Unspecified Market').trim().toLocaleLowerCase() === market.name.toLocaleLowerCase()
+              && String(event.job.state || 'Unspecified State').trim().toLocaleLowerCase() === market.state.toLocaleLowerCase()).length),
+            borderColor: [palette.blue, palette.green, palette.violet, palette.amber, palette.cyan][index % 5],
+            backgroundColor: 'transparent', tension: .32, pointRadius: 3, borderWidth: 2
+          }))
+        }, { scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }, plugins: { legend: { position: 'bottom' } } });
       } else if (state.dashboardMode === 'employee') {
         const employees = buildEmployeeMetrics().slice(0, 25);
         mount('dash-employee-productivity', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Tasks Completed', data: employees.map(employee => employee.completed), backgroundColor: palette.green, borderRadius: 4 }, { label: 'Tracked Updates', data: employees.map(employee => employee.updates), backgroundColor: palette.blue, borderRadius: 4 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const user = state.users.find(item => item.name === name); if (user) openMonitoringTaskDrilldown(`${name} · Assigned Tasks`, monitoringTaskRefs(task => task.assignedTo === user.id)); else openMonitoringActivityDrilldown(`${name} · Activity`, state.activityLogs.filter(log => log.userName === name)); }) });
@@ -4705,6 +4819,28 @@ function openGuidelineForm(id = null) {
       document.querySelectorAll('[data-dash-mode]').forEach(b => {
         b.onclick = () => { state.dashboardMode = b.dataset.dashMode; render(); };
       });
+      document.getElementById('market-filter-state')?.addEventListener('change', event => { state.marketFilterState = event.target.value || 'All'; state.marketFilterCity = 'All'; render(); });
+      document.getElementById('market-filter-city')?.addEventListener('change', event => { state.marketFilterCity = event.target.value || 'All'; render(); });
+      document.getElementById('market-compare-a')?.addEventListener('change', event => { state.marketCompareA = event.target.value || ''; if (state.marketCompareA === state.marketCompareB) state.marketCompareB = ''; render(); });
+      document.getElementById('market-compare-b')?.addEventListener('change', event => { state.marketCompareB = event.target.value || ''; render(); });
+      document.getElementById('export-market-report')?.addEventListener('click', () => {
+        const today = isoDaysOffset(0);
+        const matching = (state.jobs || []).filter(job => {
+          const city = String(job.cityName || '').trim() || 'Unspecified Market';
+          const region = String(job.state || '').trim() || 'Unspecified State';
+          const key = `${city.toLocaleLowerCase()}|${region.toLocaleLowerCase()}`;
+          return (state.marketFilterState === 'All' || region === state.marketFilterState) && (state.marketFilterCity === 'All' || key === state.marketFilterCity);
+        });
+        const deliveryEvents = getJobDeliveryEvents();
+        const rows = matching.map(job => {
+          const tasks = job.tasks || [];
+          const completedTasks = tasks.filter(task => task.status === 'Completed').length;
+          const overdue = job.status !== 'Completed' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today;
+          const delivery = deliveryEvents.find(event => event.jobId === job.id || String(event.projectNumber).toLowerCase() === String(job.projectNumber).toLowerCase());
+          return [job.cityName || 'Unspecified Market', job.state || 'Unspecified State', job.projectNumber, job.status, overdue ? 'Overdue' : job.status === 'Completed' ? 'Delivered' : 'Active', job.dueDate || '', delivery?.deliveryDate || '', completedTasks, tasks.length];
+        });
+        downloadCSV('fiberops-market-intelligence-filtered.csv', ['Market','State','Project Number','Job Status','Delivery Group','Due Date','Actual Delivery Date','Completed Tasks','Total Tasks'], rows);
+      });
       const totalJobsButton = document.getElementById('monitor-total-jobs');
       if (totalJobsButton) totalJobsButton.onclick = () => openMonitoringJobDrilldown('All Jobs', state.jobs);
       const deliveredJobsButton = document.getElementById('monitor-delivered-jobs');
@@ -4745,7 +4881,21 @@ function openGuidelineForm(id = null) {
       const expDash = document.getElementById('export-dashboard-csv');
       if (expDash) {
         expDash.onclick = () => {
-          if (state.dashboardMode === 'task') {
+          if (state.dashboardMode === 'market') {
+            const today = isoDaysOffset(0);
+            const rows = state.jobs.filter(job => {
+              const city = String(job.cityName || '').trim() || 'Unspecified Market';
+              const region = String(job.state || '').trim() || 'Unspecified State';
+              const key = `${city.toLocaleLowerCase()}|${region.toLocaleLowerCase()}`;
+              return (state.marketFilterState === 'All' || region === state.marketFilterState) && (state.marketFilterCity === 'All' || key === state.marketFilterCity);
+            }).map(job => {
+              const tasks = job.tasks || [];
+              const done = tasks.filter(task => task.status === 'Completed').length;
+              const overdue = job.status !== 'Completed' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today;
+              return [job.cityName || 'Unspecified Market', job.state || 'Unspecified State', job.projectNumber, job.status, overdue ? 'Overdue' : job.status === 'Completed' ? 'Delivered' : 'Active', job.dueDate, `${done}/${tasks.length}`];
+            });
+            downloadCSV('market_wise_filtered_report.csv', ['Market','State','Project #','Job Status','Delivery Group','Due Date','Task Progress'], rows);
+          } else if (state.dashboardMode === 'task') {
             const rows = [];
             state.jobs.forEach(j => j.tasks.forEach(t => rows.push([j.projectNumber, t.category, t.subgroup, t.name, t.status, t.filePath, t.updatedBy, t.note])));
             downloadCSV('task_wise_report.csv', ['Project #', 'Category', 'Subgroup', 'Task', 'Status', 'File Path', 'Updated By', 'Note'], rows);

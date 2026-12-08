@@ -1,6 +1,27 @@
-# FiberOps Web v2.2.2 — Staging & Deployment Checklist
+# FiberOps Web v2.3.0 — Staging & Deployment Checklist
 
-This checklist is for validating the packaged v2.2.2 update before promoting it to the existing Render production service. Packaging does not itself constitute browser QA or production verification.
+This checklist is for validating the packaged v2.3.0 update before promoting it to the existing Render production service. Packaging does not itself constitute browser QA or production verification.
+
+
+## 2.3.0 Market Intelligence acceptance checks
+- Open Dashboard → Market Wise. Confirm jobs are grouped by City/Market + State, including the Unspecified Market/State bucket where applicable.
+- Apply a State filter and then a Market filter; verify the KPI totals, comparison view, market directory and CSV export reflect the selected filters.
+- Select two different markets. Confirm the comparison shows Total, Delivered, Active and Overdue counts for both markets.
+- Confirm each project number opens the matching Job Details record.
+- Review the 12-month delivery trend. Historical points are derived from recorded Job Status Updated → Completed activity events; jobs completed before event history was introduced may not have historical trend points.
+
+## 2.3.0 Smart Notification acceptance checks
+- Use test accounts with Admin, Moderator and Employee roles in a staging workspace.
+- Leave an active task unassigned; confirm enabled Admin/Moderator users receive a persistent in-app reminder.
+- Assign a task with a past due date; confirm the assigned employee and managers receive an overdue reminder.
+- Assign a task due today/tomorrow; confirm the employee receives an approaching-deadline reminder.
+- Set a task to Have Doubt or Need Query Raise; confirm its assignee receives the unresolved-query reminder. For an unassigned query, confirm managers are notified.
+- Leave an approaching/query reminder unacknowledged for four hours in a controlled test; confirm Admin/Moderator escalation and the escalation history.
+- Acknowledge a reminder as the intended recipient; confirm another account cannot acknowledge it and the history records the actor/time.
+- Complete, reassign or change the due date of an alerted task; confirm the old reminder is marked resolved and does not escalate later.
+- Download and restore a full-workspace backup containing smart reminders; confirm acknowledgement/escalation history is retained.
+- Smart reminders are in-app Notification Centre messages only. No email, SMS, browser push or OS push is included.
+- Keep the Render instance count at one (`numInstances: 1`) while using the in-process reminder scheduler.
 
 ## Before deployment
 1. Sign in as Admin and download a **Full Workspace Backup**.
@@ -9,7 +30,7 @@ This checklist is for validating the packaged v2.2.2 update before promoting it 
 4. Confirm `/healthz` reports healthy and sign in using test accounts for Admin, Moderator and Employee roles.
 5. Verify existing Jobs, Tasks, Guidelines, users, attendance, avatars, forecasts, Activity Logs, notifications and settings remain present.
 
-## 2.2.2 Horizon visual acceptance checks
+## 2.3.0 Horizon visual acceptance checks
 6. **Header:** Confirm the logo and application title remain clear, primary navigation is on the first row, operational controls are on the second row, and controls do not collide at common desktop widths.
 7. **Quick Actions removal:** Confirm the `+ Actions` button and its global menu are absent. Do not add another global Quick Actions button or menu. Confirm authorized Admin/Moderator users can still add a custom task contextually from Jobs & Tasks.
 8. **Responsive navigation:** Test the collapsible navigation at 320px, 375px, 390px, 768px, 1024px and 1440px widths. Confirm active navigation, badges and long labels remain usable.
@@ -29,7 +50,7 @@ This checklist is for validating the packaged v2.2.2 update before promoting it 
 20. **Admin/data protection:** Test backups, restore preview/workflow, Guidelines-only cleanup, Activity Log cleanup, Admin audit safeguards and permissions in an isolated environment.
 
 ## Build and release checks
-21. Install the declared dependencies, then run `npm run check`, `npm run test:unit` and `npm test`. The packaging environment reported 179 passing unit tests; the HTTP integration test was blocked because Express was not installed there.
+21. Install the declared dependencies, then run `npm run check`, `npm run test:unit` and `npm test`. The current package build reported 209/209 passing unit/static tests. One HTTP integration test could not start because Express was declared but unavailable in the offline build environment; run the complete suite in a dependency-enabled CI/staging environment before production.
 22. Perform browser-level QA on current Chromium/Firefox and at least one mobile browser or responsive emulator. Record screenshots for Light and Dark modes.
 23. Review all staging results before promoting the release to the existing Render service.
 

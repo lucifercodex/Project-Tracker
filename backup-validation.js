@@ -97,7 +97,22 @@ function validateBackupData(db, currentAdminId) {
     if (notification.acknowledgedAt && !validDate(notification.acknowledgedAt)) return 'Backup contains an invalid notification acknowledgement date.';
   }
   for (const notification of persistentNotifications) {
-    if (!notification || !validId(notification.id) || !validId(notification.userId) || !['assignment','mention'].includes(notification.type) || !text(notification.title, 200, true) || !text(notification.message, 1200, true) || !validDate(notification.createdAt) || (notification.readAt !== null && notification.readAt !== undefined && !validDate(notification.readAt)) || !validId(notification.jobId) || !validId(notification.taskId)) return 'Backup contains an invalid personal notification record.';
+    if (!notification || !validId(notification.id) || !validId(notification.userId) || !['assignment','mention','smart-reminder'].includes(notification.type) || !text(notification.title, 200, true) || !text(notification.message, 1200, true) || !validDate(notification.createdAt) || (notification.readAt !== null && notification.readAt !== undefined && !validDate(notification.readAt))) return 'Backup contains an invalid personal notification record.';
+    if (notification.type === 'smart-reminder') {
+      const smartCategories = new Set(['unassigned','approaching','overdue','unresolved-query','escalation']);
+      const smartSeverities = new Set(['info','warning','high','critical']);
+      if (!validId(notification.jobId) || !users.has(notification.userId) || !smartCategories.has(notification.category) || !smartSeverities.has(notification.severity) || !text(notification.eventKey, 600, true) || !text(notification.projectNumber || '', 120) || !text(notification.taskName || '', 200) || !text(notification.dueDate || '', 10) || (notification.dueDate && !validDateOnly(notification.dueDate)) || (notification.taskId !== null && notification.taskId !== undefined && !validId(notification.taskId)) || (notification.acknowledgedAt && !validDate(notification.acknowledgedAt)) || (notification.escalatedAt && !validDate(notification.escalatedAt)) || (notification.resolvedAt && !validDate(notification.resolvedAt)) || (notification.targetRole !== undefined && !['employee','manager'].includes(notification.targetRole)) || !Number.isInteger(Number(notification.escalationLevel || 0)) || Number(notification.escalationLevel || 0) < 0 || Number(notification.escalationLevel || 0) > 5) return 'Backup contains an invalid smart reminder record.';
+      if (notification.history !== undefined && (!Array.isArray(notification.history) || notification.history.length > 30)) return 'Backup contains invalid smart reminder acknowledgement or escalation history.';
+      for (const historyEntry of notification.history || []) {
+        if (!historyEntry || !['created','acknowledged','escalated','resolved'].includes(historyEntry.action) || !validDate(historyEntry.at) || !text(historyEntry.actor, 100, true) || !text(historyEntry.note || '', 500)) return 'Backup contains invalid smart reminder acknowledgement or escalation history.';
+      }
+      if (notification.escalationHistory !== undefined && (!Array.isArray(notification.escalationHistory) || notification.escalationHistory.length > 10 || notification.escalationHistory.some(entry => !entry || !validDate(entry.at) || !Number.isInteger(entry.level) || !text(entry.target, 100, true)))) return 'Backup contains invalid smart reminder escalation history.';
+      if (notification.sourceNotificationId !== undefined && !validId(notification.sourceNotificationId)) return 'Backup contains an invalid smart reminder escalation reference.';
+    } else {
+      const notificationJob = jobIds.get(notification.jobId);
+      const task = notificationJob && notificationJob.tasks.find(item => item.id === notification.taskId);
+      if (!validId(notification.jobId) || !notificationJob || !validId(notification.taskId) || !task) return 'Backup contains an invalid personal notification record.';
+    }
   }
   return null;
 }

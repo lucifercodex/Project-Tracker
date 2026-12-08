@@ -1,29 +1,30 @@
+'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
-const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 
-test('Dashboard exposes a Market Wise view and groups jobs by City/Market plus State', () => {
+ test('Dashboard exposes Market Intelligence grouped by City/Market and State', () => {
   assert.match(app, /id: 'market', label: 'Market Wise'/);
   assert.match(app, /const dashboardModes = new Set\(\[[^\]]*'market'/);
-  assert.match(app, /job\.cityName/);
-  assert.match(app, /job\.state/);
-  assert.match(app, /Market-wise Job Overview/);
+  assert.match(app, /marketName = String\(job\.cityName/);
+  assert.match(app, /marketState = String\(job\.state/);
+  assert.match(app, /Market Intelligence/);
   assert.match(app, /data-monitor-open-job=/);
-  assert.match(app, /market\.jobs\.length === 1 \? 'job' : 'jobs'/);
 });
 
-test('Header uses a bell-only notification control and avatar-only profile control', () => {
-  assert.match(app, /id="notification-center-btn"[^>]*aria-label="Notification Centre"[^>]*><i data-lucide="bell"/);
-  assert.match(app, /id="switch-user-btn"[^>]*fiber-account-avatar-only/);
-  assert.match(app, /avatarMarkup\(u, 'w-9 h-9'\)/);
-  assert.doesNotMatch(app, /fiber-header-control-label">Inbox/);
+test('Market Intelligence reports delivered, active, overdue, monthly trend and market comparisons', () => {
+  for (const text of ['Delivered', 'Active', 'Overdue', 'Monthly Market Delivery Trends', 'Market-to-Market Comparison']) assert.ok(app.includes(text), `missing market intelligence feature: ${text}`);
+  assert.match(app, /dash-market-trend/);
+  assert.match(app, /marketCompareA/);
+  assert.match(app, /marketCompareB/);
 });
 
-test('Header actions remain in a single non-wrapping header row', () => {
-  assert.match(html, /fiber-header-actions \{[^}]*flex-wrap: nowrap !important/s);
-  assert.match(html, /fiber-header-search-slot/);
+test('Market Intelligence supports state/market filters, project drill-down and filtered CSV export', () => {
+  for (const id of ['market-filter-state', 'market-filter-city', 'export-market-report']) assert.ok(app.includes(`id="${id}"`), `missing ${id}`);
+  assert.match(app, /data-monitor-open-job=/);
+  assert.match(app, /fiberops-market-intelligence-filtered\.csv/);
+  assert.match(app, /market_wise_filtered_report\.csv/);
 });

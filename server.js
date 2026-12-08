@@ -10,6 +10,7 @@ const { requiredTaskAuditActions } = require('./task-audit');
 const { validateBackupEnvelope, validateBackupData } = require('./backup-validation');
 const { attendanceForViewer, activityLogsForViewer, mergeAttendanceForEmployee } = require('./state-security');
 const { createAssignmentNotifications, backfillExistingAssignments, pendingAssignmentNotifications, acknowledgeAssignmentNotifications } = require('./assignment-notifications');
+const { processSmartNotifications, acknowledgeSmartNotifications } = require('./smart-notifications');
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const { validateForecastPlans } = require('./forecast-planning');
 const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
@@ -1331,6 +1332,19 @@ app.post('/api/my/assignment-notifications/ack', requireAuth, asyncRoute(async (
   res.json({ ok: true, acknowledged, revision: db.revision, notifications: pendingAssignmentNotifications(db, req.auth.user.id) });
 }));
 
+app.post('/api/my/notifications/ack', requireAuth, asyncRoute(async (req, res) => {
+  const db = req.auth.db;
+  const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.filter(id => typeof id === 'string').slice(0, 500) : [];
+  if (!ids.length) return res.status(400).json({ ok: false, error: 'Select at least one smart reminder to acknowledge.' });
+  const acknowledged = acknowledgeSmartNotifications(db, req.auth.user.id, ids, new Date().toISOString(), req.auth.user.name);
+  if (acknowledged) {
+    db.revision += 1;
+    await writeDB(db);
+    emitStateSync(db);
+  }
+  res.json({ ok: true, acknowledged, state: publicState(db, req.auth.user) });
+}));
+
 app.post('/api/my/notifications/read', requireAuth, asyncRoute(async (req, res) => {
   const db = req.auth.db;
   const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.slice(0, 500) : [];
@@ -1539,6 +1553,29 @@ app.use((error, req, res, next) => {
   });
 });
 
+let smartNotificationCycleRunning = false;
+async function runSmartNotificationCycle() {
+  if (smartNotificationCycleRunning || !storage) return;
+  smartNotificationCycleRunning = true;
+  try {
+    const db = readDB();
+    const result = processSmartNotifications(db, {
+      now: new Date(),
+      timeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata'
+    });
+    if (result.changed) {
+      db.revision += 1;
+      await writeDB(db);
+      emitStateSync(db);
+      console.log(`Smart notifications: ${result.created} created, ${result.updated} escalated/updated.`);
+    }
+  } catch (error) {
+    console.error('Smart notification cycle failed:', error.message);
+  } finally {
+    smartNotificationCycleRunning = false;
+  }
+}
+
 async function startServer() {
   storage = await createStorage({
     databaseUrl: process.env.DATABASE_URL,
@@ -1548,6 +1585,9 @@ async function startServer() {
   });
   const socketSessionSweep = setInterval(revalidateConnectedSockets, 15000);
   socketSessionSweep.unref();
+  await runSmartNotificationCycle();
+  const smartNotificationSweep = setInterval(() => { runSmartNotificationCycle(); }, 60000);
+  smartNotificationSweep.unref();
   server.listen(PORT, '0.0.0.0', () => {
     const backend = process.env.DATABASE_URL ? 'Neon PostgreSQL' : `local file storage (${DATA_DIR})`;
     console.log(`FiberOps running on port ${PORT}`);

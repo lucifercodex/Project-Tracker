@@ -1,31 +1,31 @@
-FiberOps 2.2.2 — Build Validation
+FiberOps Web Release 2.3.0 — Build Validation
 
-Latest correction: Header overlap and phone Admin Panel layout
-- Root cause identified: an earlier high-priority `display: grid !important` rule defined the obsolete two-row `brand/nav` + `actions` layout. The previous later `display:flex` declaration could not override it. This left the controls visually spilling below the fixed-height header and overlapping page content.
-- Replaced the header layout with explicit desktop grid areas: Brand | centered Search | right-side Actions, all in one header row.
-- At tablet/mobile widths, the header intentionally becomes two rows: Brand + compact Bell / Export / Punch / Avatar controls on row one, centered Search on row two. Header height and app grid row are synchronized at each breakpoint.
-- Export and Punch labels collapse to icons on narrow screens; the bell and avatar remain compact individual controls.
-- Admin Panel User Directory switches to labeled employee cards at phone widths. User name, employee ID, initials, account role, shift, login access and actions are individually labeled; actions wrap instead of overflowing.
-- Add New User Employee ID and Initials fields stack on narrow phones. Protected Admin Audit Trail remains a separately scrollable table.
-- Shift selectors show only Morning, General, Evening or Night. Actual schedule definitions and attendance/overtime calculations are unchanged.
-- App cache-busting: `app.js?v=2.2.2.5`.
+Feature scope
+- Market Intelligence Dashboard: City/Market + State grouping; State/Market filters; Total, Delivered, Active and Overdue job counts; 12-month delivery trend from recorded Job Status Updated → Completed activity history; Market A/B comparisons; individual project drill-down; filtered CSV export.
+- Smart Notification & Escalation: automated in-app reminders for unassigned tasks, overdue work, due-today/tomorrow tasks and unresolved doubts/queries; recipient-only acknowledgement; four-hour escalation for unacknowledged approaching/query reminders to enabled Admin/Moderator users; automatic resolution of stale reminders; acknowledgement/escalation history.
+- Backup and restore validation accepts Smart Reminder records, nullable task IDs for job-level reminders, historical reminders linked to deleted jobs, acknowledgement timestamps and escalation/history metadata.
+- Smart reminders are in-app Notification Centre messages only. No email, SMS, browser push or operating-system push is included.
+- Scheduler runs after storage initialization and then every 60 seconds using APP_TIME_ZONE. Render numInstances: 1 is retained; scaling to multiple instances requires distributed scheduler locking.
 
 Automated validation
 - `npm run check`: PASSED.
-- `npm run test:unit`: 194 passed, 0 failed.
-- `npm test`: 194 passed, 1 HTTP integration test could not start because Express is not installed in the build workspace (`Cannot find module 'express'`); the integration server did not start.
-- Targeted header/Admin mobile regression tests: passed.
-- HTML parser: PASSED.
-- Inline CSS parsed with PostCSS: PASSED, no parse errors.
-- ZIP integrity: checked after packaging.
+- `npm run test:unit`: 209 passed, 0 failed.
+- `npm test`: 209 passed, 1 HTTP integration test unable to start because `express` is declared in package.json but is not installed in this offline build workspace (`Cannot find module 'express'`). The integration server did not start.
+- Added tests cover reminder recipient rules, overdue/unassigned/approaching/query categories, four-hour escalation, idempotent notification generation, recipient-only acknowledgement, history persistence, stale reminder resolution, and full-backup restore validation including historical reminders.
+- Python HTML parser: PASSED.
+- Inline CSS parser (tinycss2): PASSED, zero parse errors.
+- ZIP CRC/integrity: PASSED after assembly; extracted package was rechecked.
+- `npm run check` and `npm run test:unit` were repeated against the extracted release package.
 
 Not performed
-- Chromium browser visual QA could not complete in this environment; therefore live browser screenshot verification is not claimed.
-- Render deployment or live Neon production verification was not performed.
+- Authenticated end-to-end browser tests for live Market Intelligence and Notification Centre.
+- Controlled four-hour wait test in a running staging service.
+- Render staging deployment or live Neon production verification.
 
-Deployment safety
-- No production workspace or Neon database was accessed or modified.
-- No destructive database migration or workspace reset was added.
-- Preserve existing Render service configuration and `DATABASE_URL` / `SETUP_KEY` values.
-- Take a Full Workspace Backup and validate in staging before promoting to production.
-- Web-only release; no Android APK included.
+Deployment and data safety
+- Web-only release; no Android APK.
+- Existing Neon JSONB workspace is retained. No SQL schema migration, reset or destructive data cleanup was added.
+- Smart notifications use the existing `notifications` collection and server state synchronization.
+- Preserve the existing Render service, Neon project, DATABASE_URL and SETUP_KEY.
+- Take a Full Workspace Backup before deployment and verify new reminders are retained in a backup/restore test on staging.
+- Keep one Render instance while the in-process notification scheduler is enabled.

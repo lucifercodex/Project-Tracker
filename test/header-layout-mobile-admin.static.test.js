@@ -25,3 +25,13 @@ test('phone header has a dedicated row for search and a separate top row for non
   assert.match(html, /@media \(max-width:\s*360px\)/);
   assert.match(html, /#app \.fiber-header-actions > button\s*\{\s*flex:\s*0 0 auto\s*!important/);
 });
+
+
+test('mobile sidebar keeps navigation groups vertical and personal controls below navigation', () => {
+  assert.match(html, /@media \(max-width:\s*900px\)[\s\S]*fiber-sidebar > \.fiber-app-nav[\s\S]*order:\s*1\s*!important/);
+  assert.match(html, /fiber-sidebar > \.fiber-app-nav[\s\S]*flex-direction:\s*column\s*!important/);
+  assert.match(html, /fiber-sidebar > \.fiber-app-nav[\s\S]*flex-wrap:\s*nowrap\s*!important/);
+  assert.match(html, /fiber-sidebar > \.fiber-app-nav > \.fiber-nav-group[\s\S]*width:\s*100%\s*!important/);
+  assert.match(html, /fiber-sidebar > \.fiber-sidebar-footer[\s\S]*order:\s*2\s*!important/);
+  assert.match(html, /fiber-sidebar-footer-actions[\s\S]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)\s*!important/);
+});

@@ -92,3 +92,51 @@ test('backup validation enforces the supported per-job task limit', () => {
   db.jobs[0].tasks = Array.from({ length: 201 }, (_, index) => ({ ...template, id: `task-${index + 1}`, name: `Task ${index + 1}` }));
   assert.match(validateBackupData(db, 'usr-admin'), /invalid job record/i);
 });
+
+test('full workspace backup accepts smart reminders with acknowledgements and escalation history', () => {
+  const db = goodBackup();
+  db.jobs[0].tasks[0].assignedTo = 'usr-admin';
+  db.notifications.push({
+    id: 'smart-1', userId: 'usr-admin', type: 'smart-reminder', category: 'approaching', severity: 'warning',
+    title: 'Task deadline is approaching', message: 'PRJ-001 · EOP Line is due tomorrow.', jobId: 'job-1', taskId: 'task-1',
+    projectNumber: 'PRJ-001', taskName: 'EOP Line', dueDate: '2026-12-09', taskStatus: 'In Progress',
+    createdAt: '2026-12-08T12:00:00.000Z', readAt: '2026-12-08T12:10:00.000Z', acknowledgedAt: '2026-12-08T12:10:00.000Z',
+    eventKey: 'approaching:job-1:task-1:2026-12-09', targetRole: 'employee', escalationLevel: 1,
+    escalatedAt: '2026-12-08T16:00:00.000Z', escalationHistory: [{ at: '2026-12-08T16:00:00.000Z', level: 1, target: 'Admin / Moderator' }],
+    history: [
+      { action: 'created', at: '2026-12-08T12:00:00.000Z', actor: 'System', note: 'Automatic FiberOps reminder generated.' },
+      { action: 'escalated', at: '2026-12-08T16:00:00.000Z', actor: 'System', note: 'Escalated to managers.' },
+      { action: 'acknowledged', at: '2026-12-08T16:10:00.000Z', actor: 'Admin User', note: 'Reminder acknowledged by its recipient.' }
+    ]
+  });
+  assert.equal(validateBackupData(db, 'usr-admin'), null);
+  const invalid = structuredClone(db);
+  invalid.notifications[0].history[2].at = 'not-a-date';
+  assert.match(validateBackupData(invalid, 'usr-admin'), /smart reminder acknowledgement or escalation history/i);
+});
+
+test('full workspace backup accepts a job-level smart reminder without a task ID', () => {
+  const db = goodBackup();
+  db.notifications.push({
+    id: 'smart-job-1', userId: 'usr-admin', type: 'smart-reminder', category: 'overdue', severity: 'critical',
+    title: 'Job delivery is overdue', message: 'PRJ-001 is past its due date.', jobId: 'job-1', taskId: null,
+    projectNumber: 'PRJ-001', taskName: '', dueDate: '2026-12-01', taskStatus: 'Production In Progress',
+    createdAt: '2026-12-08T12:00:00.000Z', readAt: null, acknowledgedAt: null,
+    eventKey: 'job-overdue:job-1:2026-12-01:2026-12-08:usr-admin', targetRole: 'manager', escalationLevel: 0,
+    history: [{ action: 'created', at: '2026-12-08T12:00:00.000Z', actor: 'System', note: 'Automatic FiberOps reminder generated.' }]
+  });
+  assert.equal(validateBackupData(db, 'usr-admin'), null);
+});
+
+test('full workspace backup preserves smart reminder history after its related job was deleted', () => {
+  const db = goodBackup();
+  db.notifications.push({
+    id: 'smart-historical', userId: 'usr-admin', type: 'smart-reminder', category: 'overdue', severity: 'critical',
+    title: 'Task is overdue', message: 'PRJ-001 is overdue.', jobId: 'job-deleted', taskId: 'task-deleted',
+    projectNumber: 'PRJ-001', taskName: 'Legacy task', dueDate: '2026-12-01', taskStatus: 'In Progress',
+    createdAt: '2026-12-08T12:00:00.000Z', readAt: '2026-12-08T12:05:00.000Z', acknowledgedAt: null,
+    eventKey: 'overdue:job-deleted:task-deleted:2026-12-01:2026-12-08', targetRole: 'manager', escalationLevel: 0,
+    history: [{ action: 'created', at: '2026-12-08T12:00:00.000Z', actor: 'System', note: 'Automatic FiberOps reminder generated.' }]
+  });
+  assert.equal(validateBackupData(db, 'usr-admin'), null);
+});

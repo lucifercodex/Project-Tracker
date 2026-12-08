@@ -665,7 +665,7 @@
     }
 
 
-    /* FiberOps 2.2.2 — Horizon premium enterprise visual system. This layer intentionally
+    /* FiberOps 2.3.0 — Horizon premium enterprise visual system. This layer intentionally
        restyles existing components without changing task, attendance or data rules. */
     :root {
       --fiber-page: #f4f7fb;
@@ -1860,6 +1860,78 @@
       #app .fiber-account-avatar-only { width: 30px !important; min-width: 30px !important; height: 30px !important; min-height: 30px !important; }
     }
 
+    /* Mobile drawer correction: keep navigation vertical and the personal footer at the bottom.
+       Older pre-Horizon mobile-nav rules assigned order:4 and flex-wrap:wrap, which
+       moved the profile footer above navigation and laid section groups side-by-side. */
+    @media (max-width: 900px) {
+      #app > .fiber-sidebar {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
+        height: calc(100dvh - var(--horizon-header-height)) !important;
+        max-height: calc(100dvh - var(--horizon-header-height)) !important;
+        padding: 16px 13px calc(14px + env(safe-area-inset-bottom)) !important;
+        overflow: hidden !important;
+      }
+      #app > .fiber-sidebar > .fiber-sidebar-topline { order: 0 !important; flex: 0 0 auto !important; }
+      #app > .fiber-sidebar > .fiber-app-nav {
+        display: flex !important;
+        order: 1 !important;
+        flex: 1 1 auto !important;
+        flex-direction: column !important;
+        flex-wrap: nowrap !important;
+        align-items: stretch !important;
+        justify-content: flex-start !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        min-height: 0 !important;
+        gap: 18px !important;
+        padding: 4px 1px 14px !important;
+        margin: 0 !important;
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+        overscroll-behavior: contain;
+      }
+      #app > .fiber-sidebar > .fiber-app-nav > .fiber-nav-group {
+        display: flex !important;
+        flex: 0 0 auto !important;
+        flex-direction: column !important;
+        flex-wrap: nowrap !important;
+        align-items: stretch !important;
+        width: 100% !important;
+        min-width: 0 !important;
+      }
+      #app > .fiber-sidebar .fiber-nav-group-items {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) !important;
+        width: 100% !important;
+        min-width: 0 !important;
+      }
+      #app > .fiber-sidebar .fiber-sidebar-link {
+        display: flex !important;
+        flex: 0 0 auto !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        justify-content: flex-start !important;
+        text-align: left !important;
+      }
+      #app > .fiber-sidebar > .fiber-sidebar-footer {
+        order: 2 !important;
+        flex: 0 0 auto !important;
+        width: 100% !important;
+        margin-top: 10px !important;
+        padding-top: 10px !important;
+        padding-bottom: env(safe-area-inset-bottom) !important;
+        background: var(--horizon-sidebar) !important;
+      }
+      #app > .fiber-sidebar .fiber-sidebar-profile { width: 100% !important; }
+      #app > .fiber-sidebar .fiber-sidebar-footer-actions {
+        display: grid !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        width: 100% !important;
+      }
+    }
+
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -1871,8 +1943,8 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/output-path.js?v=2.2.2" defer></script>
-  <script src="/calendar-utils.js?v=2.2.2" defer></script>
-  <script src="/app.js?v=2.2.2.5" defer></script>
+  <script src="/output-path.js?v=2.3.0" defer></script>
+  <script src="/calendar-utils.js?v=2.3.0" defer></script>
+  <script src="/app.js?v=2.3.0.1" defer></script>
 </body>
 </html>

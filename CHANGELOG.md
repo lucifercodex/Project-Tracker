@@ -1,3 +1,12 @@
+## FiberOps 2.3.0 — Market Intelligence & Smart Notifications
+
+- Expanded the Dashboard Market Wise view into Market Intelligence with State/Market filters, total/delivered/active/overdue counts, monthly delivery trends, side-by-side market comparisons, project drill-down and filtered CSV export.
+- Added server-side smart reminders for unassigned active tasks, approaching deadlines, overdue tasks/jobs and unresolved doubts/queries.
+- Added a persistent one-minute notification sweep using the configured APP_TIME_ZONE; notifications are deduplicated by recipient/event and reminder period.
+- Added recipient-only acknowledgement actions and per-notification creation/acknowledgement/resolution/escalation history.
+- Unacknowledged approaching-deadline and unresolved-query alerts are escalated to enabled Admin/Moderator users after four hours. Overdue and unassigned work alerts are sent to managers directly. Stale reminders resolve automatically when the task/job no longer meets the rule.
+- Full-workspace backup validation accepts Smart Reminder records and acknowledgement/escalation history. No database schema migration, workspace reset or production data changes are included. The scheduler assumes one Render instance (`numInstances: 1`). Smart reminders are in-app only, not email/SMS/browser push.
+
 # Changelog
 
 ## FiberOps 2.2.2 — Horizon Workspace Redesign

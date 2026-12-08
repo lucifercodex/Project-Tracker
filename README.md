@@ -1,6 +1,19 @@
-# FiberOps Task Logger — v2.2.2 (Web-only)
+# FiberOps Task Logger — v2.3.0 (Web-only)
 
-## v2.2.2 — FiberOps Horizon Workspace Redesign
+## v2.3.0 — Market Intelligence & Smart Notifications
+
+- Dashboard → Market Wise now provides Market Intelligence by City/Market + State, including job counts, Delivered/Active/Overdue status breakdown, 12-month delivery trends, market comparisons, project drill-down and filtered CSV export.
+- Smart Notification Rules create persistent in-app reminders for unassigned work, overdue work, approaching deadlines and unresolved doubts/queries. Approaching-deadline and unresolved-query alerts escalate to enabled Admin/Moderator users after four hours without acknowledgement.
+- The Notification Centre records acknowledgement, automatic resolution and escalation history. Reminder generation runs server-side each minute using `APP_TIME_ZONE` and deduplicates active reminders.
+- Full-workspace backup validation now accepts Smart Reminder records and history, including job-level reminders without a task ID.
+- Reminders are in-app only; no email/SMS/browser push channel is added in this release.
+- No Neon schema migration, workspace reset or destructive data operation is included. Preserve the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY`.
+
+## Release 2.3.0 operational feature notes
+
+See `RELEASE_NOTES.md` and `SMART_NOTIFICATION_RULES.md` for Market Intelligence and Smart Notification / Escalation behavior, reminder timing, supported in-app channels, backup compatibility and staging acceptance.
+
+## v2.3.0 — FiberOps Horizon Workspace Redesign
 
 - Replaces the horizontal multi-page navigation with a persistent left sidebar grouped into Workspace, Operations, Resources and Administration.
 - Adds desktop sidebar collapse/expand with a saved per-browser preference and a responsive mobile off-canvas drawer with backdrop and Escape-key dismissal.
@@ -15,13 +28,13 @@
 
 ## Compatibility and data safety
 
-This is a web-only application update. The 2.2.2 visual overhaul does not add a database migration, reset the workspace, recreate accounts or modify production data. Keep the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY` unchanged. Take a Full Workspace Backup before deployment and use a staging environment with a separate test workspace for acceptance checks.
+This is a web-only application update. The 2.3.0 visual overhaul does not add a database migration, reset the workspace, recreate accounts or modify production data. Keep the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY` unchanged. Take a Full Workspace Backup before deployment and use a staging environment with a separate test workspace for acceptance checks.
 
 ## Verification status
 
 - `npm run check` — passed.
-- `npm run test:unit` — 185 passed, 0 failed.
-- `npm test` — 185 passed, 1 HTTP integration test failed to start because Express is declared but not installed in this build workspace (`Cannot find module 'express'`); the test server did not start.
+- `npm run test:unit` — 209 passed, 0 failed.
+- `npm test` — 209 passed, 1 HTTP integration test could not start because Express is declared but not installed in this build workspace (`Cannot find module 'express'`); the test server did not start.
 - Python HTML parser — passed.
 - Final ZIP integrity — verified after archive assembly.
 - Browser visual QA, Render staging and live Neon verification — not performed in this environment.
