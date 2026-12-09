@@ -1,9 +1,20 @@
+## FiberOps 2.3.1 — Personal Jobs & Tasks Column Layout
+
+- Added separate Project, Location, HUB, INFINIUM and CLLI fields in Jobs & Tasks List View; Due Date, Job Priority, Status, Progress, Team and Actions are also available as configurable columns.
+- Added a Columns manager to show/hide optional fields and reorder columns by drag-and-drop.
+- Added Move Up / Move Down controls so column ordering is also usable on phones and with keyboard navigation.
+- Saved each employee's column order and visibility in the existing Neon-backed workspace under that user's preferences. The last saved layout is restored after login and follows the employee across browsers/devices.
+- Added strict server validation; Project and Actions remain visible, and only supported column IDs/order are accepted.
+- Included preferences in full-workspace backups and restore validation. Legacy workspaces without preferences continue to use the default layout.
+- Preserved Job Priority create/edit/detail/filter behavior from 2.3.0.
+- No SQL migration, Neon schema change, workspace reset or destructive operation is required.
+
 ## FiberOps 2.3.0 — Login Layout Regression Fix
 
 - Fixed unauthenticated Login, first-admin Setup, boot splash and forced password-change screens being constrained by the authenticated Horizon two-column `#app` grid.
 - Added an explicit `fiber-public-page` app state that restores full-viewport block layout for public/authentication screens and removes it when the authenticated workspace is rendered.
 - Rebuilt the login layout with explicit desktop two-column sizing and a centered single-column form for tablet/mobile widths; inputs remain fluid and do not overflow narrow screens.
-- Added regression tests covering boot/setup/login/password-reset state transitions and desktop/mobile login layout rules. Updated the app JavaScript cache key to `2.3.0.2`.
+- Added regression tests covering boot/setup/login/password-reset state transitions and desktop/mobile login layout rules. Updated the app JavaScript cache key to `2.3.0.3`.
 - No authentication API, credentials, permissions, workspace data, Neon storage or Render configuration was changed.
 
 ## FiberOps 2.3.0 — Market Intelligence & Smart Notifications
@@ -353,3 +364,16 @@
 - Added an intentional compact two-row tablet/phone header: brand and icon-only actions above, Search centered below; no overlap with page content.
 - Reworked the Admin Panel user directory into responsive labeled employee cards on phones, wrapped user actions, and stacked the Add New User ID/Initials fields.
 - Kept the protected Admin Audit Trail separately scrollable and preserved shift schedule times behind name-only shift labels.
+
+### Job Priority support
+- Added independent Job Priority selection (Critical, High, Medium, Low, Normal) when creating and editing jobs.
+- Added a manager-only Job Priority control in Job Details and visible priority badges in List/Card views.
+- Corrected the Job Priority filter to filter the job-level priority rather than task priorities.
+- Admin/Moderator-only server validation and Activity Log auditing protect priority changes. Existing jobs without a stored priority default to Normal; no database migration or reset is required.
+
+
+## 2.3.1 — Chart Hover Accuracy and Delivered Job Label
+- Corrected horizontal dashboard bar chart interaction so the hovered bar identifies its exact job rather than another row at a similar x-position.
+- Bound job chart tooltip and drill-down identity to stable job IDs.
+- Displayed legacy job status `Completed` as `Delivered` in job-facing UI, Dashboard status chart, monitoring output and Excel exports while preserving the existing persisted value and activity-event contract.
+- Kept Task status `Completed` unchanged.

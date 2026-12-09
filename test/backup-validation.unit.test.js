@@ -140,3 +140,36 @@ test('full workspace backup preserves smart reminder history after its related j
   });
   assert.equal(validateBackupData(db, 'usr-admin'), null);
 });
+
+
+test('job priority is accepted in backups and invalid job priority is rejected', () => {
+  const db = goodBackup();
+  db.jobs[0].priority = 'Critical';
+  assert.equal(validateBackupData(db, 'usr-admin'), null);
+  const invalid = goodBackup();
+  invalid.jobs[0].priority = 'Urgent';
+  assert.match(validateBackupData(invalid, 'usr-admin'), /invalid job record/i);
+  const nullPriority = goodBackup();
+  nullPriority.jobs[0].priority = null;
+  assert.match(validateBackupData(nullPriority, 'usr-admin'), /invalid job record/i);
+});
+
+test('legacy backups without job priority remain compatible and default to Normal', () => {
+  const db = goodBackup();
+  delete db.jobs[0].priority;
+  assert.equal(validateBackupData(db, 'usr-admin'), null);
+});
+
+
+test('full workspace backups preserve valid per-user Jobs & Tasks column preferences and reject malformed or orphaned preferences', () => {
+  const db = goodBackup();
+  const preferences = { jobsListColumns: { version: 1, order: ['project','location','hub','infinium','clli','dueDate','priority','status','progress','team','actions'], visible: ['project','location','hub','infinium','clli','actions'] } };
+  db.userPreferences = { 'usr-admin': preferences };
+  assert.equal(validateBackupData(db, 'usr-admin'), null);
+  const invalidColumn = structuredClone(db);
+  invalidColumn.userPreferences['usr-admin'].jobsListColumns.visible.push('not-a-column');
+  assert.match(validateBackupData(invalidColumn, 'usr-admin'), /invalid Jobs & Tasks column preferences/i);
+  const orphaned = structuredClone(db);
+  orphaned.userPreferences['usr-removed'] = preferences;
+  assert.match(validateBackupData(orphaned, 'usr-admin'), /view preferences for an unavailable employee account/i);
+});

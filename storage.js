@@ -12,6 +12,7 @@ function emptyDB() {
     schemaVersion: 2,
     revision: 0,
     users: [],
+    userPreferences: {},
     jobs: [],
     activityLogs: [],
     adminAuditLogs: [],
@@ -31,6 +32,7 @@ function normalizeDB(value) {
   for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'assignmentNotifications', 'notifications', 'forecastPlans', 'guidelines', 'sessions']) {
     if (!Array.isArray(db[key])) db[key] = [];
   }
+  if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) db.userPreferences = {};
   db.revision = Number.isFinite(Number(db.revision)) ? Number(db.revision) : 0;
   db.schemaVersion = 2;
   return db;

@@ -30,6 +30,7 @@ const SESSION_COOKIE = 'fiberops_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
 const TASK_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
+const JOB_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed']);
 const ROLES = new Set(['Admin', 'Moderator', 'User']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
@@ -85,6 +86,7 @@ function publicState(db, viewer = null) {
   return {
     revision: db.revision,
     users: db.users.map(publicUser),
+    viewPreferences: viewer && db.userPreferences && db.userPreferences[viewer.id] ? db.userPreferences[viewer.id] : {},
     jobs: db.jobs,
     activityLogs: activityLogsForViewer(db.activityLogs, viewer),
     ...(viewer && viewer.role === 'Admin' ? { adminAuditLogs: Array.isArray(db.adminAuditLogs) ? db.adminAuditLogs.slice(0, 500) : [] } : {}),
@@ -271,7 +273,7 @@ function validateIncomingState(db, incoming, actor) {
 
   const admin = actor.role === 'Admin';
   const manager = admin || actor.role === 'Moderator';
-  const jobFields = new Set(['id', 'state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'status', 'createdBy', 'createdAt', 'archivedAt', 'tasks']);
+  const jobFields = new Set(['id', 'state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'status', 'priority', 'createdBy', 'createdAt', 'archivedAt', 'tasks']);
   const taskFields = new Set(['id', 'category', 'subgroup', 'name', 'status', 'filePath', 'note', 'updatedBy', 'updatedAt', 'locked', 'assignedTo', 'priority', 'archivedAt', 'dueDate', 'dependsOn']);
   const attendanceFields = new Set(['id', 'userId', 'userName', 'shift', 'date', 'punchIn', 'punchOut', 'workedHours', 'scheduledHours', 'overtimeHours', 'overtimeStartedAt', 'overtimeExtensionAcknowledgedAt']);
   const oldJobs = new Map(db.jobs.map(j => [j.id, j]));
@@ -281,6 +283,7 @@ function validateIncomingState(db, incoming, actor) {
   for (const oldJob of db.jobs) if (!newJobs.has(oldJob.id)) return 'Jobs cannot be deleted through this action.';
 
   for (const job of incoming.jobs) {
+    if (job && job.priority === undefined) job.priority = 'Normal';
     if (!job || !safeString(job.id, 100) || !/^[A-Za-z0-9_-]+$/.test(job.id) || Object.keys(job).some(k => !jobFields.has(k)) || !safeString(job.projectNumber, 100) || !job.projectNumber.trim() || !Array.isArray(job.tasks) || job.tasks.length > 200) return 'A job contains invalid or unsupported fields.';
     for (const field of ['state', 'cityName', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'createdBy', 'createdAt']) {
       if (!safeString(job[field] || '', field === 'inputDataPath' || field === 'outputFilePath' ? 4000 : 200)) return `Invalid job field: ${field}.`;
@@ -289,6 +292,7 @@ function validateIncomingState(db, incoming, actor) {
     if (!old) {
       if (!manager) return 'Only Admin or Moderator can create jobs.';
       if (!JOB_STATUSES.has(job.status) || job.status === 'Completed') return 'A new job cannot be created as Completed. Change its status to Completed when it is actually submitted so the delivery date is recorded.';
+      if (!JOB_PRIORITIES.has(job.priority)) return 'Job priority must be Normal, Low, Medium, High or Critical.';
       if (db.jobs.some(j => j.projectNumber.toLowerCase() === String(job.projectNumber).toLowerCase())) return `Project number ${job.projectNumber} already exists.`;
       if (!incoming.activityLogs.some(log => log && log.action === 'Job Created' && log.projectNumber === job.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Creating a job requires a Job Created activity log.';
     } else {
@@ -297,6 +301,11 @@ function validateIncomingState(db, incoming, actor) {
       if (metadataChanged && !manager) return 'Only Admin or Moderator can edit job details.';
       if (old.projectNumber.toLowerCase() !== job.projectNumber.toLowerCase() && db.jobs.some(j => j.id !== job.id && j.projectNumber.toLowerCase() === job.projectNumber.toLowerCase())) return `Project number ${job.projectNumber} already exists.`;
       if (old.status !== job.status && (!manager || !JOB_STATUSES.has(job.status))) return 'Only Admin or Moderator can change job status.';
+      const previousJobPriority = old.priority || 'Normal';
+      const incomingJobPriority = job.priority;
+      if (!JOB_PRIORITIES.has(incomingJobPriority)) return 'Job priority must be Normal, Low, Medium, High or Critical.';
+      if (previousJobPriority !== incomingJobPriority && !manager) return 'Only Admin or Moderator can change job priority.';
+      if (previousJobPriority !== incomingJobPriority && !incoming.activityLogs.some(log => log && log.action === 'Job Priority Updated' && log.projectNumber === job.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Changing job priority requires a Job Priority Updated activity log.';
       if (old.outputFilePath !== job.outputFilePath && !safeString(job.outputFilePath || '', 4000)) return 'Invalid job output path.';
       if (old.status !== job.status && !incoming.activityLogs.some(log => log && log.action === 'Job Status Updated' && log.projectNumber === old.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Changing job status requires a Job Status Updated activity log.';
       if (old.outputFilePath !== job.outputFilePath && !incoming.activityLogs.some(log => log && log.action === 'Job Output Path Updated' && log.projectNumber === old.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Changing the output path requires an activity log.';
@@ -697,6 +706,32 @@ app.post('/api/my/guidelines/favorite', requireAuth, asyncRoute(async (req, res)
   res.json({ ok: true, added, state: publicState(req.auth.db, user) });
 }));
 
+// Each employee's Jobs & Tasks list layout is stored server-side so it follows them across browsers and devices.
+const JOB_LIST_COLUMN_IDS = ['project', 'location', 'hub', 'infinium', 'clli', 'dueDate', 'priority', 'status', 'progress', 'team', 'actions'];
+app.put('/api/me/preferences/jobs-list-columns', requireAuth, asyncRoute(async (req, res) => {
+  const body = req.body || {};
+  const order = body.order;
+  const visible = body.visible;
+  const allowed = new Set(JOB_LIST_COLUMN_IDS);
+  if (!Array.isArray(order) || order.length !== JOB_LIST_COLUMN_IDS.length || new Set(order).size !== JOB_LIST_COLUMN_IDS.length || order.some(id => !allowed.has(id))) {
+    return res.status(400).json({ ok: false, error: 'The column order is invalid. Refresh the page and try again.' });
+  }
+  if (!Array.isArray(visible) || visible.length < 2 || new Set(visible).size !== visible.length || visible.some(id => !allowed.has(id)) || !visible.includes('project') || !visible.includes('actions')) {
+    return res.status(400).json({ ok: false, error: 'Project and Actions must remain visible; choose at least those two columns.' });
+  }
+  const db = readDB();
+  const actor = activeSessionUser(db, req.auth.session.tokenHash);
+  if (!actor) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
+  if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) db.userPreferences = {};
+  const previous = db.userPreferences[actor.id] && typeof db.userPreferences[actor.id] === 'object' ? db.userPreferences[actor.id] : {};
+  const jobsListColumns = { version: 1, order: [...order], visible: [...visible], updatedAt: new Date().toISOString() };
+  db.userPreferences[actor.id] = { ...previous, jobsListColumns };
+  db.revision += 1;
+  await writeDB(db);
+  emitStateSync(db);
+  res.json({ ok: true, preferences: db.userPreferences[actor.id], revision: db.revision });
+}));
+
 app.get('/api/guidelines', requireAuth, (req, res) => {
   const db = req.auth.db;
   res.json({ ok: true, guidelines: Array.isArray(db.guidelines) ? db.guidelines : [] });
@@ -992,6 +1027,7 @@ app.delete('/api/users/:id', requireAuth, requireRole('Admin'), asyncRoute(async
   }
   appendActivity(db, req.auth.user, 'User Removed', 'Admin', `${target.name} (${target.employeeId})`, target.role, 'Removed', '', 'Account removed; historical activity retained.');
   db.users = db.users.filter(u => u.id !== target.id);
+  if (db.userPreferences && typeof db.userPreferences === 'object' && !Array.isArray(db.userPreferences)) delete db.userPreferences[target.id];
   db.assignmentNotifications = (db.assignmentNotifications || []).filter(item => item.userId !== target.id);
   db.notifications = (db.notifications || []).filter(item => item.userId !== target.id);
   db.sessions = db.sessions.filter(s => s.userId !== target.id);
@@ -1110,6 +1146,8 @@ app.post('/api/admin/data/:type/restore', requireAuth, requireRole('Admin'), asy
     restored.users = clone(data.users);
     restored.attendanceLogs = clone(data.attendanceLogs);
     const restoredUsers = new Map(restored.users.map(user => [user.id, user]));
+    const retainedPreferences = Object.fromEntries(Object.entries(current.userPreferences || {}).filter(([userId]) => restoredUsers.has(userId)));
+    restored.userPreferences = { ...retainedPreferences, ...clone(data.userPreferences || {}) };
     let unassignedCount = 0;
     for (const job of restored.jobs) {
       for (const task of job.tasks || []) {
@@ -1246,6 +1284,7 @@ app.post('/api/admin/cleanup', requireAuth, requireRole('Admin'), asyncRoute(asy
     const removedIds = new Set(db.users.filter(user => user.id !== admin.id).map(user => user.id));
     const removedCount = removedIds.size;
     db.users = db.users.filter(user => user.id === admin.id);
+    db.userPreferences = Object.fromEntries(Object.entries(db.userPreferences || {}).filter(([userId]) => userId === admin.id));
     db.attendanceLogs = db.attendanceLogs.filter(log => log.userId === admin.id);
     db.assignmentNotifications = db.assignmentNotifications.filter(item => item.userId === admin.id);
     db.notifications = (db.notifications || []).filter(item => item.userId === admin.id);

@@ -3,6 +3,7 @@
 const ROLES = new Set(['Admin', 'Moderator', 'User']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed']);
+const JOB_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
 const { validateForecastPlans } = require('./forecast-planning');
 const text = (v, max = 4000, required = false) => typeof v === 'string' && v.length <= max && (!required || Boolean(v.trim()));
@@ -43,6 +44,17 @@ function validateBackupData(db, currentAdminId) {
     return 'Backup contains duplicate user, job, activity, attendance or notification IDs.';
   }
 
+  if (db.userPreferences !== undefined) {
+    if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) return 'Backup contains invalid user view preferences.';
+    const allowedJobColumns = new Set(['project','location','hub','infinium','clli','dueDate','priority','status','progress','team','actions']);
+    for (const [userId, preferences] of Object.entries(db.userPreferences)) {
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(userId) || !preferences || typeof preferences !== 'object' || Array.isArray(preferences)) return 'Backup contains invalid user view preferences.';
+      const columns = preferences.jobsListColumns;
+      if (columns === undefined) continue;
+      if (!columns || columns.version !== 1 || !Array.isArray(columns.order) || columns.order.length !== allowedJobColumns.size || new Set(columns.order).size !== allowedJobColumns.size || columns.order.some(id => !allowedJobColumns.has(id)) || !Array.isArray(columns.visible) || columns.visible.length < 2 || new Set(columns.visible).size !== columns.visible.length || columns.visible.some(id => !allowedJobColumns.has(id)) || !columns.visible.includes('project') || !columns.visible.includes('actions') || (columns.updatedAt && !validDate(columns.updatedAt))) return 'Backup contains invalid Jobs & Tasks column preferences.';
+    }
+  }
+
   const users = new Map();
   const employeeIds = new Set();
   for (const user of db.users) {
@@ -56,12 +68,13 @@ function validateBackupData(db, currentAdminId) {
     if (typeof user.passwordHash !== 'string' || typeof user.passwordSalt !== 'string') return 'Backup contains an account without password credentials.';
     users.set(user.id, user);
   }
+  if (db.userPreferences && Object.keys(db.userPreferences).some(userId => !users.has(userId))) return 'Backup contains view preferences for an unavailable employee account.';
   if (!db.users.some(user => user.role === 'Admin' && user.enabled !== false)) return 'Backup must contain at least one enabled Admin account.';
   if (!db.users.some(user => user.id === currentAdminId && user.role === 'Admin' && user.enabled !== false)) return 'Backup must contain the currently signed-in Admin account.';
 
   const projectNumbers = new Set();
   for (const job of db.jobs) {
-    if (!job || !validId(job.id) || !text(job.projectNumber, 100, true) || !JOB_STATUSES.has(job.status) || !Array.isArray(job.tasks) || job.tasks.length > 200) return 'Backup contains an invalid job record.';
+    if (!job || !validId(job.id) || !text(job.projectNumber, 100, true) || !JOB_STATUSES.has(job.status) || !JOB_PRIORITIES.has(job.priority === undefined ? 'Normal' : job.priority) || !Array.isArray(job.tasks) || job.tasks.length > 200) return 'Backup contains an invalid job record.';
     const project = job.projectNumber.trim().toLowerCase();
     if (projectNumbers.has(project)) return `Backup contains duplicate project number ${job.projectNumber}.`;
     projectNumbers.add(project);

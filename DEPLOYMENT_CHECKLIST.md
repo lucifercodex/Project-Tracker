@@ -1,3 +1,14 @@
+## 2.3.1 Personal Jobs & Tasks Column Layout acceptance checks
+- Sign in as two different users; confirm each receives their own default Jobs & Tasks List View layout.
+- In the Columns manager, show/hide optional fields and rearrange Project, Location, HUB, INFINIUM, CLLI and other fields using drag-and-drop.
+- On a phone, use Move Up / Move Down controls and confirm the same arrangement can be saved without desktop drag support.
+- Confirm Project and Actions cannot be hidden.
+- Save a layout, sign out and sign back in; confirm the exact order and visible fields are restored.
+- Sign in as the same employee from another browser/device; confirm the saved layout follows that account. Sign in as a different employee; confirm their independent layout is not affected.
+- Download a Full Workspace Backup containing custom column preferences, restore it in an isolated test workspace and confirm preferences remain intact.
+- Restore a legacy backup without `userPreferences`; confirm Jobs & Tasks uses the default columns.
+- Confirm columns remain independent of Card View and do not affect job/task records or Job Priority values.
+
 ## Login screen regression acceptance checks
 - Open the site in a signed-out browser at desktop width. Confirm the branded welcome panel and sign-in panel both fit the viewport with no narrow left-column clipping.
 - At phone widths (320px, 360px, 390px and 430px), confirm the sign-in panel is centered, the employee ID/password fields and Sign In button fit, and the theme control remains reachable.
@@ -5,9 +16,9 @@
 - Sign in and confirm the normal Horizon sidebar/header layout is restored.
 - Repeat the login check in Light and Dark modes and after a hard refresh.
 
-# FiberOps Web v2.3.0 — Staging & Deployment Checklist
+# FiberOps Web v2.3.1 — Staging & Deployment Checklist
 
-This checklist is for validating the packaged v2.3.0 update before promoting it to the existing Render production service. Packaging does not itself constitute browser QA or production verification.
+This checklist is for validating the packaged v2.3.1 update before promoting it to the existing Render production service. Packaging does not itself constitute browser QA or production verification.
 
 
 ## 2.3.0 Market Intelligence acceptance checks
@@ -57,7 +68,7 @@ This checklist is for validating the packaged v2.3.0 update before promoting it 
 20. **Admin/data protection:** Test backups, restore preview/workflow, Guidelines-only cleanup, Activity Log cleanup, Admin audit safeguards and permissions in an isolated environment.
 
 ## Build and release checks
-21. Install the declared dependencies, then run `npm run check`, `npm run test:unit` and `npm test`. The current package build reported 209/209 passing unit/static tests. One HTTP integration test could not start because Express was declared but unavailable in the offline build environment; run the complete suite in a dependency-enabled CI/staging environment before production.
+21. Install the declared dependencies, then run `npm run check`, `npm run test:unit` and `npm test`. The current package build reported 226/226 passing unit/static tests. One HTTP integration test could not start because Express was declared but unavailable in the build environment (`Cannot find module 'express'`); run the complete suite in a dependency-enabled CI/staging environment before production.
 22. Perform browser-level QA on current Chromium/Firefox and at least one mobile browser or responsive emulator. Record screenshots for Light and Dark modes.
 23. Review all staging results before promoting the release to the existing Render service.
 
@@ -67,3 +78,11 @@ This checklist is for validating the packaged v2.3.0 update before promoting it 
 - Keep `DATABASE_URL` and `SETUP_KEY` unchanged.
 - Take and retain a Full Workspace Backup before deployment.
 - Production deployment must be a normal code update and should occur only after staging acceptance.
+
+
+## 2.3.1 chart and job status verification
+- In Dashboard → Job Wise, hover each segment on Job Progress by Project. Tooltip project number and the click drill-down must identify the same job row. Test jobs with similar progress totals and after live data refresh.
+- In Delivery Wise, hover each readiness bar and verify its project number and due date match the row.
+- Verify horizontal charts respond only when the pointer is over the intended bar segment.
+- Confirm job status appears as Delivered when the stored legacy value is Completed; selecting Delivered should preserve the existing delivery event and audit history. Task status Completed remains unchanged.
+- Verify Job Status Distribution and Excel exports use Delivered as the job-facing label.

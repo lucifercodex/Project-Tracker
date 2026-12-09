@@ -29,7 +29,7 @@ test('Interactive chart click handlers are supported and provide pointer feedbac
 });
 
 test('Job and task status charts drill into matching records', () => {
-  assert.match(app, /Jobs · \$\{status\}.*state\.jobs\.filter\(job => job\.status === status\)/);
+  assert.match(app, /const status = JOB_STATUSES\[active\.index\]; const label = jobStatusDisplayLabel\(status\); openMonitoringJobDrilldown\(`Jobs · \$\{label\}`,[\s\S]*?state\.jobs\.filter\(job => job\.status === status\)/);
   assert.match(app, /Tasks · \$\{status\}.*monitoringTaskRefs\(task => task\.status === status\)/);
   assert.match(app, /Doubt \/ Query': \['Have Doubt', 'Need Query Raise'\]/);
 });

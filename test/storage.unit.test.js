@@ -82,8 +82,12 @@ function temporaryDirectory() {
 test('workspace storage initializes persistent assignment notifications for existing Neon payloads', () => {
   assert.deepEqual(emptyDB().assignmentNotifications, []);
   assert.deepEqual(emptyDB().forecastPlans, []);
+  assert.deepEqual(emptyDB().userPreferences, {});
   assert.deepEqual(normalizeDB({ schemaVersion: 2 }).assignmentNotifications, []);
   assert.deepEqual(normalizeDB({ schemaVersion: 2 }).forecastPlans, []);
+  assert.deepEqual(normalizeDB({ schemaVersion: 2 }).userPreferences, {});
+  const saved = { usr1: { jobsListColumns: { version: 1, order: ['project','location','hub','infinium','clli','dueDate','priority','status','progress','team','actions'], visible: ['project','location','actions'] } } };
+  assert.deepEqual(normalizeDB({ schemaVersion: 2, userPreferences: saved }).userPreferences, saved);
 });
 
 test('local file storage keeps state across initialization and creates a backup', async t => {

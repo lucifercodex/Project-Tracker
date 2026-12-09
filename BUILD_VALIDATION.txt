@@ -1,27 +1,27 @@
-FiberOps Web Release 2.3.0 — Login Layout Regression Build Validation
+FiberOps Web Release 2.3.1 — Final Build Validation
 
-Scope
-- Fixes the authentication/public screen being constrained by the authenticated Horizon #app two-column grid.
-- Boot splash, Login, first-admin Setup and forced Password Change now enter fiber-public-page layout state.
-- Authenticated workspace rendering removes fiber-public-page and restores the Horizon grid.
-- Desktop login retains the branded two-column layout; widths up to 1023px use a centered single-column sign-in panel; small phones receive compact top padding and fluid input widths.
-- No authentication endpoint, credential logic, user permission, Neon data model, SQL migration, Render service configuration or production data was changed.
-
-Automated validation
+Automated checks
 - npm run check: PASSED.
-- npm run test:unit: 212 passed, 0 failed (includes 3 new login-layout regression tests).
-- npm test: 212 passed, 1 HTTP integration test could not start because Express is declared in package.json but is not installed in this offline build workspace (Cannot find module 'express'). The integration server did not start.
-- HTML parser: PASSED.
-- Inline CSS parser (tinycss2): PASSED, zero parse errors.
-- ZIP CRC/integrity: PASSED after assembly; the extracted package was rechecked.
+- npm run test:unit: 234 passed, 0 failed.
+- npm test: 234 passed; 1 HTTP integration test could not start because Express is declared in package.json but is not installed in this build environment (Cannot find module 'express'). The integration server did not start.
+- HTML parsing: PASSED.
+- CSS parsing: PASSED; zero syntax errors.
+- ZIP integrity: checked on final archive.
+- Tests are included in the release and can be rerun with the declared npm scripts.
+
+New chart/status regression coverage
+- Horizontal Job Progress and Delivery Readiness charts use exact-point hit-testing to avoid selecting a neighboring project row.
+- Job-specific chart datasets carry stable job IDs; tooltip titles and click drill-downs resolve jobs by ID rather than by a separate array index.
+- Legacy job status Completed is displayed as Delivered in the Job Status selector, status distribution chart, List/Card views, monitoring output and Excel exports.
+- Delivered remains backed by the existing persisted Completed value to preserve activity history, backups, restore validation and server-side status rules. Task-level Completed is unchanged.
 
 Not performed
-- Authenticated end-to-end login against a running FiberOps server.
-- Real-device Android/iOS browser verification. Chromium launch/navigation is blocked by the build environment's browser policy, so no live screenshot/browser QA is claimed.
+- Full authenticated browser QA against a dependency-enabled running server.
 - Render staging or live Neon production verification.
 
-Deployment and data safety
-- Web-only package; no Android APK.
-- No production database operation or schema migration was performed.
-- Preserve existing Render service, Neon project, DATABASE_URL and SETUP_KEY.
-- Take a Full Workspace Backup and verify login, first-admin setup (where applicable), forced password-change and authenticated workspace transition in staging before production.
+Compatibility and data safety
+- No database schema migration, workspace reset or destructive SQL operation.
+- Existing job records and activity history remain unchanged.
+- Existing job Completed status values are presented as Delivered; no bulk data conversion is performed.
+- Preserve the existing Render service, Neon project, DATABASE_URL and SETUP_KEY.
+- Take a Full Workspace Backup before deployment and validate chart hover/drill-down in staging.

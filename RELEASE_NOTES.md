@@ -1,3 +1,43 @@
+# FiberOps Web Release 2.3.1 — Personal Jobs & Tasks Column Layout
+
+## Jobs & Tasks List View columns
+- Split the combined job reference cell into independent **Project**, **Location**, **HUB**, **INFINIUM** and **CLLI** columns.
+- Added configurable columns for Due Date, Job Priority, Status, Progress, Team and Actions.
+- Added a **Columns** manager to show/hide optional columns and reorder the visible layout. Users can drag rows to reorder on desktop and use Move Up / Move Down controls on touch devices.
+- Project and Actions remain required columns so users can always identify and open a job.
+- Preferences are saved server-side per signed-in user in the existing workspace JSONB payload, restored on next login and available across that user's browsers/devices. Preferences are not stored only in localStorage.
+- Server validates allowed column IDs, uniqueness, order and mandatory visibility. Full-workspace backups include the preference map and restore validation checks its structure and user references. Older backups without preferences remain compatible and use the default layout.
+
+## Job Priority
+- Retains the independent job-level Priority feature from 2.3.0: create, edit, quick update, List/Card badges and filtering. Older jobs default to Normal.
+
+## Compatibility and deployment safety
+- Web-only; no Android package.
+- Uses the existing Neon JSONB workspace. No SQL migration, database reset, workspace recreation or destructive data action is included.
+- Preserve the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY`.
+- Take a Full Workspace Backup and validate in staging before production.
+
+## Verification results
+- `npm run check`: PASSED.
+- `npm run test:unit`: 226 passed, 0 failed.
+- `npm test`: 226 passed; 1 HTTP integration test could not start because Express is declared in `package.json` but is not installed in this offline build environment (`Cannot find module 'express'`). The integration server did not start.
+- Column preference tests cover required/optional columns, ordering, drag-and-drop, touch Move Up/Down controls, per-account server persistence, validation and backup/restore compatibility.
+- ZIP integrity and extracted-package checks: PASSED.
+- HTML/CSS parsing: PASSED.
+
+## Not performed
+- Full authenticated browser session against a dependency-enabled running server.
+- Render staging or live Neon production verification.
+
+## Deployment and data safety
+- Web-only release; no Android APK.
+- No SQL migration, workspace reset, production database operation or deployment was performed.
+- Existing jobs/users remain unchanged; legacy workspaces and backups without `userPreferences` continue to use the default column layout.
+- Preserve the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY`.
+- Take a Full Workspace Backup before deployment and test two separate employee accounts, cross-device preference restoration, backup/restore and list/card switching in staging.
+
+---
+
 # FiberOps Web Release 2.3.0 — Horizon Workspace Redesign
 
 ## Login screen regression correction
@@ -102,3 +142,21 @@ The Horizon workspace uses a two-column CSS grid on the root `#app` element. Pub
 - No database schema migration, workspace reset, destructive SQL or production data operation is included. Existing Neon JSONB storage is retained.
 - The scheduler assumes the Render service runs a single application instance (`numInstances: 1`), as configured in `render.yaml`; do not increase instance count without adding distributed scheduler locking.
 - Web-only release; no Android APK is included.
+
+### Job Priority support
+- Added independent Job Priority selection (Critical, High, Medium, Low, Normal) when creating and editing jobs.
+- Added a manager-only Job Priority control in Job Details and visible priority badges in List/Card views.
+- Corrected the Job Priority filter to filter the job-level priority rather than task priorities.
+- Admin/Moderator-only server validation and Activity Log auditing protect priority changes. Existing jobs without a stored priority default to Normal; no database migration or reset is required.
+
+
+## Chart Accuracy and Delivered Status Display
+- Fixed horizontal Job Progress and Delivery Readiness chart hover targeting. Horizontal bars now use exact-point hit testing rather than the shared index/x interaction, preventing a nearby row from being selected when projects have similar bar lengths.
+- Added stable job IDs to every job-specific chart dataset. Tooltip titles and click drill-downs resolve the source job by ID instead of assuming that a chart index still matches an independently sorted jobs array.
+- Job status **Completed** is now displayed as **Delivered** in the Job Status selector, Job Status Distribution chart, List/Card views, monitoring reports and Excel exports. Choosing Delivered writes the existing Completed value for backward compatibility with delivery history, backup validation, and older workspaces; task statuses continue to use Completed.
+- No database schema migration, job rewrite or production data conversion is required.
+
+## Additional Verification
+- `npm run check`: PASSED.
+- `npm run test:unit`: 234 passed, 0 failed.
+- Added regressions for horizontal chart hit-testing, stable job-ID tooltip/click mapping, job-status Delivered labels and Excel export labels.

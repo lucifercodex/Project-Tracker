@@ -1,4 +1,4 @@
-# FiberOps Task Logger — v2.3.0 (Web-only)
+# FiberOps Task Logger — v2.3.1 (Web-only)
 
 ## v2.3.0 — Market Intelligence & Smart Notifications
 
@@ -396,3 +396,13 @@ The Admin Data Management panel now has a clean light-theme visual treatment whi
 - Sundays and the first and third Saturdays are highlighted red as holidays, but remain enabled for job planning and delivery.
 - Forecast and calendar surfaces have explicit light/dark theme styling. Full workspace backup controls remain available above the separate Project Data and User Data download/restore/clean sections.
 - The app loads `public/calendar-utils.js` before `public/app.js`; do not remove this helper from deployment packages.
+
+### Job Priority support
+- Added independent Job Priority selection (Critical, High, Medium, Low, Normal) when creating and editing jobs.
+- Added a manager-only Job Priority control in Job Details and visible priority badges in List/Card views.
+- Corrected the Job Priority filter to filter the job-level priority rather than task priorities.
+- Admin/Moderator-only server validation and Activity Log auditing protect priority changes. Existing jobs without a stored priority default to Normal; no database migration or reset is required.
+
+
+### Job delivery status display
+Job records historically stored with status `Completed` are displayed to users as **Delivered** in Job Status selectors, job cards/lists, the Job Status Distribution chart, monitoring output and Excel exports. The UI selection labelled Delivered continues to submit the legacy `Completed` value so existing delivery history, backups and server validation remain compatible. Task-level `Completed` is unchanged.
