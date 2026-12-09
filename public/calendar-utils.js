@@ -62,6 +62,39 @@ function calendarHolidayLabel(dateKey) {
   return null;
 }
 
-const api = { splitWeeklyTargetByDay, calendarHolidayLabel, validDateKey, addDays };
+
+/**
+ * Return one current delivery event per job, only when the job's present
+ * job-level status is explicitly Delivered. A historical Delivered transition
+ * must stop contributing to live delivery totals as soon as the job is reopened
+ * or moved to another status. Activity history itself remains untouched.
+ */
+function currentDeliveredJobLogs(logs = [], jobs = []) {
+  if (!Array.isArray(logs) || !Array.isArray(jobs)) return [];
+  const jobsByProject = new Map();
+  for (const job of jobs) {
+    const key = String(job?.projectNumber || '').trim().toLocaleLowerCase();
+    if (key) jobsByProject.set(key, job);
+  }
+
+  const latestByJob = new Map();
+  for (const log of logs) {
+    if (!log || log.action !== 'Job Status Updated' || log.newStatus !== 'Delivered' || (log.taskName && log.taskName !== 'Job Level')) continue;
+    const key = String(log.projectNumber || '').trim().toLocaleLowerCase();
+    const job = jobsByProject.get(key);
+    if (!job || job.status !== 'Delivered') continue;
+    const timestamp = Date.parse(log.timestamp || '');
+    if (!Number.isFinite(timestamp)) continue;
+    const jobKey = String(job.id || key);
+    const previous = latestByJob.get(jobKey);
+    if (!previous || timestamp > previous.timestamp) latestByJob.set(jobKey, { log, timestamp });
+  }
+
+  return [...latestByJob.values()]
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .map(item => item.log);
+}
+
+const api = { splitWeeklyTargetByDay, calendarHolidayLabel, validDateKey, addDays, currentDeliveredJobLogs };
 if (typeof window !== 'undefined') window.FiberOpsCalendarUtils = api;
 if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -7,7 +7,7 @@ const app = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-test('2.3.2 uses Aurora login appearance with real FiberOps authentication', () => {
+test('2.3.4 uses Aurora login appearance with real FiberOps authentication', () => {
   assert.match(app, /fiber-aurora-login/);
   assert.match(app, /fiber-login-employee/);
   assert.match(app, /fiber-login-password/);
@@ -34,7 +34,7 @@ test('Jobs & Tasks no longer renders Saved Views or Save View controls', () => {
   assert.match(app, /id="job-list-priority-filter"/);
 });
 
-test('release version and cache-busting are consistent at 2.3.2', () => {
-  assert.equal(pkg.version, '2.3.2');
-  assert.match(html, /app\.js\?v=2\.3\.2/);
+test('release version and cache-busting are consistent at 2.3.4', () => {
+  assert.equal(pkg.version, '2.3.4');
+  assert.match(html, /app\.js\?v=2\.3\.4/);
 });

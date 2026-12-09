@@ -40,15 +40,18 @@ test('calendar date and week validators use real Gregorian dates and Monday week
   assert.equal(isMonday('2027-01-03'), false);
 });
 
-test('delivery event extraction preserves each Completed transition and due-date snapshot', () => {
+test('only explicit Delivered job status transitions create delivery events', () => {
   const logs = [
     { id: 'a1', action: 'Job Status Updated', taskName: 'Job Level', newStatus: 'Completed', timestamp: '2026-12-29T10:00:00.000Z', projectNumber: 'P-1', userName: 'Adarsh', note: 'Due date at delivery: 2026-12-28' },
     { id: 'a2', action: 'Job Status Updated', taskName: 'Job Level', newStatus: 'Production In Progress', timestamp: '2026-12-30T10:00:00.000Z', projectNumber: 'P-1', userName: 'Adarsh', note: '' },
-    { id: 'a3', action: 'Job Status Updated', taskName: 'Job Level', newStatus: 'Completed', timestamp: '2027-01-02T10:00:00.000Z', projectNumber: 'P-1', userName: 'Adarsh', note: 'Due date at delivery: 2027-01-05' },
-    { id: 'a4', action: 'Task Completed', taskName: 'EOP Line', newStatus: 'Completed', timestamp: '2027-01-02T10:00:00.000Z', projectNumber: 'P-1' }
+    { id: 'a3', action: 'Job Status Updated', taskName: 'Job Level', newStatus: 'Delivered', timestamp: '2027-01-02T10:00:00.000Z', projectNumber: 'P-1', userName: 'Adarsh', note: 'Due date at delivery: 2027-01-05' },
+    { id: 'a4', action: 'Task Completed', taskName: 'EOP Line', newStatus: 'Completed', timestamp: '2027-01-02T10:00:00.000Z', projectNumber: 'P-1' },
+    { id: 'a5', action: 'Job Status Updated', taskName: 'Job Level', newStatus: 'Completed', timestamp: '2027-01-03T10:00:00.000Z', projectNumber: 'P-2', userName: 'Adarsh' }
   ];
-  const events = deliveryEventsFromLogs(logs);
-  assert.equal(events.length, 2);
-  assert.equal(events[0].dueDateAtDelivery, '2026-12-28');
-  assert.equal(events[1].dueDateAtDelivery, '2027-01-05');
+  const events = deliveryEventsFromLogs(logs, [{ id: 'job-1', projectNumber: 'P-1', status: 'Delivered' }, { id: 'job-2', projectNumber: 'P-2', status: 'Completed' }]);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].id, 'a3');
+  assert.equal(events[0].newStatus, 'Delivered');
+  assert.equal(events[0].dueDateAtDelivery, '2027-01-05');
+  assert.deepEqual(deliveryEventsFromLogs(logs, [{ id: 'job-1', projectNumber: 'P-1', status: 'Delivery Today' }]), [], 'a previously delivered job must not count after its current status changes');
 });

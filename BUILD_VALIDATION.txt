@@ -1,27 +1,32 @@
-FiberOps Web Release 2.3.2 — Final Build Validation
+FiberOps Web Release 2.3.4 — Build Validation
 
-Automated checks
+Source baseline: FiberOps-Neon-Free-v2.3.3.zip
+Release: FiberOps-Neon-Free-v2.3.4.zip
+
+Delivery-status correction
+- Live delivery events are included only when the current job record exists and its job-level status is exactly Delivered.
+- If a job was previously Delivered but has since been reopened or moved to another status (including Delivery Today or Completed), it is excluded from live Delivery Calendar, Forecast, Market Intelligence and Monitoring delivery counts.
+- Only the latest explicit Delivered transition is counted per currently Delivered job.
+- Historical Activity Log entries are preserved and not rewritten or deleted.
+- Dashboard delivery trend drill-down uses the same current-status-filtered set.
+- Task completion and job-level Completed do not constitute delivery.
+
+Checks
 - npm run check: PASSED.
-- npm run test:unit: 238 passed, 0 failed.
-- npm test: 238 passed; 1 HTTP integration test could not start because Express is declared in package.json but is not installed in this build environment (Cannot find module 'express'). The integration server did not start.
-- public/index.html HTML parsing: PASSED.
-- Standalone card-layout prototype HTML parsing: PASSED.
-- CSS parsing for both HTML files: PASSED; zero syntax errors.
-- Prototype inline JavaScript node --check: PASSED.
-- ZIP integrity: PASSED on final archive.
-- Extracted-package npm run check and npm run test:unit: PASSED after final archive extraction.
-
-Release 2.3.2 regression coverage
-- Aurora login visual uses the Employee ID/password form and real /api/auth/login endpoint.
-- Demo-only credentials, fake sign-up and simulated reset behavior from the supplied design sample are not included.
-- Guideline Add/Edit form and detail card have internal scroll regions, a bounded viewport height, fixed header/footer controls and corrected modal stacking.
-- Jobs & Tasks and per-job Task filters no longer render Saved Views or Save View controls.
-- Existing Jobs & Tasks filters and Columns control remain.
-- Personal Card Layout standalone HTML prototype uses animation-frame drag updates, eased snap/settle and resize transitions; invalid cards remain highlighted in red.
+- npm run test:unit: PASSED, 251/251 tests.
+- npm test: 251 passed; 1 HTTP integration test could not start because Express is not installed in this build environment (Cannot find module 'express'). The integration server did not start.
+- HTML parsing: PASSED.
+- CSS parsing: PASSED, no parse errors.
+- ZIP integrity: PASSED.
+- Extracted ZIP validation: PASSED.
 
 Not performed
-- Full HTTP integration test because Express could not be installed in this build environment.
-- Full authenticated browser QA against a dependency-enabled running server.
-- Real phone/tablet acceptance testing.
-- Render staging or live Neon production verification.
-- Production database operation or deployment.
+- Live authenticated browser testing against Render.
+- Neon production verification.
+- Deployment.
+
+Data safety
+- No SQL migration or schema change.
+- No workspace reset.
+- No production data was accessed or modified.
+- Existing Render service, Neon project and environment variables are unchanged.

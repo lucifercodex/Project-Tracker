@@ -31,7 +31,7 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
 const TASK_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const JOB_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
-const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed']);
+const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed', 'Delivered']);
 const ROLES = new Set(['Admin', 'Moderator', 'User']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
 
@@ -291,7 +291,7 @@ function validateIncomingState(db, incoming, actor) {
     const old = oldJobs.get(job.id);
     if (!old) {
       if (!manager) return 'Only Admin or Moderator can create jobs.';
-      if (!JOB_STATUSES.has(job.status) || job.status === 'Completed') return 'A new job cannot be created as Completed. Change its status to Completed when it is actually submitted so the delivery date is recorded.';
+      if (!JOB_STATUSES.has(job.status) || ['Completed', 'Delivered'].includes(job.status)) return 'A new job cannot be created directly as Completed or Delivered. Create the job first, then update its job status as work progresses and mark it Delivered only after formal delivery.';
       if (!JOB_PRIORITIES.has(job.priority)) return 'Job priority must be Normal, Low, Medium, High or Critical.';
       if (db.jobs.some(j => j.projectNumber.toLowerCase() === String(job.projectNumber).toLowerCase())) return `Project number ${job.projectNumber} already exists.`;
       if (!incoming.activityLogs.some(log => log && log.action === 'Job Created' && log.projectNumber === job.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Creating a job requires a Job Created activity log.';
@@ -463,11 +463,16 @@ function validateIncomingState(db, incoming, actor) {
         return previous.status !== next.status;
       });
       if (!matchedEntry) return `${log.action} activity must correspond to a job change.`;
-      if (log.action === 'Job Status Updated' && log.newStatus === 'Completed') {
+      if (log.action === 'Job Status Updated') {
         const [jobId, previousJob] = matchedEntry;
-        // Snapshot the due date on the server at the exact completion transition.
-        // Later edits to the job due date must not rewrite historical delivery performance.
-        log.note = `Due date at delivery: ${previousJob.dueDate || 'Unscheduled'}`;
+        const updatedJob = newJobs.get(jobId);
+        if (log.oldStatus !== previousJob.status || log.newStatus !== updatedJob.status) return 'Job Status Updated activity must match the exact previous and new job statuses.';
+        if (log.taskName && log.taskName !== 'Job Level') return 'Job status history must use the Job Level activity scope.';
+        if (log.newStatus === 'Delivered') {
+          // Snapshot the due date on the server at the exact explicit Delivered transition.
+          // Later edits to the job due date must not rewrite historical delivery performance.
+          log.note = `Due date at delivery: ${previousJob.dueDate || 'Unscheduled'}`;
+        }
       }
     }
     if (['Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated', 'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Task Priority Updated', 'Task Planning Updated', 'Task Archived', 'Task Restored'].includes(log.action)) {

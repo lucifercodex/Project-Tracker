@@ -1,3 +1,13 @@
+## 2.3.4 — Current Job Status Controls Live Delivery Counts
+
+- Fixed Delivery Calendar and Forecast counting a historical Delivered transition after the job had subsequently been moved back to another job status.
+- Live delivery events now require a matching current job record whose job-level status is exactly `Delivered`.
+- Only the latest explicit Delivered transition is counted per currently Delivered job, preventing duplicate job counts after reopen/re-deliver cycles.
+- Dashboard delivery trends and drill-downs use the same current-status-filtered delivery events.
+- Historical status transitions remain intact in Activity Logs; no activity history is deleted or rewritten.
+- Task completion and job-level `Completed` remain independent from delivery.
+- No database migration or workspace reset is required.
+
 ## FiberOps 2.3.2 — Aurora Login & Workspace Refinements
 
 - Replaced the split sign-in view with the Aurora-inspired centered glass login screen from the supplied HTML reference while retaining real FiberOps authentication, Employee ID/password, session creation, progress feedback and password-reset policy.
@@ -386,3 +396,11 @@
 - Bound job chart tooltip and drill-down identity to stable job IDs.
 - Displayed legacy job status `Completed` as `Delivered` in job-facing UI, Dashboard status chart, monitoring output and Excel exports while preserving the existing persisted value and activity-event contract.
 - Kept Task status `Completed` unchanged.
+
+
+## 2.3.3 — Explicit Job Delivery Status
+- Added a distinct job-level `Delivered` status. Job status `Completed` is no longer treated or labeled as Delivered.
+- All delivery counts, Market Intelligence metrics, monitoring reports/charts, delivery calendars, forecasts, risk/overdue rules, Smart Notification exclusions and CSV/Excel outputs now follow the job-level `Delivered` status only. Market Intelligence separates Completed-but-not-Delivered jobs from Active and Delivered.
+- Task-level `Completed` remains a task status and does not determine job delivery, even when every task in a job is complete.
+- Delivery events and due-date snapshots are recorded only for the explicit transition to `Delivered`; historical `Completed` job events are not counted as deliveries.
+- Added backup validation and regression coverage for the separate status values. Existing records are preserved without migration or automatic conversion. Job Details now explains the explicit delivery rule.

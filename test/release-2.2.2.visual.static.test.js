@@ -8,8 +8,8 @@ const app = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-test('2.3.2 FiberOps Horizon uses a collapsible sidebar workspace shell', () => {
-  assert.equal(pkg.version, '2.3.2');
+test('2.3.4 FiberOps Horizon uses a collapsible sidebar workspace shell', () => {
+  assert.equal(pkg.version, '2.3.4');
   assert.match(app, /fiber-app-header/);
   assert.match(app, /fiber-header-actions/);
   assert.match(app, /class=\"fiber-sidebar\"/);
@@ -30,16 +30,16 @@ test('2.3.2 FiberOps Horizon uses a collapsible sidebar workspace shell', () => 
   assert.match(html, /@media \(max-width: 900px\)/);
 });
 
-test('2.3.2 removes the global Quick Actions button and modal without removing task creation', () => {
+test('2.3.4 removes the global Quick Actions button and modal without removing task creation', () => {
   assert.doesNotMatch(app, /quick-actions-btn|openQuickActions|data-quick-action/);
   assert.match(app, /id="add-custom-task-btn"/);
   assert.match(app, /function openCreateTaskModal\(\)/);
   assert.match(app, /closest\('#add-custom-task-btn'\)/);
 });
 
-test('2.3.2 updates static asset cache keys and defines explicit light/dark tokens', () => {
-  assert.match(html, /app\.js\?v=2\.3\.2/);
-  assert.match(html, /calendar-utils\.js\?v=2\.3\.2/);
+test('2.3.4 updates static asset cache keys and defines explicit light/dark tokens', () => {
+  assert.match(html, /app\.js\?v=2\.3\.4/);
+  assert.match(html, /calendar-utils\.js\?v=2\.3\.4/);
   assert.match(html, /--fiber-page:/);
   assert.match(html, /html\[data-theme="dark"\] \{/);
   assert.match(html, /prefers-reduced-motion: reduce/);

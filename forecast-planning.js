@@ -6,6 +6,7 @@ const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const PLAN_FIELDS = new Set(['month', 'monthlyTarget', 'weeklyTargets', 'plannedJobs', 'updatedAt', 'updatedBy']);
 const WEEK_FIELDS = new Set(['weekStart', 'targetCount']);
 const JOB_FIELDS = new Set(['id', 'title', 'projectNumber', 'plannedDate', 'notes']);
+const { currentDeliveredJobLogs } = require('./public/calendar-utils');
 const { same } = require('./activity-history');
 
 function validDateOnly(value) {
@@ -62,9 +63,8 @@ function validateForecastPlans(plans, previousPlans = [], role = 'User') {
   return null;
 }
 
-function deliveryEventsFromLogs(logs = []) {
-  return (Array.isArray(logs) ? logs : [])
-    .filter(log => log && log.action === 'Job Status Updated' && log.newStatus === 'Completed' && (log.taskName === 'Job Level' || !log.taskName))
+function deliveryEventsFromLogs(logs = [], currentJobs = []) {
+  return currentDeliveredJobLogs(logs, currentJobs)
     .map(log => {
       const match = String(log.note || '').match(/Due date at delivery:\s*(\d{4}-\d{2}-\d{2}|Unscheduled)/i);
       return {
@@ -74,7 +74,7 @@ function deliveryEventsFromLogs(logs = []) {
         employee: log.userName || '',
         dueDateAtDelivery: match ? (match[1] === 'Unscheduled' ? '' : match[1]) : '',
         oldStatus: log.oldStatus || '',
-        newStatus: 'Completed'
+        newStatus: 'Delivered'
       };
     });
 }

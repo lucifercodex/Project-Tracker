@@ -159,13 +159,14 @@
       'Delivery Today',
       'In Query',
       'Hold By Client',
-      'Completed'
+      'Completed',
+      'Delivered'
     ];
 
-    // Jobs persisted with the historical Completed status are delivered jobs.
-    // Keep the stored value for backward compatibility, but present it consistently as Delivered.
+    // Delivery is a distinct job-level status. Completing tasks or marking a job
+    // Completed does not count as delivery; only the explicit Delivered status does.
     function jobStatusDisplayLabel(status) {
-      return status === 'Completed' ? 'Delivered' : (status || 'Not Started');
+      return status || 'Not Started';
     }
 
     const TASK_STATUSES = [
@@ -690,7 +691,7 @@
         if (!metrics.has(name)) metrics.set(name, { name, employeeId: '', role: log.userRole || '', updates: 0, completed: 0, queries: 0, lastActive: '' });
         const item = metrics.get(name);
         if (/Task|Query|Doubt|Job Status|File Path/i.test(log.action || '')) item.updates += 1;
-        if (log.action === 'Task Completed' || log.newStatus === 'Completed') item.completed += 1;
+        if (log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')) item.completed += 1;
         if (['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || ['Doubt Raised', 'Query Raised'].includes(log.action)) item.queries += 1;
         if (Date.parse(log.timestamp || '') > Date.parse(item.lastActive || '')) item.lastActive = log.timestamp;
       });
@@ -715,7 +716,8 @@
         'In Query': 'bg-orange-50 text-orange-800 border-orange-300',
         'Delivery Today': 'bg-purple-50 text-purple-700 border-purple-200',
         'Hold By Client': 'bg-rose-50 text-rose-700 border-rose-200',
-        'Completed': 'bg-emerald-50 text-emerald-700 border-emerald-200'
+        'Completed': 'bg-indigo-50 text-indigo-700 border-indigo-200',
+        'Delivered': 'bg-emerald-50 text-emerald-700 border-emerald-200'
       };
       return map[status] || 'bg-slate-100 text-slate-700 border-slate-200';
     }
@@ -880,13 +882,13 @@
               <input name="inputDataPath" required placeholder="\\\\NAS01\\Input\\State-City\\PRJ_Raw" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono" />
             </div>
             <div class="sm:col-span-2">
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Job Completed / Output File Path (Optional)</label>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Job Output File Path (Optional)</label>
               <input name="outputFilePath" placeholder="\\\\NAS01\\Projects\\State-City\\PRJ_Output" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Initial Job Status</label>
               <select name="status" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                ${JOB_STATUSES.filter(s => s !== 'Completed').map(s => `<option value="${s}">${s}</option>`).join('')}
+                ${JOB_STATUSES.filter(s => !['Completed', 'Delivered'].includes(s)).map(s => `<option value="${s}">${s}</option>`).join('')}
               </select>
             </div>
             <div>
@@ -1541,7 +1543,7 @@
       input.oninput=draw; input.focus();
     }
     function riskForJob(job, today = isoDaysOffset(0)) {
-      if (!job || job.status === 'Completed' || !job.dueDate) return 'None';
+      if (!job || job.status === 'Delivered' || !job.dueDate) return 'None';
       const left = Math.round((Date.parse(`${job.dueDate}T12:00:00`) - Date.parse(`${today}T12:00:00`)) / 86400000);
       if (left < 0) return 'Overdue';
       const tasks = job.tasks || []; const done = tasks.filter(task=>task.status==='Completed').length; const pct=tasks.length?done/tasks.length*100:0;
@@ -2286,7 +2288,7 @@
       const jobs = state.jobs || [];
       const tasks = jobs.flatMap(job => job.tasks || []);
       const totalJobs = jobs.length;
-      const deliveredJobs = jobs.filter(job => job.status === 'Completed').length;
+      const deliveredJobs = jobs.filter(job => job.status === 'Delivered').length;
       const completedTasks = tasks.filter(task => task.status === 'Completed').length;
       const doubtTasks = tasks.filter(task => ['Have Doubt', 'Need Query Raise'].includes(task.status)).length;
       const totalTasks = tasks.length;
@@ -3097,7 +3099,7 @@ function openGuidelineForm(id = null) {
           const matchAssignee = state.jobAssigneeFilter === 'All' || tasks.some(task=>task.assignedTo===state.jobAssigneeFilter);
           const matchPriority = state.jobPriorityFilter === 'All' || (j.priority || 'Normal') === state.jobPriorityFilter;
           const matchCategory = state.jobTaskCategoryFilter === 'All' || tasks.some(task=>task.category===state.jobTaskCategoryFilter);
-          const matchDue = state.jobDueFilter === 'All' || (state.jobDueFilter === 'No deadline' ? !due : state.jobDueFilter === 'Overdue' ? Boolean(due && due < today && j.status !== 'Completed') : state.jobDueFilter === 'Today' ? due === today : state.jobDueFilter === 'Upcoming' ? Boolean(due && due > today) : true);
+          const matchDue = state.jobDueFilter === 'All' || (state.jobDueFilter === 'No deadline' ? !due : state.jobDueFilter === 'Overdue' ? Boolean(due && due < today && j.status !== 'Delivered') : state.jobDueFilter === 'Today' ? due === today : state.jobDueFilter === 'Upcoming' ? Boolean(due && due > today) : true);
           return matchArchive && matchSt && matchQ && matchAssignee && matchPriority && matchCategory && matchDue;
         });
 
@@ -3249,6 +3251,7 @@ function openGuidelineForm(id = null) {
                   ${JOB_STATUSES.map(st => `<option value="${st}" ${selectedJob.status === st ? 'selected' : ''}>${jobStatusDisplayLabel(st)}</option>`).join('')}
                 </select>
               </div>
+              <p class="text-[10px] text-slate-500 mt-2">Delivery is recorded only when Job Status is explicitly set to Delivered. Completing every task or setting the job to Completed does not mark it as delivered.</p>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50 p-3 rounded-lg border border-slate-200/80 mb-3">
@@ -3484,7 +3487,7 @@ function openGuidelineForm(id = null) {
     }
 
     function deliveryBucketForJob(job, today = isoDaysOffset(0)) {
-      if (job.status === 'Completed') return 'Delivered';
+      if (job.status === 'Delivered') return 'Delivered';
       if (!job.dueDate) return 'Unscheduled';
       if (job.dueDate < today) return 'Overdue';
       if (job.dueDate === today) return 'Due Today';
@@ -3522,7 +3525,7 @@ function openGuidelineForm(id = null) {
       const totalTasks = allTasks.length;
       const completedTasks = allTasks.filter(task => task.status === 'Completed').length;
       const doubtTasks = allTasks.filter(task => ['Have Doubt', 'Need Query Raise'].includes(task.status)).length;
-      const deliveredJobs = jobs.filter(job => job.status === 'Completed').length;
+      const deliveredJobs = jobs.filter(job => job.status === 'Delivered').length;
       const completionPct = totalTasks ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
       let contentHtml = '';
@@ -3543,10 +3546,11 @@ function openGuidelineForm(id = null) {
       } else if (state.dashboardMode === 'market') {
         const today = isoDaysOffset(0);
         const marketMetrics = market => {
-          const delivered = market.jobs.filter(job => job.status === 'Completed').length;
-          const overdue = market.jobs.filter(job => job.status !== 'Completed' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today).length;
-          const active = market.jobs.length - delivered - overdue;
-          return { total: market.jobs.length, delivered, active, overdue };
+          const delivered = market.jobs.filter(job => job.status === 'Delivered').length;
+          const overdue = market.jobs.filter(job => job.status !== 'Delivered' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today).length;
+          const completedAwaitingDelivery = market.jobs.filter(job => job.status === 'Completed' && !(job.dueDate && job.dueDate < today)).length;
+          const active = market.jobs.filter(job => !['Delivered', 'Completed'].includes(job.status) && !(job.dueDate && job.dueDate < today)).length;
+          return { total: market.jobs.length, delivered, completedAwaitingDelivery, active, overdue };
         };
         const allMarketCount = marketGroups.length;
         const marketJobCount = filteredMarketGroups.reduce((sum, market) => sum + market.jobs.length, 0);
@@ -3581,12 +3585,12 @@ function openGuidelineForm(id = null) {
               <label class="text-[11px] font-semibold text-slate-600">Compare Market A<select id="market-compare-a" class="block w-full mt-1 rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white">${marketGroups.map(market=>option(market.key,`${market.name}, ${market.state}`,selectedCompareA)).join('') || '<option value="">No markets</option>'}</select></label>
               <label class="text-[11px] font-semibold text-slate-600">Compare Market B<select id="market-compare-b" class="block w-full mt-1 rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white">${option('','None',selectedCompareB)}${marketGroups.filter(market=>market.key!==selectedCompareA).map(market=>option(market.key,`${market.name}, ${market.state}`,selectedCompareB)).join('')}</select></label>
             </div>
-            <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 px-3 sm:px-4 pb-4">
-              ${[['Markets',filteredMarketGroups.length,'map-pinned','blue'],['Total Jobs',marketJobCount,'briefcase-business','slate'],['Delivered',filteredDeliveredCount,'package-check','emerald'],['Active',filteredActiveCount,'activity','blue'],['Overdue',filteredOverdueCount,'alarm-clock','rose']].map(([label,value,icon,color])=>`<div class="rounded-xl border border-slate-200 bg-slate-50/80 p-3"><div class="flex items-center justify-between gap-2"><span class="text-[11px] font-semibold text-slate-500">${label}</span><i data-lucide="${icon}" class="w-4 h-4 text-${color}-600"></i></div><p class="text-2xl font-bold text-slate-900 mt-1">${value}</p></div>`).join('')}
+            <div class="grid grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6 gap-3 px-3 sm:px-4 pb-4">
+              ${[['Markets',filteredMarketGroups.length,'map-pinned','blue'],['Total Jobs',marketJobCount,'briefcase-business','slate'],['Delivered',filteredDeliveredCount,'package-check','emerald'],['Completed · Awaiting Delivery',filteredMarketGroups.reduce((sum,market)=>sum+marketMetrics(market).completedAwaitingDelivery,0),'clipboard-check','indigo'],['Active',filteredActiveCount,'activity','blue'],['Overdue',filteredOverdueCount,'alarm-clock','rose']].map(([label,value,icon,color])=>`<div class="rounded-xl border border-slate-200 bg-slate-50/80 p-3"><div class="flex items-center justify-between gap-2"><span class="text-[11px] font-semibold text-slate-500">${label}</span><i data-lucide="${icon}" class="w-4 h-4 text-${color}-600"></i></div><p class="text-2xl font-bold text-slate-900 mt-1">${value}</p></div>`).join('')}
             </div>
             <div class="grid grid-cols-1 2xl:grid-cols-2 gap-4 px-3 sm:px-4 pb-4">
-              ${dashboardChartPanel('Monthly Market Delivery Trends', 'Delivered jobs per month, based on recorded Job Completed history', 'dash-market-trend', 'h-72 sm:h-80')}
-              <section class="fiber-chart-panel rounded-xl border border-slate-200 bg-white p-3 sm:p-4 min-w-0"><div class="mb-3"><h4 class="text-sm font-bold text-slate-900">Market-to-Market Comparison</h4><p class="text-[11px] text-slate-500 mt-1">Compare total, delivered, active and overdue projects.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[420px] text-xs"><thead class="text-slate-500 bg-slate-50"><tr><th class="text-left p-2.5">Market</th><th class="text-right p-2.5">Total</th><th class="text-right p-2.5">Delivered</th><th class="text-right p-2.5">Active</th><th class="text-right p-2.5">Overdue</th></tr></thead><tbody class="divide-y divide-slate-100">${comparisonRows.map(row=>`<tr><td class="p-2.5 font-semibold text-slate-800">${esc(row.market.name)}, ${esc(row.market.state)}</td><td class="p-2.5 text-right">${row.total}</td><td class="p-2.5 text-right text-emerald-700 font-bold">${row.delivered}</td><td class="p-2.5 text-right text-blue-700 font-semibold">${row.active}</td><td class="p-2.5 text-right text-rose-700 font-semibold">${row.overdue}</td></tr>`).join('') || '<tr><td colspan="5" class="p-5 text-center text-slate-500">Select markets to compare.</td></tr>'}</tbody></table></div></section>
+              ${dashboardChartPanel('Monthly Market Delivery Trends', 'Delivered jobs per month, based only on explicit job-level Delivered status history', 'dash-market-trend', 'h-72 sm:h-80')}
+              <section class="fiber-chart-panel rounded-xl border border-slate-200 bg-white p-3 sm:p-4 min-w-0"><div class="mb-3"><h4 class="text-sm font-bold text-slate-900">Market-to-Market Comparison</h4><p class="text-[11px] text-slate-500 mt-1">Compare total, delivered, completed-awaiting-delivery, active and overdue projects.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[420px] text-xs"><thead class="text-slate-500 bg-slate-50"><tr><th class="text-left p-2.5">Market</th><th class="text-right p-2.5">Total</th><th class="text-right p-2.5">Delivered</th><th class="text-right p-2.5">Completed · Awaiting Delivery</th><th class="text-right p-2.5">Active</th><th class="text-right p-2.5">Overdue</th></tr></thead><tbody class="divide-y divide-slate-100">${comparisonRows.map(row=>`<tr><td class="p-2.5 font-semibold text-slate-800">${esc(row.market.name)}, ${esc(row.market.state)}</td><td class="p-2.5 text-right">${row.total}</td><td class="p-2.5 text-right text-emerald-700 font-bold">${row.delivered}</td><td class="p-2.5 text-right text-indigo-700 font-semibold">${row.completedAwaitingDelivery}</td><td class="p-2.5 text-right text-blue-700 font-semibold">${row.active}</td><td class="p-2.5 text-right text-rose-700 font-semibold">${row.overdue}</td></tr>`).join('') || '<tr><td colspan="6" class="p-5 text-center text-slate-500">Select markets to compare.</td></tr>'}</tbody></table></div></section>
             </div>
             <div class="px-4 py-3 border-y border-slate-100 bg-slate-50/60 flex flex-wrap justify-between gap-2"><div><h4 class="text-sm font-bold text-slate-900">Market Job Directory</h4><p class="text-[11px] text-slate-500">${marketJobCount} projects across ${filteredMarketGroups.length} filtered markets · select a project number to open details.</p></div><span class="text-[11px] text-slate-500">${allMarketCount} markets overall</span></div>
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 p-3 sm:p-4">
@@ -3594,13 +3598,13 @@ function openGuidelineForm(id = null) {
                 const metrics = marketMetrics(market);
                 const marketLabel = `${market.name}, ${market.state}`;
                 return `<article class="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
-                  <div class="px-4 py-3 border-b border-slate-200/80"><div class="flex flex-wrap items-start justify-between gap-2"><div class="min-w-0"><h4 class="text-sm font-bold text-slate-900">${esc(marketLabel)}</h4><p class="text-[11px] text-slate-500 mt-0.5">${metrics.total} ${metrics.total === 1 ? 'job' : 'jobs'} in this market</p></div><span class="rounded-lg bg-blue-100 text-blue-800 px-2.5 py-1 text-xs font-bold">${metrics.total} Total</span></div><div class="grid grid-cols-3 gap-2 mt-3"><span class="rounded-lg bg-emerald-50 text-emerald-800 px-2 py-1.5 text-center text-[10px] font-bold">${metrics.delivered} Delivered</span><span class="rounded-lg bg-blue-50 text-blue-800 px-2 py-1.5 text-center text-[10px] font-bold">${metrics.active} Active</span><span class="rounded-lg bg-rose-50 text-rose-800 px-2 py-1.5 text-center text-[10px] font-bold">${metrics.overdue} Overdue</span></div></div>
-                  <div class="divide-y divide-slate-200/80">${market.jobs.slice().sort((a,b)=>String(a.projectNumber||'').localeCompare(String(b.projectNumber||''))).map(job => { const tasks = job.tasks || []; const done = tasks.filter(task => task.status === 'Completed').length; const pct = tasks.length ? Math.round(done / tasks.length * 100) : 0; const isOverdue = job.status !== 'Completed' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today; return `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><button type="button" data-monitor-open-job="${esc(job.id)}" class="text-xs font-bold text-blue-700 hover:underline text-left">${esc(job.projectNumber || 'Unnamed Job')}</button><p class="text-[11px] text-slate-500 mt-0.5">Hub ${esc(job.hubId || '—')} · Due ${esc(job.dueDate || 'Unscheduled')} · ${done}/${tasks.length} tasks</p></div><div class="flex items-center gap-2"><span class="text-[10px] font-semibold px-2 py-1 rounded-full border ${statusBadgeClass(job.status)}">${isOverdue ? 'Overdue' : esc(jobStatusDisplayLabel(job.status))}</span><span class="text-[11px] font-bold text-slate-600">${pct}%</span></div></div>`; }).join('')}</div>
+                  <div class="px-4 py-3 border-b border-slate-200/80"><div class="flex flex-wrap items-start justify-between gap-2"><div class="min-w-0"><h4 class="text-sm font-bold text-slate-900">${esc(marketLabel)}</h4><p class="text-[11px] text-slate-500 mt-0.5">${metrics.total} ${metrics.total === 1 ? 'job' : 'jobs'} in this market</p></div><span class="rounded-lg bg-blue-100 text-blue-800 px-2.5 py-1 text-xs font-bold">${metrics.total} Total</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3"><span class="rounded-lg bg-emerald-50 text-emerald-800 px-2 py-1.5 text-center text-[10px] font-bold">${metrics.delivered} Delivered</span><span class="rounded-lg bg-indigo-50 text-indigo-800 px-2 py-1.5 text-center text-[10px] font-bold">${metrics.completedAwaitingDelivery} Completed · Awaiting Delivery</span><span class="rounded-lg bg-blue-50 text-blue-800 px-2 py-1.5 text-center text-[10px] font-bold">${metrics.active} Active</span><span class="rounded-lg bg-rose-50 text-rose-800 px-2 py-1.5 text-center text-[10px] font-bold">${metrics.overdue} Overdue</span></div></div>
+                  <div class="divide-y divide-slate-200/80">${market.jobs.slice().sort((a,b)=>String(a.projectNumber||'').localeCompare(String(b.projectNumber||''))).map(job => { const tasks = job.tasks || []; const done = tasks.filter(task => task.status === 'Completed').length; const pct = tasks.length ? Math.round(done / tasks.length * 100) : 0; const isOverdue = job.status !== 'Delivered' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today; return `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><button type="button" data-monitor-open-job="${esc(job.id)}" class="text-xs font-bold text-blue-700 hover:underline text-left">${esc(job.projectNumber || 'Unnamed Job')}</button><p class="text-[11px] text-slate-500 mt-0.5">Hub ${esc(job.hubId || '—')} · Due ${esc(job.dueDate || 'Unscheduled')} · ${done}/${tasks.length} tasks</p></div><div class="flex items-center gap-2"><span class="text-[10px] font-semibold px-2 py-1 rounded-full border ${statusBadgeClass(job.status)}">${isOverdue ? 'Overdue' : esc(jobStatusDisplayLabel(job.status))}</span><span class="text-[11px] font-bold text-slate-600">${pct}%</span></div></div>`; }).join('')}</div>
                 </article>`;
               }).join('')}
               ${filteredMarketGroups.length === 0 ? '<div class="col-span-full py-12 text-center text-sm text-slate-500">No jobs match the selected State / Market filters.</div>' : ''}
             </div>
-            <div class="px-4 py-3 border-t border-slate-100 text-[11px] text-slate-500">Filtered summary: ${marketJobCount} jobs across ${filteredMarketGroups.length} markets · ${filteredDeliveredCount} delivered · ${filteredActiveCount} active · ${filteredOverdueCount} overdue.</div>
+            <div class="px-4 py-3 border-t border-slate-100 text-[11px] text-slate-500">Filtered summary: ${marketJobCount} jobs across ${filteredMarketGroups.length} markets · ${filteredDeliveredCount} delivered · ${filteredMarketGroups.reduce((sum,market)=>sum+marketMetrics(market).completedAwaitingDelivery,0)} completed awaiting delivery · ${filteredActiveCount} active · ${filteredOverdueCount} overdue.</div>
           </section>
         `;
       } else if (state.dashboardMode === 'task') {
@@ -3799,7 +3803,7 @@ function openGuidelineForm(id = null) {
           ]
         }, { indexAxis: 'y', scales: { x: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { stacked: true, grid: { display: false } } }, plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { title: items => { const item = items && items[0]; const id = item?.dataset?.jobIds?.[item.dataIndex]; const job = state.jobs.find(entry => entry.id === id); return job ? job.projectNumber : String(item?.label || ''); }, label: context => ` ${context.dataset.label}: ${context.parsed.x} tasks` } } }, ...monitoringChartClickOptions((active, chart) => { const dataset = chart.data.datasets[active.datasetIndex]; const jobId = dataset?.jobIds?.[active.index]; const job = state.jobs.find(item => item.id === jobId); if (!job) return; const datasetLabel = dataset?.label || ''; const statusMap = { 'Completed': ['Completed'], 'In Progress': ['In Progress'], 'QC Required': ['QC Required'], 'Doubt / Query': ['Have Doubt', 'Need Query Raise'], 'Not Started / Other': ['Not Started'] }; const statuses = statusMap[datasetLabel] || []; if (statuses.length) openMonitoringTaskDrilldown(`${job.projectNumber} · ${datasetLabel}`, (job.tasks || []).filter(task => statuses.includes(task.status)).map(task => ({ job, task })), 'Tasks represented by this project segment.'); else openMonitoringJob(job.id); }) });
         const jobStatusLabels = JOB_STATUSES.map(jobStatusDisplayLabel);
-        mount('dash-job-status', 'doughnut', { labels: jobStatusLabels, datasets: [{ data: JOB_STATUSES.map(status => state.jobs.filter(job => job.status === status).length), backgroundColor: [palette.slate, palette.blue, palette.indigo, palette.violet, palette.amber, palette.rose, palette.green], borderWidth: 0, hoverOffset: 0 }] }, { ...doughnutOptions, ...monitoringChartClickOptions((active) => { const status = JOB_STATUSES[active.index]; const label = jobStatusDisplayLabel(status); openMonitoringJobDrilldown(`Jobs · ${label}`, state.jobs.filter(job => job.status === status)); }) });
+        mount('dash-job-status', 'doughnut', { labels: jobStatusLabels, datasets: [{ data: JOB_STATUSES.map(status => state.jobs.filter(job => job.status === status).length), backgroundColor: [palette.slate, palette.blue, palette.indigo, palette.violet, palette.amber, palette.rose, palette.indigo, palette.green], borderWidth: 0, hoverOffset: 0 }] }, { ...doughnutOptions, ...monitoringChartClickOptions((active) => { const status = JOB_STATUSES[active.index]; const label = jobStatusDisplayLabel(status); openMonitoringJobDrilldown(`Jobs · ${label}`, state.jobs.filter(job => job.status === status)); }) });
       } else if (state.dashboardMode === 'task') {
         mount('dash-task-status', 'doughnut', { labels: TASK_STATUSES, datasets: [{ data: TASK_STATUSES.map(status => state.jobs.reduce((sum, job) => sum + (job.tasks || []).filter(task => task.status === status).length, 0)), backgroundColor: [palette.slate, palette.blue, palette.green, palette.violet, palette.amber, palette.rose], borderWidth: 0, hoverOffset: 0 }] }, { ...doughnutOptions, ...monitoringChartClickOptions((active, chart) => { const status = chart.data.labels[active.index]; openMonitoringTaskDrilldown(`Tasks · ${status}`, monitoringTaskRefs(task => task.status === status)); }) });
         const categories = {};
@@ -3892,7 +3896,7 @@ function openGuidelineForm(id = null) {
         activeProjectSets.forEach((set, index) => { inProgress[index] = set.size; });
         mount('dash-period-trend', 'line', { labels: buckets.map(bucket => bucket.label), datasets: [ { label: 'Tasks Completed', data: completed, borderColor: palette.green, backgroundColor: 'rgba(16,185,129,.12)', fill: true, tension: .35, pointRadius: 3, pointHoverRadius: 5 }, { label: 'Doubts / Queries', data: queries, borderColor: palette.amber, backgroundColor: 'rgba(245,158,11,.08)', fill: false, tension: .35, pointRadius: 3 } ] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; const label = chart.data.datasets[active.datasetIndex]?.label || 'Activity'; let logs = state.activityLogs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); if (label === 'Doubts / Queries') logs = logs.filter(log => ['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || '')); else if (label === 'Tasks Completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label}`, logs); }) });
         mount('dash-period-workload', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'Tracked work updates', data: updates, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Tasks completed', data: completed, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; let logs = state.activityLogs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (label === 'Tasks completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label || 'Workload Activity'}`, logs); }) });
-        mount('dash-delivery-trend', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'In Progress', data: inProgress, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Delivered', data: delivered, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (!bucket) return; const projectNumbers = new Set(); state.activityLogs.forEach(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); if (eventDate < bucket.startKey || eventDate >= bucket.endKey || !['Job Created', 'Job Status Updated'].includes(log.action)) return; if (label === 'In Progress' && activeStatuses.has(log.newStatus)) projectNumbers.add(log.projectNumber); if (label === 'Delivered' && log.newStatus === 'Completed') projectNumbers.add(log.projectNumber); }); const jobs = state.jobs.filter(job => projectNumbers.has(job.projectNumber)); openMonitoringJobDrilldown(`${bucket.label} · ${label} Jobs`, jobs); }) });
+        mount('dash-delivery-trend', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'In Progress', data: inProgress, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Delivered', data: delivered, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (!bucket) return; let jobs = []; if (label === 'Delivered') { const ids = new Set(deliveryEvents.filter(event => event.deliveryDate >= bucket.startKey && event.deliveryDate < bucket.endKey).map(event => event.jobId).filter(Boolean)); jobs = state.jobs.filter(job => ids.has(job.id) && job.status === 'Delivered'); } else { const projectNumbers = new Set(); state.activityLogs.forEach(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); if (eventDate < bucket.startKey || eventDate >= bucket.endKey || !['Job Created', 'Job Status Updated'].includes(log.action)) return; if (label === 'In Progress' && activeStatuses.has(log.newStatus)) projectNumbers.add(log.projectNumber); }); jobs = state.jobs.filter(job => projectNumbers.has(job.projectNumber)); } openMonitoringJobDrilldown(`${bucket.label} · ${label} Jobs`, jobs); }) });
       }
     }
 
@@ -4056,8 +4060,9 @@ function openGuidelineForm(id = null) {
 
     // =========================================================================
     // DELIVERY CALENDAR & FORECAST PLANNING
-    // Delivery history is derived from append-only Job Status Updated records.
-    // This keeps historical weeks durable without migrating the Neon schema.
+    // Live delivery counts reflect only jobs whose CURRENT job-level status is
+    // explicitly Delivered. Prior delivery transitions remain in Activity Log,
+    // but stop counting as delivered as soon as a job is reopened or rescheduled.
     // =========================================================================
     function validMonthKey(value) {
       return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
@@ -4140,15 +4145,16 @@ function openGuidelineForm(id = null) {
     }
 
     function getJobDeliveryEvents() {
-      const jobsByProject = new Map(state.jobs.map(job => [String(job.projectNumber).toLowerCase(), job]));
-      return (state.activityLogs || []).filter(log => log && log.action === 'Job Status Updated' && log.newStatus === 'Completed' && (log.taskName === 'Job Level' || !log.taskName))
-        .map(log => {
-          const dueMatch = String(log.note || '').match(/Due date at delivery:\s*(\d{4}-\d{2}-\d{2}|Unscheduled)/i);
-          const job = jobsByProject.get(String(log.projectNumber || '').toLowerCase()) || null;
-          const deliveryDate = dateKeyInAppTime(log.timestamp);
-          const dueDate = dueMatch ? (dueMatch[1] === 'Unscheduled' ? '' : dueMatch[1]) : (job?.dueDate || '');
-          return { id: log.id, projectNumber: log.projectNumber || '', timestamp: log.timestamp, deliveryDate, dueDate, employee: log.userName || '', jobId: job?.id || null, job, onTime: Boolean(dueDate && deliveryDate && deliveryDate <= dueDate), overdue: Boolean(dueDate && deliveryDate && deliveryDate > dueDate), unscheduled: !dueDate };
-        }).filter(event => event.deliveryDate).sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate) || String(a.projectNumber).localeCompare(String(b.projectNumber)));
+      const jobsByProject = new Map(state.jobs.map(job => [String(job.projectNumber).trim().toLocaleLowerCase(), job]));
+      const currentDeliveredLogs = window.FiberOpsCalendarUtils?.currentDeliveredJobLogs(state.activityLogs || [], state.jobs || []) || [];
+      return currentDeliveredLogs.map(log => {
+        const job = jobsByProject.get(String(log.projectNumber || '').trim().toLocaleLowerCase()) || null;
+        const dueMatch = String(log.note || '').match(/Due date at delivery:\s*(\d{4}-\d{2}-\d{2}|Unscheduled)/i);
+        const deliveryDate = dateKeyInAppTime(log.timestamp);
+        const dueDate = dueMatch ? (dueMatch[1] === 'Unscheduled' ? '' : dueMatch[1]) : (job?.dueDate || '');
+        return { id: log.id, projectNumber: log.projectNumber || '', timestamp: log.timestamp, deliveryDate, dueDate, employee: log.userName || '', jobId: job?.id || null, job, onTime: Boolean(dueDate && deliveryDate && deliveryDate <= dueDate), overdue: Boolean(dueDate && deliveryDate && deliveryDate > dueDate), unscheduled: !dueDate };
+      }).filter(event => event.deliveryDate && event.job?.status === 'Delivered')
+        .sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate) || String(a.projectNumber).localeCompare(String(b.projectNumber)));
     }
 
     function getForecastPlan(monthKey) {
@@ -4251,7 +4257,7 @@ function openGuidelineForm(id = null) {
         <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-600">Delivery operations</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Delivery Calendar</h2><p class="text-sm font-semibold text-blue-700 dark:text-blue-300">${esc(formatMonthLabel(monthKey))}</p><p class="text-sm text-slate-500 dark:text-slate-400">Delivery commitments and completed delivery history. Weeks run Monday through Sunday.</p></div><div class="flex items-center gap-2"><button data-calendar-nav="-1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Previous</button><button data-calendar-nav="0" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Today</button><button data-calendar-nav="1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Next</button></div></div>
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3"><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">Delivered jobs</p><p class="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">${deliveries.length}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">On time</p><p class="text-2xl font-bold text-emerald-600 mt-1">${onTime}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">Overdue</p><p class="text-2xl font-bold text-rose-600 mt-1">${overdue}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">No due date at delivery</p><p class="text-2xl font-bold text-slate-700 dark:text-slate-200 mt-1">${unscheduled}</p></div></div>
         ${riskJobs.length ? `<section class="fiber-data-panel rounded-2xl border p-4 space-y-3"><div><h3 class="font-bold text-slate-900">Overdue & Delivery Risk</h3><p class="text-xs text-slate-500">Open jobs past due or approaching their deadlines with incomplete work.</p></div><div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">${riskJobs.map(job=>`<div class="rounded-xl border p-3 flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-xs font-bold">${esc(job.projectNumber)}</p><p class="text-[11px] text-slate-500">${esc(job.cityName)}, ${esc(job.state)} · Due ${esc(job.dueDate)}</p></div><span class="text-[10px] font-bold px-2 py-1 rounded-full ${riskForJob(job)==='Overdue'?'bg-rose-100 text-rose-700':riskForJob(job)==='High'?'bg-orange-100 text-orange-700':'bg-amber-100 text-amber-700'}">${riskForJob(job)==='Overdue'?'Overdue':`${riskForJob(job)} Risk`}</span><button type="button" data-calendar-open-job="${esc(job.id)}" class="text-xs text-blue-700 font-semibold">Open</button></div>`).join('')}</div></section>` : ''}${renderCalendarLegend()}<section class="fiber-data-panel rounded-2xl border p-3 sm:p-5"><div class="flex items-center justify-between gap-3 mb-4"><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(monthKey))}</h3><span class="text-xs text-slate-500">${deliveries.length} deliveries</span></div>${renderCalendarMonthGrid(monthKey, 'delivered')}</section>
-        <section class="fiber-data-panel rounded-2xl border overflow-hidden"><div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700"><h3 class="font-bold text-slate-900 dark:text-slate-100">Delivery records</h3><p class="text-xs text-slate-500">Each completion transition is retained, including jobs later reopened and delivered again.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[700px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Performance</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${deliveries.map(event => `<tr><td class="p-3">${esc(formatDT(event.timestamp))}</td><td class="p-3 font-semibold">${esc(event.projectNumber)}</td><td class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td class="p-3">${esc(event.employee)}</td><td class="p-3">${event.jobId ? `<button data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 font-semibold">Open</button>` : 'Historical job'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-8 text-center text-slate-500">No jobs were delivered in this month.</td></tr>'}</tbody></table></div></section>
+        <section class="fiber-data-panel rounded-2xl border overflow-hidden"><div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700"><h3 class="font-bold text-slate-900 dark:text-slate-100">Delivery records</h3><p class="text-xs text-slate-500">Only jobs currently marked Delivered appear here. If a job is reopened or moved to another status, it is removed from live delivery totals; its previous status transitions remain available in Activity Logs. Task completion and job status Completed do not count as delivery.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[700px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Performance</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${deliveries.map(event => `<tr><td class="p-3">${esc(formatDT(event.timestamp))}</td><td class="p-3 font-semibold">${esc(event.projectNumber)}</td><td class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td class="p-3">${esc(event.employee)}</td><td class="p-3">${event.jobId ? `<button data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 font-semibold">Open</button>` : 'Historical job'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-8 text-center text-slate-500">No jobs were delivered in this month.</td></tr>'}</tbody></table></div></section>
       </section>`;
     }
 
@@ -4922,16 +4928,16 @@ function openGuidelineForm(id = null) {
         const rows = matching.map(job => {
           const tasks = job.tasks || [];
           const completedTasks = tasks.filter(task => task.status === 'Completed').length;
-          const overdue = job.status !== 'Completed' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today;
+          const overdue = job.status !== 'Delivered' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today;
           const delivery = deliveryEvents.find(event => event.jobId === job.id || String(event.projectNumber).toLowerCase() === String(job.projectNumber).toLowerCase());
-          return [job.cityName || 'Unspecified Market', job.state || 'Unspecified State', job.projectNumber, jobStatusDisplayLabel(job.status), overdue ? 'Overdue' : job.status === 'Completed' ? 'Delivered' : 'Active', job.dueDate || '', delivery?.deliveryDate || '', completedTasks, tasks.length];
+          return [job.cityName || 'Unspecified Market', job.state || 'Unspecified State', job.projectNumber, jobStatusDisplayLabel(job.status), overdue ? 'Overdue' : job.status === 'Delivered' ? 'Delivered' : job.status === 'Completed' ? 'Completed - Awaiting Delivery' : 'Active', job.dueDate || '', delivery?.deliveryDate || '', completedTasks, tasks.length];
         });
         downloadCSV('fiberops-market-intelligence-filtered.csv', ['Market','State','Project Number','Job Status','Delivery Group','Due Date','Actual Delivery Date','Completed Tasks','Total Tasks'], rows);
       });
       const totalJobsButton = document.getElementById('monitor-total-jobs');
       if (totalJobsButton) totalJobsButton.onclick = () => openMonitoringJobDrilldown('All Jobs', state.jobs);
       const deliveredJobsButton = document.getElementById('monitor-delivered-jobs');
-      if (deliveredJobsButton) deliveredJobsButton.onclick = () => openMonitoringJobDrilldown('Delivered Jobs', state.jobs.filter(job => job.status === 'Completed'));
+      if (deliveredJobsButton) deliveredJobsButton.onclick = () => openMonitoringJobDrilldown('Delivered Jobs', state.jobs.filter(job => job.status === 'Delivered'));
       const completedTasksButton = document.getElementById('monitor-completed-tasks');
       if (completedTasksButton) completedTasksButton.onclick = () => openMonitoringTaskDrilldown('Completed Tasks', monitoringTaskRefs(task => task.status === 'Completed'));
       const openDoubtsButton = document.getElementById('monitor-open-doubts');
@@ -4978,8 +4984,8 @@ function openGuidelineForm(id = null) {
             }).map(job => {
               const tasks = job.tasks || [];
               const done = tasks.filter(task => task.status === 'Completed').length;
-              const overdue = job.status !== 'Completed' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today;
-              return [job.cityName || 'Unspecified Market', job.state || 'Unspecified State', job.projectNumber, jobStatusDisplayLabel(job.status), overdue ? 'Overdue' : job.status === 'Completed' ? 'Delivered' : 'Active', job.dueDate, `${done}/${tasks.length}`];
+              const overdue = job.status !== 'Delivered' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate < today;
+              return [job.cityName || 'Unspecified Market', job.state || 'Unspecified State', job.projectNumber, jobStatusDisplayLabel(job.status), overdue ? 'Overdue' : job.status === 'Delivered' ? 'Delivered' : job.status === 'Completed' ? 'Completed - Awaiting Delivery' : 'Active', job.dueDate, `${done}/${tasks.length}`];
             });
             downloadCSV('market_wise_filtered_report.csv', ['Market','State','Project #','Job Status','Delivery Group','Due Date','Task Progress'], rows);
           } else if (state.dashboardMode === 'task') {

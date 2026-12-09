@@ -186,7 +186,7 @@ function buildExportSheets(db, exportedAt = new Date()) {
   const jobRows = jobs.map(job => {
     const tasks = Array.isArray(job.tasks) ? job.tasks : [];
     const statusCount = status => tasks.filter(task => task.status === status).length;
-    return [job.id, job.projectNumber, job.state, job.cityName, job.hubId, job.infiniumId, job.clliCode, job.status === 'Completed' ? 'Delivered' : job.status, job.receivedDate, job.dueDate, Boolean(job.archivedAt), tasks.length, statusCount('Completed'), statusCount('In Progress'), statusCount('QC Required'), statusCount('Have Doubt'), statusCount('Need Query Raise'), job.inputDataPath, job.outputFilePath, job.createdBy, job.createdAt];
+    return [job.id, job.projectNumber, job.state, job.cityName, job.hubId, job.infiniumId, job.clliCode, job.status, job.receivedDate, job.dueDate, Boolean(job.archivedAt), tasks.length, statusCount('Completed'), statusCount('In Progress'), statusCount('QC Required'), statusCount('Have Doubt'), statusCount('Need Query Raise'), job.inputDataPath, job.outputFilePath, job.createdBy, job.createdAt];
   });
 
   const taskHeaders = ['Project Number', 'Job Status', 'Task ID', 'Category', 'Subgroup', 'Task Name', 'Task Status', 'Assigned Employee', 'Assigned Employee ID', 'File Path', 'Note', 'Updated By', 'Updated At', 'Locked'];

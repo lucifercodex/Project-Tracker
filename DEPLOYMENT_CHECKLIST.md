@@ -1,4 +1,4 @@
-# FiberOps Web v2.3.2 — Staging & Deployment Checklist
+# FiberOps Web v2.3.4 — Staging & Deployment Checklist
 
 ## Before deployment
 - Take a Full Workspace Backup from the existing Admin Panel.
@@ -20,6 +20,12 @@
 - Test long Special Requirements content, Save and Cancel.
 - Open a Guideline detail and verify its body scrolls within the card.
 - Repeat in Light/Dark modes and on phone widths.
+
+## Job delivery semantics
+- Confirm Job Status includes both Completed and Delivered as separate values.
+- Confirm completing all tasks does not mark a job Delivered.
+- Confirm only an explicit job-level status change to Delivered appears in delivery counts, trends, calendars, reports and exports.
+- Confirm Completed jobs appear as Completed · Awaiting Delivery (or Overdue when past due), never as Delivered.
 
 ## Jobs & Tasks
 - Confirm Saved Views dropdown and Save View button are absent from the Jobs List filter bar and Task filter bar.
@@ -44,5 +50,12 @@
 
 ## Release verification
 - `npm run check` passes.
-- `npm run test:unit` passes (238 tests).
+- `npm run test:unit` passes (248 tests).
 - Run `npm test` in a dependency-enabled environment; the packaging environment could not start the HTTP integration test because Express was unavailable.
+
+## 2.3.4 delivery-status acceptance check
+
+- Confirm a job in `Delivery Today` or `Completed` is not counted as Delivered even if its Activity Log contains an older Delivered transition.
+- Confirm only a job currently set to job-level `Delivered` appears in Delivery Calendar and Forecast Delivered totals.
+- Confirm a reopened job disappears from current Delivered counts while its old status transitions remain in Activity Logs.
+- Confirm task completion alone never increments Delivered totals.

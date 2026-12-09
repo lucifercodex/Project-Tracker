@@ -68,7 +68,7 @@ function processSmartNotifications(db, options = {}) {
   }
 
   for (const job of Array.isArray(db.jobs) ? db.jobs : []) {
-    if (!job || job.archivedAt || job.status === 'Completed') continue;
+    if (!job || job.archivedAt || job.status === 'Delivered') continue;
     const tasks = Array.isArray(job.tasks) ? job.tasks : [];
     for (const task of tasks) {
       if (!task || task.archivedAt || !ACTIVE_TASK_STATUSES.has(task.status)) continue;
@@ -127,7 +127,7 @@ function processSmartNotifications(db, options = {}) {
         const eventKey = `job-overdue:${job.id}:${job.dueDate}:${today}`;
         for (const manager of managers) add(manager, {
           category: 'overdue', severity: 'critical', title: 'Job delivery is overdue',
-          message: `${job.projectNumber || job.id} in ${job.cityName || 'Unspecified Market'}, ${job.state || 'Unspecified State'} is past its due date (${job.dueDate}) and is not marked Completed.`,
+          message: `${job.projectNumber || job.id} in ${job.cityName || 'Unspecified Market'}, ${job.state || 'Unspecified State'} is past its due date (${job.dueDate}) and is not marked Delivered.`,
           job, task: null, dueDate: job.dueDate, eventKey: `${eventKey}:${manager.id}`, targetRole: 'manager'
         });
       }
@@ -152,7 +152,7 @@ function processSmartNotifications(db, options = {}) {
     }
     const job = jobsById.get(item.jobId);
     const task = job && Array.isArray(job.tasks) ? job.tasks.find(candidate => candidate.id === item.taskId) : null;
-    let remainsRelevant = Boolean(job && !job.archivedAt && job.status !== 'Completed');
+    let remainsRelevant = Boolean(job && !job.archivedAt && job.status !== 'Delivered');
     if (remainsRelevant && item.category === 'unassigned') {
       remainsRelevant = Boolean(task && !task.archivedAt && ACTIVE_TASK_STATUSES.has(task.status) && !task.assignedTo);
     } else if (remainsRelevant && item.category === 'approaching') {

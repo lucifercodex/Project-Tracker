@@ -28,3 +28,12 @@ test('Market Intelligence supports state/market filters, project drill-down and 
   assert.match(app, /fiberops-market-intelligence-filtered\.csv/);
   assert.match(app, /market_wise_filtered_report\.csv/);
 });
+
+
+test('Market Intelligence separates Completed-but-not-Delivered jobs from Delivered and Active', () => {
+  assert.match(app, /completedAwaitingDelivery = market\.jobs\.filter\(job => job\.status === 'Completed'/);
+  assert.match(app, /const delivered = market\.jobs\.filter\(job => job\.status === 'Delivered'\)/);
+  assert.match(app, /Completed · Awaiting Delivery/);
+  assert.match(app, /job\.status === 'Completed' \? 'Completed - Awaiting Delivery'/);
+  assert.match(app, /based only on explicit job-level Delivered status history/);
+});

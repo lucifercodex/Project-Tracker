@@ -1,49 +1,28 @@
-# FiberOps Web Release 2.3.2 — Aurora Login & Workspace Refinements
+# FiberOps Web Release 2.3.4 — Strict Current Delivery Status
 
-## Aurora login screen
-- Replaced the split-panel sign-in screen with the supplied Aurora-inspired centered glass card and animated aurora background.
-- Uses the real FiberOps `/api/auth/login` endpoint, Employee ID and password fields, existing session handling, progress feedback and role-based access.
-- Added password show/hide control and retained the existing Administrator-assisted password reset process.
-- Did not copy the sample HTML's demo password, fake account registration, simulated reset email, or demo success flow.
-- Aurora ambience is CSS-based and does not add Three.js/GSAP dependencies to the production app.
+## Delivery calendar and forecast correction
 
-## Guidelines floating cards
-- Add/Edit Guideline now has a bounded card height with an independently scrollable form body.
-- Header and Cancel/Save footer remain visible while the user scrolls through long forms and Special Requirements.
-- Guideline detail cards also have an internal scroll region.
-- Modal stacking is raised above the app header so the floating card is not clipped behind navigation.
-- Light/Dark styling and narrow-screen layout are retained.
+Live Delivered entries are now derived only from explicit job-level `Delivered` transitions for jobs whose CURRENT job-level status is still exactly `Delivered`. If a job was once marked Delivered but is subsequently reopened or moved to another status (for example, `Delivery Today`), it is removed from current Delivered totals, calendar cells and forecast delivery counts. Its historical status transitions remain available in Activity Logs.
 
-## Jobs & Tasks filters
-- Removed the Saved Views dropdown and Save View button from the Jobs & Tasks List View filter bar.
-- Removed the same Saved Views controls from the per-job Task filter toolbar.
-- Kept Search, Status, Columns, Employee, Job Priority, Due Date and Task Category controls.
-- Existing browser-saved view data is left untouched; no data deletion is performed.
+For jobs that have been reopened and later explicitly Delivered again, only the latest Delivered transition is used for current delivery reporting, so one current job is counted once. Task completion, including 100% task completion, and job-level `Completed` do not constitute delivery.
 
-## Personal Card Layout HTML prototype
-- Updated the standalone layout designer for smoother drag/resize behavior.
-- Pointer movement updates only the active card on animation frames instead of rebuilding the full card grid on every pointer event.
-- Added smoother easing when cards settle to the grid after drag/resize, resizing and area changes.
-- Retained red invalid boundaries, overlap detection, Fit to Area, Save Layout and Reset to Default.
-- The prototype stores only in the local browser; it is not the production per-user Neon layout engine.
+## Scope
 
-## Compatibility and deployment safety
-- Web-only; no Android package.
-- No database schema migration, workspace reset, destructive operation or production deployment is included.
-- Existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY` must be preserved.
-- Existing authentication API, account permissions, and server-backed sign-in are unchanged.
+The shared delivery-event logic is used by Delivery Calendar, Forecast Planning, Market Intelligence, Monitoring metrics, delivery trends and report exports. The Dashboard delivery trend drill-down also opens only currently Delivered jobs. Existing due-date commitment display is unchanged and remains independent of delivery status.
 
-## Verification results
-- `npm run check`: PASSED.
-- `npm run test:unit`: 238 passed, 0 failed.
-- `npm test`: 238 passed; 1 HTTP integration test could not start because Express is declared in `package.json` but is not installed in this build environment (`Cannot find module 'express'`). The integration server did not start.
-- FiberOps `public/index.html` and the standalone prototype: HTML parsing passed.
-- CSS parsing for both HTML files: zero parser errors.
-- Standalone layout prototype inline JavaScript: `node --check` passed.
-- Final ZIP integrity: PASSED.
-- `npm run check` and `npm run test:unit` also passed against the extracted final archive.
+## Data safety
 
-## Not performed
-- Authenticated browser session against a dependency-enabled running FiberOps server.
-- Real-device mobile browser acceptance test.
-- Render staging or live Neon production verification.
+- No SQL schema migration.
+- No Neon data reset or workspace recreation.
+- No historical Activity Log records are deleted or rewritten.
+- Previously saved forecast plans are preserved.
+- Existing Render configuration and environment variables remain unchanged.
+
+## Validation
+
+- `npm run check`: passed.
+- Unit/static regression tests: 251 passed (final count recorded in `BUILD_VALIDATION.txt`).
+- HTML parsing and CSS parsing: passed.
+- Extracted release ZIP integrity: passed.
+- Full HTTP integration test: blocked in this build environment because the Express dependency is not installed; the integration server did not start.
+- Live Render/Neon verification: not performed.

@@ -89,3 +89,21 @@ test('a completed or reassigned task resolves its old reminder and prevents stal
   assert.equal(reminder.history.at(-1).action, 'resolved');
   assert.equal(db.notifications.filter(item => item.category === 'escalation').length, 0);
 });
+
+
+test('a job marked Completed is not treated as delivered for overdue notifications', () => {
+  id = 0;
+  const db = buildDB({ status: 'Completed', dueDate: '' }, { status: 'Completed', dueDate: '2026-12-07' });
+  db.jobs[0].tasks[0].status = 'Completed';
+  const result = processSmartNotifications(db, { now, createId });
+  assert.ok(result.created >= 1);
+  assert.ok(db.notifications.some(item => item.category === 'overdue' && item.title === 'Job delivery is overdue'));
+});
+
+test('a job explicitly marked Delivered is excluded from job and task smart reminders', () => {
+  id = 0;
+  const db = buildDB({ status: 'In Progress', dueDate: '2026-12-07' }, { status: 'Delivered', dueDate: '2026-12-07' });
+  const result = processSmartNotifications(db, { now, createId });
+  assert.equal(result.created, 0);
+  assert.equal(db.notifications.length, 0);
+});
