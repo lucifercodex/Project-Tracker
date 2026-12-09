@@ -1,27 +1,27 @@
-FiberOps Web Release 2.3.1 — Final Build Validation
+FiberOps Web Release 2.3.2 — Final Build Validation
 
 Automated checks
 - npm run check: PASSED.
-- npm run test:unit: 234 passed, 0 failed.
-- npm test: 234 passed; 1 HTTP integration test could not start because Express is declared in package.json but is not installed in this build environment (Cannot find module 'express'). The integration server did not start.
-- HTML parsing: PASSED.
-- CSS parsing: PASSED; zero syntax errors.
-- ZIP integrity: checked on final archive.
-- Tests are included in the release and can be rerun with the declared npm scripts.
+- npm run test:unit: 238 passed, 0 failed.
+- npm test: 238 passed; 1 HTTP integration test could not start because Express is declared in package.json but is not installed in this build environment (Cannot find module 'express'). The integration server did not start.
+- public/index.html HTML parsing: PASSED.
+- Standalone card-layout prototype HTML parsing: PASSED.
+- CSS parsing for both HTML files: PASSED; zero syntax errors.
+- Prototype inline JavaScript node --check: PASSED.
+- ZIP integrity: PASSED on final archive.
+- Extracted-package npm run check and npm run test:unit: PASSED after final archive extraction.
 
-New chart/status regression coverage
-- Horizontal Job Progress and Delivery Readiness charts use exact-point hit-testing to avoid selecting a neighboring project row.
-- Job-specific chart datasets carry stable job IDs; tooltip titles and click drill-downs resolve jobs by ID rather than by a separate array index.
-- Legacy job status Completed is displayed as Delivered in the Job Status selector, status distribution chart, List/Card views, monitoring output and Excel exports.
-- Delivered remains backed by the existing persisted Completed value to preserve activity history, backups, restore validation and server-side status rules. Task-level Completed is unchanged.
+Release 2.3.2 regression coverage
+- Aurora login visual uses the Employee ID/password form and real /api/auth/login endpoint.
+- Demo-only credentials, fake sign-up and simulated reset behavior from the supplied design sample are not included.
+- Guideline Add/Edit form and detail card have internal scroll regions, a bounded viewport height, fixed header/footer controls and corrected modal stacking.
+- Jobs & Tasks and per-job Task filters no longer render Saved Views or Save View controls.
+- Existing Jobs & Tasks filters and Columns control remain.
+- Personal Card Layout standalone HTML prototype uses animation-frame drag updates, eased snap/settle and resize transitions; invalid cards remain highlighted in red.
 
 Not performed
+- Full HTTP integration test because Express could not be installed in this build environment.
 - Full authenticated browser QA against a dependency-enabled running server.
+- Real phone/tablet acceptance testing.
 - Render staging or live Neon production verification.
-
-Compatibility and data safety
-- No database schema migration, workspace reset or destructive SQL operation.
-- Existing job records and activity history remain unchanged.
-- Existing job Completed status values are presented as Delivered; no bulk data conversion is performed.
-- Preserve the existing Render service, Neon project, DATABASE_URL and SETUP_KEY.
-- Take a Full Workspace Backup before deployment and validate chart hover/drill-down in staging.
+- Production database operation or deployment.

@@ -19,16 +19,18 @@ test('boot, setup, login and set-password screens opt out of the Horizon workspa
     'authenticated workspace rendering must restore the Horizon shell');
 });
 
-test('login layout has full-width root reset and explicit responsive columns', () => {
+test('Aurora login uses a full-width public root and responsive centered card', () => {
   assert.match(html, /#app\.fiber-public-page\s*\{[^}]*display:\s*block\s*!important;[^}]*grid-template-columns:\s*none\s*!important;[^}]*grid-template-rows:\s*none\s*!important;/s);
-  assert.match(html, /#app\.fiber-public-page\s*>\s*\.fiber-login-shell\s*>\s*\.fiber-login-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1\.15fr\)\s+minmax\(340px,\s*\.85fr\)/s);
-  assert.match(html, /@media\s*\(max-width:\s*1023px\)[\s\S]*?#app\.fiber-public-page\s*>\s*\.fiber-login-shell\s*>\s*\.fiber-login-layout[\s\S]*?minmax\(0,\s*460px\)/);
-  assert.match(html, /@media\s*\(max-width:\s*520px\)[\s\S]*?padding:\s*68px 14px 20px/);
+  assert.match(app, /class=\"fiber-aurora-login\"/);
+  assert.match(app, /class=\"fiber-aurora-card\"/);
+  assert.match(html, /\.fiber-aurora-card\s*\{[^}]*width:min\(100%,420px\)/s);
+  assert.match(html, /@media\(max-width:640px\)[\s\S]*?\.fiber-aurora-card/);
 });
 
-test('mobile login branding and input fields remain visible and fluid', () => {
-  assert.match(app, /fiber-login-mobile-brand flex items-center gap-3 mb-8 lg:hidden/);
-  assert.match(html, /#app\.fiber-public-page \.fiber-login-mobile-brand\s*\{\s*display:\s*none\s*!important;\s*\}/);
-  assert.match(html, /#app\.fiber-public-page \.fiber-login-input-wrap input\s*\{[^}]*width:\s*100%[^}]*min-width:\s*0/s);
-  assert.match(html, /#app\.fiber-public-page \.fiber-login-mobile-brand\s*\{\s*display:\s*flex\s*!important;\s*\}/);
+test('Aurora login keeps Employee ID, password, show/hide and fluid input behavior on mobile', () => {
+  assert.match(app, /name=\"employeeId\" required autocomplete=\"username\"/);
+  assert.match(app, /name=\"password\" type=\"password\" required autocomplete=\"current-password\"/);
+  assert.match(app, /fiber-login-password-toggle/);
+  assert.match(app, /fiber-aurora-input-wrap/);
+  assert.match(html, /\.fiber-aurora-input-wrap input\s*\{[^}]*width:100%[^}]*min-width:0/s);
 });

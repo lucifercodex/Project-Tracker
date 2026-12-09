@@ -54,19 +54,17 @@ test('Modern SaaS visual refresh covers the app shell, modules, themes and respo
   assert.match(html, /fiber-app-header/);
   assert.match(html, /fiber-app-nav/);
   assert.match(html, /fiber-app-main/);
-  assert.match(html, /FiberOps 2\.3\.1 — Horizon premium enterprise visual system/);
+  assert.match(html, /FiberOps 2\.3\.2 — Aurora login, fluid layout and Guidelines scrolling/);
   assert.match(html, /prefers-reduced-motion/);
   assert.match(html, /data-theme="dark"/);
   assert.match(html, /@media\s*\(max-width:/);
-  assert.match(html, /app\.js\?v=2\.3\.1/);
-  assert.equal(pkg.version, '2.3.1');
+  assert.match(html, /app\.js\?v=2\.3\.2/);
+  assert.equal(pkg.version, '2.3.2');
 });
 
 
-test('2.0.2 task planning, filters and saved views are wired to server validation', () => {
-  assert.match(app, /job-list-saved-view/);
-  assert.match(app, /save-job-list-view/);
-  assert.match(app, /task-saved-view/);
+test('2.0.2 task planning and filters remain wired after removing Saved Views UI', () => {
+  assert.doesNotMatch(app, /job-list-saved-view|save-job-list-view|task-saved-view|save-task-view/);
   assert.match(app, /openTaskPlanningModal/);
   assert.match(app, /data-edit-task-plan/);
   assert.match(server, /Task Planning Updated/);

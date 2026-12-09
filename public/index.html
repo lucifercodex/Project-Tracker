@@ -665,7 +665,7 @@
     }
 
 
-    /* FiberOps 2.3.1 — Horizon premium enterprise visual system. This layer intentionally
+    /* FiberOps 2.3.2 — Aurora login, fluid layout and Guidelines scrolling. This layer intentionally
        restyles existing components without changing task, attendance or data rules. */
     :root {
       --fiber-page: #f4f7fb;
@@ -2025,6 +2025,80 @@
       #app.fiber-public-page #login-theme-toggle { top: 12px !important; right: 12px !important; }
     }
 
+  
+    /* Aurora login: reference-inspired single glass card, with FiberOps auth kept server-backed. */
+    @keyframes fiber-aurora-wave { 0%,100% { transform: translate3d(-5%,2%,0) rotate(-8deg) scale(1); } 50% { transform: translate3d(7%,-4%,0) rotate(5deg) scale(1.08); } }
+    @keyframes fiber-aurora-float { 0%,100% { transform: translate3d(0,0,0); } 50% { transform: translate3d(14px,-18px,0); } }
+    @keyframes fiber-aurora-card-in { from { opacity:0; transform:translate3d(0,18px,0) scale(.975); } to { opacity:1; transform:translate3d(0,0,0) scale(1); } }
+    @keyframes fiber-aurora-grid-drift { from { background-position:0 0,0 0; } to { background-position:58px 58px,-58px 0; } }
+    .fiber-aurora-login { --aurora-card:rgba(7,16,30,.72); --aurora-border:rgba(103,211,241,.28); --aurora-text:#f8fafc; --aurora-muted:#9eafc4; position:relative; isolation:isolate; display:grid; place-items:center; width:100%; min-height:100vh; min-height:100dvh; padding:24px; overflow:hidden; color:var(--aurora-text); background:radial-gradient(ellipse at 50% 0%,#102b58 0%,#07172e 44%,#030914 100%); }
+    .fiber-aurora-grid { position:absolute; inset:0; z-index:-1; opacity:.16; pointer-events:none; background-image:linear-gradient(rgba(125,211,252,.18) 1px,transparent 1px),linear-gradient(90deg,rgba(125,211,252,.18) 1px,transparent 1px); background-size:58px 58px; mask-image:radial-gradient(ellipse at center,#000 8%,transparent 78%); animation:fiber-aurora-grid-drift 28s linear infinite; }
+    .fiber-aurora-glow { position:absolute; width:min(54vw,650px); aspect-ratio:1; border-radius:50%; filter:blur(95px); opacity:.34; pointer-events:none; z-index:-1; animation:fiber-aurora-float 18s ease-in-out infinite; }
+    .fiber-aurora-glow.glow-one { top:-32%; left:-14%; background:#1d4ed8; }
+    .fiber-aurora-glow.glow-two { right:-15%; bottom:-38%; background:#0891b2; animation-delay:-8s; }
+    .fiber-aurora-ribbon { position:absolute; z-index:-1; left:-18%; width:136%; height:clamp(120px,23vh,260px); border-radius:50%; filter:blur(42px); opacity:.34; pointer-events:none; background:linear-gradient(90deg,transparent 2%,rgba(34,211,238,.08) 18%,rgba(16,185,129,.36) 42%,rgba(59,130,246,.3) 63%,rgba(139,92,246,.16) 82%,transparent); transform-origin:center; animation:fiber-aurora-wave 24s ease-in-out infinite; }
+    .fiber-aurora-ribbon.ribbon-one { top:13%; }
+    .fiber-aurora-ribbon.ribbon-two { top:25%; opacity:.22; animation-duration:31s; animation-delay:-9s; transform:rotate(9deg) scaleX(1.08); }
+    .fiber-aurora-ribbon.ribbon-three { bottom:8%; opacity:.2; animation-duration:36s; animation-delay:-15s; transform:rotate(-8deg); }
+    .fiber-aurora-stars { position:absolute; inset:0; z-index:-1; opacity:.38; pointer-events:none; background-image:radial-gradient(2px 2px at 14% 22%,#dbeafe 55%,transparent 100%),radial-gradient(1.5px 1.5px at 73% 17%,#a5f3fc 55%,transparent 100%),radial-gradient(2px 2px at 86% 63%,#fff 55%,transparent 100%),radial-gradient(1.5px 1.5px at 29% 76%,#bae6fd 55%,transparent 100%),radial-gradient(1px 1px at 62% 82%,#fff 55%,transparent 100%),radial-gradient(1px 1px at 44% 34%,#fff 55%,transparent 100%); }
+    .fiber-aurora-stage { display:grid; place-items:center; width:100%; position:relative; z-index:2; }
+    .fiber-aurora-card { width:min(100%,420px); padding:34px 30px 25px; border-radius:24px; border:1px solid var(--aurora-border); background:var(--aurora-card); backdrop-filter:blur(24px) saturate(135%); -webkit-backdrop-filter:blur(24px) saturate(135%); box-shadow:0 28px 76px rgba(0,0,0,.5),0 0 48px rgba(34,211,238,.09),inset 0 1px 0 rgba(255,255,255,.12); animation:fiber-aurora-card-in .8s cubic-bezier(.2,.8,.2,1) both; }
+    .fiber-aurora-brand-mark { width:58px; height:58px; display:grid; place-items:center; padding:5px; margin:0 auto 17px; border-radius:18px; border:1px solid rgba(103,232,249,.42); background:linear-gradient(145deg,rgba(34,211,238,.2),rgba(59,130,246,.2)); box-shadow:0 0 28px rgba(34,211,238,.22); }
+    .fiber-aurora-brand-mark img { width:100%; height:100%; object-fit:contain; filter:drop-shadow(0 5px 8px rgba(0,0,0,.24)); }
+    .fiber-aurora-heading { text-align:center; margin-bottom:25px; }
+    .fiber-aurora-kicker { color:#67e8f9; font-size:9px; font-weight:850; letter-spacing:.18em; line-height:1.5; margin-bottom:9px; }
+    .fiber-aurora-heading h1 { color:#f8fafc; font-size:clamp(24px,5vw,29px); line-height:1.15; font-weight:800; letter-spacing:-.04em; margin:0 0 8px; }
+    .fiber-aurora-heading p { color:#a9bad0; font-size:12px; line-height:1.55; margin:0; }
+    .fiber-aurora-form { display:grid; gap:17px; }
+    .fiber-aurora-field label { display:block; color:#d5e0ee; font-size:11px; font-weight:700; margin:0 0 7px 2px; }
+    .fiber-aurora-input-wrap { position:relative; display:flex; align-items:center; gap:10px; min-width:0; min-height:48px; padding:0 13px; border:1px solid rgba(148,163,184,.25); border-radius:12px; color:#8fa4bd; background:rgba(12,24,42,.78); transition:border-color .28s ease,box-shadow .28s ease,background .28s ease; }
+    .fiber-aurora-input-wrap:focus-within { border-color:rgba(34,211,238,.72); box-shadow:0 0 0 4px rgba(34,211,238,.12),0 5px 20px rgba(8,145,178,.08); background:rgba(12,24,42,.94); }
+    .fiber-aurora-input-wrap > svg { flex:0 0 auto; width:17px; height:17px; }
+    .fiber-aurora-input-wrap input { width:100%; min-width:0; min-height:45px; border:0!important; outline:0!important; box-shadow:none!important; background:transparent!important; color:#f8fafc!important; font:500 13px/1.3 Inter,system-ui,sans-serif; }
+    .fiber-aurora-input-wrap input::placeholder { color:#71849c; }
+    .fiber-aurora-eye { display:grid; place-items:center; flex:0 0 auto; width:32px; height:32px; border:0; border-radius:8px; background:transparent; color:#94a3b8; transition:color .25s ease,background .25s ease; }
+    .fiber-aurora-eye:hover { color:#e0f2fe; background:rgba(255,255,255,.07); }
+    .fiber-aurora-submit { width:100%; min-height:48px; display:flex; align-items:center; justify-content:center; gap:10px; border:1px solid rgba(103,232,249,.45); border-radius:12px; color:#031525; font:800 13px Inter,system-ui,sans-serif; background:linear-gradient(110deg,#22d3ee 0%,#38bdf8 48%,#3b82f6 100%); background-size:180% 100%; box-shadow:0 10px 26px rgba(34,211,238,.2); transition:background-position .42s ease,transform .32s cubic-bezier(.2,.8,.2,1),box-shadow .32s ease,filter .32s ease; }
+    .fiber-aurora-submit:hover:not(:disabled) { background-position:100% 0; transform:translateY(-2px); box-shadow:0 15px 30px rgba(34,211,238,.28); filter:saturate(1.08); }
+    .fiber-aurora-submit:active:not(:disabled) { transform:translateY(0) scale(.99); }
+    .fiber-aurora-submit:disabled { opacity:.72; cursor:wait; }
+    .fiber-aurora-progress-panel { display:grid; gap:9px; padding:11px 12px; border:1px solid rgba(56,189,248,.24); border-radius:11px; color:#b8e8fb; background:rgba(8,47,73,.42); font-size:10px; font-weight:700; }
+    .fiber-aurora-progress-dots { letter-spacing:2px; color:#67e8f9; animation:fiber-status-glow 1.6s ease-in-out infinite; }
+    .fiber-aurora-progress { height:5px; border-radius:999px; overflow:hidden; background:rgba(148,163,184,.2); }
+    .fiber-aurora-progress span { display:block; width:10%; height:100%; border-radius:inherit; background:linear-gradient(90deg,#22d3ee,#3b82f6); box-shadow:0 0 12px rgba(34,211,238,.55); transition:width .22s ease; }
+    .fiber-aurora-help { color:#91a4bc; text-align:center; font-size:10px; line-height:1.55; margin:0; }
+    .fiber-aurora-footer { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:22px; padding-top:15px; border-top:1px solid rgba(148,163,184,.17); color:#71849d; font-size:8px; font-weight:800; letter-spacing:.08em; }
+    .fiber-aurora-footer span:first-child { display:inline-flex; align-items:center; gap:7px; }
+    .fiber-aurora-footer i { width:6px; height:6px; border-radius:50%; background:#34d399; box-shadow:0 0 10px rgba(52,211,153,.65); }
+    .fiber-aurora-theme-toggle { position:absolute; z-index:4; top:20px; right:22px; display:inline-flex; align-items:center; gap:8px; padding:9px 12px; border:1px solid rgba(148,163,184,.25); border-radius:999px; color:#dce8f7; background:rgba(9,20,36,.56); backdrop-filter:blur(14px); font-size:10px; font-weight:750; transition:background .25s ease,border-color .25s ease,transform .25s ease; }
+    .fiber-aurora-theme-toggle:hover { background:rgba(17,39,65,.8); border-color:rgba(103,232,249,.42); transform:translateY(-1px); }
+    html[data-theme="light"] .fiber-aurora-login { --aurora-card:rgba(8,18,33,.78); }
+    #modal-root { z-index:120 !important; }
+    .fiber-guideline-modal { z-index:130 !important; padding:clamp(8px,2vh,20px); overflow:hidden; }
+    .fiber-guideline-modal__card { width:min(100%,1000px); max-height:calc(100dvh - 32px); min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+    .fiber-guideline-modal__header { position:relative; z-index:2; flex:0 0 auto; min-width:0; }
+    .fiber-guideline-form { display:flex; flex:1 1 auto; flex-direction:column; min-height:0; overflow:hidden; }
+    .fiber-guideline-form__body,.fiber-guideline-modal__body { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#7b93b2 transparent; scrollbar-gutter:stable; }
+    .fiber-guideline-form__body::-webkit-scrollbar,.fiber-guideline-modal__body::-webkit-scrollbar { width:9px; }
+    .fiber-guideline-form__body::-webkit-scrollbar-thumb,.fiber-guideline-modal__body::-webkit-scrollbar-thumb { background:#8297b2; border:3px solid transparent; background-clip:padding-box; border-radius:999px; }
+    .fiber-guideline-form__body::-webkit-scrollbar-thumb:hover,.fiber-guideline-modal__body::-webkit-scrollbar-thumb:hover { background:#52749a; border:2px solid transparent; background-clip:padding-box; }
+    .fiber-guideline-form__footer { flex:0 0 auto; position:relative; z-index:2; }
+    html[data-theme="dark"] .fiber-guideline-modal__header,html[data-theme="dark"] .fiber-guideline-form__footer { background:rgba(17,28,46,.98)!important; border-color:#30415a!important; }
+    @media(max-width:640px) {
+      .fiber-aurora-login { padding:18px 14px; }
+      .fiber-aurora-card { padding:28px 21px 22px; border-radius:20px; }
+      .fiber-aurora-theme-toggle { top:12px; right:12px; padding:8px 10px; }
+      .fiber-aurora-footer { justify-content:center; text-align:center; }
+      .fiber-guideline-modal { padding:8px; align-items:center; }
+      .fiber-guideline-modal__card { max-height:calc(100dvh - 16px); border-radius:16px; }
+      .fiber-guideline-form__body,.fiber-guideline-modal__body { padding:14px!important; }
+      .fiber-guideline-form__footer { padding:12px!important; }
+    }
+    @media(prefers-reduced-motion:reduce) {
+      .fiber-aurora-grid,.fiber-aurora-glow,.fiber-aurora-ribbon,.fiber-aurora-card { animation:none!important; }
+      .fiber-aurora-submit,.fiber-aurora-theme-toggle { transition:none!important; }
+    }
+
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -2034,10 +2108,10 @@
   <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
 
   <!-- Modal Container -->
-  <div id="modal-root" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
+  <div id="modal-root" class="hidden fixed inset-0 z-[120] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/output-path.js?v=2.3.1" defer></script>
-  <script src="/calendar-utils.js?v=2.3.1" defer></script>
-  <script src="/app.js?v=2.3.1.1" defer></script>
+  <script src="/output-path.js?v=2.3.2" defer></script>
+  <script src="/calendar-utils.js?v=2.3.2" defer></script>
+  <script src="/app.js?v=2.3.2" defer></script>
 </body>
 </html>

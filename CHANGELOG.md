@@ -1,4 +1,13 @@
-## FiberOps 2.3.1 — Personal Jobs & Tasks Column Layout
+## FiberOps 2.3.2 — Aurora Login & Workspace Refinements
+
+- Replaced the split sign-in view with the Aurora-inspired centered glass login screen from the supplied HTML reference while retaining real FiberOps authentication, Employee ID/password, session creation, progress feedback and password-reset policy.
+- Added a password show/hide control; excluded the reference HTML's demo credentials, fake signup and simulated reset workflow.
+- Made Guidelines Add/Edit and detail cards viewport-bounded with an internal scroll region; Add/Edit header and Cancel/Save footer remain visible while the form body scrolls. Raised modal stacking above the app header.
+- Removed Saved Views dropdowns and Save View buttons from both Jobs & Tasks and the task filter toolbar; kept the remaining filters and Columns control. Existing local saved-view data is not deleted.
+- Updated the standalone Personal Card Layout prototype: animation-frame pointer handling without full-grid rerender per pointer event, smoother easing for drag/resize settling, and preserved invalid red boundaries and Fit to Area behavior.
+- No database migration, workspace reset, authentication API change or production deployment.
+
+## FiberOps 2.3.2 — Personal Jobs & Tasks Column Layout
 
 - Added separate Project, Location, HUB, INFINIUM and CLLI fields in Jobs & Tasks List View; Due Date, Job Priority, Status, Progress, Team and Actions are also available as configurable columns.
 - Added a Columns manager to show/hide optional fields and reorder columns by drag-and-drop.
@@ -372,7 +381,7 @@
 - Admin/Moderator-only server validation and Activity Log auditing protect priority changes. Existing jobs without a stored priority default to Normal; no database migration or reset is required.
 
 
-## 2.3.1 — Chart Hover Accuracy and Delivered Job Label
+## 2.3.2 — Chart Hover Accuracy and Delivered Job Label
 - Corrected horizontal dashboard bar chart interaction so the hovered bar identifies its exact job rather than another row at a similar x-position.
 - Bound job chart tooltip and drill-down identity to stable job IDs.
 - Displayed legacy job status `Completed` as `Delivered` in job-facing UI, Dashboard status chart, monitoring output and Excel exports while preserving the existing persisted value and activity-event contract.

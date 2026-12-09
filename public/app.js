@@ -1792,38 +1792,59 @@
     function renderLoginPage() {
       const app = preparePublicAppLayout();
       app.innerHTML = `
-        <section class="fiber-login-shell min-h-screen relative flex items-center justify-center p-4 sm:p-6 overflow-hidden">
-          <button id="login-theme-toggle" type="button" class="absolute top-4 right-4 z-20 inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-white/30 bg-white/80 text-slate-800 text-xs font-semibold shadow-lg backdrop-blur" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
-          <div class="fiber-login-grid"></div><div class="fiber-login-glow glow-a"></div><div class="fiber-login-glow glow-b"></div>
-          <div class="fiber-login-particle particle-a"></div><div class="fiber-login-particle particle-b"></div><div class="fiber-login-particle particle-c"></div>
-          <div class="fiber-login-layout relative z-10 w-full max-w-6xl grid grid-cols-1 lg:grid-cols-[1.15fr_.85fr] gap-5 lg:gap-8 items-stretch">
-            <div class="fiber-login-brand hidden lg:flex flex-col justify-between rounded-[2rem] p-9 xl:p-12 text-white relative overflow-hidden min-h-[640px]">
-              <div class="absolute inset-0 fiber-brand-lines"></div>
-              <div class="relative z-10 flex items-center gap-3"><div class="w-14 h-14 rounded-2xl bg-white/10 border border-white/20 p-1.5 backdrop-blur-sm"><img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-full h-full object-contain" /></div><div><p class="text-lg font-bold tracking-tight">FiberOps</p><p class="text-[10px] tracking-[.2em] uppercase text-cyan-100">Task & Delivery Intelligence</p></div></div>
-              <div class="relative z-10"><p class="text-xs uppercase tracking-[.28em] font-bold text-cyan-200">Connected operations</p><h1 class="text-4xl xl:text-5xl font-bold leading-[1.08] mt-4">Your work.<br/><span class="fiber-gradient-text">In perfect sync.</span></h1><p class="text-sm xl:text-base text-blue-100/90 mt-5 max-w-md leading-relaxed">One workspace for task ownership, delivery progress, team activity and shift visibility.</p><div class="mt-9 flex gap-3 flex-wrap"><div class="fiber-login-feature"><i data-lucide="workflow" class="w-4 h-4"></i> Live task flow</div><div class="fiber-login-feature"><i data-lucide="bell-ring" class="w-4 h-4"></i> Assignment alerts</div><div class="fiber-login-feature"><i data-lucide="chart-no-axes-combined" class="w-4 h-4"></i> Delivery insights</div></div></div>
-              <div class="relative z-10 flex items-center justify-between text-[10px] text-blue-200/80"><span>SECURE TEAM WORKSPACE</span><span class="inline-flex items-center gap-2"><i class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_12px_#34d399]"></i> READY WHEN YOU ARE</span></div>
-              <div class="fiber-login-orbit orbit-a"></div><div class="fiber-login-orbit orbit-b"></div>
-            </div>
-            <div class="fiber-login-panel rounded-[2rem] bg-white/95 backdrop-blur-xl border border-white/70 shadow-2xl shadow-blue-950/15 p-6 sm:p-9 xl:p-11 flex flex-col justify-center">
-              <div class="fiber-login-mobile-brand flex items-center gap-3 mb-8 lg:hidden"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" class="w-14 h-14 object-contain"/><div><p class="font-bold text-slate-900 text-lg">FiberOps</p><p class="text-[10px] tracking-[.18em] text-blue-600 font-bold uppercase">Task & Delivery Intelligence</p></div></div>
-              <div class="mb-7"><p class="text-[10px] font-bold tracking-[.22em] uppercase text-blue-600">Welcome back</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-950 mt-2">Sign in to your workspace</h2><p class="text-sm text-slate-500 mt-2">Use your employee credentials to continue.</p></div>
-              <form id="page-login-form" class="space-y-5">
-                <div><label class="block text-xs font-bold text-slate-700 mb-2">Employee ID</label><div class="fiber-login-input-wrap"><i data-lucide="user-round" class="w-4 h-4"></i><input name="employeeId" required autocomplete="username" placeholder="e.g. EMP-001" class="w-full px-3.5 py-3 rounded-xl text-sm font-mono uppercase" /></div></div>
-                <div><label class="block text-xs font-bold text-slate-700 mb-2">Password</label><div class="fiber-login-input-wrap"><i data-lucide="lock-keyhole" class="w-4 h-4"></i><input name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" class="w-full px-3.5 py-3 rounded-xl text-sm" /></div></div>
-                <button id="login-submit-btn" type="submit" class="fiber-login-submit w-full py-3.5 rounded-xl text-white text-sm font-bold shadow-lg shadow-blue-600/20"><span class="login-btn-label">Sign In Securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
-                <div id="login-progress-panel" class="hidden rounded-xl border border-blue-100 bg-blue-50/80 p-3"><div class="flex justify-between text-[11px] font-semibold text-blue-800 mb-2"><span id="login-progress-label">Verifying credentials...</span><span class="login-progress-dots">● ● ●</span></div><div class="fiber-login-progress"><span id="login-progress-fill"></span></div></div>
-                <p class="text-[11px] text-center text-slate-500 leading-relaxed">Forgot your password? Contact an Administrator for a one-time temporary password.</p>
+        <section class="fiber-aurora-login" aria-label="FiberOps sign in">
+          <div class="fiber-aurora-grid" aria-hidden="true"></div>
+          <div class="fiber-aurora-glow glow-one" aria-hidden="true"></div>
+          <div class="fiber-aurora-glow glow-two" aria-hidden="true"></div>
+          <div class="fiber-aurora-ribbon ribbon-one" aria-hidden="true"></div>
+          <div class="fiber-aurora-ribbon ribbon-two" aria-hidden="true"></div>
+          <div class="fiber-aurora-ribbon ribbon-three" aria-hidden="true"></div>
+          <div class="fiber-aurora-stars" aria-hidden="true"></div>
+          <button id="login-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Day mode</span></button>
+          <main class="fiber-aurora-stage">
+            <section class="fiber-aurora-card" aria-labelledby="fiber-login-title">
+              <div class="fiber-aurora-brand-mark"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+              <div class="fiber-aurora-heading">
+                <p class="fiber-aurora-kicker">FIBEROPS · TASK & DELIVERY INTELLIGENCE</p>
+                <h1 id="fiber-login-title">Welcome back</h1>
+                <p>Sign in to your workspace and keep your operations in sync.</p>
+              </div>
+              <form id="page-login-form" class="fiber-aurora-form" novalidate>
+                <div class="fiber-aurora-field">
+                  <label for="fiber-login-employee">Employee ID</label>
+                  <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" /></div>
+                </div>
+                <div class="fiber-aurora-field">
+                  <label for="fiber-login-password">Password</label>
+                  <div class="fiber-aurora-input-wrap"><i data-lucide="lock-keyhole" aria-hidden="true"></i><input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" /><button type="button" id="fiber-login-password-toggle" class="fiber-aurora-eye" aria-label="Show password"><i data-lucide="eye" class="w-4 h-4"></i></button></div>
+                </div>
+                <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                <div id="login-progress-panel" class="fiber-aurora-progress-panel hidden" aria-live="polite"><div class="flex items-center justify-between gap-3"><span id="login-progress-label">Verifying credentials…</span><span class="fiber-aurora-progress-dots">● ● ●</span></div><div class="fiber-aurora-progress"><span id="login-progress-fill"></span></div></div>
+                <p class="fiber-aurora-help">Forgot your password? Contact your Administrator for a temporary password.</p>
               </form>
-              <div class="mt-8 pt-5 border-t border-slate-100 flex items-center justify-between gap-3"><span class="inline-flex items-center gap-2 text-[10px] font-semibold text-slate-400"><i class="w-1.5 h-1.5 rounded-full bg-emerald-500"></i> SECURE AUTHENTICATED ACCESS</span><span class="text-[10px] text-slate-400">FIBEROPS WORKSPACE</span></div>
-            </div>
-          </div>
+              <div class="fiber-aurora-footer"><span><i></i> SECURE AUTHENTICATED ACCESS</span><span>FIBEROPS WORKSPACE</span></div>
+            </section>
+          </main>
         </section>`;
       applyTheme(getTheme(), false);
       if (window.lucide) lucide.createIcons();
       const loginThemeToggle = document.getElementById('login-theme-toggle');
-      if (loginThemeToggle) loginThemeToggle.onclick = () => { applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); loginThemeToggle.innerHTML = getTheme() === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>'; if (window.lucide) lucide.createIcons(); };
-      if (document.getElementById('login-theme-toggle')) document.getElementById('login-theme-toggle').innerHTML = getTheme() === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>';
-      if (window.lucide) lucide.createIcons();
+      const syncLoginThemeLabel = () => {
+        const dark = getTheme() === 'dark';
+        if (loginThemeToggle) loginThemeToggle.innerHTML = dark ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>';
+        if (window.lucide) lucide.createIcons();
+      };
+      if (loginThemeToggle) loginThemeToggle.onclick = () => { applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); syncLoginThemeLabel(); };
+      syncLoginThemeLabel();
+      const passwordInput = document.getElementById('fiber-login-password');
+      const passwordToggle = document.getElementById('fiber-login-password-toggle');
+      if (passwordToggle && passwordInput) passwordToggle.onclick = () => {
+        const show = passwordInput.type === 'password';
+        passwordInput.type = show ? 'text' : 'password';
+        passwordToggle.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        passwordToggle.innerHTML = `<i data-lucide="${show ? 'eye-off' : 'eye'}" class="w-4 h-4"></i>`;
+        if (window.lucide) lucide.createIcons();
+      };
       document.getElementById('page-login-form').onsubmit = async e => {
         e.preventDefault();
         const form = e.currentTarget;
@@ -1835,13 +1856,13 @@
         const buttonLabel = button.querySelector('.login-btn-label');
         let progress = 10;
         button.disabled = true;
-        buttonLabel.textContent = 'Connecting...';
+        buttonLabel.textContent = 'Connecting…';
         panel.classList.remove('hidden');
         fill.style.width = `${progress}%`;
         const progressTimer = setInterval(() => {
           progress = Math.min(91, progress + Math.max(2, (92 - progress) * .14));
           fill.style.width = `${progress}%`;
-          if (label) label.textContent = progress < 45 ? 'Verifying credentials...' : progress < 75 ? 'Opening secure session...' : 'Preparing your workspace...';
+          if (label) label.textContent = progress < 45 ? 'Verifying credentials…' : progress < 75 ? 'Opening secure session…' : 'Preparing your workspace…';
         }, 180);
         try {
           const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ employeeId: String(fd.get('employeeId')).trim(), password: fd.get('password') }) });
@@ -1856,7 +1877,7 @@
           clearInterval(progressTimer);
           panel.classList.add('hidden');
           button.disabled = false;
-          buttonLabel.textContent = 'Sign In Securely';
+          buttonLabel.textContent = 'Sign in securely';
           showToast(error.message, 'error');
         }
       };
@@ -2599,9 +2620,9 @@ function openGuidelineDetail(id) {
 
   openModal(`
     <div class="fiber-guideline-modal fixed inset-0 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 z-50">
-      <div class="w-full max-w-4xl max-h-[94vh] overflow-y-auto bg-white rounded-2xl shadow-2xl">
+      <div class="fiber-guideline-modal__card fiber-guideline-detail-card w-full max-w-4xl bg-white rounded-2xl shadow-2xl">
 
-        <div class="sticky top-0 bg-white/95 backdrop-blur border-b border-slate-200 p-5 flex justify-between gap-3 z-10">
+        <div class="fiber-guideline-modal__header bg-white/95 backdrop-blur border-b border-slate-200 p-5 flex justify-between gap-3">
           <div>
             <p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">
               ${esc(g.authority || 'Guideline')}
@@ -2619,7 +2640,7 @@ function openGuidelineDetail(id) {
           </button>
         </div>
 
-        <div class="p-5 space-y-5">
+        <div class="fiber-guideline-modal__body p-5 space-y-5">
 
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             ${details}
@@ -2828,67 +2849,34 @@ function openGuidelineForm(id = null) {
   }).join('');
 
   openModal(`
-    <div class="fiber-guideline-modal fixed inset-0 bg-slate-950/50 flex items-center justify-center p-3 z-50">
-      <div class="w-full max-w-4xl max-h-[94vh] overflow-y-auto bg-white rounded-2xl shadow-2xl">
-
-        <div class="p-5 border-b flex justify-between">
-          <h3 class="text-lg font-bold">
-            ${id ? 'Edit' : 'Add'} Guideline
-          </h3>
-
-          <button id="close-modal-btn" class="text-2xl">
-            ×
-          </button>
+    <div class="fiber-guideline-modal fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+      <div class="fiber-guideline-modal__card fiber-guideline-form-card w-full max-w-4xl bg-white rounded-2xl shadow-2xl">
+        <div class="fiber-guideline-modal__header p-5 border-b border-slate-200 bg-white/95 backdrop-blur flex justify-between items-center gap-3">
+          <div><p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">Knowledge Base</p><h3 class="text-lg font-bold text-slate-900">${id ? 'Edit' : 'Add'} Guideline</h3><p class="text-xs text-slate-500 mt-1">Scroll inside this panel to complete every field.</p></div>
+          <button id="close-modal-btn" type="button" class="text-2xl text-slate-500 rounded-lg w-9 h-9 hover:bg-slate-100" aria-label="Close guideline form">×</button>
         </div>
-
-        <form id="guideline-form" class="p-5 space-y-4">
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            ${fields}
-          </div>
-
-          <section>
-            <label class="text-xs font-bold text-slate-700">
-              Special Requirements · Rich Text
-            </label>
-
-            <div class="flex gap-1 mt-2 mb-1">
-              ${[
-                ['bold', 'B'],
-                ['italic', 'I'],
-                ['underline', 'U'],
-                ['insertUnorderedList', '• List'],
-                ['insertOrderedList', '1. List']
-              ].map(([cmd, label]) => `
-                <button type="button"
-                        data-editor-command="${cmd}"
-                        class="px-3 py-1.5 border rounded text-xs">
-                  ${label}
-                </button>
-              `).join('')}
+        <form id="guideline-form" class="fiber-guideline-form">
+          <div class="fiber-guideline-form__body p-5 space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              ${fields}
             </div>
-
-            <div
-              id="guideline-requirements"
-              contenteditable="true"
-              class="fiber-guideline-editor min-h-[260px] max-h-[460px] overflow-y-auto border border-slate-200 rounded-xl p-4 text-sm prose max-w-none"
-              data-placeholder="Enter detailed requirements…"
-            >${g.requirements || ''}</div>
-          </section>
-
-          <div class="flex justify-end gap-2">
-            <button type="button"
-                    id="close-form"
-                    class="px-4 py-2 rounded-lg border text-sm">
-              Cancel
-            </button>
-
-            <button type="submit"
-                    class="px-5 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">
-              Save Guideline
-            </button>
+            <section>
+              <label class="text-xs font-bold text-slate-700">Special Requirements · Rich Text</label>
+              <div class="flex flex-wrap gap-1 mt-2 mb-1">
+                ${[
+                  ['bold', 'B'], ['italic', 'I'], ['underline', 'U'],
+                  ['insertUnorderedList', '• List'], ['insertOrderedList', '1. List']
+                ].map(([cmd, label]) => `
+                  <button type="button" data-editor-command="${cmd}" class="px-3 py-1.5 border rounded text-xs">${label}</button>
+                `).join('')}
+              </div>
+              <div id="guideline-requirements" contenteditable="true" class="fiber-guideline-editor min-h-[220px] max-h-[420px] overflow-y-auto border border-slate-200 rounded-xl p-4 text-sm prose max-w-none" data-placeholder="Enter detailed requirements…">${g.requirements || ''}</div>
+            </section>
           </div>
-
+          <div class="fiber-guideline-form__footer flex justify-end gap-2 p-4 border-t border-slate-200 bg-white/95">
+            <button type="button" id="close-form" class="px-4 py-2 rounded-lg border border-slate-300 text-sm">Cancel</button>
+            <button type="submit" class="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Save Guideline</button>
+          </div>
         </form>
       </div>
     </div>
@@ -2944,32 +2932,6 @@ function openGuidelineForm(id = null) {
 }
 
 
-    function jobViewStorageKey() { return `fiberops-saved-job-views:${getCurrentUser()?.id || 'guest'}`; }
-    function readSavedJobViews() { try { const value=JSON.parse(localStorage.getItem(jobViewStorageKey())||'[]'); return Array.isArray(value)?value:[]; } catch (_) { return []; } }
-    function saveCurrentJobView() {
-      const name=prompt('Name this saved Jobs & Tasks view (for example: My Active Tasks or Overdue Jobs):');
-      if(!name||!name.trim()) return;
-      const views=readSavedJobViews();
-      const filters={jobSearchQuery:state.jobSearchQuery||'',jobStatusFilter:state.jobStatusFilter||'All',jobAssigneeFilter:state.jobAssigneeFilter||'All',jobPriorityFilter:state.jobPriorityFilter||'All',jobDueFilter:state.jobDueFilter||'All',jobTaskCategoryFilter:state.jobTaskCategoryFilter||'All',showArchivedJobs:Boolean(state.showArchivedJobs)};
-      const existing=views.findIndex(view=>view.name.toLowerCase()===name.trim().toLowerCase());
-      const next={id:`job-view-${Date.now()}`,name:name.trim().slice(0,60),filters};
-      if(existing>=0) views[existing]=next; else views.push(next);
-      try { localStorage.setItem(jobViewStorageKey(),JSON.stringify(views.slice(-30))); showToast('Jobs & Tasks view saved on this device.','success'); render(); }
-      catch (_) { showToast('This browser could not save the view.','error'); }
-    }
-    function taskViewStorageKey(jobId) { return `fiberops-saved-task-views:${getCurrentUser()?.id || 'guest'}:${jobId}`; }
-    function readSavedTaskViews(jobId) { try { const value = JSON.parse(localStorage.getItem(taskViewStorageKey(jobId)) || '[]'); return Array.isArray(value) ? value : []; } catch (_) { return []; } }
-    function saveCurrentTaskView(jobId) {
-      const name = prompt('Name this saved task view (for example: My Active Tasks or Overdue Tasks):');
-      if (!name || !name.trim()) return;
-      const views = readSavedTaskViews(jobId);
-      const filters = { searchQuery: state.searchQuery || '', categoryFilter: state.categoryFilter || 'All', statusFilter: state.statusFilter || 'All', taskAssigneeFilter: state.taskAssigneeFilter || 'All', taskPriorityFilter: state.taskPriorityFilter || 'All', taskDueFilter: state.taskDueFilter || 'All', showArchivedTasks: Boolean(state.showArchivedTasks) };
-      const existing = views.findIndex(view => view.name.toLowerCase() === name.trim().toLowerCase());
-      const next = { id: `view-${Date.now()}`, name: name.trim().slice(0, 60), filters };
-      if (existing >= 0) views[existing] = next; else views.push(next);
-      try { localStorage.setItem(taskViewStorageKey(jobId), JSON.stringify(views.slice(-30))); showToast('Task view saved on this device.', 'success'); render(); }
-      catch (_) { showToast('This browser could not save the view.', 'error'); }
-    }
     function openTaskPlanningModal(jobId, taskId) {
       const job = state.jobs.find(item => item.id === jobId);
       const task = job?.tasks.find(item => item.id === taskId);
@@ -3172,8 +3134,6 @@ function openGuidelineForm(id = null) {
                 <option value="All">All Job Statuses</option>
                 ${JOB_STATUSES.map(st => `<option value="${st}" ${stFilter === st ? 'selected' : ''}>${jobStatusDisplayLabel(st)}</option>`).join('')}
               </select>
-              <select id="job-list-saved-view" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"><option value="">Saved views…</option>${readSavedJobViews().map(view=>`<option value="${esc(view.id)}">${esc(view.name)}</option>`).join('')}</select>
-              <button type="button" id="save-job-list-view" class="px-3 py-1.5 border border-blue-200 bg-blue-50 text-blue-700 rounded-lg text-xs font-semibold">Save View</button>
               <button type="button" id="manage-job-columns" class="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="columns-3" class="w-3.5 h-3.5"></i> Columns</button>
               <select id="job-list-assignee-filter" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"><option value="All">All Employees</option>${usersSortedByName(state.users).map(user=>`<option value="${esc(user.id)}" ${state.jobAssigneeFilter===user.id?'selected':''}>${esc(user.name)}</option>`).join('')}</select>
               <select id="job-list-priority-filter" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"><option value="All">All Job Priorities</option>${['Critical','High','Medium','Low','Normal'].map(value=>`<option value="${value}" ${state.jobPriorityFilter===value?'selected':''}>${value}</option>`).join('')}</select>
@@ -3328,8 +3288,6 @@ function openGuidelineForm(id = null) {
             <select id="task-assignee-filter" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="All">All Employees</option>${state.users.map(user => `<option value="${esc(user.id)}" ${state.taskAssigneeFilter === user.id ? 'selected' : ''}>${esc(user.name)}</option>`).join('')}</select>
             <select id="task-priority-filter" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="All">All Priorities</option>${['Critical','High','Medium','Low','Normal'].map(value => `<option value="${value}" ${state.taskPriorityFilter === value ? 'selected' : ''}>${value}</option>`).join('')}</select>
             <select id="task-due-filter" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="All">All Due Dates</option>${['Overdue','Today','Upcoming','No deadline'].map(value => `<option value="${value}" ${state.taskDueFilter === value ? 'selected' : ''}>${value}</option>`).join('')}</select>
-            <select id="task-saved-view" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="">Saved views…</option>${readSavedTaskViews(selectedJob.id).map(view => `<option value="${esc(view.id)}">${esc(view.name)}</option>`).join('')}</select>
-            <button type="button" id="save-task-view" class="px-3 py-2 border border-blue-200 text-blue-700 bg-blue-50 rounded-lg text-xs font-semibold">Save View</button>
             <span id="task-search-result-count" class="fiber-task-result-count hidden" aria-live="polite"></span>
             <button type="button" id="toggle-archived-tasks" class="px-3 py-2 border border-slate-200 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50">${state.showArchivedTasks ? 'View Active Tasks' : 'View Archived Tasks'}</button>
           </div>
@@ -4835,8 +4793,6 @@ function openGuidelineForm(id = null) {
 
       const jobListSt = document.getElementById('job-list-status-filter');
       if (jobListSt) jobListSt.onchange = (e) => { state.jobStatusFilter = e.target.value; render(); };
-      document.getElementById('save-job-list-view')?.addEventListener('click', saveCurrentJobView);
-      document.getElementById('job-list-saved-view')?.addEventListener('change',event=>{const view=readSavedJobViews().find(item=>item.id===event.target.value);if(!view)return;Object.assign(state,view.filters);state.jobViewMode='list';render();});
       document.getElementById('job-list-assignee-filter')?.addEventListener('change',e=>{state.jobAssigneeFilter=e.target.value;render();});
       document.getElementById('job-list-priority-filter')?.addEventListener('change',e=>{state.jobPriorityFilter=e.target.value;render();});
       document.getElementById('job-list-due-filter')?.addEventListener('change',e=>{state.jobDueFilter=e.target.value;render();});
@@ -4887,8 +4843,6 @@ function openGuidelineForm(id = null) {
       const assigneeSel = document.getElementById('task-assignee-filter'); if (assigneeSel) assigneeSel.onchange = event => { state.taskAssigneeFilter = event.target.value; render(); };
       const prioritySel = document.getElementById('task-priority-filter'); if (prioritySel) prioritySel.onchange = event => { state.taskPriorityFilter = event.target.value; render(); };
       const dueSel = document.getElementById('task-due-filter'); if (dueSel) dueSel.onchange = event => { state.taskDueFilter = event.target.value; render(); };
-      document.getElementById('save-task-view')?.addEventListener('click', () => saveCurrentTaskView(state.selectedJobId));
-      document.getElementById('task-saved-view')?.addEventListener('change', event => { const view = readSavedTaskViews(state.selectedJobId).find(item => item.id === event.target.value); if (!view) return; Object.assign(state, view.filters); render(); });
       document.querySelectorAll('[data-edit-task-plan]').forEach(button => button.onclick = () => openTaskPlanningModal(button.dataset.jobId, button.dataset.editTaskPlan));
       document.querySelectorAll('[data-edit-task-note]').forEach(button => button.onclick = () => editTaskNote(button.dataset.jobId, button.dataset.editTaskNote));
       const showArchivedTasks = document.getElementById('toggle-archived-tasks');

@@ -30,6 +30,6 @@ test('user directory and shift assignments use case-insensitive alphabetical sor
   assert.match(app, /sensitivity: \'base\'/);
 });
 
-test('web asset cache keys identify the v2.3.1 release', () => {
-  assert.match(html, /app\.js\?v=2\.3\.1/);
+test('web asset cache keys identify the v2.3.2 release', () => {
+  assert.match(html, /app\.js\?v=2\.3\.2/);
 });
