@@ -55,8 +55,8 @@ test('all authenticated users have Profile while typed backup and cleanup tools 
 test('theme stylesheet covers cross-tab status palette and uses release cache-busting', () => {
   assert.match(html, /data-theme="dark".*bg-emerald-50/s);
   assert.match(html, /data-theme="dark".*bg-amber-50/s);
-  assert.match(html, /app\.js\?v=2\.3\.4/);
-  assert.match(html, /output-path\.js\?v=2\.3\.4/);
+  assert.match(html, /app\.js\?v=2\.4\.0\.1/);
+  assert.match(html, /output-path\.js\?v=2\.4\.0\.1/);
 });
 
 test('web-only release excludes Android project and build workflow', () => {

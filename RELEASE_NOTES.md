@@ -1,28 +1,28 @@
-# FiberOps Web Release 2.3.4 — Strict Current Delivery Status
+# FiberOps 2.4.0 — PWA Installation & Smart Push Notifications
 
-## Delivery calendar and forecast correction
+## Main release features
 
-Live Delivered entries are now derived only from explicit job-level `Delivered` transitions for jobs whose CURRENT job-level status is still exactly `Delivered`. If a job was once marked Delivered but is subsequently reopened or moved to another status (for example, `Delivery Today`), it is removed from current Delivered totals, calendar cells and forecast delivery counts. Its historical status transitions remain available in Activity Logs.
+- Installable FiberOps PWA with a dynamic in-app QR code, manifest, service worker and generated app icons.
+- Install and device-binding centre available from Login, the top header and Profile.
+- Employees install FiberOps, sign in on the same installed phone/PC, explicitly grant notification permission and bind the current browser session.
+- Re-login after logout/session expiry, password change/reset, account disable/revocation/deletion or workspace restore requires a fresh device bind.
+- Device management includes per-account device listing/removal and a test notification.
+- Web Push covers task assignments, mentions, Smart Notifications and server-generated Punch In / Punch Out reminders.
+- Shift reminder notifications open the actual attendance reminder workflow; Punch Out snooze is persisted server-side for five minutes, and current attendance/overtime is checked to suppress stale reminders.
+- Push endpoint host allow-list protects the server from arbitrary outbound HTTPS requests.
+- External protected scheduler endpoint supports time-based reminders on hosting services that sleep when idle.
+- Portable backups exclude session-bound push subscription credentials. Devices must rebind after restore.
 
-For jobs that have been reopened and later explicitly Delivered again, only the latest Delivered transition is used for current delivery reporting, so one current job is counted once. Task completion, including 100% task completion, and job-level `Completed` do not constitute delivery.
+## Configuration required
 
-## Scope
+- Generate VAPID keys using `npm run generate:vapid` and add them as Render environment secrets.
+- Verify `PUSH_SCHEDULER_TOKEN` exists on the existing Render service.
+- For Render Free, configure an external one-minute POST to `/api/internal/push-sweep` with the Bearer token, or move to an always-on plan for dependable reminders.
+- See `PUSH_NOTIFICATIONS_SETUP.md` and `DEPLOYMENT_CHECKLIST.md`.
 
-The shared delivery-event logic is used by Delivery Calendar, Forecast Planning, Market Intelligence, Monitoring metrics, delivery trends and report exports. The Dashboard delivery trend drill-down also opens only currently Delivered jobs. Existing due-date commitment display is unchanged and remains independent of delivery status.
+## Compatibility and safety
 
-## Data safety
-
-- No SQL schema migration.
-- No Neon data reset or workspace recreation.
-- No historical Activity Log records are deleted or rewritten.
-- Previously saved forecast plans are preserved.
-- Existing Render configuration and environment variables remain unchanged.
-
-## Validation
-
-- `npm run check`: passed.
-- Unit/static regression tests: 251 passed (final count recorded in `BUILD_VALIDATION.txt`).
-- HTML parsing and CSS parsing: passed.
-- Extracted release ZIP integrity: passed.
-- Full HTTP integration test: blocked in this build environment because the Express dependency is not installed; the integration server did not start.
-- Live Render/Neon verification: not performed.
+- Web-only; no Android APK.
+- Existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY` are retained.
+- No SQL migration, workspace reset or destructive database operation.
+- Real FiberOps authentication remains in place; no demo login credentials or fake authentication flow was copied from the visual reference.

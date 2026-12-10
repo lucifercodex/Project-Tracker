@@ -350,6 +350,18 @@
     let shiftReminderModalOpen = false;
     let activeShiftReminderType = '';
     let activeShiftReminderKey = '';
+    let deferredPwaInstallPrompt = null;
+    let pwaServiceWorkerPromise = null;
+    let cachedPwaPushConfig = null;
+    let pwaInstallEventRegistered = false;
+    window.addEventListener('beforeinstallprompt', event => {
+      event.preventDefault();
+      deferredPwaInstallPrompt = event;
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredPwaInstallPrompt = null;
+      showToast('FiberOps has been installed on this device.', 'success');
+    });
 
     function updateSyncIndicator() {
       const label = document.getElementById('sync-status-text');
@@ -588,6 +600,8 @@
 
     async function initializeApp() {
       renderBootSplash();
+      registerPwaServiceWorker().catch(error => console.warn('FiberOps PWA service worker unavailable:', error.message));
+      loadPwaPushConfig().catch(() => { cachedPwaPushConfig = { enabled: false, publicKey: '' }; });
       try {
         const response = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
         const session = await response.json();
@@ -595,6 +609,9 @@
         if (session.authenticated) {
           setAuthenticated(session, { restoreView: true });
           render();
+          promptInstallOrRebindOnPhone();
+          const pushNotificationId = new URLSearchParams(location.search).get('notificationId');
+          if (pushNotificationId) { history.replaceState({}, '', location.pathname); setTimeout(openNotificationCenter, 450); }
           if (pendingViewScrollRestore !== null) {
             const y = pendingViewScrollRestore;
             pendingViewScrollRestore = null;
@@ -646,6 +663,155 @@
       root.classList.add('hidden');
       root.innerHTML = '';
       return true;
+    }
+
+    function isPwaInstalled() {
+      return Boolean((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true);
+    }
+
+    function isAppleMobileDevice() {
+      return /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    }
+
+    function isMobileInstallDevice() {
+      return isAppleMobileDevice() || /Android/i.test(navigator.userAgent);
+    }
+
+    async function promptInstallOrRebindOnPhone() {
+      if (!currentSessionUser || !isMobileInstallDevice()) return;
+      // The employee must install FiberOps first, then bind the installed app's
+      // subscription to the current authenticated session on this same device.
+      if (!isPwaInstalled()) {
+        setTimeout(() => openPwaInstallCenter().catch(() => {}), 700);
+        return;
+      }
+      try {
+        const config = await loadPwaPushConfig();
+        if (!config.enabled) return;
+        const status = await apiRequest('/api/my/push/devices');
+        if (!status.currentDeviceBound) setTimeout(() => openPwaInstallCenter().catch(() => {}), 700);
+      } catch (_) { /* Users can always open the install/device centre manually. */ }
+    }
+
+    function getPwaInstallInstructions() {
+      if (isAppleMobileDevice()) return 'On iPhone/iPad: open FiberOps in Safari, tap Share, choose Add to Home Screen, then open the FiberOps icon you added.';
+      if (/Android/i.test(navigator.userAgent)) return 'On Android: open FiberOps in Chrome, tap the browser menu, choose Install app or Add to Home screen, then open the FiberOps icon.';
+      return 'On Windows or desktop: use the Install icon in Chrome/Edge or open the browser menu and choose Install FiberOps. Launch the installed app before binding notifications.';
+    }
+
+    async function registerPwaServiceWorker() {
+      if (!('serviceWorker' in navigator) || !window.isSecureContext) return null;
+      if (!pwaServiceWorkerPromise) {
+        pwaServiceWorkerPromise = navigator.serviceWorker.register('/sw.js', { scope: '/' })
+          .then(() => navigator.serviceWorker.ready)
+          .catch(error => { pwaServiceWorkerPromise = null; throw error; });
+      }
+      return pwaServiceWorkerPromise;
+    }
+
+    async function loadPwaPushConfig(force = false) {
+      if (cachedPwaPushConfig && !force) return cachedPwaPushConfig;
+      const response = await fetch('/api/push/config', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) throw new Error('Unable to load FiberOps notification setup.');
+      cachedPwaPushConfig = await response.json();
+      return cachedPwaPushConfig;
+    }
+
+    function uint8ArrayFromBase64Url(value) {
+      const padding = '='.repeat((4 - value.length % 4) % 4);
+      const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(base64);
+      return Uint8Array.from(raw, char => char.charCodeAt(0));
+    }
+
+    function getPwaDeviceLabel() {
+      const ua = navigator.userAgent || '';
+      const platform = /iPhone|iPad|iPod/i.test(ua) ? 'iOS' : /Android/i.test(ua) ? 'Android' : /Windows/i.test(ua) ? 'Windows' : /Mac OS/i.test(ua) ? 'Mac' : /Linux/i.test(ua) ? 'Linux' : 'Browser';
+      const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /CriOS\//.test(ua) ? 'Chrome' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+      return `${platform} · ${browser}`;
+    }
+
+    async function bindCurrentDeviceToPush(config) {
+      if (!currentSessionUser) throw new Error('Sign in on this phone or computer before binding it to your account.');
+      if (!isPwaInstalled()) throw new Error(`Install FiberOps and open its app icon first. ${getPwaInstallInstructions()}`);
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window) || !window.isSecureContext) {
+        throw new Error('This browser does not support secure web push notifications. Use an up-to-date Chrome, Edge or Safari browser.');
+      }
+      if (!config || !config.enabled || !config.publicKey) throw new Error('Push delivery is not configured on the FiberOps server yet. Ask your Administrator to configure the VAPID keys in Render.');
+      const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (permission !== 'granted') throw new Error(permission === 'denied' ? 'Notifications are blocked for FiberOps in this browser. Enable them in browser or device settings first.' : 'Notification permission was not granted.');
+      const registration = await registerPwaServiceWorker();
+      if (!registration) throw new Error('FiberOps could not register its notification worker. Open the secure HTTPS app and retry.');
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: uint8ArrayFromBase64Url(config.publicKey) });
+      const result = await apiRequest('/api/my/push/subscribe', {
+        method: 'POST',
+        body: JSON.stringify({ subscription: subscription.toJSON(), deviceName: getPwaDeviceLabel() })
+      });
+      return result;
+    }
+
+    async function openPwaInstallCenter() {
+      openModal(`<section class="w-full max-w-2xl max-h-[90vh] overflow-y-auto custom-scroll bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6">
+        <div class="flex items-start justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-wider text-blue-600">FiberOps app</p><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">Install & Device Notifications</h3><p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Install FiberOps, then bind this device to your signed-in employee account.</p></div><button id="pwa-center-close" type="button" class="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500" aria-label="Close">×</button></div>
+        <div class="grid grid-cols-1 sm:grid-cols-[190px_1fr] gap-5 mt-5">
+          ${isMobileInstallDevice() ? '' : `<div class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-center"><img src="/install/qr.svg" alt="Scan to open FiberOps installation page" class="w-full max-w-[170px] mx-auto rounded-xl bg-white p-2"><p class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 mt-2">Scan with your phone camera</p><a href="/" class="text-[10px] text-blue-600 break-all">${esc(location.origin)}</a></div>`}
+          <div class="space-y-3 min-w-0">
+            <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">1. Install FiberOps</h4><p id="pwa-install-help" class="text-xs leading-5 text-slate-500 dark:text-slate-400 mt-1">${esc(getPwaInstallInstructions())}</p><button id="pwa-install-action" type="button" class="mt-3 px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">${deferredPwaInstallPrompt ? 'Install FiberOps' : isPwaInstalled() ? 'Installed on this device' : 'Show install instructions'}</button></div>
+            <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">2. Bind this device</h4><p id="pwa-device-status" class="text-xs text-slate-500 dark:text-slate-400 mt-1">Checking account and device binding…</p>${currentSessionUser ? '<button id="pwa-bind-action" type="button" class="mt-3 px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Bind this device & enable notifications</button><button id="pwa-test-action" type="button" class="mt-3 ml-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold">Send test</button>' : '<p class="text-xs text-amber-700 mt-3">Sign in on the phone or computer you want to bind. A desktop login does not bind your phone.</p>'}</div>
+            <div id="pwa-device-list" class="space-y-2"></div>
+            <p id="pwa-vapid-note" class="text-[10px] text-amber-700 dark:text-amber-300"></p>
+          </div>
+        </div>
+      </section>`);
+      document.getElementById('pwa-center-close').onclick = closeModal;
+      const installButton = document.getElementById('pwa-install-action');
+      installButton.onclick = async () => {
+        if (deferredPwaInstallPrompt) {
+          const promptEvent = deferredPwaInstallPrompt;
+          deferredPwaInstallPrompt = null;
+          await promptEvent.prompt();
+          const result = await promptEvent.userChoice.catch(() => null);
+          if (result && result.outcome === 'accepted') showToast('FiberOps installation started.', 'success');
+          else showToast('Installation was not completed.', 'info');
+          installButton.textContent = isPwaInstalled() ? 'Installed on this device' : 'Show install instructions';
+          return;
+        }
+        document.getElementById('pwa-install-help').textContent = getPwaInstallInstructions();
+        showToast(isPwaInstalled() ? 'FiberOps is already installed on this device.' : 'Follow the installation instructions shown in this window.', 'info');
+      };
+      try {
+        const config = await loadPwaPushConfig();
+        const note = document.getElementById('pwa-vapid-note');
+        if (!config.enabled && note) note.textContent = 'Push is not active yet. An Administrator must add the VAPID public/private keys and subject to the Render environment before devices can bind.';
+        if (currentSessionUser) {
+          const data = await apiRequest('/api/my/push/devices');
+          const current = (data.devices || []).find(item => item.currentSession);
+          document.getElementById('pwa-device-status').textContent = current
+            ? `This device is bound as “${current.deviceName}”. Bound ${formatDT(current.boundAt)}. Signing out removes this binding; sign in again here and rebind to resume push delivery.`
+            : 'This browser session is not bound. Sign in on this device and bind it here. Logging out removes the binding, so the next login on this device must bind again.';
+          const list = document.getElementById('pwa-device-list');
+          if (list) list.innerHTML = (data.devices || []).length ? `<h4 class="text-xs font-bold text-slate-600 dark:text-slate-300">Your registered devices</h4>${data.devices.map(item => `<div class="flex items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-slate-800 p-2.5"><div class="min-w-0"><p class="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">${esc(item.deviceName)} ${item.currentSession ? '<span class="text-emerald-600">· This device</span>' : ''}</p><p class="text-[10px] text-slate-500">Last bound ${esc(formatDT(item.boundAt))}</p></div><button type="button" data-pwa-remove="${esc(item.id)}" class="px-2 py-1.5 rounded-md border border-rose-200 text-rose-600 text-[10px] font-semibold">Remove</button></div>`).join('')}` : '<p class="text-[11px] text-slate-500">No devices are bound to this account yet.</p>';
+          list?.querySelectorAll('[data-pwa-remove]').forEach(button => button.onclick = async () => {
+            try { await apiRequest(`/api/my/push/devices/${encodeURIComponent(button.dataset.pwaRemove)}`, { method: 'DELETE' }); showToast('Device binding removed.'); await openPwaInstallCenter(); }
+            catch (error) { showToast(error.message, 'error'); }
+          });
+          document.getElementById('pwa-bind-action')?.addEventListener('click', async event => {
+            const button = event.currentTarget; button.disabled = true; button.textContent = 'Binding…';
+            try { const result = await bindCurrentDeviceToPush(config); showToast(result.message || 'Device bound.'); await openPwaInstallCenter(); }
+            catch (error) { showToast(error.message, 'error'); button.disabled = false; button.textContent = 'Bind this device & enable notifications'; }
+          });
+          document.getElementById('pwa-test-action')?.addEventListener('click', async event => {
+            const button = event.currentTarget; button.disabled = true;
+            try { const result = await apiRequest('/api/my/push/test', { method: 'POST', body: '{}' }); showToast(result.message || 'Test notification sent.'); }
+            catch (error) { showToast(error.message, 'error'); }
+            finally { button.disabled = false; }
+          });
+        }
+      } catch (error) {
+        const status = document.getElementById('pwa-device-status');
+        if (status) status.textContent = error.message;
+      }
     }
 
     document.addEventListener('input', event => { if (event.target.closest && event.target.closest('#modal-root') && ['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName)) modalHasUnsavedChanges = true; });
@@ -1472,7 +1638,13 @@
       try { localStorage.setItem(reminderKey, JSON.stringify(reminder)); } catch (_) {}
       const scheduledEndLabel = window.end.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       openModal(`<section class="w-full max-w-md bg-white rounded-2xl shadow-2xl p-5" role="dialog" aria-modal="true"><div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-xl">⏰</div><h3 class="text-lg font-bold text-slate-900 mt-3">Your shift has ended</h3><p class="text-sm text-slate-600 mt-1">Your ${esc(open.shift)} shift ended at ${esc(scheduledEndLabel)}. Punch Out now, snooze this reminder for 5 minutes, or explicitly extend your shift to record overtime.</p><div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-5"><button type="button" id="shift-reminder-snooze" class="px-3 py-2 rounded-lg border text-xs font-semibold">Snooze 5 min</button><button type="button" id="shift-reminder-extend" class="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Extend Shift (OT)</button><button type="button" id="shift-reminder-punch-out" class="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold">Punch Out</button></div></section>`);
-      document.getElementById('shift-reminder-snooze').onclick = () => { reminder.snoozeUntil = Date.now() + 5 * 60 * 1000; try { localStorage.setItem(reminderKey, JSON.stringify(reminder)); } catch (_) {} shiftReminderModalOpen = false; activeShiftReminderType = ''; activeShiftReminderKey = ''; closeModal(); showToast('Shift reminder snoozed for 5 minutes.', 'info'); };
+      document.getElementById('shift-reminder-snooze').onclick = async () => {
+        reminder.snoozeUntil = Date.now() + 5 * 60 * 1000;
+        try { localStorage.setItem(reminderKey, JSON.stringify(reminder)); } catch (_) {}
+        try { await apiRequest('/api/my/shift-reminders/snooze', { method: 'POST', body: JSON.stringify({ attendanceId: open.id }) }); }
+        catch (error) { showToast(error.message || 'The server could not save the reminder snooze.', 'warn'); }
+        shiftReminderModalOpen = false; activeShiftReminderType = ''; activeShiftReminderKey = ''; closeModal(); showToast('Shift reminder snoozed for 5 minutes.', 'info');
+      };
       document.getElementById('shift-reminder-extend').onclick = async () => {
         const latest = getOpenPunch(user.id); if (!latest) { shiftReminderModalOpen = false; activeShiftReminderType = ''; activeShiftReminderKey = ''; return closeModal(); }
         latest.overtimeStartedAt = window.end.toISOString(); latest.overtimeExtensionAcknowledgedAt = new Date().toISOString();
@@ -1513,13 +1685,17 @@
       };
       openModal(`<section class="w-full max-w-2xl max-h-[88vh] overflow-hidden bg-white rounded-2xl shadow-2xl border border-slate-200"><header class="p-5 border-b border-slate-200 flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-wider text-blue-600 font-bold">Personal inbox</p><h3 class="text-lg font-bold text-slate-900">Notification Centre</h3><p class="text-xs text-slate-500 mt-1">Assignments, mentions, automatic reminders and their acknowledgement / escalation history.</p></div><div class="flex items-center gap-2"><button type="button" id="notifications-mark-all" class="px-3 py-2 rounded-lg border text-xs font-semibold">Mark all read</button><button type="button" id="notifications-close" class="text-xl text-slate-400" aria-label="Close">×</button></div></header><div class="max-h-[68vh] overflow-y-auto divide-y divide-slate-100">${notifications.length ? notifications.map(item=>{
         const smart = item.type === 'smart-reminder';
-        const icon = item.type === 'mention' ? 'at-sign' : smart ? 'bell-ring' : 'list-checks';
-        const iconStyle = item.type === 'mention' ? 'bg-violet-100 text-violet-700' : smart ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-700';
+        const shiftReminder = item.type === 'shift-reminder';
+        const icon = item.type === 'mention' ? 'at-sign' : shiftReminder ? 'clock' : smart ? 'bell-ring' : 'list-checks';
+        const iconStyle = item.type === 'mention' ? 'bg-violet-100 text-violet-700' : shiftReminder ? 'bg-emerald-100 text-emerald-800' : smart ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-700';
         const acknowledged = Boolean(item.acknowledgedAt);
         const resolved = Boolean(item.resolvedAt);
         const escalationLabel = item.category === 'escalation' || Number(item.escalationLevel || 0) > 0 ? '<span class="inline-flex px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[9px] font-bold">Escalated</span>' : '';
-        const severityLabel = smart ? `<span class="inline-flex px-2 py-0.5 rounded-full ${item.severity==='critical'?'bg-rose-100 text-rose-700':item.severity==='high'?'bg-amber-100 text-amber-800':'bg-blue-100 text-blue-700'} text-[9px] font-bold">${esc(item.severity || 'reminder')}</span>` : '';
-        return `<article class="p-4 flex items-start gap-3 ${item.readAt?'bg-white':'bg-blue-50/60'}"><span class="w-9 h-9 rounded-xl ${iconStyle} flex items-center justify-center shrink-0"><i data-lucide="${icon}" class="w-4 h-4"></i></span><div class="min-w-0 flex-1"><div class="flex flex-wrap items-start justify-between gap-2"><h4 class="text-sm font-bold text-slate-900">${esc(item.title||'Notification')}</h4><div class="flex flex-wrap items-center gap-1">${severityLabel}${escalationLabel}${item.readAt?'':'<span class="w-2 h-2 rounded-full bg-blue-600 mt-1 shrink-0" aria-label="Unread"></span>'}</div></div><p class="text-xs text-slate-600 mt-1">${esc(item.message||'')}</p><p class="text-[10px] text-slate-400 mt-1">${esc(item.projectNumber||'')} ${item.taskName?`· ${esc(item.taskName)}`:''} · ${esc(item.createdAt ? formatDT(item.createdAt) : '')}</p>${acknowledged?`<p class="mt-2 text-[10px] font-semibold text-emerald-700">Acknowledged ${esc(formatDT(item.acknowledgedAt))}</p>`:''}${resolved?`<p class="mt-2 text-[10px] font-semibold text-slate-500">Resolved ${esc(formatDT(item.resolvedAt))}</p>`:''}${historyMarkup(item)}<div class="flex flex-wrap items-center gap-2 mt-2"><button type="button" data-notification-open="${esc(item.id)}" data-job-id="${esc(item.jobId||'')}" data-task-name="${esc(item.taskName||'')}" class="text-xs text-blue-700 font-semibold hover:underline">Open related task →</button>${smart&&!acknowledged&&!resolved?`<button type="button" data-notification-ack="${esc(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-700">Acknowledge</button>`:''}</div></div></article>`;
+        const severityLabel = smart ? `<span class="inline-flex px-2 py-0.5 rounded-full ${item.severity==='critical'?'bg-rose-100 text-rose-700':item.severity==='high'?'bg-amber-100 text-amber-800':'bg-blue-100 text-blue-700'} text-[9px] font-bold">${esc(item.severity || 'reminder')}</span>` : shiftReminder ? `<span class="inline-flex px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-bold">${item.category==='punch-in'?'Punch In':'Punch Out'}</span>` : '';
+        const relatedAction = shiftReminder
+          ? `<button type="button" data-notification-shift="${esc(item.id)}" class="text-xs text-blue-700 font-semibold hover:underline">Open attendance reminder →</button>`
+          : item.jobId ? `<button type="button" data-notification-open="${esc(item.id)}" data-job-id="${esc(item.jobId||'')}" data-task-name="${esc(item.taskName||'')}" class="text-xs text-blue-700 font-semibold hover:underline">Open related task →</button>` : '';
+        return `<article class="p-4 flex items-start gap-3 ${item.readAt?'bg-white':'bg-blue-50/60'}"><span class="w-9 h-9 rounded-xl ${iconStyle} flex items-center justify-center shrink-0"><i data-lucide="${icon}" class="w-4 h-4"></i></span><div class="min-w-0 flex-1"><div class="flex flex-wrap items-start justify-between gap-2"><h4 class="text-sm font-bold text-slate-900">${esc(item.title||'Notification')}</h4><div class="flex flex-wrap items-center gap-1">${severityLabel}${escalationLabel}${item.readAt?'':'<span class="w-2 h-2 rounded-full bg-blue-600 mt-1 shrink-0" aria-label="Unread"></span>'}</div></div><p class="text-xs text-slate-600 mt-1">${esc(item.message||'')}</p><p class="text-[10px] text-slate-400 mt-1">${esc(item.projectNumber||item.shift||'')} ${item.taskName?`· ${esc(item.taskName)}`:''} · ${esc(item.createdAt ? formatDT(item.createdAt) : '')}</p>${acknowledged?`<p class="mt-2 text-[10px] font-semibold text-emerald-700">Acknowledged ${esc(formatDT(item.acknowledgedAt))}</p>`:''}${resolved?`<p class="mt-2 text-[10px] font-semibold text-slate-500">Resolved ${esc(formatDT(item.resolvedAt))}</p>`:''}${historyMarkup(item)}<div class="flex flex-wrap items-center gap-2 mt-2">${relatedAction}${smart&&!acknowledged&&!resolved?`<button type="button" data-notification-ack="${esc(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-700">Acknowledge</button>`:''}</div></div></article>`;
       }).join('') : '<div class="fiber-empty-state m-3"><p class="text-sm font-semibold text-slate-700">No notifications yet</p><p class="text-xs text-slate-500 mt-1">Assignments, mentions and automatic reminders will appear here.</p></div>'}</div></section>`);
       document.getElementById('notifications-close').onclick = closeModal;
       document.getElementById('notifications-mark-all').onclick = async () => { if (await markNotificationsRead([], true)) { closeModal(); render(); showToast('Notifications marked as read.'); } };
@@ -1528,6 +1704,15 @@
         if (count) { closeModal(); openNotificationCenter(); showToast('Reminder acknowledged. Its history has been saved.'); }
       });
       document.querySelectorAll('[data-notification-open]').forEach(button => button.onclick = async () => { const item = (state.notifications||[]).find(entry=>entry.id===button.dataset.notificationOpen); await markNotificationsRead([button.dataset.notificationOpen]); closeModal(); const job=state.jobs.find(entry=>entry.id===button.dataset.jobId); if(job){state.activeTab='jobs';state.jobViewMode='detail';state.selectedJobId=job.id;state.searchQuery=button.dataset.taskName||'';state.statusFilter='All';state.categoryFilter='All';render();} else showToast('The related job is no longer available.', 'info'); });
+      document.querySelectorAll('[data-notification-shift]').forEach(button => button.onclick = async () => {
+        await markNotificationsRead([button.dataset.notificationShift]);
+        closeModal();
+        shiftReminderModalOpen = false;
+        activeShiftReminderType = '';
+        activeShiftReminderKey = '';
+        checkShiftReminders();
+        if (!shiftReminderModalOpen) showToast('Your current attendance does not need another reminder.', 'info');
+      });
       if (window.lucide) lucide.createIcons();
     }
     function openGlobalSearch() {
@@ -1824,6 +2009,7 @@
                 <div id="login-progress-panel" class="fiber-aurora-progress-panel hidden" aria-live="polite"><div class="flex items-center justify-between gap-3"><span id="login-progress-label">Verifying credentials…</span><span class="fiber-aurora-progress-dots">● ● ●</span></div><div class="fiber-aurora-progress"><span id="login-progress-fill"></span></div></div>
                 <p class="fiber-aurora-help">Forgot your password? Contact your Administrator for a temporary password.</p>
               </form>
+              <button id="fiber-login-install-btn" type="button" class="mt-3 w-full px-4 py-2.5 rounded-xl border border-cyan-500/30 bg-cyan-400/10 text-cyan-100 text-xs font-semibold"><i data-lucide="smartphone" class="inline w-4 h-4 mr-1"></i>Install FiberOps / Scan QR</button>
               <div class="fiber-aurora-footer"><span><i></i> SECURE AUTHENTICATED ACCESS</span><span>FIBEROPS WORKSPACE</span></div>
             </section>
           </main>
@@ -1838,6 +2024,7 @@
       };
       if (loginThemeToggle) loginThemeToggle.onclick = () => { applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); syncLoginThemeLabel(); };
       syncLoginThemeLabel();
+      document.getElementById('fiber-login-install-btn')?.addEventListener('click', openPwaInstallCenter);
       const passwordInput = document.getElementById('fiber-login-password');
       const passwordToggle = document.getElementById('fiber-login-password-toggle');
       if (passwordToggle && passwordInput) passwordToggle.onclick = () => {
@@ -1874,6 +2061,9 @@
           buttonLabel.textContent = 'Welcome';
           setAuthenticated(data);
           render();
+          promptInstallOrRebindOnPhone();
+          const pushNotificationId = new URLSearchParams(location.search).get('notificationId');
+          if (pushNotificationId) { history.replaceState({}, '', location.pathname); setTimeout(openNotificationCenter, 450); }
           showToast(`Welcome, ${data.user.name}`);
         } catch (error) {
           clearInterval(progressTimer);
@@ -2426,6 +2616,7 @@
             </div>
 
             <div class="fiber-header-actions flex items-center gap-2 min-w-0">
+              <button type="button" id="fiber-install-center-btn" title="Install FiberOps & bind this device" class="fiber-header-icon-control" aria-label="Install FiberOps and manage devices"><i data-lucide="smartphone" class="w-4 h-4"></i></button>
               <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="bell" class="w-4 h-4"></i>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
               ${canManageUsers ? `<button id="export-workspace-excel" class="fiber-header-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Excel</span></button>` : ''}
               <button id="punch-btn" class="fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${openPunch ? 'Punch Out' : 'Punch In'}</span></button>
@@ -4355,6 +4546,7 @@ function openGuidelineForm(id = null) {
             </div>
           </div>
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><h3 class="font-bold text-slate-900">Account information</h3><dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm"><div><dt class="text-xs text-slate-500">Employee name</dt><dd class="font-semibold mt-1">${esc(u.name)}</dd></div><div><dt class="text-xs text-slate-500">Employee ID</dt><dd class="font-semibold font-mono mt-1">${esc(u.employeeId)}</dd></div><div><dt class="text-xs text-slate-500">Account role</dt><dd class="font-semibold mt-1">${esc(u.role)}</dd></div><div><dt class="text-xs text-slate-500">Assigned shift</dt><dd class="font-semibold mt-1">${esc(u.shift || 'Not set')}</dd></div></dl></div>
+          <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-bold text-slate-900">Install & Device Notifications</h3><p class="text-xs text-slate-500 mt-1">Bind this phone or computer after signing in on that same device. Signing out removes its binding.</p></div><button id="profile-push-manage" type="button" class="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"><i data-lucide="smartphone" class="w-4 h-4 inline mr-1"></i>Manage Devices</button></div></div>
         </section>`;
     }
 
@@ -4585,6 +4777,8 @@ function openGuidelineForm(id = null) {
       });
       document.getElementById('global-search-btn')?.addEventListener('click', openGlobalSearch);
       document.getElementById('notification-center-btn')?.addEventListener('click', openNotificationCenter);
+      document.getElementById('fiber-install-center-btn')?.addEventListener('click', openPwaInstallCenter);
+      document.getElementById('profile-push-manage')?.addEventListener('click', openPwaInstallCenter);
       document.getElementById('guideline-add')?.addEventListener('click',()=>openGuidelineForm());
       const downloadGuidelines = async (url, fallbackName, label) => {
         try {

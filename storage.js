@@ -19,6 +19,8 @@ function emptyDB() {
     attendanceLogs: [],
     assignmentNotifications: [],
     notifications: [],
+    pushSubscriptions: [],
+    shiftReminderSnoozes: [],
     forecastPlans: [],
     guidelines: [],
     sessions: [],
@@ -29,7 +31,7 @@ function emptyDB() {
 
 function normalizeDB(value) {
   const db = { ...emptyDB(), ...(value && typeof value === 'object' ? value : {}) };
-  for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'assignmentNotifications', 'notifications', 'forecastPlans', 'guidelines', 'sessions']) {
+  for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'assignmentNotifications', 'notifications', 'pushSubscriptions', 'shiftReminderSnoozes', 'forecastPlans', 'guidelines', 'sessions']) {
     if (!Array.isArray(db[key])) db[key] = [];
   }
   if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) db.userPreferences = {};
@@ -100,7 +102,7 @@ class FileStorage {
     const backupDir = path.join(this.backupDir, 'safety');
     fs.mkdirSync(backupDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const backup = cloneDB({ ...db, sessions: [] });
+    const backup = cloneDB({ ...db, sessions: [], pushSubscriptions: [] });
     const file = path.join(backupDir, `fiberops-${reason}-${stamp}.json`);
     fs.writeFileSync(file, JSON.stringify({ format: 'fiberops-safety-backup', version: 1, createdAt: new Date().toISOString(), data: backup }, null, 2), { mode: 0o600 });
     const files = fs.readdirSync(backupDir).filter(name => name.endsWith('.json')).sort();

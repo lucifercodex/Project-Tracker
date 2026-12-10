@@ -11,6 +11,9 @@ const { validateBackupEnvelope, validateBackupData } = require('./backup-validat
 const { attendanceForViewer, activityLogsForViewer, mergeAttendanceForEmployee } = require('./state-security');
 const { createAssignmentNotifications, backfillExistingAssignments, pendingAssignmentNotifications, acknowledgeAssignmentNotifications } = require('./assignment-notifications');
 const { processSmartNotifications, acknowledgeSmartNotifications } = require('./smart-notifications');
+const { processShiftPushReminders, isShiftReminderStillRelevant } = require('./shift-reminders');
+const { upsertPushSubscription, listUserPushDevices, removePushDevice, unbindPushSession, unbindPushUser, prunePushSubscriptions, activePushSubscriptionsForNotification, buildPushPayload } = require('./push-notifications');
+const QRCode = require('qrcode');
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const { validateForecastPlans } = require('./forecast-planning');
 const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
@@ -48,6 +51,32 @@ async function writeDB(db) {
 
 function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function getVapidConfig() {
+  const publicKey = String(process.env.VAPID_PUBLIC_KEY || '').trim();
+  const privateKey = String(process.env.VAPID_PRIVATE_KEY || '').trim();
+  const subject = String(process.env.VAPID_SUBJECT || '').trim();
+  if (!/^[A-Za-z0-9_-]{80,100}$/.test(publicKey) || !/^[A-Za-z0-9_-]{40,60}$/.test(privateKey) || !/^(mailto:.+|https:\/\/.+)$/.test(subject)) return null;
+  return { publicKey, privateKey, subject };
+}
+
+function getWebPushClient() {
+  const config = getVapidConfig();
+  if (!config) return null;
+  const webpush = require('web-push');
+  webpush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
+  return webpush;
+}
+
+function installBaseUrl(req) {
+  const configured = String(process.env.PUBLIC_APP_URL || '').trim();
+  const base = configured || `${req.protocol}://${req.get('host')}`;
+  const parsed = new URL(base);
+  if (parsed.protocol !== 'https:' && !(process.env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1'].includes(parsed.hostname))) {
+    throw new Error('PUBLIC_APP_URL must use HTTPS in production.');
+  }
+  return parsed.origin;
 }
 
 function parseCookies(header = '') {
@@ -94,7 +123,7 @@ function publicState(db, viewer = null) {
     attendanceLogs: attendanceForViewer(db.attendanceLogs, viewer),
     forecastPlans: Array.isArray(db.forecastPlans) ? db.forecastPlans : [],
     guidelines: Array.isArray(db.guidelines) ? db.guidelines : [],
-    notifications: viewer ? (Array.isArray(db.notifications) ? db.notifications.filter(item => item.userId === viewer.id).slice(0, 300) : []) : [],
+    notifications: viewer ? (Array.isArray(db.notifications) ? db.notifications.filter(item => item.userId === viewer.id).slice(0, 300).map(item => { const { pushDelivery, ...safe } = item; return safe; }) : []) : [],
     appTimeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata'
   };
 }
@@ -588,6 +617,97 @@ app.get('/api/setup/status', (req, res) => {
   res.json({ setupRequired: db.users.length === 0, setupKeyConfigured: Boolean(process.env.SETUP_KEY) });
 });
 
+app.get('/api/push/config', (req, res) => {
+  const config = getVapidConfig();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ enabled: Boolean(config), publicKey: config ? config.publicKey : '', installUrl: `${installBaseUrl(req)}/` });
+});
+
+app.get('/install/qr.svg', asyncRoute(async (req, res) => {
+  const installUrl = `${installBaseUrl(req)}/?source=qr`;
+  const svg = await QRCode.toString(installUrl, {
+    type: 'svg', errorCorrectionLevel: 'Q', margin: 2, width: 360,
+    color: { dark: '#0f1c30', light: '#ffffff' }
+  });
+  res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(svg);
+}));
+
+app.get('/api/my/push/devices', requireAuth, (req, res) => {
+  const db = req.auth.db;
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    enabled: Boolean(getVapidConfig()),
+    devices: listUserPushDevices(db, req.auth.user.id, req.auth.session.tokenHash),
+    currentDeviceBound: listUserPushDevices(db, req.auth.user.id, req.auth.session.tokenHash).some(device => device.currentSession)
+  });
+});
+
+app.post('/api/my/push/subscribe', requireAuth, asyncRoute(async (req, res) => {
+  if (!getVapidConfig()) return res.status(503).json({ ok: false, error: 'Push notifications are not configured yet. Ask your Administrator to complete the FiberOps push setup.' });
+  const db = readDB();
+  const session = db.sessions.find(item => item.tokenHash === req.auth.session.tokenHash && item.userId === req.auth.user.id && Date.parse(item.expiresAt) > Date.now());
+  if (!session) return res.status(401).json({ ok: false, error: 'Please sign in again on this device before binding notifications.' });
+  let device;
+  try {
+    device = upsertPushSubscription(db, {
+      userId: req.auth.user.id,
+      sessionTokenHash: session.tokenHash,
+      subscription: req.body && req.body.subscription,
+      deviceName: req.body && req.body.deviceName,
+      now: new Date().toISOString()
+    });
+  } catch (error) {
+    return res.status(400).json({ ok: false, error: error.message });
+  }
+  db.revision += 1;
+  await writeDB(db);
+  res.json({ ok: true, device, state: publicState(db, req.auth.user), message: 'This device is now bound to your FiberOps account.' });
+}));
+
+app.delete('/api/my/push/devices/:id', requireAuth, asyncRoute(async (req, res) => {
+  const db = readDB();
+  const removed = removePushDevice(db, req.auth.user.id, req.params.id);
+  if (!removed) return res.status(404).json({ ok: false, error: 'That device binding was not found on your account.' });
+  db.revision += 1;
+  await writeDB(db);
+  res.json({ ok: true, devices: listUserPushDevices(db, req.auth.user.id, req.auth.session.tokenHash) });
+}));
+
+app.post('/api/my/push/test', requireAuth, asyncRoute(async (req, res) => {
+  const client = getWebPushClient();
+  if (!client) return res.status(503).json({ ok: false, error: 'Push notifications are not configured yet.' });
+  const db = readDB();
+  const records = (db.pushSubscriptions || []).filter(item => item.userId === req.auth.user.id && item.sessionTokenHash === req.auth.session.tokenHash);
+  if (!records.length) return res.status(409).json({ ok: false, error: 'Bind this device before sending a test notification.' });
+  const payload = JSON.stringify({ title: 'FiberOps test notification', body: 'This phone or computer is successfully connected to your FiberOps account.', icon: '/assets/pwa-192.png', badge: '/assets/pwa-192.png', tag: `fiberops-test-${crypto.randomUUID()}`, data: { url: '/' } });
+  const results = await Promise.allSettled(records.map(item => client.sendNotification({ endpoint: item.endpoint, keys: item.keys }, payload, { TTL: 60, urgency: 'normal', timeout: 8000 })));
+  const successCount = results.filter(item => item.status === 'fulfilled').length;
+  const expiredIds = records.filter((record, index) => results[index].status === 'rejected' && [404, 410].includes(Number(results[index].reason && results[index].reason.statusCode))).map(record => record.id);
+  if (expiredIds.length) db.pushSubscriptions = (db.pushSubscriptions || []).filter(item => !expiredIds.includes(item.id));
+  if (expiredIds.length) { db.revision += 1; await writeDB(db); }
+  if (!successCount) return res.status(502).json({ ok: false, error: 'The push service did not accept the test notification. Check the device permission and binding.' });
+  res.json({ ok: true, sent: successCount, message: 'Test notification sent.' });
+}));
+
+
+// External scheduler hook: on Render Free the web service may sleep after 15 minutes
+// without inbound traffic. A trusted scheduler can POST this endpoint periodically
+// to run due reminders and dispatch push messages while keeping the service active.
+app.post('/api/internal/push-sweep', rateLimit(6, 60 * 1000), asyncRoute(async (req, res) => {
+  const configured = String(process.env.PUSH_SCHEDULER_TOKEN || '').trim();
+  const authorization = String(req.get('authorization') || '');
+  const supplied = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+  if (!configured || !supplied) return res.status(404).json({ ok: false, error: 'Not found.' });
+  const expectedHash = crypto.createHash('sha256').update(configured).digest();
+  const suppliedHash = crypto.createHash('sha256').update(supplied).digest();
+  if (!crypto.timingSafeEqual(expectedHash, suppliedHash)) return res.status(404).json({ ok: false, error: 'Not found.' });
+  await runSmartNotificationCycle();
+  await runPushDeliveryCycle();
+  res.json({ ok: true, sweptAt: new Date().toISOString() });
+}));
+
 app.post('/api/setup', rateLimit(8, 15 * 60 * 1000), asyncRoute(async (req, res) => {
   try {
     let db = readDB();
@@ -638,7 +758,9 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
     if (!currentUser || !await verifyPassword(String(password || ''), currentUser)) return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
     const oldSession = getSession(req, db);
     const token = crypto.randomBytes(32).toString('base64url');
+    if (oldSession) unbindPushSession(db, oldSession.session.tokenHash);
     db.sessions = db.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && (!oldSession || s.tokenHash !== oldSession.session.tokenHash));
+    prunePushSubscriptions(db, Date.now());
     db.sessions.push({ tokenHash: hashToken(token), userId: currentUser.id, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString() });
     db.revision += 1;
     await writeDB(db);
@@ -661,6 +783,7 @@ app.get('/api/auth/session', (req, res) => {
 app.post('/api/auth/logout', requireAuth, asyncRoute(async (req, res) => {
   const db = req.auth.db;
   db.sessions = db.sessions.filter(s => s.tokenHash !== req.auth.session.tokenHash);
+  unbindPushSession(db, req.auth.session.tokenHash);
   for (const socket of io.sockets.sockets.values()) if (socket.data.sessionTokenHash === req.auth.session.tokenHash) socket.disconnect(true);
   db.revision += 1;
   await writeDB(db);
@@ -684,6 +807,8 @@ app.post('/api/auth/password', requireAuth, async (req, res) => {
     Object.assign(user, hashes);
     user.mustChangePassword = false;
     db.sessions = db.sessions.filter(s => s.userId !== user.id || s.tokenHash === req.auth.session.tokenHash);
+    const retainedPushSessions = new Set(db.sessions.map(session => session.tokenHash));
+    db.pushSubscriptions = (db.pushSubscriptions || []).filter(subscription => retainedPushSessions.has(subscription.sessionTokenHash));
     disconnectUserSockets(user.id, req.auth.session.tokenHash);
     db.revision += 1;
     await writeDB(db);
@@ -968,7 +1093,7 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
   if (roleChanged) appendActivity(db, actor, 'User Role Updated', 'Admin', target.name, before.role, target.role);
   if (shiftChanged) appendActivity(db, actor, 'Shift Assigned', 'Shifts', target.name, before.shift, target.shift);
   if (enabledChanged) {
-    if (!next.enabled) db.sessions = db.sessions.filter(session => session.userId !== target.id);
+    if (!next.enabled) { db.sessions = db.sessions.filter(session => session.userId !== target.id); unbindPushUser(db, target.id); }
     appendActivity(db, actor, next.enabled ? 'Login Access Restored' : 'Login Access Revoked', 'Admin', target.name, before.enabled ? 'Enabled' : 'Revoked', next.enabled ? 'Enabled' : 'Revoked', '', next.enabled ? 'User may sign in again.' : 'All active sessions were revoked and connected sockets disconnected.');
   }
 
@@ -997,6 +1122,7 @@ app.post('/api/users/:id/reset-password', requireAuth, requireRole('Admin'), asy
     target.mustChangePassword = true;
     appendActivity(db, actor, 'Password Reset', 'Admin', `${target.name} (${target.employeeId})`, 'Existing Password', 'Temporary Password Issued', '', 'Must be changed at next sign-in.');
     db.sessions = db.sessions.filter(s => s.userId !== target.id);
+    unbindPushUser(db, target.id);
     disconnectUserSockets(target.id);
     db.revision += 1;
     await writeDB(db);
@@ -1036,6 +1162,7 @@ app.delete('/api/users/:id', requireAuth, requireRole('Admin'), asyncRoute(async
   db.assignmentNotifications = (db.assignmentNotifications || []).filter(item => item.userId !== target.id);
   db.notifications = (db.notifications || []).filter(item => item.userId !== target.id);
   db.sessions = db.sessions.filter(s => s.userId !== target.id);
+  unbindPushUser(db, target.id);
   disconnectUserSockets(target.id);
   db.revision += 1;
   await writeDB(db);
@@ -1229,7 +1356,7 @@ app.post('/api/admin/activity-logs/clear', requireAuth, requireRole('Admin'), as
 // Admin-only full workspace backup, restore and typed cleanup.
 app.get('/api/admin/backup', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
   const db = readDB();
-  const backupData = { ...db, sessions: [] }; // Session token hashes are never exported.
+  const backupData = { ...db, sessions: [], pushSubscriptions: [] }; // Sessions and device push credentials are never exported; phones rebind after restore.
   const backup = { format: 'fiberops-backup', version: 1, exportedAt: new Date().toISOString(), data: backupData };
   const body = Buffer.from(JSON.stringify(backup, null, 2), 'utf8');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -1253,6 +1380,7 @@ app.post('/api/admin/restore', requireAuth, requireRole('Admin'), asyncRoute(asy
   // It stores no session tokens and is retained independently of the restored workspace.
   const safetyBackup = await storage.createSafetyBackup(currentWorkspace, 'pre-restore');
   restored.sessions = [req.auth.session];
+  restored.pushSubscriptions = []; // Restored workspaces require each device to sign in and rebind.
   restored.revision = Math.max(Number(currentWorkspace.revision) || 0, Number(restored.revision) || 0) + 1;
   restored.updatedAt = new Date().toISOString();
   await writeDB(restored);
@@ -1387,6 +1515,39 @@ app.post('/api/my/notifications/ack', requireAuth, asyncRoute(async (req, res) =
     emitStateSync(db);
   }
   res.json({ ok: true, acknowledged, state: publicState(db, req.auth.user) });
+}));
+
+app.post('/api/my/shift-reminders/snooze', requireAuth, asyncRoute(async (req, res) => {
+  const db = readDB();
+  const attendanceId = String(req.body && req.body.attendanceId || '').slice(0, 100);
+  if (!attendanceId) return res.status(400).json({ ok: false, error: 'An attendance record is required to snooze this shift reminder.' });
+  const openAttendance = (db.attendanceLogs || []).find(item => item && item.id === attendanceId && item.userId === req.auth.user.id && !item.punchOut);
+  if (!openAttendance || openAttendance.overtimeStartedAt) return res.status(409).json({ ok: false, error: 'This shift reminder is no longer active.' });
+  const now = new Date();
+  const timeZone = process.env.APP_TIME_ZONE || 'Asia/Kolkata';
+  const window = require('./shift-reminders').shiftWindow(openAttendance.date, openAttendance.shift || req.auth.user.shift, timeZone);
+  if (!window || now < window.end) return res.status(409).json({ ok: false, error: 'The scheduled shift-end reminder is not active yet.' });
+  const eventKey = `shift-punch-out:${openAttendance.id}:${window.end.toISOString()}`;
+  const until = new Date(now.getTime() + 5 * 60 * 1000).toISOString();
+  if (!Array.isArray(db.shiftReminderSnoozes)) db.shiftReminderSnoozes = [];
+  let marker = db.shiftReminderSnoozes.find(entry => entry && entry.userId === req.auth.user.id && entry.eventKey === eventKey);
+  if (!marker) {
+    marker = { userId: req.auth.user.id, attendanceId, eventKey, category: 'punch-out', shift: openAttendance.shift || req.auth.user.shift, shiftDate: openAttendance.date, createdAt: now.toISOString() };
+    db.shiftReminderSnoozes.push(marker);
+  }
+  marker.snoozeUntil = until;
+  marker.updatedAt = now.toISOString();
+  const item = (db.notifications || []).find(entry => entry && entry.type === 'shift-reminder' && entry.userId === req.auth.user.id && entry.eventKey === eventKey && !entry.resolvedAt);
+  if (item) {
+    item.snoozeUntil = until;
+    if (!Array.isArray(item.history)) item.history = [];
+    item.history.push({ action: 'snoozed', at: now.toISOString(), actor: req.auth.user.name, note: 'Employee snoozed the Punch Out reminder for five minutes.' });
+    if (item.history.length > 50) item.history = item.history.slice(-50);
+  }
+  db.revision += 1;
+  await writeDB(db);
+  emitStateSync(db);
+  res.json({ ok: true, snoozed: true, snoozeUntil: until, state: publicState(db, req.auth.user) });
 }));
 
 app.post('/api/my/notifications/read', requireAuth, asyncRoute(async (req, res) => {
@@ -1578,7 +1739,8 @@ app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
   maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0,
   setHeaders(res, filePath) {
-    if (filePath.endsWith('index.html') || filePath.endsWith('app.js') || filePath.endsWith('output-path.js') || filePath.endsWith('app-logo.png') || filePath.endsWith('fiberops-logo.png')) res.setHeader('Cache-Control', 'no-cache');
+    if (filePath.endsWith('index.html') || filePath.endsWith('app.js') || filePath.endsWith('sw.js') || filePath.endsWith('site.webmanifest') || filePath.endsWith('output-path.js') || filePath.endsWith('app-logo.png') || filePath.endsWith('fiberops-logo.png')) res.setHeader('Cache-Control', 'no-cache');
+    if (filePath.endsWith('sw.js')) res.setHeader('Service-Worker-Allowed', '/');
   }
 }));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
@@ -1603,20 +1765,85 @@ async function runSmartNotificationCycle() {
   smartNotificationCycleRunning = true;
   try {
     const db = readDB();
-    const result = processSmartNotifications(db, {
-      now: new Date(),
-      timeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata'
-    });
-    if (result.changed) {
+    const now = new Date();
+    const timeZone = process.env.APP_TIME_ZONE || 'Asia/Kolkata';
+    const result = processSmartNotifications(db, { now, timeZone });
+    const shiftResult = processShiftPushReminders(db, { now, timeZone });
+    if (result.changed || shiftResult.changed) {
       db.revision += 1;
       await writeDB(db);
       emitStateSync(db);
-      console.log(`Smart notifications: ${result.created} created, ${result.updated} escalated/updated.`);
+      console.log(`Notifications: ${result.created + shiftResult.created} created, ${result.updated} escalated/updated.`);
     }
   } catch (error) {
     console.error('Smart notification cycle failed:', error.message);
   } finally {
     smartNotificationCycleRunning = false;
+  }
+}
+
+
+let pushDeliveryCycleRunning = false;
+async function runPushDeliveryCycle() {
+  if (pushDeliveryCycleRunning || !storage || !getVapidConfig()) return;
+  pushDeliveryCycleRunning = true;
+  try {
+    const sourceDb = readDB();
+    const now = Date.now();
+    const client = getWebPushClient();
+    if (!client) return;
+    const candidates = (sourceDb.notifications || []).filter(item => item
+      && ['assignment', 'mention', 'smart-reminder', 'shift-reminder'].includes(item.type)
+      && !item.readAt && !item.acknowledgedAt && !item.resolvedAt
+      && Number.isFinite(Date.parse(item.createdAt)) && now - Date.parse(item.createdAt) <= 48 * 60 * 60 * 1000
+      && !item.pushSuppressedAt
+      && (!item.snoozeUntil || !Number.isFinite(Date.parse(item.snoozeUntil)) || Date.parse(item.snoozeUntil) <= now)
+      && (item.type !== 'shift-reminder' || isShiftReminderStillRelevant(item, sourceDb, now))).slice(0, 100);
+    const outcomes = [];
+    const expiredSubscriptionIds = new Set();
+    for (const notification of candidates) {
+      const delivery = notification.pushDelivery || { deliveredTo: [], attempts: {} };
+      const deliveredTo = new Set(Array.isArray(delivery.deliveredTo) ? delivery.deliveredTo : []);
+      const subscriptions = activePushSubscriptionsForNotification(sourceDb, notification.userId, notification.createdAt, now);
+      for (const subscription of subscriptions) {
+        if (deliveredTo.has(subscription.id)) continue;
+        const attempt = delivery.attempts && delivery.attempts[subscription.id] || {};
+        const count = Number(attempt.count || 0);
+        const lastAt = Date.parse(attempt.lastAt || '');
+        if (count >= 3 || (Number.isFinite(lastAt) && now - lastAt < 60000)) continue;
+        try {
+          await client.sendNotification(
+            { endpoint: subscription.endpoint, keys: subscription.keys },
+            JSON.stringify(buildPushPayload(notification)),
+            { TTL: 3600, urgency: notification.severity === 'critical' ? 'high' : 'normal', timeout: 10000 }
+          );
+          outcomes.push({ notificationId: notification.id, subscriptionId: subscription.id, success: true, count: count + 1, at: new Date().toISOString() });
+        } catch (error) {
+          const statusCode = Number(error && error.statusCode || 0);
+          if (statusCode === 404 || statusCode === 410) expiredSubscriptionIds.add(subscription.id);
+          outcomes.push({ notificationId: notification.id, subscriptionId: subscription.id, success: false, count: count + 1, at: new Date().toISOString(), statusCode });
+        }
+      }
+    }
+    if (outcomes.length || expiredSubscriptionIds.size) {
+      const latest = readDB();
+      if (expiredSubscriptionIds.size) latest.pushSubscriptions = (latest.pushSubscriptions || []).filter(item => !expiredSubscriptionIds.has(item.id));
+      const notificationById = new Map((latest.notifications || []).map(item => [item.id, item]));
+      for (const outcome of outcomes) {
+        const notification = notificationById.get(outcome.notificationId);
+        if (!notification) continue;
+        if (!notification.pushDelivery || typeof notification.pushDelivery !== 'object') notification.pushDelivery = { deliveredTo: [], attempts: {} };
+        if (!Array.isArray(notification.pushDelivery.deliveredTo)) notification.pushDelivery.deliveredTo = [];
+        if (!notification.pushDelivery.attempts || typeof notification.pushDelivery.attempts !== 'object') notification.pushDelivery.attempts = {};
+        if (outcome.success && !notification.pushDelivery.deliveredTo.includes(outcome.subscriptionId)) notification.pushDelivery.deliveredTo.push(outcome.subscriptionId);
+        notification.pushDelivery.attempts[outcome.subscriptionId] = { count: outcome.count, lastAt: outcome.at, status: outcome.success ? 'sent' : 'retryable', statusCode: outcome.statusCode || 0 };
+      }
+      await writeDB(latest);
+    }
+  } catch (error) {
+    console.error('Push delivery cycle failed:', error.message);
+  } finally {
+    pushDeliveryCycleRunning = false;
   }
 }
 
@@ -1632,6 +1859,9 @@ async function startServer() {
   await runSmartNotificationCycle();
   const smartNotificationSweep = setInterval(() => { runSmartNotificationCycle(); }, 60000);
   smartNotificationSweep.unref();
+  await runPushDeliveryCycle();
+  const pushDeliverySweep = setInterval(() => { runPushDeliveryCycle(); }, 20000);
+  pushDeliverySweep.unref();
   server.listen(PORT, '0.0.0.0', () => {
     const backend = process.env.DATABASE_URL ? 'Neon PostgreSQL' : `local file storage (${DATA_DIR})`;
     console.log(`FiberOps running on port ${PORT}`);

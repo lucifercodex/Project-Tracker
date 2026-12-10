@@ -1,26 +1,36 @@
-# FiberOps Task Logger — v2.3.4 (Web-only)
+# FiberOps Task Logger — v2.4.0 (Web-only)
 
 FiberOps is a shared task, project delivery, attendance and operations workspace backed by the existing PostgreSQL/Neon JSON workspace and a Render-hosted Node.js service.
 
-## 2.3.4 highlights
+## 2.4.0 highlights
 
-- Live Delivered counts in Delivery Calendar, Forecast, Market Intelligence and Monitoring now require the job's current Job Status to be exactly `Delivered`. Historical Delivered transitions for a job that has since been reopened remain in Activity Logs but no longer count as live delivered jobs. Only the latest explicit Delivered transition is counted per currently delivered job.
-- Enforced explicit job-level delivery: only Job Status `Delivered` counts as delivered; Job Status `Completed` and completed tasks remain distinct.
-- Market Intelligence separates `Completed · Awaiting Delivery` from Delivered, Active and Overdue jobs.
-- Aurora-inspired centered glass login screen using the real FiberOps authentication endpoint.
-- Scrollable, viewport-bounded Guidelines Add/Edit and detail cards with fixed title and form actions.
-- Removed Saved Views / Save View controls from Jobs & Tasks and per-job Task filters while retaining all other filters.
-- Smooth standalone Personal Card Layout HTML prototype with animation-frame drag handling and eased card settling.
+- Installable Progressive Web App (PWA) with a dynamic in-app QR code, app manifest, service worker and generated FiberOps icons.
+- Session-bound push device registration. Employees must install FiberOps, sign in on the same device and explicitly bind that device before it receives personal push notifications. Signing out, session expiry, password reset, account disable/revocation or workspace restore requires the device to sign in and bind again.
+- Web Push delivery for new task assignments, mentions, Smart Notification reminders and server-generated Punch In / Punch Out shift reminders, with retry limits, expired-subscription cleanup and notification deep links.
+- Device management from the profile/header install centre, including test notification and removal of a registered device.
+- Protected scheduler sweep endpoint for external minute-based scheduling where the hosting plan can sleep while idle.
+- No Android APK, no workspace reset and no database schema migration. Push device subscriptions are stored in the existing JSON workspace and intentionally excluded from portable backup exports; every device must rebind after restore.
 
-## Existing release capabilities
-- Market Intelligence and Smart Notifications.
-- Job Priority and explicit job-level Delivered status.
-- Per-user Jobs & Tasks column preferences.
-- Explicit job-level Delivered status, separate from task completion and job Completed status; Market Intelligence also separates Completed-but-not-Delivered jobs from Active and Delivered.
-- Horizon workspace navigation, Dashboard, Monitoring, Guidelines, Forecast, Attendance, Admin and Activity Logs.
+## Push setup
+
+1. Install Node.js 20.18+ and dependencies: `npm install`.
+2. Generate a VAPID key pair once: `npm run generate:vapid`.
+3. In the existing Render service's Environment page, add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` using the generated values. Set `PUBLIC_APP_URL=https://fiberops-task-logger.onrender.com`.
+4. Keep `PUSH_SCHEDULER_TOKEN` as a long random secret. The Render Blueprint declares it as a generated secret; verify it exists on the existing service after the Blueprint update.
+5. Deploy, open FiberOps, sign in on the phone/computer, install the PWA, then use **Install FiberOps / Device Notifications → Bind this device & enable notifications**. Send a test notification.
+6. Each browser/device needs its own install and binding. Logging out or signing in again invalidates that session's binding; sign in and bind again on that same device.
+
+Never place `VAPID_PRIVATE_KEY` or `PUSH_SCHEDULER_TOKEN` in Git, client code or screenshots. Do not reuse generated VAPID keys across unrelated apps.
+
+## Scheduled reminders on Render Free
+
+The Smart Notification and Web Push loops run in the web process. Render Free web services spin down after 15 minutes without inbound HTTP requests or WebSocket messages. While the service is asleep, time-based shift/deadline reminders cannot be generated until it wakes. For reliable time-based reminders, configure an external scheduler to send an HTTPS `POST` once per minute to:
+
+`https://fiberops-task-logger.onrender.com/api/internal/push-sweep`
+
+with header `Authorization: Bearer <PUSH_SCHEDULER_TOKEN>`. The endpoint uses constant-time token comparison and returns 404 to unauthorized callers. Alternatively, use an always-on hosting plan. See Render's Free plan documentation: https://render.com/docs/free.
 
 ## Run locally
-Requires Node.js 20.18+ and dependencies installed from `package.json`.
 
 ```bash
 npm install
@@ -31,13 +41,10 @@ npm start
 ```
 
 ## Deployment safety
-- Web-only release; no Android APK.
-- Keep the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY`.
-- Take a Full Workspace Backup and validate in staging before production.
-- No database migration or workspace reset is required by the 2.3.4 changes.
+- Preserve the existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY`.
+- Do not reset or recreate the production workspace.
+- Take a Full Workspace Backup before deployment.
+- Device push subscriptions are session-bound and are not exported in backups; devices must rebind after restore.
+- VAPID private key and scheduler token must be set as Render secrets, not committed to Git.
 
-See `RELEASE_NOTES.md`, `BUILD_VALIDATION.txt` and `DEPLOYMENT_CHECKLIST.md` for release-specific details and known test limitations.
-
-## Verification note
-
-The 248-test unit/static suite passes. The full `npm test` command includes an HTTP integration test that requires Express to be installed; in the packaging environment that test could not start because `express` was unavailable. Install dependencies with `npm install` before running the full integration suite.
+See `PUSH_NOTIFICATIONS_SETUP.md`, `RELEASE_NOTES.md`, `BUILD_VALIDATION.txt` and `DEPLOYMENT_CHECKLIST.md` for release-specific details.

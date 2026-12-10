@@ -173,3 +173,46 @@ test('full workspace backups preserve valid per-user Jobs & Tasks column prefere
   orphaned.userPreferences['usr-removed'] = preferences;
   assert.match(validateBackupData(orphaned, 'usr-admin'), /view preferences for an unavailable employee account/i);
 });
+
+test('full workspace backup preserves Punch In and Punch Out reminder records', () => {
+  const db = goodBackup();
+  db.notifications.push({
+    id: 'shift-punch-in-1', userId: 'usr-admin', type: 'shift-reminder', category: 'punch-in',
+    title: 'Punch In reminder', message: 'Your General shift has started. Please Punch In.',
+    shift: 'General', shiftDate: '2026-12-10', attendanceId: null,
+    shiftStartAt: '2026-12-10T04:00:00.000Z', shiftEndAt: '2026-12-10T13:30:00.000Z',
+    createdAt: '2026-12-10T04:01:00.000Z', readAt: null, acknowledgedAt: null,
+    eventKey: 'shift-punch-in:usr-admin:2026-12-10:General',
+    history: [{ action: 'created', at: '2026-12-10T04:01:00.000Z', actor: 'System', note: 'Automatic punch-in reminder generated.' }]
+  });
+  db.notifications.push({
+    id: 'shift-punch-out-1', userId: 'usr-admin', type: 'shift-reminder', category: 'punch-out',
+    title: 'Punch Out reminder', message: 'Your General shift has ended. Please Punch Out.',
+    shift: 'General', shiftDate: '2026-12-10', attendanceId: 'att-1',
+    shiftStartAt: '2026-12-10T04:00:00.000Z', shiftEndAt: '2026-12-10T13:30:00.000Z',
+    createdAt: '2026-12-10T13:31:00.000Z', readAt: '2026-12-10T13:32:00.000Z', acknowledgedAt: null,
+    eventKey: 'shift-punch-out:att-1:2026-12-10T13:30:00.000Z',
+    history: [{ action: 'created', at: '2026-12-10T13:31:00.000Z', actor: 'System', note: 'Automatic punch-out reminder generated.' }]
+  });
+  assert.equal(validateBackupData(db, 'usr-admin'), null);
+  const invalidShift = structuredClone(db);
+  invalidShift.notifications[0].shift = 'Overnight';
+  assert.match(validateBackupData(invalidShift, 'usr-admin'), /invalid shift reminder record/i);
+  const invalidHistory = structuredClone(db);
+  invalidHistory.notifications[1].history[0].at = 'not-a-date';
+  assert.match(validateBackupData(invalidHistory, 'usr-admin'), /invalid shift reminder history/i);
+});
+
+
+test('full workspace backup preserves a valid Punch Out snooze marker', () => {
+  const db = goodBackup();
+  db.shiftReminderSnoozes = [{
+    userId: 'usr-admin', attendanceId: 'att-1', category: 'punch-out', shift: 'General',
+    shiftDate: '2026-12-10', eventKey: 'shift-punch-out:att-1:2026-12-10T13:30:00.000Z',
+    snoozeUntil: '2026-12-10T13:36:00.000Z', createdAt: '2026-12-10T13:31:00.000Z'
+  }];
+  assert.equal(validateBackupData(db, 'usr-admin'), null);
+  const invalid = structuredClone(db);
+  invalid.shiftReminderSnoozes[0].userId = 'usr-missing';
+  assert.match(validateBackupData(invalid, 'usr-admin'), /invalid shift reminder snooze records/i);
+});
