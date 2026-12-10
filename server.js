@@ -454,13 +454,13 @@ function validateIncomingState(db, incoming, actor) {
   const additions = incoming.activityLogs.filter(a => !existingLogs.has(a.id));
   if (additions.length > 200) return 'Too many activity records in one request.';
   const clientActions = new Set([
-    'Job Created', 'Job Details Updated', 'Job Output Path Updated', 'Job Status Updated',
+    'Job Created', 'Job Details Updated', 'Job Output Path Updated', 'Job Status Updated', 'Job Priority Updated',
     'Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated',
     'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Task Priority Updated', 'Task Planning Updated',
     'Task Archived', 'Task Restored', 'Punch In', 'Punch Out', 'Shift Extended for Overtime'
   ]);
   const managerActions = new Set([
-    'Job Created', 'Job Details Updated', 'Job Status Updated',
+    'Job Created', 'Job Details Updated', 'Job Status Updated', 'Job Priority Updated',
     'Task Assigned', 'Task Reverted', 'Task Priority Updated', 'Task Planning Updated', 'Task Archived', 'Task Restored'
   ]);
   for (const log of additions) {
