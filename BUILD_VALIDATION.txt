@@ -1,32 +1,34 @@
-FiberOps Web Release 2.3.4 — Build Validation
+FiberOps Web Release 2.4.0 — Build Validation
 
-Source baseline: FiberOps-Neon-Free-v2.3.3.zip
-Release: FiberOps-Neon-Free-v2.3.4.zip
+Source baseline: FiberOps-Neon-Free-v2.3.4.zip
+Release: FiberOps-Neon-Free-v2.4.0.zip
 
-Delivery-status correction
-- Live delivery events are included only when the current job record exists and its job-level status is exactly Delivered.
-- If a job was previously Delivered but has since been reopened or moved to another status (including Delivery Today or Completed), it is excluded from live Delivery Calendar, Forecast, Market Intelligence and Monitoring delivery counts.
-- Only the latest explicit Delivered transition is counted per currently Delivered job.
-- Historical Activity Log entries are preserved and not rewritten or deleted.
-- Dashboard delivery trend drill-down uses the same current-status-filtered set.
-- Task completion and job-level Completed do not constitute delivery.
+Features checked
+- PWA manifest, app icons, root-scoped service worker, QR endpoint and install centre.
+- Device subscriptions bind to authenticated user + current session.
+- Device binding is removed on logout/session lifecycle changes and after restore.
+- Web Push delivery covers assignment, mention, smart-reminder and shift-reminder notifications.
+- Shift reminders open attendance actions and are rechecked against live attendance/overtime before push.
+- Push endpoint allow-list prevents arbitrary HTTPS endpoint relay.
+- Protected scheduler endpoint supports externally scheduled reminders.
+- Portable backups omit device subscriptions and require rebind after restore.
 
 Checks
 - npm run check: PASSED.
-- npm run test:unit: PASSED, 251/251 tests.
-- npm test: 251 passed; 1 HTTP integration test could not start because Express is not installed in this build environment (Cannot find module 'express'). The integration server did not start.
-- HTML parsing: PASSED.
-- CSS parsing: PASSED, no parse errors.
+- npm run test:unit: PASSED, 285/285 tests.
+- npm test: 285 passed; 1 HTTP integration test unable to start because Express was not installed in this build environment (Cannot find module 'express'). Integration server did not start.
+- HTML and CSS parsing: PASSED.
+- Extracted ZIP syntax and unit/static tests: PASSED.
 - ZIP integrity: PASSED.
-- Extracted ZIP validation: PASSED.
 
 Not performed
-- Live authenticated browser testing against Render.
-- Neon production verification.
-- Deployment.
+- End-to-end push notification delivery to physical Android/iOS/Windows devices.
+- Authenticated live-browser testing against Render.
+- Controlled external scheduler run on the live Render service.
+- Neon production verification or deployment.
 
 Data safety
-- No SQL migration or schema change.
-- No workspace reset.
-- No production data was accessed or modified.
-- Existing Render service, Neon project and environment variables are unchanged.
+- No SQL migration or database schema change.
+- No workspace reset or production data access.
+- Existing Render service, Neon project, DATABASE_URL and SETUP_KEY remain untouched.
+- No VAPID private key or scheduler token is included in the package.

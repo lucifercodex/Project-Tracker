@@ -35,6 +35,12 @@ function validateBackupData(db, currentAdminId) {
   }
   const notifications = Array.isArray(db.assignmentNotifications) ? db.assignmentNotifications : [];
   const persistentNotifications = Array.isArray(db.notifications) ? db.notifications : [];
+  // Push subscriptions are intentionally excluded from portable backups. They are
+  // browser/session-bound credentials and every device must be rebound after restore.
+  if (db.pushSubscriptions !== undefined && (!Array.isArray(db.pushSubscriptions) || db.pushSubscriptions.length > 0)) {
+    return 'Backup must not contain browser push subscriptions. Rebind devices after restoring the workspace.';
+  }
+  if (db.shiftReminderSnoozes !== undefined && (!Array.isArray(db.shiftReminderSnoozes) || db.shiftReminderSnoozes.length > 50000)) return 'Backup contains invalid shift reminder snooze records.';
   const forecastError = validateForecastPlans(Array.isArray(db.forecastPlans) ? db.forecastPlans : [], [], 'Admin');
   if (forecastError) return `Backup forecast data is invalid: ${forecastError}`;
   if (db.users.length < 1 || db.users.length > 5000 || db.jobs.length > 10000 || db.activityLogs.length > 500000 || db.attendanceLogs.length > 500000 || notifications.length > 50000 || persistentNotifications.length > 50000) {
@@ -69,6 +75,14 @@ function validateBackupData(db, currentAdminId) {
     users.set(user.id, user);
   }
   if (db.userPreferences && Object.keys(db.userPreferences).some(userId => !users.has(userId))) return 'Backup contains view preferences for an unavailable employee account.';
+  if (Array.isArray(db.shiftReminderSnoozes)) {
+    const seenSnoozes = new Set();
+    for (const marker of db.shiftReminderSnoozes) {
+      const key = marker && `${marker.userId}|${marker.eventKey}`;
+      if (!marker || !users.has(marker.userId) || marker.category !== 'punch-out' || !validId(marker.attendanceId) || !SHIFTS.has(marker.shift) || !validDateOnly(marker.shiftDate) || !validDate(marker.snoozeUntil) || (marker.createdAt && !validDate(marker.createdAt)) || !text(marker.eventKey, 240, true) || seenSnoozes.has(key)) return 'Backup contains invalid shift reminder snooze records.';
+      seenSnoozes.add(key);
+    }
+  }
   if (!db.users.some(user => user.role === 'Admin' && user.enabled !== false)) return 'Backup must contain at least one enabled Admin account.';
   if (!db.users.some(user => user.id === currentAdminId && user.role === 'Admin' && user.enabled !== false)) return 'Backup must contain the currently signed-in Admin account.';
 
@@ -110,8 +124,20 @@ function validateBackupData(db, currentAdminId) {
     if (notification.acknowledgedAt && !validDate(notification.acknowledgedAt)) return 'Backup contains an invalid notification acknowledgement date.';
   }
   for (const notification of persistentNotifications) {
-    if (!notification || !validId(notification.id) || !validId(notification.userId) || !['assignment','mention','smart-reminder'].includes(notification.type) || !text(notification.title, 200, true) || !text(notification.message, 1200, true) || !validDate(notification.createdAt) || (notification.readAt !== null && notification.readAt !== undefined && !validDate(notification.readAt))) return 'Backup contains an invalid personal notification record.';
-    if (notification.type === 'smart-reminder') {
+    if (!notification || !validId(notification.id) || !validId(notification.userId) || !['assignment','mention','smart-reminder','shift-reminder'].includes(notification.type) || !text(notification.title, 200, true) || !text(notification.message, 1200, true) || !validDate(notification.createdAt) || (notification.readAt !== null && notification.readAt !== undefined && !validDate(notification.readAt))) return 'Backup contains an invalid personal notification record.';
+    if (notification.type === 'shift-reminder') {
+      const shiftCategories = new Set(['punch-in', 'punch-out']);
+      if (!users.has(notification.userId) || !shiftCategories.has(notification.category) || !SHIFTS.has(notification.shift)
+        || !validDateOnly(notification.shiftDate) || !validDate(notification.shiftStartAt) || !validDate(notification.shiftEndAt)
+        || Date.parse(notification.shiftEndAt) <= Date.parse(notification.shiftStartAt)
+        || !text(notification.eventKey, 300, true)
+        || (notification.attendanceId !== null && notification.attendanceId !== undefined && !validId(notification.attendanceId))
+        || (notification.acknowledgedAt && !validDate(notification.acknowledgedAt))) return 'Backup contains an invalid shift reminder record.';
+      if (notification.history !== undefined && (!Array.isArray(notification.history) || notification.history.length > 30)) return 'Backup contains invalid shift reminder history.';
+      for (const historyEntry of notification.history || []) {
+        if (!historyEntry || !['created','acknowledged','resolved'].includes(historyEntry.action) || !validDate(historyEntry.at) || !text(historyEntry.actor, 100, true) || !text(historyEntry.note || '', 500)) return 'Backup contains invalid shift reminder history.';
+      }
+    } else if (notification.type === 'smart-reminder') {
       const smartCategories = new Set(['unassigned','approaching','overdue','unresolved-query','escalation']);
       const smartSeverities = new Set(['info','warning','high','critical']);
       if (!validId(notification.jobId) || !users.has(notification.userId) || !smartCategories.has(notification.category) || !smartSeverities.has(notification.severity) || !text(notification.eventKey, 600, true) || !text(notification.projectNumber || '', 120) || !text(notification.taskName || '', 200) || !text(notification.dueDate || '', 10) || (notification.dueDate && !validDateOnly(notification.dueDate)) || (notification.taskId !== null && notification.taskId !== undefined && !validId(notification.taskId)) || (notification.acknowledgedAt && !validDate(notification.acknowledgedAt)) || (notification.escalatedAt && !validDate(notification.escalatedAt)) || (notification.resolvedAt && !validDate(notification.resolvedAt)) || (notification.targetRole !== undefined && !['employee','manager'].includes(notification.targetRole)) || !Number.isInteger(Number(notification.escalationLevel || 0)) || Number(notification.escalationLevel || 0) < 0 || Number(notification.escalationLevel || 0) > 5) return 'Backup contains an invalid smart reminder record.';

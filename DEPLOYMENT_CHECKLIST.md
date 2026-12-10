@@ -1,61 +1,64 @@
-# FiberOps Web v2.3.4 — Staging & Deployment Checklist
+# FiberOps 2.4.0 — Deployment & Push Setup Checklist
 
 ## Before deployment
-- Take a Full Workspace Backup from the existing Admin Panel.
-- Preserve the current Render service and Neon project.
-- Preserve `DATABASE_URL`, `SETUP_KEY`, and current one-instance scheduler configuration.
-- Deploy the web ZIP to staging first; do not reset or recreate the production workspace.
+- [ ] Take a Full Workspace Backup.
+- [ ] Preserve the current Render service and Neon project.
+- [ ] Preserve `DATABASE_URL` and `SETUP_KEY`.
+- [ ] Keep the existing single Render instance configuration.
+- [ ] Do not commit VAPID private key or scheduler token.
 
-## Authentication and login
-- Verify Aurora login screen on desktop, tablet and phone.
-- Verify Employee ID/password submission reaches `/api/auth/login`.
-- Verify invalid credentials show a controlled error and valid users enter the existing workspace.
-- Verify password show/hide control.
-- Verify forced password change and first-admin setup still work.
-- Verify no demo credentials or fake sign-up/reset flow is present.
+## Render environment
+- [ ] Set `PUBLIC_APP_URL=https://fiberops-task-logger.onrender.com`.
+- [ ] Run `npm install` locally and `npm run generate:vapid` once.
+- [ ] Add generated `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to Render Environment.
+- [ ] Set `VAPID_SUBJECT=https://fiberops-task-logger.onrender.com` (or a real mailto contact URI).
+- [ ] Verify `PUSH_SCHEDULER_TOKEN` exists in the existing Render service; the Blueprint declares a generated secret.
+- [ ] Deploy and verify `/api/push/config` returns `enabled: true` and a public key (never exposes private key).
 
-## Guidelines
-- Open Add Guideline and verify the card stays within the viewport.
-- Scroll the form body while the title/header and Cancel/Save footer remain visible.
-- Test long Special Requirements content, Save and Cancel.
-- Open a Guideline detail and verify its body scrolls within the card.
-- Repeat in Light/Dark modes and on phone widths.
+## PWA installation
+- [ ] Open the login screen and press Install FiberOps / Scan QR.
+- [ ] Scan `/install/qr.svg` on the target phone.
+- [ ] Android: open in Chrome and choose Install app / Add to Home screen.
+- [ ] iOS/iPadOS: open in Safari, Share → Add to Home Screen, then launch the installed icon.
+- [ ] Desktop: use Chrome/Edge Install app action.
+- [ ] Confirm `/site.webmanifest` and `/sw.js` load over HTTPS.
 
-## Job delivery semantics
-- Confirm Job Status includes both Completed and Delivered as separate values.
-- Confirm completing all tasks does not mark a job Delivered.
-- Confirm only an explicit job-level status change to Delivered appears in delivery counts, trends, calendars, reports and exports.
-- Confirm Completed jobs appear as Completed · Awaiting Delivery (or Overdue when past due), never as Delivered.
+## Account/device binding
+- [ ] Sign in on the exact phone/computer that will receive push notifications.
+- [ ] Open the installed FiberOps app and choose Bind this device & enable notifications.
+- [ ] Grant OS/browser notification permission.
+- [ ] Send a test notification and confirm it arrives.
+- [ ] Confirm another device/browser requires its own independent binding.
+- [ ] Sign out; confirm that device's server binding is removed.
+- [ ] Sign in again on that device; confirm the app asks to bind again.
+- [ ] Reset/revoke an account and confirm its old device bindings are removed.
+- [ ] Remove a device from the user's device list and confirm it no longer receives notifications.
 
-## Jobs & Tasks
-- Confirm Saved Views dropdown and Save View button are absent from the Jobs List filter bar and Task filter bar.
-- Confirm Search, Status, Columns, Employee, Priority, Due Date and Category filters remain.
-- Verify List/Card toggle, job priority, task operations and existing column preferences.
+## Notification behavior
+- [ ] Assign a new task and confirm the assigned employee receives one push.
+- [ ] Add a mention and confirm the mentioned employee receives one push.
+- [ ] Generate an approaching/overdue/query Smart Reminder and verify push delivery.
+- [ ] Verify a Punch In push reminder at shift start when no attendance exists.
+- [ ] Verify a Punch Out push reminder after scheduled shift end while attendance remains open.
+- [ ] Confirm already-punched-in or overtime-extended employees do not receive the corresponding shift reminder.
+- [ ] Confirm notification click opens FiberOps and the Notification Centre.
+- [ ] Confirm notification read/acknowledged before dispatch is not pushed.
+- [ ] Confirm 404/410 push endpoints are pruned and transient failures retry with limits.
 
-## Personal Card Layout prototype
-- Open the separately supplied `FiberOps-Personal-Card-Layout-Prototype.html` in Chrome.
-- Test drag, resize, Fit to Area, invalid red boundary, Save Layout and Reset to Default.
-- Note: prototype persistence is browser-local and is not the production server-side per-user layout service.
+## Scheduler reliability
+- [ ] If using Render Free, configure an external scheduler to POST every minute to `/api/internal/push-sweep` with `Authorization: Bearer <PUSH_SCHEDULER_TOKEN>`.
+- [ ] Verify unauthorized calls return 404.
+- [ ] Verify the scheduler endpoint returns `{ok:true}` with the correct token.
+- [ ] Alternatively, move the service to an always-on plan. Render Free services can sleep after 15 minutes without inbound traffic/WebSocket messages.
 
-## Final acceptance
-- Run `npm run check` and `npm run test:unit` after dependency installation.
-- Run `npm test` in an environment with dependencies installed and confirm the HTTP integration test passes.
-- Test separate employee accounts and confirm no user's preferences or data leak across accounts.
-- Test real Android Chrome and desktop Chrome before production promotion.
+## Testing and data safety
+- [ ] Run `npm run check`.
+- [ ] Run `npm run test:unit`.
+- [ ] Run `npm test` with dependencies installed and confirm HTTP integration tests.
+- [ ] Test Android, iOS Home Screen PWA, Windows Chrome and Edge.
+- [ ] Verify push subscriptions are not included in portable backups and all devices must rebind after restore.
+- [ ] Verify no user can see or manage another user's devices.
+- [ ] Verify a device bound to one account is transferred, not duplicated, when rebound to another account.
 
-## Data and deployment safety
-- No SQL migration, workspace reset or destructive operation is part of this release.
-- Do not change the production database URL or setup key.
-- No Render deployment or production Neon write was performed during packaging.
-
-## Release verification
-- `npm run check` passes.
-- `npm run test:unit` passes (248 tests).
-- Run `npm test` in a dependency-enabled environment; the packaging environment could not start the HTTP integration test because Express was unavailable.
-
-## 2.3.4 delivery-status acceptance check
-
-- Confirm a job in `Delivery Today` or `Completed` is not counted as Delivered even if its Activity Log contains an older Delivered transition.
-- Confirm only a job currently set to job-level `Delivered` appears in Delivery Calendar and Forecast Delivered totals.
-- Confirm a reopened job disappears from current Delivered counts while its old status transitions remain in Activity Logs.
-- Confirm task completion alone never increments Delivered totals.
+## Important
+Push notifications require HTTPS, a supported browser, an installed PWA, permission granted, a logged-in user on that exact device, and VAPID secrets configured on Render. Push notification delivery is best-effort and depends on the browser/OS push service and network availability.
