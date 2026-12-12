@@ -387,24 +387,53 @@
     async function apiRequest(url, options = {}) {
       requestsPending += 1;
       updateSyncIndicator();
+      const method = String(options.method || 'GET').toUpperCase();
+      const safeToRetry = method === 'GET' || method === 'HEAD';
+      const timeoutMs = Number.isFinite(Number(options.timeoutMs)) ? Math.max(3000, Math.min(60000, Number(options.timeoutMs))) : 20000;
+      const { timeoutMs: _timeoutMs, ...fetchOptions } = options;
+      let attempt = 0;
       try {
-        const response = await fetch(url, {
-          credentials: 'same-origin',
-          ...options,
-          headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          if (response.status === 401 && currentSessionUser) {
-            currentSessionUser = null;
-            assignmentNotificationQueue = [];
-            if (socket) { socket.disconnect(); socket = null; }
-            state.currentUserId = null;
-            renderLoginPage();
+        while (true) {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), timeoutMs);
+          try {
+            const response = await fetch(url, {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              ...fetchOptions,
+              signal: controller.signal,
+              headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }
+            });
+            const data = await response.json().catch(() => ({}));
+            const retryableStatus = [502, 503, 504].includes(response.status);
+            if (safeToRetry && retryableStatus && attempt < 2) {
+              attempt += 1;
+              await new Promise(resolve => setTimeout(resolve, 250 * (2 ** (attempt - 1))));
+              continue;
+            }
+            if (!response.ok) {
+              if (response.status === 401 && currentSessionUser) {
+                currentSessionUser = null;
+                assignmentNotificationQueue = [];
+                if (socket) { socket.disconnect(); socket = null; }
+                state.currentUserId = null;
+                renderLoginPage();
+              }
+              throw new Error(data.error || `Request failed (${response.status})`);
+            }
+            return data;
+          } catch (error) {
+            if (safeToRetry && attempt < 2 && (error.name === 'AbortError' || error instanceof TypeError)) {
+              attempt += 1;
+              await new Promise(resolve => setTimeout(resolve, 250 * (2 ** (attempt - 1))));
+              continue;
+            }
+            if (error.name === 'AbortError') throw new Error('The server took too long to respond. Check the connection and try again.');
+            throw error;
+          } finally {
+            clearTimeout(timeout);
           }
-          throw new Error(data.error || `Request failed (${response.status})`);
         }
-        return data;
       } finally {
         requestsPending = Math.max(0, requestsPending - 1);
         updateSyncIndicator();
@@ -527,7 +556,7 @@
     function startSocket() {
       if (socket || !window.io || !currentSessionUser || currentSessionUser.mustChangePassword) return;
       connectionState = 'connecting';
-      socket = io({ withCredentials: true, reconnection: true, reconnectionAttempts: Infinity, reconnectionDelayMax: 5000 });
+      socket = io({ withCredentials: true, transports: ['websocket', 'polling'], tryAllTransports: true, timeout: 12000, reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 750, reconnectionDelayMax: 5000, randomizationFactor: 0.5 });
       socket.on('connect', () => { connectionState = 'connected'; updateSyncIndicator(); });
       socket.on('disconnect', () => { connectionState = 'connecting'; updateSyncIndicator(); });
       socket.on('assignment:notifications', notifications => receiveAssignmentNotifications(notifications));

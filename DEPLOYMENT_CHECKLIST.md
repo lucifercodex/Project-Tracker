@@ -1,10 +1,11 @@
-# FiberOps 2.4.0 — Deployment & Push Setup Checklist
+# FiberOps 2.4.2 — Deployment & Connectivity Checklist
 
 ## Before deployment
+- [ ] Confirm the Render build installs the new `compression` runtime dependency.
+- [ ] Keep the existing single Render instance; do not scale horizontally without adding shared Socket.IO pub/sub and cross-instance state refresh.
 - [ ] Take a Full Workspace Backup.
 - [ ] Preserve the current Render service and Neon project.
-- [ ] Preserve `DATABASE_URL` and `SETUP_KEY`.
-- [ ] Keep the existing single Render instance configuration.
+- [ ] Preserve `DATABASE_URL` and `SETUP_KEY`; use the existing Neon pooled connection string.
 - [ ] Do not commit VAPID private key or scheduler token.
 
 ## Render environment
@@ -62,3 +63,14 @@
 
 ## Important
 Push notifications require HTTPS, a supported browser, an installed PWA, permission granted, a logged-in user on that exact device, and VAPID secrets configured on Render. Push notification delivery is best-effort and depends on the browser/OS push service and network availability.
+
+
+## Connectivity and performance validation
+- [ ] Confirm `/healthz` returns `ok: true`, `storage: neon-postgresql`, and a numeric `databaseLatencyMs`.
+- [ ] Confirm `/app.js?v=2.4.2.0` returns `Cache-Control: public, max-age=31536000, immutable`.
+- [ ] Confirm the HTML root and `/sw.js` revalidate and the service worker reports cache version `fiberops-shell-v2.4.2.0`.
+- [ ] Confirm browser DevTools Network shows compressed large JavaScript/JSON responses where the browser advertises gzip/Brotli support.
+- [ ] Confirm the Sync indicator reaches **Live Sync Connected** and switches back after briefly disabling/re-enabling network.
+- [ ] Confirm a user can save a task update from one browser and see the live update in a second signed-in browser.
+- [ ] Keep `PG_POOL_MAX` at its default 4 unless measured Neon connection pressure justifies a bounded override (1–10).
+- [ ] Do not use production data for destructive integration tests; use a disposable database only.

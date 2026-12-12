@@ -1,34 +1,25 @@
-FiberOps Web Release 2.4.0 — Build Validation
+FiberOps 2.4.2 — Build Validation
 
-Source baseline: FiberOps-Neon-Free-v2.3.4.zip
-Release: FiberOps-Neon-Free-v2.4.0.zip
+Connectivity/performance update:
+- Neon writes use a single atomic revision compare-and-swap query. Conflicting app instances still cannot overwrite newer revisions; a conflict reloads the latest payload.
+- PostgreSQL pool defaults are bounded (4 connections, configurable 1–10) with connection, query, statement and idle-transaction timeouts plus TCP keep-alive.
+- `/healthz` reports Neon query latency.
+- Eligible HTTP responses and Socket.IO messages use compression.
+- Versioned frontend modules use immutable caching; HTML and service worker use no-cache/revalidation.
+- Browser API GET/HEAD requests use a 20-second default timeout and at most two retries for transient network/gateway failures. Mutating methods are not retried.
+- Live updates use WebSocket-first Socket.IO with polling fallback and reconnect backoff.
+- External head scripts are deferred and CDN origins preconnected.
+- Cache key and service worker version updated to 2.4.2.0.
 
-Features checked
-- PWA manifest, app icons, root-scoped service worker, QR endpoint and install centre.
-- Device subscriptions bind to authenticated user + current session.
-- Device binding is removed on logout/session lifecycle changes and after restore.
-- Web Push delivery covers assignment, mention, smart-reminder and shift-reminder notifications.
-- Shift reminders open attendance actions and are rechecked against live attendance/overtime before push.
-- Push endpoint allow-list prevents arbitrary HTTPS endpoint relay.
-- Protected scheduler endpoint supports externally scheduled reminders.
-- Portable backups omit device subscriptions and require rebind after restore.
+Production data safety:
+- No SQL migration.
+- No database reset/drop in production.
+- Existing `fiberops_state` JSONB payload and `fiberops_safety_backups` table retained.
+- Existing `DATABASE_URL`, Neon project, SETUP_KEY, Render service and single-instance deployment must be preserved.
 
-Checks
-- npm run check: PASSED.
-- npm run test:unit: PASSED, 285/285 tests.
-- npm test: 285 passed; 1 HTTP integration test unable to start because Express was not installed in this build environment (Cannot find module 'express'). Integration server did not start.
-- HTML and CSS parsing: PASSED.
-- Extracted ZIP syntax and unit/static tests: PASSED.
-- ZIP integrity: PASSED.
-
-Not performed
-- End-to-end push notification delivery to physical Android/iOS/Windows devices.
-- Authenticated live-browser testing against Render.
-- Controlled external scheduler run on the live Render service.
-- Neon production verification or deployment.
-
-Data safety
-- No SQL migration or database schema change.
-- No workspace reset or production data access.
-- Existing Render service, Neon project, DATABASE_URL and SETUP_KEY remain untouched.
-- No VAPID private key or scheduler token is included in the package.
+Checks:
+- `npm run check`: passed.
+- `npm run test:unit`: passed, all unit/static regression tests.
+- Full `npm test`: integration server could not start locally because `express` and other runtime packages are absent. `npm install` was attempted but npm registry DNS lookup failed (`EAI_AGAIN`). Re-run `npm install` and `npm test` in the Render/build environment.
+- HTML parser smoke check and JS syntax checks: passed.
+- Live Render/Neon deployment and live network performance benchmark: not performed.

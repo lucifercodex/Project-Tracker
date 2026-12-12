@@ -64,8 +64,11 @@ class FakePgClient {
       return { rowCount: 1, rows: [] };
     }
     if (q.startsWith('UPDATE FIBEROPS_STATE SET REVISION')) {
+      if (!FakePgBackend.row || Number(FakePgBackend.row.revision) !== Number(params[2])) {
+        return { rowCount: 0, rows: [] };
+      }
       FakePgBackend.row = { revision: Number(params[0]), payload: JSON.parse(params[1]) };
-      return { rowCount: 1, rows: [] };
+      return { rowCount: 1, rows: [{ revision: Number(params[0]) }] };
     }
     if (q === 'SELECT 1') return { rowCount: 1, rows: [{ '?COLUMN?': 1 }] };
     if (q === 'BEGIN' || q === 'COMMIT' || q === 'ROLLBACK') return { rowCount: 0, rows: [] };

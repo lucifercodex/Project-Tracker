@@ -54,12 +54,12 @@ test('Modern SaaS visual refresh covers the app shell, modules, themes and respo
   assert.match(html, /fiber-app-header/);
   assert.match(html, /fiber-app-nav/);
   assert.match(html, /fiber-app-main/);
-  assert.match(html, /FiberOps 2\.4\.0 — Aurora login, fluid layout and Guidelines scrolling/);
+  assert.match(html, /FiberOps 2\.4\.1 — Aurora login, fluid layout and Guidelines scrolling/);
   assert.match(html, /prefers-reduced-motion/);
   assert.match(html, /data-theme="dark"/);
   assert.match(html, /@media\s*\(max-width:/);
-  assert.match(html, /app\.js\?v=2\.4\.0\.1/);
-  assert.equal(pkg.version, '2.4.0');
+  assert.match(html, /app\.js\?v=2\.4\.2\.0/);
+  assert.equal(pkg.version, '2.4.2');
 });
 
 

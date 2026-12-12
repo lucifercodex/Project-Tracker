@@ -8,7 +8,8 @@ ENV NODE_ENV=production \
 WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
-COPY server.js storage.js activity-history.js password-policy.js task-audit.js excel-export.js assignment-notifications.js ./
+COPY *.js ./
+COPY scripts ./scripts
 COPY public ./public
 
 RUN mkdir -p /var/data && chown -R node:node /app /var/data

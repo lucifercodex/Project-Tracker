@@ -122,8 +122,9 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=2.4.0.1`);
+  const appJs = await fetch(`${base}/app.js?v=2.4.2.0`);
   assert.equal(appJs.status, 200);
+  assert.match(appJs.headers.get('cache-control') || '', /max-age=31536000, immutable/, 'versioned bundles should be cached immutably');
   const appSource = await appJs.text();
   assert.match(appSource, /initializeApp\(\)/);
   assert.match(appSource, /function isoDaysOffset\(/, 'local date helper must exist for New Job defaults');
@@ -136,7 +137,9 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   assert.match(appSource, /Permanently Delete Job\?/, 'Delete must warn about permanent removal');
   assert.match(appSource, /first user to update the status will automatically own this task/, 'unassigned tasks must explain automatic ownership');
   assert.match(appSource, /Boolean\(t\.assignedTo\) && t\.assignedTo !== u\.id/, 'unassigned task status dropdown must remain enabled for employees');
-  const indexHtml = await (await fetch(`${base}/`)).text();
+  const indexResponse = await fetch(`${base}/`);
+  assert.match(indexResponse.headers.get('cache-control') || '', /no-cache/, 'HTML shell must revalidate after every release');
+  const indexHtml = await indexResponse.text();
   assert.match(indexHtml, /fiber-modal-in/, 'modal transition styles should be served');
   assert.match(indexHtml, /prefers-reduced-motion/, 'animations must respect reduced-motion preferences');
   assert.match(indexHtml, /fiberops-logo\.png/, 'application should serve its branded logo');
