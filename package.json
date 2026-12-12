@@ -1,8 +1,8 @@
 {
   "name": "fiberops-task-logger",
-  "version": "2.4.5",
+  "version": "2.4.6",
   "private": true,
-  "description": "FiberOps 2.4.5 web app with employee-wise current work, explicit guideline categorization and complete guideline exports",
+  "description": "FiberOps 2.4.6 web app with independent personal tasks in My To-Do",
   "main": "server.js",
   "engines": {
     "node": ">=20.18.0"

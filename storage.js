@@ -23,6 +23,7 @@ function emptyDB() {
     pushSubscriptions: [],
     shiftReminderSnoozes: [],
     forecastPlans: [],
+    personalTasks: [],
     guidelines: [],
     sessions: [],
     createdAt: now,
@@ -32,7 +33,7 @@ function emptyDB() {
 
 function normalizeDB(value) {
   const db = { ...emptyDB(), ...(value && typeof value === 'object' ? value : {}) };
-  for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'assignmentNotifications', 'notifications', 'pushSubscriptions', 'shiftReminderSnoozes', 'forecastPlans', 'guidelines', 'sessions']) {
+  for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'assignmentNotifications', 'notifications', 'pushSubscriptions', 'shiftReminderSnoozes', 'forecastPlans', 'personalTasks', 'guidelines', 'sessions']) {
     if (!Array.isArray(db[key])) db[key] = [];
   }
   if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) db.userPreferences = {};

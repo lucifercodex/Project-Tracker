@@ -139,6 +139,7 @@ function publicState(db, viewer = null) {
     // Attendance is private by default. Only managers receive the full team view.
     attendanceLogs: attendanceForViewer(db.attendanceLogs, viewer),
     forecastPlans: Array.isArray(db.forecastPlans) ? db.forecastPlans : [],
+    personalTasks: (Array.isArray(db.personalTasks) ? db.personalTasks : []).filter(item => viewer && item.createdBy === viewer.id),
     guidelines: Array.isArray(db.guidelines) ? db.guidelines : [],
     notifications: viewer ? (Array.isArray(db.notifications) ? db.notifications.filter(item => item.userId === viewer.id).slice(0, 300).map(item => { const { pushDelivery, ...safe } = item; return safe; }) : []) : [],
     appTimeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata'
@@ -314,6 +315,15 @@ function validateIncomingState(db, incoming, actor) {
   }
   if (incoming.jobs.length > 10000 || incoming.activityLogs.length > 50000 || incoming.attendanceLogs.length > 50000) return 'The submitted data exceeds the permitted size.';
   if (incoming.forecastPlans !== undefined && !Array.isArray(incoming.forecastPlans)) return 'Forecast plans must be supplied as an array.';
+  if (incoming.personalTasks !== undefined && !Array.isArray(incoming.personalTasks)) return 'Personal tasks must be supplied as an array.';
+  if ((incoming.personalTasks || []).length > 5000) return 'Too many personal tasks.';
+  for (const item of incoming.personalTasks || []) {
+    if (!item || !safeString(item.id,100) || !/^[A-Za-z0-9_-]+$/.test(item.id) || (item.createdBy !== actor.id && !(db.personalTasks || []).some(old => old.id === item.id && old.createdBy === item.createdBy && same(old, item))) || !safeString(item.task,200) || !item.task.trim() || !safeString(item.details || '',4000) || !safeString(item.taskFor || '',200) || (item.deadline && !validIsoDateOnly(item.deadline)) || !['Open','In Progress','Complete'].includes(item.status)) return 'Invalid personal task record.';
+  }
+  const oldPersonal = (db.personalTasks || []).filter(item => item.createdBy === actor.id);
+  const newPersonal = (incoming.personalTasks || []).filter(item => item.createdBy === actor.id);
+  if ((incoming.personalTasks || []).some(item => item.createdBy !== actor.id && !(db.personalTasks || []).some(old => old.id === item.id && old.createdBy === item.createdBy && same(old, item)))) return 'You can only manage your own personal tasks.';
+  if (newPersonal.some(item => !oldPersonal.some(old => old.id === item.id)) && new Set(newPersonal.map(item=>item.id)).size !== newPersonal.length) return 'Duplicate personal task IDs are not allowed.';
   const forecastError = validateForecastPlans(Array.isArray(incoming.forecastPlans) ? incoming.forecastPlans : (db.forecastPlans || []), db.forecastPlans || [], actor.role);
   if (forecastError) return forecastError;
 
@@ -1611,7 +1621,9 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     // look like mass deletion attempts, and reject forged cross-user attendance.
     const attendanceMerge = mergeAttendanceForEmployee(db.attendanceLogs, state && state.attendanceLogs, req.auth.user);
     if (attendanceMerge.error) return res.status(403).json({ ok: false, error: attendanceMerge.error, state: publicState(db, req.auth.user) });
-    effectiveState = { ...state, attendanceLogs: attendanceMerge.logs, forecastPlans: Array.isArray(state && state.forecastPlans) ? state.forecastPlans : (db.forecastPlans || []) };
+    effectiveState = { ...state, attendanceLogs: attendanceMerge.logs, forecastPlans: Array.isArray(state && state.forecastPlans) ? state.forecastPlans : (db.forecastPlans || []), personalTasks: Array.isArray(state && state.personalTasks) ? state.personalTasks : (db.personalTasks || []).filter(item => item.createdBy === req.auth.user.id) };
+    const otherPersonalTasks = (db.personalTasks || []).filter(item => item.createdBy !== req.auth.user.id);
+    effectiveState.personalTasks = [...otherPersonalTasks, ...effectiveState.personalTasks];
     const validationError = validateIncomingState(db, effectiveState, req.auth.user);
     if (validationError) return res.status(403).json({ ok: false, error: validationError, state: publicState(db, req.auth.user) });
     const newAssignmentNotifications = createAssignmentNotifications(db.jobs, effectiveState.jobs, req.auth.user);
@@ -1679,6 +1691,7 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
       }
     }
     db.jobs = clone(effectiveState.jobs);
+    db.personalTasks = clone(effectiveState.personalTasks || db.personalTasks || []);
     db.assignmentNotifications = [...newAssignmentNotifications, ...(Array.isArray(db.assignmentNotifications) ? db.assignmentNotifications : [])];
     db.notifications = [...persistentNotifications, ...db.notifications].slice(0, 50000);
     if (db.assignmentNotifications.length > 20000) {
