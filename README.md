@@ -1,12 +1,15 @@
-# FiberOps Task Logger — v2.4.4 (Web-only)
+# FiberOps Task Logger — v2.4.5 (Web-only)
 
 FiberOps is a shared task, project delivery, attendance and operations workspace backed by the existing PostgreSQL/Neon JSON workspace and a Render-hosted Node.js service.
 
-## 2.4.4 highlights
+## 2.4.5 highlights
 
-- Renamed the Guidelines “CO Area” field to “CLLI Code” in Add/Edit and detail views; the legacy `coArea` property is retained so current Neon data remains compatible.
-- Compact, theme-aware global processing acknowledgement appears immediately for button, navigation, keyboard and form actions, and remains visible while the related API request is in flight. The indicator is non-blocking, accessible, and supports reduced-motion preferences.
-
+- Employee names are sorted alphabetically throughout employee directories, employee selectors, workload comparisons and employee-based views.
+- Added a **Current Work** sidebar page. Admins and Moderators see active assignments grouped by employee; regular employees see their own current work with job and task details and a shortcut to Job Details.
+- Guidelines are alphabetically ordered. **None** shows every guideline card individually; **City**, **County** and **State** explicitly stack cards at the selected level. Automatic county stacking has been removed.
+- Added stronger Guidelines card hover feedback and moved Edit/Delete plus Cancel/Save actions to the top of their respective dialogs.
+- The standalone Guidelines export keeps every stored field. The full workspace Excel export now includes a dedicated **Guidelines** sheet with all known fields, rich requirements, URLs, CLLI/EXCH values, metadata and additional legacy/future keys.
+- The visible CLLI Code label still maps to the legacy `coArea` property; no Neon migration is required.
 ## 2.4.2 highlights
 
 - Faster Neon writes using a single atomic revision compare-and-swap query; stale writes still return a conflict and reload the latest workspace.
@@ -30,7 +33,7 @@ FiberOps is a shared task, project delivery, attendance and operations workspace
 - Keep the existing `DATABASE_URL` pointed at the Neon pooled connection string. The default PostgreSQL pool is four connections; `PG_POOL_MAX` may be set from 1 to 10 when needed.
 - Optional pool tuning variables are listed in `.env.example`. The defaults are intended for the existing single-instance Render deployment.
 - Keep `numInstances: 1` unless cross-instance state and Socket.IO pub/sub are introduced. Each process keeps a hot in-memory workspace cache, so horizontally scaling this deployment is not currently a supported performance shortcut.
-- The 2.4.4 update does not migrate or reset the live workspace, drop tables, or change the JSONB payload format. It retains the same `fiberops_state` and safety-backup tables.
+- The 2.4.5 update does not migrate or reset the live workspace, drop tables, or change the JSONB payload format. It retains the same `fiberops_state` and safety-backup tables.
 
 ## Push setup
 

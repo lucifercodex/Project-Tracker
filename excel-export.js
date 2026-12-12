@@ -156,6 +156,7 @@ function buildExportSheets(db, exportedAt = new Date()) {
   const activityLogs = Array.isArray(db.activityLogs) ? db.activityLogs : [];
   const attendanceLogs = Array.isArray(db.attendanceLogs) ? db.attendanceLogs : [];
   const forecastPlans = Array.isArray(db.forecastPlans) ? db.forecastPlans : [];
+  const guidelines = Array.isArray(db.guidelines) ? db.guidelines : [];
   const userById = new Map(users.map(user => [user.id, user]));
   const allTasks = jobs.flatMap(job => (Array.isArray(job.tasks) ? job.tasks : []).map(task => ({ job, task })));
   const completed = allTasks.filter(({ task }) => task.status === 'Completed').length;
@@ -168,6 +169,7 @@ function buildExportSheets(db, exportedAt = new Date()) {
     ['Workspace Revision', Number(db.revision) || 0],
     ['Total Users', users.length],
     ['Total Jobs', jobs.length],
+    ['Total Guidelines', guidelines.length],
     ['Active Jobs', jobs.filter(job => !job.archivedAt).length],
     ['Archived Jobs', jobs.filter(job => Boolean(job.archivedAt)).length],
     ['Total Tasks', allTasks.length],
@@ -196,7 +198,7 @@ function buildExportSheets(db, exportedAt = new Date()) {
   });
 
   const userHeaders = ['Employee ID', 'Name', 'Initials', 'Role', 'Shift', 'Enabled', 'Must Change Password', 'Created At'];
-  const userRows = users.map(user => [user.employeeId, user.name, user.initials, user.role, user.shift, user.enabled !== false, Boolean(user.mustChangePassword), user.createdAt]);
+  const userRows = [...users].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' })).map(user => [user.employeeId, user.name, user.initials, user.role, user.shift, user.enabled !== false, Boolean(user.mustChangePassword), user.createdAt]);
 
   const attendanceHeaders = ['Attendance ID', 'Employee', 'Employee ID', 'Shift', 'Date', 'Punch In', 'Punch Out', 'Worked Hours', 'Scheduled Hours', 'Overtime Hours'];
   const attendanceRows = attendanceLogs.map(entry => {
@@ -218,6 +220,30 @@ function buildExportSheets(db, exportedAt = new Date()) {
   const plannedJobHeaders = ['Forecast Month', 'Planned Job ID', 'Planned Work / Job', 'Project Number', 'Planned Delivery Date', 'Notes'];
   const plannedJobRows = forecastPlans.flatMap(plan => (plan.plannedJobs || []).map(job => [plan.month, job.id, job.title, job.projectNumber, job.plannedDate, job.notes]));
 
+
+  // Export all Guidelines fields, including rich requirements, URLs, CLLI/EXCH
+  // details and creation/update metadata. Include known optional columns even
+  // when they are blank, then append any legacy/future keys found in stored rows.
+  const guidelineKnownFields = [
+    'id','authority','market','state','template','county','countyGis','utility','plats',
+    'jurisdiction','engineer','phone','coArea','exch','taxDistrict','scale',
+    'requirements','updationDate','otherWebsite1','otherWebsite2',
+    'createdAt','createdBy','updatedAt','updatedBy'
+  ];
+  const guidelineExtraFields = [...new Set(guidelines.flatMap(item => Object.keys(item || {})))]
+    .filter(key => !guidelineKnownFields.includes(key) && !['__proto__','constructor','prototype'].includes(key))
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  const guidelineHeaders = [...guidelineKnownFields, ...guidelineExtraFields];
+  const guidelineRows = [...guidelines]
+    .sort((a, b) => String(a.market || '').localeCompare(String(b.market || ''), undefined, { sensitivity: 'base' })
+      || String(a.county || '').localeCompare(String(b.county || ''), undefined, { sensitivity: 'base' })
+      || String(a.state || '').localeCompare(String(b.state || ''), undefined, { sensitivity: 'base' }))
+    .map(item => guidelineHeaders.map(key => {
+      const value = item?.[key];
+      if (value === null || value === undefined) return '';
+      return typeof value === 'object' ? JSON.stringify(value) : value;
+    }));
+
   return [
     { name: 'Summary', rows: summary, widths: [30, 46] },
     { name: 'Jobs', rows: [jobHeaders, ...jobRows], widths: [24, 20, 16, 18, 18, 18, 18, 24, 15, 15, 12, 12, 16, 14, 14, 14, 18, 36, 36, 24, 24] },
@@ -227,7 +253,8 @@ function buildExportSheets(db, exportedAt = new Date()) {
     { name: 'Activity Log', rows: [activityHeaders, ...activityRows], widths: [24, 26, 28, 16, 28, 20, 28, 22, 22, 42, 48] },
     { name: 'Forecast Summary', rows: [forecastSummaryHeaders, ...forecastSummaryRows], widths: [18, 20, 20, 20, 24, 26] },
     { name: 'Weekly Targets', rows: [weeklyTargetHeaders, ...weeklyTargetRows], widths: [18, 22, 22, 16] },
-    { name: 'Planned Jobs', rows: [plannedJobHeaders, ...plannedJobRows], widths: [18, 24, 36, 22, 24, 44] }
+    { name: 'Planned Jobs', rows: [plannedJobHeaders, ...plannedJobRows], widths: [18, 24, 36, 22, 24, 44] },
+    { name: 'Guidelines', rows: [guidelineHeaders, ...guidelineRows], widths: guidelineHeaders.map(() => 28) }
   ];
 }
 

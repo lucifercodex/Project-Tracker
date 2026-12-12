@@ -1,21 +1,29 @@
-# FiberOps 2.4.4 — CLLI Code Field Label
+# FiberOps 2.4.5 — Final Feature Update
 
-## Guidelines form update
+## Employee ordering and Current Work
 
-- Replaced the visible “CO Area” label with “CLLI Code” in both Add/Edit Guidelines and the read-only guideline details view.
-- Existing guideline records keep their current values. The app continues using the legacy `coArea` property internally for backward compatibility, so no data conversion or Neon migration is required.
-- Updated frontend asset and service-worker cache versions to `2.4.4.0` so browsers load the latest label.
+- Employee names are now displayed alphabetically in user directories, employee selectors, workload comparisons and employee-based views.
+- Added **Current Work** to the sidebar. Admins and Moderators see the team grouped by employee; regular employees see their own active assignments.
+- Current Work shows active, non-completed tasks with project number, city/state, job status, HUB, Infinium and CLLI values where available, task category, subgroup, task status, priority, due date and a shortcut to the related Job Details.
+
+## Guidelines workspace
+
+- Guidelines are alphabetically sorted by Market.
+- Removed automatic county stacking. **None** shows all individual cards. **City**, **County** and **State** explicitly group cards at the selected level.
+- Added stronger hover feedback to guideline cards.
+- Edit/Delete controls now appear in the guideline detail header. Cancel/Save controls now appear in the Add/Edit form header, remaining visible while the form body scrolls.
+- The Guidelines page's **Export All Fields** remains a full JSON export of the complete stored records. The full workspace Excel workbook now includes a Guidelines worksheet with every known field, rich requirements, reference URLs, CLLI/EXCH values, creation/update metadata, and additional stored legacy/future keys.
 
 ## Compatibility and deployment
 
-- Based on FiberOps 2.4.3.
-- No database schema migration, reset, or data rewrite.
-- Preserve the existing Neon database, `DATABASE_URL`, `SETUP_KEY`, and Render service configuration.
-- Web-only release; no Android APK.
+- Includes the existing 2.4.4 CLLI Code label and 2.4.3 global processing acknowledgement, plus 2.4.2 connectivity/performance work.
+- The `coArea` property remains the storage key behind the visible CLLI Code label.
+- No database schema migration, production data reset, or workspace rewrite. Existing Neon and Render settings are retained.
+- Web-only package; no Android APK.
 
 ## Validation
 
 - `npm run check` — passed.
-- `npm run test:unit` — 302/302 passed.
-- HTTP integration testing could not run because Express is not installed in this build environment.
-- Live Render/Neon verification remains a deployment-stage check.
+- All unit/static regression tests — passed.
+- Full `npm test` HTTP integration server could not start in the build environment because runtime dependencies are not installed (`express` missing).
+- Live Render/Neon verification was not performed.
