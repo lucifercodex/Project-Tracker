@@ -122,7 +122,7 @@ test('cloud security, login, roles, audit trail, attendance, revision checks and
   const csp = health.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  const appJs = await fetch(`${base}/app.js?v=2.4.3.0`);
+  const appJs = await fetch(`${base}/app.js?v=2.4.4.0`);
   assert.equal(appJs.status, 200);
   assert.match(appJs.headers.get('cache-control') || '', /max-age=31536000, immutable/, 'versioned bundles should be cached immutably');
   const appSource = await appJs.text();

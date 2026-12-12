@@ -48,11 +48,11 @@ test('API requests have bounded timeouts and retry only safe reads', () => {
   assert.match(app, /\[502, 503, 504\]/);
 });
 
-test('release assets and service worker use the 2.4.3 bundle key without blocking HTML parsing', () => {
-  assert.match(html, /app\.js\?v=2\.4\.3\.0/);
-  assert.match(html, /calendar-utils\.js\?v=2\.4\.3\.0/);
+test('release assets and service worker use the 2.4.4 bundle key without blocking HTML parsing', () => {
+  assert.match(html, /app\.js\?v=2\.4\.4\.0/);
+  assert.match(html, /calendar-utils\.js\?v=2\.4\.4\.0/);
   assert.match(html, /tailwindcss\.com\/3\.4\.17" defer/);
   assert.match(html, /chart\.umd\.min\.js" defer/);
   assert.match(html, /lucide\.min\.js" defer/);
-  assert.match(sw, /fiberops-shell-v2\.4\.3\.0/);
+  assert.match(sw, /fiberops-shell-v2\.4\.4\.0/);
 });

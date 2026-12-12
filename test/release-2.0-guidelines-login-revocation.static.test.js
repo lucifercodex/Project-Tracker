@@ -9,7 +9,7 @@ test('Guidelines persist in workspace state and have authenticated read plus man
  assert.match(server,/app\.delete\('\/api\/guidelines\/:id', requireAuth, requireRole\('Admin','Moderator'\)/);
 });
 test('Guidelines UI exposes all requested website fields, rich text, date distinction, and county/state grouping',()=>{
- for(const field of ['County GIS Website','Utility Website','Plats Download Website','Jurisdiction Verification Website','Engineer Phone Number','CO Area','EXCH Code','Tax District','Drawing Scale','Updation Date']) assert.ok(app.includes(field),field);
+ for(const field of ['County GIS Website','Utility Website','Plats Download Website','Jurisdiction Verification Website','Engineer Phone Number','CLLI Code','EXCH Code','Tax District','Drawing Scale','Updation Date']) assert.ok(app.includes(field),field);
  assert.match(app,/contenteditable="true"/); assert.match(app,/County collection/); assert.match(app,/Added Date · system generated/); assert.match(app,/Updation Date · team communication/); assert.match(app,/target="_blank" rel="noopener noreferrer"/);
 });
 test('Admin login revocation disables the account, removes all sessions, and disconnects sockets',()=>{

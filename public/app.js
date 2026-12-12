@@ -2814,7 +2814,8 @@ function openGuidelineDetail(id) {
     ['Template', g.template],
     ['Engineer Name', g.engineer],
     ['Engineer Phone Number', g.phone],
-    ['CLLI', g.CLLI],
+    // Keep the legacy coArea data key so existing Neon records remain compatible.
+    ['CLLI Code', g.coArea],
     ['EXCH Code', g.exch],
     ['Tax District', g.taxDistrict],
     ['County Name', g.county],
@@ -3009,7 +3010,8 @@ function openGuidelineForm(id = null) {
     ['jurisdiction', 'Jurisdiction Verification Website'],
     ['engineer', 'Engineer Name'],
     ['phone', 'Engineer Phone Number'],
-    ['CLLI', 'CLLI'],
+    // Keep the legacy coArea data key so existing Neon records remain compatible.
+    ['coArea', 'CLLI Code'],
     ['exch', 'EXCH Code'],
     ['taxDistrict', 'Tax District'],
     ['scale', 'Drawing Scale'],

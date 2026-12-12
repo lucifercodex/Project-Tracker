@@ -1,4 +1,4 @@
-FiberOps 2.4.3 — Build Validation
+FiberOps 2.4.4 — Build Validation
 
 Connectivity/performance update:
 - Neon writes use a single atomic revision compare-and-swap query. Conflicting app instances still cannot overwrite newer revisions; a conflict reloads the latest payload.
@@ -9,7 +9,7 @@ Connectivity/performance update:
 - Browser API GET/HEAD requests use a 20-second default timeout and at most two retries for transient network/gateway failures. Mutating methods are not retried.
 - Live updates use WebSocket-first Socket.IO with polling fallback and reconnect backoff.
 - External head scripts are deferred and CDN origins preconnected.
-- Cache key and service worker version updated to 2.4.3.0.
+- Cache key and service worker version updated to 2.4.4.0.
 
 Production data safety:
 - No SQL migration.
@@ -28,3 +28,16 @@ Checks:
 - Processing indicator is non-blocking, sits above modal layers, supports light/dark themes and reduced-motion settings.
 - Regression suite: 300/300 passed (`npm run test:unit`).
 - Full `npm test`: 300 tests passed; HTTP integration could not start because `express` is absent in the local build container.
+
+
+FiberOps 2.4.4 — CLLI Code label update
+- Add/Edit Guidelines and detail view both display “CLLI Code” instead of “CO Area”.
+- The persisted `coArea` field key is intentionally unchanged for compatibility with existing Neon workspace data.
+- Frontend and service-worker cache keys updated to 2.4.4.0.
+- No SQL migration or data rewrite required.
+- Added a static regression test for both UI labels and legacy data-key compatibility.
+
+Validation results for 2.4.4 package:
+- `npm run check`: passed.
+- `npm run test:unit`: 302/302 passed.
+- Full HTTP integration suite was not run because Express runtime dependency is not installed in this build environment.

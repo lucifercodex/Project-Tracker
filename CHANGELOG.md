@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.4 — CLLI Code Field Label
+- Renamed the Guidelines form field label from “CO Area” to “CLLI Code”.
+- Updated the Guidelines detail view to display “CLLI Code” consistently.
+- Kept the existing `coArea` storage key so existing Neon records remain readable and editable without a database migration.
+- Bumped frontend and service-worker cache keys to 2.4.4.0.
+
+
 ## 2.4.3 — Global Processing Acknowledgement
 - Added a global, non-blocking loading/processing pill for clicks, keyboard activation, form actions, and pending user-initiated API requests across all pages.
 - Added light/dark styling, accessibility status announcements, and reduced-motion support.

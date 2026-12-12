@@ -10,14 +10,14 @@ const script = read('public/processing-indicator.js');
 const sw = read('public/sw.js');
 const pkg = JSON.parse(read('package.json'));
 
-test('FiberOps 2.4.3 loads a shared processing indicator before the application on every page', () => {
-  assert.equal(pkg.version, '2.4.3');
-  assert.ok(html.indexOf('processing-indicator.js?v=2.4.3.0') < html.indexOf('app.js?v=2.4.3.0'));
+test('FiberOps 2.4.4 loads a shared processing indicator before the application on every page', () => {
+  assert.equal(pkg.version, '2.4.4');
+  assert.ok(html.indexOf('processing-indicator.js?v=2.4.4.0') < html.indexOf('app.js?v=2.4.4.0'));
   assert.match(script, /indicator\.id = 'fiber-processing-indicator'/);
   assert.match(html, /\.fiber-processing-indicator\.is-visible/);
   assert.match(html, /html\[data-theme="dark"\] \.fiber-processing-indicator/);
   assert.match(html, /z-index:\s*140/);
-  assert.match(sw, /fiberops-shell-v2\.4\.3\.0/);
+  assert.match(sw, /fiberops-shell-v2\.4\.4\.0/);
 });
 
 test('The indicator acknowledges pointer, keyboard and form actions without blocking the UI', () => {
