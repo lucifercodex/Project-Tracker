@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.3 — Global Processing Acknowledgement
+- Added a global, non-blocking loading/processing pill for clicks, keyboard activation, form actions, and pending user-initiated API requests across all pages.
+- Added light/dark styling, accessibility status announcements, and reduced-motion support.
+- Bumped browser/service-worker cache key to 2.4.3.0.
+
+
 ## 2.4.2 — Neon Connectivity & Performance
 
 - Compressed eligible HTTP responses and Socket.IO messages to reduce transfer size for large workspace syncs and frontend bundles.

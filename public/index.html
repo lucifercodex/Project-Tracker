@@ -2108,6 +2108,61 @@
       .fiber-aurora-submit,.fiber-aurora-theme-toggle { transition:none!important; }
     }
 
+
+    /* Small, non-blocking acknowledgement shared by every FiberOps page. */
+    @keyframes fiber-processing-spin { to { transform: rotate(360deg); } }
+    .fiber-processing-indicator {
+      position: fixed;
+      z-index: 140;
+      right: 18px;
+      bottom: 78px;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      max-width: min(260px, calc(100vw - 28px));
+      padding: 9px 13px;
+      border: 1px solid rgba(148,163,184,.28);
+      border-radius: 999px;
+      color: #1e293b;
+      background: rgba(255,255,255,.94);
+      box-shadow: 0 9px 28px rgba(15,23,42,.16);
+      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+      font: 650 11px/1.25 Inter,system-ui,sans-serif;
+      letter-spacing: .01em;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translateY(7px) scale(.98);
+      transition: opacity .18s ease, transform .18s ease, visibility .18s ease;
+    }
+    .fiber-processing-indicator.is-visible { opacity: 1; visibility: visible; transform: translateY(0) scale(1); }
+    .fiber-processing-spinner {
+      display: inline-block;
+      flex: 0 0 14px;
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(37,99,235,.2);
+      border-top-color: #2563eb;
+      border-right-color: #38bdf8;
+      border-radius: 50%;
+      animation: fiber-processing-spin .72s linear infinite;
+    }
+    .fiber-processing-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    html[data-theme="dark"] .fiber-processing-indicator {
+      color: #e2e8f0;
+      border-color: rgba(100,116,139,.42);
+      background: rgba(15,23,42,.94);
+      box-shadow: 0 10px 30px rgba(0,0,0,.32);
+    }
+    html[data-theme="dark"] .fiber-processing-spinner { border-color: rgba(96,165,250,.22); border-top-color: #60a5fa; border-right-color: #22d3ee; }
+    @media (max-width: 640px) {
+      .fiber-processing-indicator { right: 12px; bottom: 72px; padding: 8px 11px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .fiber-processing-indicator { transition: none; }
+      .fiber-processing-spinner { animation: none; border-top-color: #2563eb; }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -2119,8 +2174,9 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-[120] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/output-path.js?v=2.4.2.0" defer></script>
-  <script src="/calendar-utils.js?v=2.4.2.0" defer></script>
-  <script src="/app.js?v=2.4.2.0" defer></script>
+  <script src="/output-path.js?v=2.4.3.0" defer></script>
+  <script src="/calendar-utils.js?v=2.4.3.0" defer></script>
+  <script src="/processing-indicator.js?v=2.4.3.0" defer></script>
+  <script src="/app.js?v=2.4.3.0" defer></script>
 </body>
 </html>

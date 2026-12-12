@@ -58,8 +58,8 @@ test('Modern SaaS visual refresh covers the app shell, modules, themes and respo
   assert.match(html, /prefers-reduced-motion/);
   assert.match(html, /data-theme="dark"/);
   assert.match(html, /@media\s*\(max-width:/);
-  assert.match(html, /app\.js\?v=2\.4\.2\.0/);
-  assert.equal(pkg.version, '2.4.2');
+  assert.match(html, /app\.js\?v=2\.4\.3\.0/);
+  assert.equal(pkg.version, '2.4.3');
 });
 
 

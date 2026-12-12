@@ -1,4 +1,4 @@
-# FiberOps 2.4.2 — Deployment & Connectivity Checklist
+# FiberOps 2.4.3 — Deployment & Connectivity Checklist
 
 ## Before deployment
 - [ ] Confirm the Render build installs the new `compression` runtime dependency.
@@ -67,8 +67,8 @@ Push notifications require HTTPS, a supported browser, an installed PWA, permiss
 
 ## Connectivity and performance validation
 - [ ] Confirm `/healthz` returns `ok: true`, `storage: neon-postgresql`, and a numeric `databaseLatencyMs`.
-- [ ] Confirm `/app.js?v=2.4.2.0` returns `Cache-Control: public, max-age=31536000, immutable`.
-- [ ] Confirm the HTML root and `/sw.js` revalidate and the service worker reports cache version `fiberops-shell-v2.4.2.0`.
+- [ ] Confirm `/app.js?v=2.4.3.0` returns `Cache-Control: public, max-age=31536000, immutable`.
+- [ ] Confirm the HTML root and `/sw.js` revalidate and the service worker reports cache version `fiberops-shell-v2.4.3.0`.
 - [ ] Confirm browser DevTools Network shows compressed large JavaScript/JSON responses where the browser advertises gzip/Brotli support.
 - [ ] Confirm the Sync indicator reaches **Live Sync Connected** and switches back after briefly disabling/re-enabling network.
 - [ ] Confirm a user can save a task update from one browser and see the live update in a second signed-in browser.

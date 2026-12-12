@@ -32,5 +32,5 @@ test('assigned avatars appear beside tasks with assignee-name hover and focus to
 test('job cards show assigned team avatars and release cache key is updated', () => {
   assert.match(app, /function jobAssigneeAvatarsMarkup/);
   assert.match(app, /jobAssigneeAvatarsMarkup\(j\)/);
-  assert.match(html, /app\.js\?v=2\.4\.2\.0/);
+  assert.match(html, /app\.js\?v=2\.4\.3\.0/);
 });
