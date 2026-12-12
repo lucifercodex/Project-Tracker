@@ -1,6 +1,10 @@
-# FiberOps Task Logger — v2.4.2 (Web-only)
+# FiberOps Task Logger — v2.4.3 (Web-only)
 
 FiberOps is a shared task, project delivery, attendance and operations workspace backed by the existing PostgreSQL/Neon JSON workspace and a Render-hosted Node.js service.
+
+## 2.4.3 highlights
+
+- Compact, theme-aware global processing acknowledgement appears immediately for button, navigation, keyboard and form actions, and remains visible while the related API request is in flight. The indicator is non-blocking, accessible, and supports reduced-motion preferences.
 
 ## 2.4.2 highlights
 
@@ -25,7 +29,7 @@ FiberOps is a shared task, project delivery, attendance and operations workspace
 - Keep the existing `DATABASE_URL` pointed at the Neon pooled connection string. The default PostgreSQL pool is four connections; `PG_POOL_MAX` may be set from 1 to 10 when needed.
 - Optional pool tuning variables are listed in `.env.example`. The defaults are intended for the existing single-instance Render deployment.
 - Keep `numInstances: 1` unless cross-instance state and Socket.IO pub/sub are introduced. Each process keeps a hot in-memory workspace cache, so horizontally scaling this deployment is not currently a supported performance shortcut.
-- The 2.4.2 update does not migrate or reset the live workspace, drop tables, or change the JSONB payload format. It retains the same `fiberops_state` and safety-backup tables.
+- The 2.4.3 update does not migrate or reset the live workspace, drop tables, or change the JSONB payload format. It retains the same `fiberops_state` and safety-backup tables.
 
 ## Push setup
 

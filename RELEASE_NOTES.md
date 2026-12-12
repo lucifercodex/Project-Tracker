@@ -1,32 +1,22 @@
-# FiberOps 2.4.2 — Neon Connectivity & Performance Update
+# FiberOps 2.4.3 — Global Processing Acknowledgement
 
-## Performance and connectivity changes
+## User interaction feedback
 
-- Neon workspace writes now use an atomic compare-and-swap update keyed by the current revision. The database rejects stale revisions; the server refreshes its cached workspace and returns the existing conflict response.
-- PostgreSQL connection pooling now has bounded, configurable capacity, keep-alive and explicit connection/query/statement timeouts. `/healthz` exposes database response latency.
-- HTTP text/JSON responses and Socket.IO payloads are compressed when large enough to benefit.
-- Versioned frontend assets use long-lived immutable caching; the root HTML and service worker continue to revalidate so new releases are picked up.
-- Browser API requests have a bounded timeout. Only safe GET/HEAD requests can retry transient network, 502, 503 or 504 failures; POST/PUT/PATCH/DELETE actions are never automatically replayed.
-- Socket.IO attempts WebSocket first, retains polling fallback and reconnects with bounded backoff.
-- Tailwind, Chart.js, Lucide and Socket.IO browser scripts are deferred, and their origins are preconnected to reduce parser-blocking and connection setup overhead.
+- Added a compact floating processing indicator that acknowledges button clicks, primary navigation, keyboard activation, form submission and select/checkbox/radio changes across all pages and modals.
+- The indicator appears immediately with “Working on it…” and stays visible while a related API request is pending, then fades away after completion.
+- The indicator does not block the page, is readable by assistive technology, adapts to light/dark themes, and respects reduced-motion preferences.
+- API tracking is limited to requests following a user action or another active request so boot-time and background connectivity checks do not create distracting loader flashes.
 
-## Deployment and production-data safety
+## Compatibility and data safety
 
-- Keep the existing Render service, Neon project, pooled `DATABASE_URL`, `SETUP_KEY`, and single-instance setting.
-- Do not reset/recreate the Neon database or the workspace. No database migration is included.
-- The existing `fiberops_state` JSONB payload and `fiberops_safety_backups` structure are unchanged.
-- Keep `PG_POOL_MAX` within 1–10 if overriding it. Defaults and optional pool timeouts are documented in `.env.example`.
-- `compression` is now a runtime dependency; Render's existing `npm install --omit=dev` build command installs it on deploy.
-- Bumped the static asset and service-worker cache key to `2.4.2.0`.
+- Based on FiberOps 2.4.2; existing Neon workspace data, database schema, API behavior, user accounts, and Render environment settings are unchanged.
+- Web-only release; no Android APK.
+- Bumped versioned frontend and service-worker cache keys to `2.4.3.0`.
 
 ## Validation
 
 - `npm run check` — passed.
-- `npm run test:unit` — passed (all unit and static regression tests).
-- Full `npm test` HTTP integration test — not completed in this build environment because the package dependencies are not installed and npm registry access timed out (`EAI_AGAIN`). Run `npm install` followed by `npm test` in the deployment/build environment.
-- Live Render/Neon deployment and real-world latency measurement — not performed from this environment.
-
-## Existing product behavior retained
-
-- Web-only; no Android APK.
-- Authentication, role restrictions, revision conflict behavior, backup/restore safeguards, session-bound push binding, task/job logic and existing Neon data are preserved.
+- `npm run test:unit` — passed, 300/300 tests.
+- `npm test` — 300 tests passed; the HTTP integration test could not start because `express` is not installed in this build container.
+- HTML parser smoke check and JavaScript syntax validation — passed.
+- Browser-level visual behavior and live Render/Neon behavior must be confirmed after deployment; these are not simulated by the static test suite.
