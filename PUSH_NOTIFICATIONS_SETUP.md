@@ -1,4 +1,4 @@
-# FiberOps 2.4.0 — PWA & Push Notification Setup
+# FiberOps 2.4.1 — PWA & Push Notification Setup
 
 ## What employees do
 

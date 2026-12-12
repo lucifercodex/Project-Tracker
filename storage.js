@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { postgresPoolOptions, elapsedMilliseconds } = require('./connectivity');
 
 const MAX_BACKUPS = 10;
 const POSTGRES_LOCK_KEY = '731948205114';
@@ -145,11 +146,7 @@ class PostgresStorage {
     const Pool = this.PoolClass || require('pg').Pool;
     this.pool = new Pool({
       connectionString: this.connectionString,
-      max: 3,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 15000,
-      keepAlive: true,
-      application_name: 'fiberops-task-logger'
+      ...postgresPoolOptions()
     });
     this.pool.on('error', error => this.logger.error('Neon PostgreSQL idle client error:', error.message));
 
@@ -229,34 +226,31 @@ class PostgresStorage {
     const snapshot = cloneDB(db);
     const expectedRevision = Number(snapshot.revision) - 1;
     const persist = async () => {
-      const client = await this.pool.connect();
       try {
-        await client.query('BEGIN');
-        const current = await client.query('SELECT revision FROM fiberops_state WHERE id = 1 FOR UPDATE');
-        if (!current.rowCount || Number(current.rows[0].revision) !== expectedRevision) {
-          const latest = await client.query('SELECT revision, payload FROM fiberops_state WHERE id = 1');
-          await client.query('ROLLBACK');
-          if (latest.rowCount) this.state = normalizeDB(latest.rows[0].payload);
+        // One atomic compare-and-swap removes the previous SELECT FOR UPDATE +
+        // UPDATE round trip. PostgreSQL serializes the conditional row update,
+        // so two Render instances cannot both commit the same base revision.
+        const result = await this.pool.query(
+          `UPDATE fiberops_state
+             SET revision = $1, payload = $2::jsonb, updated_at = NOW()
+           WHERE id = 1 AND revision = $3
+           RETURNING revision`,
+          [snapshot.revision, JSON.stringify(snapshot), expectedRevision]
+        );
+        if (!result.rowCount) {
+          await this.refreshFromDatabase();
           const conflict = new Error('The Neon workspace was updated by another app instance. Latest data has been reloaded; retry the change.');
           conflict.code = 'REVISION_CONFLICT';
           throw conflict;
         }
-        await client.query(
-          'UPDATE fiberops_state SET revision = $1, payload = $2::jsonb, updated_at = NOW() WHERE id = 1',
-          [snapshot.revision, JSON.stringify(snapshot)]
-        );
-        await client.query('COMMIT');
         this.state = db;
       } catch (error) {
-        try { await client.query('ROLLBACK'); } catch (_) {}
         if (error.code !== 'REVISION_CONFLICT') {
           try { await this.refreshFromDatabase(); } catch (refreshError) {
             this.logger.error('Could not refresh workspace after a database write error:', refreshError.message);
           }
         }
         throw error;
-      } finally {
-        client.release();
       }
     };
 
@@ -282,8 +276,9 @@ class PostgresStorage {
   }
 
   async health() {
+    const startedAt = process.hrtime.bigint();
     await this.pool.query('SELECT 1');
-    return { ok: true, backend: 'neon-postgresql' };
+    return { ok: true, backend: 'neon-postgresql', latencyMs: Math.round(elapsedMilliseconds(startedAt) * 10) / 10 };
   }
 
   async close() {

@@ -1,8 +1,17 @@
-# FiberOps Task Logger — v2.4.0 (Web-only)
+# FiberOps Task Logger — v2.4.2 (Web-only)
 
 FiberOps is a shared task, project delivery, attendance and operations workspace backed by the existing PostgreSQL/Neon JSON workspace and a Render-hosted Node.js service.
 
-## 2.4.0 highlights
+## 2.4.2 highlights
+
+- Faster Neon writes using a single atomic revision compare-and-swap query; stale writes still return a conflict and reload the latest workspace.
+- Bounded PostgreSQL pool sizing, connection/query/statement timeouts, keep-alive and database latency reporting on `/healthz`.
+- Compressed HTTP responses and Socket.IO message compression for large state payloads.
+- Versioned frontend assets are cached immutably; the HTML shell and service worker still revalidate for safe releases.
+- Browser API reads have bounded timeouts and limited retry for transient network/gateway failures; writes are never automatically replayed.
+- Live updates prefer WebSocket with polling fallback and automatic reconnect. External CDN scripts are deferred to reduce HTML parser blocking.
+
+## 2.4.1 highlights
 
 - Installable Progressive Web App (PWA) with a dynamic in-app QR code, app manifest, service worker and generated FiberOps icons.
 - Session-bound push device registration. Employees must install FiberOps, sign in on the same device and explicitly bind that device before it receives personal push notifications. Signing out, session expiry, password reset, account disable/revocation or workspace restore requires the device to sign in and bind again.
@@ -10,6 +19,13 @@ FiberOps is a shared task, project delivery, attendance and operations workspace
 - Device management from the profile/header install centre, including test notification and removal of a registered device.
 - Protected scheduler sweep endpoint for external minute-based scheduling where the hosting plan can sleep while idle.
 - No Android APK, no workspace reset and no database schema migration. Push device subscriptions are stored in the existing JSON workspace and intentionally excluded from portable backup exports; every device must rebind after restore.
+
+## Connectivity and performance
+
+- Keep the existing `DATABASE_URL` pointed at the Neon pooled connection string. The default PostgreSQL pool is four connections; `PG_POOL_MAX` may be set from 1 to 10 when needed.
+- Optional pool tuning variables are listed in `.env.example`. The defaults are intended for the existing single-instance Render deployment.
+- Keep `numInstances: 1` unless cross-instance state and Socket.IO pub/sub are introduced. Each process keeps a hot in-memory workspace cache, so horizontally scaling this deployment is not currently a supported performance shortcut.
+- The 2.4.2 update does not migrate or reset the live workspace, drop tables, or change the JSONB payload format. It retains the same `fiberops_state` and safety-backup tables.
 
 ## Push setup
 
@@ -48,3 +64,6 @@ npm start
 - VAPID private key and scheduler token must be set as Render secrets, not committed to Git.
 
 See `PUSH_NOTIFICATIONS_SETUP.md`, `RELEASE_NOTES.md`, `BUILD_VALIDATION.txt` and `DEPLOYMENT_CHECKLIST.md` for release-specific details.
+
+### Guidelines 2.4.1 correction
+All Guideline fields are optional. Save a partially completed record and edit it later. Existing validation applies only to values provided.

@@ -1,28 +1,32 @@
-# FiberOps 2.4.0 — PWA Installation & Smart Push Notifications
+# FiberOps 2.4.2 — Neon Connectivity & Performance Update
 
-## Main release features
+## Performance and connectivity changes
 
-- Installable FiberOps PWA with a dynamic in-app QR code, manifest, service worker and generated app icons.
-- Install and device-binding centre available from Login, the top header and Profile.
-- Employees install FiberOps, sign in on the same installed phone/PC, explicitly grant notification permission and bind the current browser session.
-- Re-login after logout/session expiry, password change/reset, account disable/revocation/deletion or workspace restore requires a fresh device bind.
-- Device management includes per-account device listing/removal and a test notification.
-- Web Push covers task assignments, mentions, Smart Notifications and server-generated Punch In / Punch Out reminders.
-- Shift reminder notifications open the actual attendance reminder workflow; Punch Out snooze is persisted server-side for five minutes, and current attendance/overtime is checked to suppress stale reminders.
-- Push endpoint host allow-list protects the server from arbitrary outbound HTTPS requests.
-- External protected scheduler endpoint supports time-based reminders on hosting services that sleep when idle.
-- Portable backups exclude session-bound push subscription credentials. Devices must rebind after restore.
+- Neon workspace writes now use an atomic compare-and-swap update keyed by the current revision. The database rejects stale revisions; the server refreshes its cached workspace and returns the existing conflict response.
+- PostgreSQL connection pooling now has bounded, configurable capacity, keep-alive and explicit connection/query/statement timeouts. `/healthz` exposes database response latency.
+- HTTP text/JSON responses and Socket.IO payloads are compressed when large enough to benefit.
+- Versioned frontend assets use long-lived immutable caching; the root HTML and service worker continue to revalidate so new releases are picked up.
+- Browser API requests have a bounded timeout. Only safe GET/HEAD requests can retry transient network, 502, 503 or 504 failures; POST/PUT/PATCH/DELETE actions are never automatically replayed.
+- Socket.IO attempts WebSocket first, retains polling fallback and reconnects with bounded backoff.
+- Tailwind, Chart.js, Lucide and Socket.IO browser scripts are deferred, and their origins are preconnected to reduce parser-blocking and connection setup overhead.
 
-## Configuration required
+## Deployment and production-data safety
 
-- Generate VAPID keys using `npm run generate:vapid` and add them as Render environment secrets.
-- Verify `PUSH_SCHEDULER_TOKEN` exists on the existing Render service.
-- For Render Free, configure an external one-minute POST to `/api/internal/push-sweep` with the Bearer token, or move to an always-on plan for dependable reminders.
-- See `PUSH_NOTIFICATIONS_SETUP.md` and `DEPLOYMENT_CHECKLIST.md`.
+- Keep the existing Render service, Neon project, pooled `DATABASE_URL`, `SETUP_KEY`, and single-instance setting.
+- Do not reset/recreate the Neon database or the workspace. No database migration is included.
+- The existing `fiberops_state` JSONB payload and `fiberops_safety_backups` structure are unchanged.
+- Keep `PG_POOL_MAX` within 1–10 if overriding it. Defaults and optional pool timeouts are documented in `.env.example`.
+- `compression` is now a runtime dependency; Render's existing `npm install --omit=dev` build command installs it on deploy.
+- Bumped the static asset and service-worker cache key to `2.4.2.0`.
 
-## Compatibility and safety
+## Validation
+
+- `npm run check` — passed.
+- `npm run test:unit` — passed (all unit and static regression tests).
+- Full `npm test` HTTP integration test — not completed in this build environment because the package dependencies are not installed and npm registry access timed out (`EAI_AGAIN`). Run `npm install` followed by `npm test` in the deployment/build environment.
+- Live Render/Neon deployment and real-world latency measurement — not performed from this environment.
+
+## Existing product behavior retained
 
 - Web-only; no Android APK.
-- Existing Render service, Neon project, `DATABASE_URL` and `SETUP_KEY` are retained.
-- No SQL migration, workspace reset or destructive database operation.
-- Real FiberOps authentication remains in place; no demo login credentials or fake authentication flow was copied from the visual reference.
+- Authentication, role restrictions, revision conflict behavior, backup/restore safeguards, session-bound push binding, task/job logic and existing Neon data are preserved.

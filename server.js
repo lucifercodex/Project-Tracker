@@ -1,6 +1,7 @@
 'use strict';
 
 const express = require('express');
+const compression = require('compression');
 const http = require('http');
 const { Server } = require('socket.io');
 const { createStorage, emptyDB, normalizeDB } = require('./storage');
@@ -25,7 +26,22 @@ const { promisify } = require('util');
 const scrypt = promisify(crypto.scrypt);
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 2e6, serveClient: true });
+const io = new Server(server, {
+  maxHttpBufferSize: 2e6,
+  serveClient: true,
+  pingInterval: 25000,
+  pingTimeout: 20000,
+  httpCompression: { threshold: 1024 },
+  perMessageDeflate: {
+    threshold: 2048,
+    zlibDeflateOptions: { level: 3, memLevel: 7 }
+  }
+});
+// Keep Render's reverse-proxy connections reusable while retaining enough
+// headroom for the platform's request-header timeout.
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 60000;
 
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
@@ -601,13 +617,23 @@ app.use((req, res, next) => {
   res.setHeader('Cache-Control', req.path.startsWith('/api/') ? 'no-store' : 'no-cache');
   next();
 });
+// Compress JSON, HTML, JavaScript and other text responses. This materially
+// reduces transfer size for the large workspace payload and app bundle.
+app.use(compression({
+  threshold: 1024,
+  level: 5,
+  filter(req, res) {
+    if (req.headers['x-no-compression']) return false;
+    return compression.filter(req, res);
+  }
+}));
 app.use(express.json({ limit: '25mb' }));
 app.use('/api', checkSameOrigin);
 
 app.get('/healthz', asyncRoute(async (req, res) => {
   try {
     const storageStatus = await storage.health();
-    res.json({ ok: true, service: 'fiberops', storage: storageStatus.backend, time: new Date().toISOString() });
+    res.json({ ok: true, service: 'fiberops', storage: storageStatus.backend, databaseLatencyMs: storageStatus.latencyMs ?? null, time: new Date().toISOString() });
   } catch (error) {
     res.status(503).json({ ok: false, service: 'fiberops', error: 'Database is temporarily unavailable.' });
   }
@@ -1738,13 +1764,29 @@ io.on('connection', socket => {
 
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
-  maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0,
+  maxAge: process.env.NODE_ENV === 'production' ? '1d' : 0,
   setHeaders(res, filePath) {
-    if (filePath.endsWith('index.html') || filePath.endsWith('app.js') || filePath.endsWith('sw.js') || filePath.endsWith('site.webmanifest') || filePath.endsWith('output-path.js') || filePath.endsWith('app-logo.png') || filePath.endsWith('fiberops-logo.png')) res.setHeader('Cache-Control', 'no-cache');
+    const requestUrl = String(res.req && (res.req.originalUrl || res.req.url) || '');
+    const hasVersion = /(?:\?|&)v=[A-Za-z0-9._-]+(?:&|$)/.test(requestUrl);
+    const alwaysRevalidate = ['index.html', 'sw.js', 'site.webmanifest'].includes(path.basename(filePath));
+    if (alwaysRevalidate) {
+      res.setHeader('Cache-Control', 'no-cache');
+    } else if (hasVersion) {
+      // App modules include an explicit release query string, so immutable
+      // caching is safe and prevents repeat downloads on every visit.
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+    }
     if (filePath.endsWith('sw.js')) res.setHeader('Service-Worker-Allowed', '/');
   }
 }));
-app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+app.get('*', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(__dirname, 'public', 'index.html'), { cacheControl: false });
+});
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   console.error('Request failed:', error.message);
