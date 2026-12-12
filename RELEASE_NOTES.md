@@ -1,22 +1,21 @@
-# FiberOps 2.4.3 — Global Processing Acknowledgement
+# FiberOps 2.4.4 — CLLI Code Field Label
 
-## User interaction feedback
+## Guidelines form update
 
-- Added a compact floating processing indicator that acknowledges button clicks, primary navigation, keyboard activation, form submission and select/checkbox/radio changes across all pages and modals.
-- The indicator appears immediately with “Working on it…” and stays visible while a related API request is pending, then fades away after completion.
-- The indicator does not block the page, is readable by assistive technology, adapts to light/dark themes, and respects reduced-motion preferences.
-- API tracking is limited to requests following a user action or another active request so boot-time and background connectivity checks do not create distracting loader flashes.
+- Replaced the visible “CO Area” label with “CLLI Code” in both Add/Edit Guidelines and the read-only guideline details view.
+- Existing guideline records keep their current values. The app continues using the legacy `coArea` property internally for backward compatibility, so no data conversion or Neon migration is required.
+- Updated frontend asset and service-worker cache versions to `2.4.4.0` so browsers load the latest label.
 
-## Compatibility and data safety
+## Compatibility and deployment
 
-- Based on FiberOps 2.4.2; existing Neon workspace data, database schema, API behavior, user accounts, and Render environment settings are unchanged.
+- Based on FiberOps 2.4.3.
+- No database schema migration, reset, or data rewrite.
+- Preserve the existing Neon database, `DATABASE_URL`, `SETUP_KEY`, and Render service configuration.
 - Web-only release; no Android APK.
-- Bumped versioned frontend and service-worker cache keys to `2.4.3.0`.
 
 ## Validation
 
 - `npm run check` — passed.
-- `npm run test:unit` — passed, 300/300 tests.
-- `npm test` — 300 tests passed; the HTTP integration test could not start because `express` is not installed in this build container.
-- HTML parser smoke check and JavaScript syntax validation — passed.
-- Browser-level visual behavior and live Render/Neon behavior must be confirmed after deployment; these are not simulated by the static test suite.
+- `npm run test:unit` — 302/302 passed.
+- HTTP integration testing could not run because Express is not installed in this build environment.
+- Live Render/Neon verification remains a deployment-stage check.

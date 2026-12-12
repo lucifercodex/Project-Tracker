@@ -1,6 +1,6 @@
  'use strict';
 
-const GUIDELINE_TEXT_FIELDS = ['authority','market','state','template','countyGis','utility','plats','jurisdiction','engineer','phone','CLLI','exch','taxDistrict','county','scale','requirements','updationDate','otherWebsite1','otherWebsite2'];
+const GUIDELINE_TEXT_FIELDS = ['authority','market','state','template','countyGis','utility','plats','jurisdiction','engineer','phone','coArea','exch','taxDistrict','county','scale','requirements','updationDate','otherWebsite1','otherWebsite2'];
 
 function cleanGuideline(input, partial = false) {
   const value = {};
