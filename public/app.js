@@ -300,6 +300,7 @@
         activityLogs: [],
         attendanceLogs: [],
         forecastPlans: [],
+        personalTasks: [],
         guidelines: [],
         appTimeZone: 'Asia/Kolkata',
         revision: 0,
@@ -478,7 +479,7 @@
         guidelineGroupBy: ['none','city','county','state'].includes(viewSource.guidelineGroupBy) ? viewSource.guidelineGroupBy : 'none',
         mobileNavOpen: false
       };
-      state = { ...serverState, users: usersSortedByName(Array.isArray(serverState.users) ? serverState.users : []), notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
+      state = { ...serverState, users: usersSortedByName(Array.isArray(serverState.users) ? serverState.users : []), notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], personalTasks: Array.isArray(serverState.personalTasks) ? serverState.personalTasks : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
     }
 
     const VIEW_STATE_STORAGE_PREFIX = 'fiberops-view-state:v1:';
@@ -595,7 +596,7 @@
 
     async function saveState(broadcast = true) {
       if (!broadcast || !currentSessionUser) return true;
-      const snapshot = JSON.parse(JSON.stringify({ jobs: state.jobs, activityLogs: state.activityLogs, attendanceLogs: state.attendanceLogs, forecastPlans: state.forecastPlans || [] }));
+      const snapshot = JSON.parse(JSON.stringify({ jobs: state.jobs, activityLogs: state.activityLogs, attendanceLogs: state.attendanceLogs, forecastPlans: state.forecastPlans || [], personalTasks: (state.personalTasks || []).filter(item => item.createdBy === currentSessionUser.id) }));
       let saved = false;
       savesPending += 1;
       updateSyncIndicator();
@@ -1953,6 +1954,7 @@
             </div>
             <div class="relative mt-5"><div class="flex items-center justify-between text-[11px] text-blue-100 mb-1.5"><span>Personal completion</span><span data-todo-progress-label>${completed.length} of ${all.length} tasks</span></div><div class="h-2.5 rounded-full bg-white/15 overflow-hidden"><div data-todo-progress class="fiber-todo-progress h-full rounded-full" style="width:${completion}%"></div></div></div>
           </div>
+          <div class="flex justify-end"><button type="button" id="add-personal-todo" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">+ Add Personal Task</button></div>
           <div class="flex flex-col lg:flex-row gap-3 lg:items-center lg:justify-between">
             <div class="flex flex-wrap gap-2">
               ${[['active',`Active (${active.length})`],['completed',`Completed (${completed.length})`],['all',`All (${all.length})`]].map(([key,label]) => `<button type="button" data-todo-filter="${key}" class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${state.todoFilter === key ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/15' : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'}">${label}</button>`).join('')}
@@ -1971,9 +1973,17 @@
               <h3 class="text-lg font-bold text-slate-900 mt-4">${q ? 'No matching tasks' : state.todoFilter === 'completed' ? 'No completed tasks yet' : 'Your task list is clear'}</h3>
               <p class="text-sm text-slate-500 mt-1">${q ? 'Try another search term.' : 'Tasks assigned to you will appear here automatically.'}</p>
             </div>`}
+          ${(state.personalTasks || []).filter(item => item.createdBy === user.id && (state.todoFilter === 'all' || (state.todoFilter === 'completed' ? item.status === 'Complete' : item.status !== 'Complete')) && (!q || [item.task,item.details,item.taskFor].some(value => String(value||'').toLowerCase().includes(q)))).map(item => `<article class="fiber-todo-card bg-white rounded-2xl border border-violet-200 p-4 sm:p-5"><div class="flex justify-between gap-3"><div><p class="text-[10px] uppercase tracking-wider font-bold text-violet-600">PERSONAL TASK</p><h3 class="font-bold text-slate-900 mt-1">${esc(item.task)}</h3><p class="text-xs text-slate-500 mt-1">${esc(item.details || '')}</p><p class="text-xs text-slate-500 mt-2">Task For: ${esc(item.taskFor || '—')} · Deadline: ${esc(item.deadline || 'Not set')}</p></div><select data-personal-status="${esc(item.id)}" class="h-9 rounded-lg border px-2 text-xs"><option ${item.status==='Open'?'selected':''}>Open</option><option ${item.status==='In Progress'?'selected':''}>In Progress</option><option ${item.status==='Complete'?'selected':''}>Complete</option></select></div><div class="flex justify-end gap-2 mt-3"><button data-edit-personal="${esc(item.id)}" class="text-xs text-blue-700 font-semibold">Edit</button><button data-delete-personal="${esc(item.id)}" class="text-xs text-rose-600 font-semibold">Delete</button></div></article>`).join('')}
         </section>`;
     }
 
+
+    function openPersonalTaskModal(id = '') {
+      const existing = (state.personalTasks || []).find(item => item.id === id && item.createdBy === currentSessionUser.id);
+      openModal(`<section class="w-full max-w-xl bg-white rounded-2xl p-6"><h3 class="text-lg font-bold">${existing ? 'Edit Personal Task' : 'Add Personal Task'}</h3><form id="personal-task-form" class="space-y-3 mt-4"><label class="block text-xs font-semibold">Task<input name="task" required maxlength="200" value="${esc(existing?.task || '')}" class="mt-1 w-full border rounded-lg p-2.5"></label><label class="block text-xs font-semibold">Task Details<textarea name="details" maxlength="4000" rows="3" class="mt-1 w-full border rounded-lg p-2.5">${esc(existing?.details || '')}</textarea></label><label class="block text-xs font-semibold">Task For<input name="taskFor" maxlength="200" value="${esc(existing?.taskFor || '')}" placeholder="Free text" class="mt-1 w-full border rounded-lg p-2.5"></label><label class="block text-xs font-semibold">Deadline<input name="deadline" type="date" value="${esc(existing?.deadline || '')}" class="mt-1 w-full border rounded-lg p-2.5"></label><label class="block text-xs font-semibold">Status<select name="status" class="mt-1 w-full border rounded-lg p-2.5"><option ${!existing || existing.status==='Open'?'selected':''}>Open</option><option ${existing?.status==='In Progress'?'selected':''}>In Progress</option><option ${existing?.status==='Complete'?'selected':''}>Complete</option></select></label><div class="flex justify-end gap-2"><button type="button" id="personal-cancel" class="px-4 py-2 border rounded-lg">Cancel</button><button class="px-4 py-2 bg-blue-600 text-white rounded-lg">Save Task</button></div></form></section>`);
+      document.getElementById('personal-cancel').onclick=closeModal;
+      document.getElementById('personal-task-form').onsubmit=async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.currentTarget));const item={id:existing?.id||`pt-${crypto.randomUUID()}`,createdBy:currentSessionUser.id,...data,createdAt:existing?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()};state.personalTasks=state.personalTasks||[];const index=state.personalTasks.findIndex(x=>x.id===item.id);if(index>=0)state.personalTasks[index]=item;else state.personalTasks.push(item);const saved=await saveState();if(saved){closeModal();render();}};
+    }
 
     function renderCurrentWorkTab() {
       const currentUser = getCurrentUser();
@@ -3424,7 +3434,7 @@ function openGuidelineForm(id = null) {
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 class="text-lg font-bold text-slate-900">${showArchived ? 'Archived Jobs' : 'Active Jobs'} (${filteredJobs.length})</h2>
-                <p class="text-xs text-slate-500">${showArchived ? 'Archived jobs are retained for historical reference.' : 'View active jobs, progress, standard tasks and any custom tasks.'}</p>
+                <p class="text-xs text-slate-500">${showArchived ? 'Archived jobs are retained for historical reference.' : 'View active jobs, progress and project tasks.'}</p>
               </div>
               <div class="flex items-center gap-2 flex-wrap justify-end">
                 <div class="fiber-job-view-toggle inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Jobs display mode">
@@ -3433,9 +3443,6 @@ function openGuidelineForm(id = null) {
                 </div>
                 <button id="toggle-archived-jobs" class="px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold">${showArchived ? 'View Active Jobs' : 'View Archived'}</button>
               ${canCreateJob && !showArchived ? `
-                <button type="button" id="add-custom-task-btn" class="fiber-context-action inline-flex items-center gap-1.5 px-3.5 py-2 border border-blue-200 bg-blue-50 text-blue-700 rounded-lg text-xs font-semibold">
-                  <i data-lucide="list-plus" class="w-4 h-4"></i> Add Custom Task
-                </button>
                 <button type="button" id="new-job-btn" class="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs">
                   <i data-lucide="plus" class="w-4 h-4"></i> New Job
                 </button>
@@ -5113,6 +5120,11 @@ function openGuidelineForm(id = null) {
       document.querySelectorAll('[data-todo-filter]').forEach(button => {
         button.onclick = () => { state.todoFilter = button.dataset.todoFilter; render(); };
       });
+      const addPersonal = document.getElementById('add-personal-todo');
+      if (addPersonal) addPersonal.onclick = () => openPersonalTaskModal();
+      document.querySelectorAll('[data-personal-status]').forEach(select => select.onchange = async () => { const item=(state.personalTasks||[]).find(x=>x.id===select.dataset.personalStatus); if(!item)return; item.status=select.value; await saveState(); render(); });
+      document.querySelectorAll('[data-edit-personal]').forEach(button => button.onclick = () => openPersonalTaskModal(button.dataset.editPersonal));
+      document.querySelectorAll('[data-delete-personal]').forEach(button => button.onclick = async () => { if(!confirm('Delete this personal task?'))return; state.personalTasks=(state.personalTasks||[]).filter(x=>x.id!==button.dataset.deletePersonal); await saveState(); render(); });
       const todoSearch = document.getElementById('todo-search-input');
       if (todoSearch) todoSearch.oninput = event => { state.todoSearchQuery = event.target.value; renderKeepingInputFocus('todo-search-input', event.currentTarget); };
 
