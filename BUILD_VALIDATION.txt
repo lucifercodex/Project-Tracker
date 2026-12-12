@@ -1,43 +1,22 @@
-FiberOps 2.4.4 — Build Validation
+FiberOps 2.4.5 — Build Validation
 
-Connectivity/performance update:
-- Neon writes use a single atomic revision compare-and-swap query. Conflicting app instances still cannot overwrite newer revisions; a conflict reloads the latest payload.
-- PostgreSQL pool defaults are bounded (4 connections, configurable 1–10) with connection, query, statement and idle-transaction timeouts plus TCP keep-alive.
-- `/healthz` reports Neon query latency.
-- Eligible HTTP responses and Socket.IO messages use compression.
-- Versioned frontend modules use immutable caching; HTML and service worker use no-cache/revalidation.
-- Browser API GET/HEAD requests use a 20-second default timeout and at most two retries for transient network/gateway failures. Mutating methods are not retried.
-- Live updates use WebSocket-first Socket.IO with polling fallback and reconnect backoff.
-- External head scripts are deferred and CDN origins preconnected.
-- Cache key and service worker version updated to 2.4.4.0.
+Implemented:
+- Employee names are sorted alphabetically across application state, user directories and employee selectors.
+- Added Current Work sidebar page. Managers can view team assignments grouped by employee; regular employees see their own active work. Each task links to its related Job Details.
+- Guidelines are alphabetically ordered and now offer explicit None, City, County and State grouping. No grouping is applied by default.
+- Added guideline-card hover feedback.
+- Moved guideline detail Edit/Delete controls and form Cancel/Save controls to the top headers.
+- Standalone Guidelines export returns the complete stored records. Full workspace Excel export adds a Guidelines worksheet with all known columns, full text requirements, URLs, metadata and any additional keys present in saved records.
+- Existing CLLI label uses legacy `coArea` storage key.
 
 Production data safety:
 - No SQL migration.
-- No database reset/drop in production.
+- No Neon database reset/drop.
 - Existing `fiberops_state` JSONB payload and `fiberops_safety_backups` table retained.
-- Existing `DATABASE_URL`, Neon project, SETUP_KEY, Render service and single-instance deployment must be preserved.
+- Existing `DATABASE_URL`, Neon project, SETUP_KEY and Render service must be preserved.
 
-Checks:
+Validation:
 - `npm run check`: passed.
-- `npm run test:unit`: passed, all unit/static regression tests.
-- Full `npm test`: integration server could not start locally because `express` and other runtime packages are absent. `npm install` was attempted but npm registry DNS lookup failed (`EAI_AGAIN`). Re-run `npm install` and `npm test` in the Render/build environment.
-- HTML parser smoke check and JS syntax checks: passed.
-- Live Render/Neon deployment and live network performance benchmark: not performed.
-
-- Global processing acknowledgement script/style added for page-wide action feedback, including modal forms and keyboard shortcuts.
-- Processing indicator is non-blocking, sits above modal layers, supports light/dark themes and reduced-motion settings.
-- Regression suite: 300/300 passed (`npm run test:unit`).
-- Full `npm test`: 300 tests passed; HTTP integration could not start because `express` is absent in the local build container.
-
-
-FiberOps 2.4.4 — CLLI Code label update
-- Add/Edit Guidelines and detail view both display “CLLI Code” instead of “CO Area”.
-- The persisted `coArea` field key is intentionally unchanged for compatibility with existing Neon workspace data.
-- Frontend and service-worker cache keys updated to 2.4.4.0.
-- No SQL migration or data rewrite required.
-- Added a static regression test for both UI labels and legacy data-key compatibility.
-
-Validation results for 2.4.4 package:
-- `npm run check`: passed.
-- `npm run test:unit`: 302/302 passed.
-- Full HTTP integration suite was not run because Express runtime dependency is not installed in this build environment.
+- Unit/static regression suite: passed (308 tests).
+- Full `npm test`: HTTP integration could not start because `express` is not installed in this build container; runtime dependencies were not downloaded.
+- Live Render/Neon deployment and browser-level verification were not performed.

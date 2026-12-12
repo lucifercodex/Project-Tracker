@@ -859,8 +859,13 @@
     }
     #app > .fiber-app-main .fiber-chart-panel:hover,
     #app > .fiber-app-main .fiber-guideline-card:hover {
-      border-color: #d2def0;
+      border-color: #a9c4eb;
       box-shadow: var(--fiber-shadow-hover);
+      transform: translateY(-3px);
+    }
+    #app > .fiber-app-main .fiber-guideline-card:focus-visible {
+      outline: 3px solid rgba(37,99,235,.28);
+      outline-offset: 2px;
     }
     #app > .fiber-app-main input:not([type="checkbox"]):not([type="radio"]),
     #app > .fiber-app-main select,
@@ -2091,8 +2096,7 @@
     .fiber-guideline-form__body::-webkit-scrollbar,.fiber-guideline-modal__body::-webkit-scrollbar { width:9px; }
     .fiber-guideline-form__body::-webkit-scrollbar-thumb,.fiber-guideline-modal__body::-webkit-scrollbar-thumb { background:#8297b2; border:3px solid transparent; background-clip:padding-box; border-radius:999px; }
     .fiber-guideline-form__body::-webkit-scrollbar-thumb:hover,.fiber-guideline-modal__body::-webkit-scrollbar-thumb:hover { background:#52749a; border:2px solid transparent; background-clip:padding-box; }
-    .fiber-guideline-form__footer { flex:0 0 auto; position:relative; z-index:2; }
-    html[data-theme="dark"] .fiber-guideline-modal__header,html[data-theme="dark"] .fiber-guideline-form__footer { background:rgba(17,28,46,.98)!important; border-color:#30415a!important; }
+    html[data-theme="dark"] .fiber-guideline-modal__header { background:rgba(17,28,46,.98)!important; border-color:#30415a!important; }
     @media(max-width:640px) {
       .fiber-aurora-login { padding:18px 14px; }
       .fiber-aurora-card { padding:28px 21px 22px; border-radius:20px; }
@@ -2101,7 +2105,6 @@
       .fiber-guideline-modal { padding:8px; align-items:center; }
       .fiber-guideline-modal__card { max-height:calc(100dvh - 16px); border-radius:16px; }
       .fiber-guideline-form__body,.fiber-guideline-modal__body { padding:14px!important; }
-      .fiber-guideline-form__footer { padding:12px!important; }
     }
     @media(prefers-reduced-motion:reduce) {
       .fiber-aurora-grid,.fiber-aurora-glow,.fiber-aurora-ribbon,.fiber-aurora-card { animation:none!important; }
@@ -2174,9 +2177,9 @@
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-[120] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
 
-  <script src="/output-path.js?v=2.4.4.0" defer></script>
-  <script src="/calendar-utils.js?v=2.4.4.0" defer></script>
-  <script src="/processing-indicator.js?v=2.4.4.0" defer></script>
-  <script src="/app.js?v=2.4.4.0" defer></script>
+  <script src="/output-path.js?v=2.4.5.0" defer></script>
+  <script src="/calendar-utils.js?v=2.4.5.0" defer></script>
+  <script src="/processing-indicator.js?v=2.4.5.0" defer></script>
+  <script src="/app.js?v=2.4.5.0" defer></script>
 </body>
 </html>

@@ -39,6 +39,6 @@ test('task row controls switch to aligned grid on narrower windows', () => {
 });
 
 test('asset cache bust uses the current release version', () => {
-  assert.match(html, /app\.js\?v=2\.4\.4\.0/);
-  assert.match(html, /output-path\.js\?v=2\.4\.4\.0/);
+  assert.match(html, /app\.js\?v=2\.4\.5\.0/);
+  assert.match(html, /output-path\.js\?v=2\.4\.5\.0/);
 });

@@ -18,7 +18,7 @@ test('Guidelines use CLLI Code label in edit form and detail view', () => {
 
 test('CLLI Code label preserves existing Neon field compatibility', () => {
   assert.match(guidelines, /'coArea'/);
-  assert.equal(pkg.version, '2.4.4');
-  assert.match(html, /app\.js\?v=2\.4\.4\.0/);
-  assert.match(sw, /fiberops-shell-v2\.4\.4\.0/);
+  assert.equal(pkg.version, '2.4.5');
+  assert.match(html, /app\.js\?v=2\.4\.5\.0/);
+  assert.match(sw, /fiberops-shell-v2\.4\.5\.0/);
 });

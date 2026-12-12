@@ -74,7 +74,7 @@ test('VAPID generator and secret-safe deployment configuration are documented', 
   const render = read('render.yaml');
   const readme = read('README.md');
   const checklist = read('DEPLOYMENT_CHECKLIST.md');
-  assert.equal(pkg.version, '2.4.4');
+  assert.equal(pkg.version, '2.4.5');
   assert.equal(pkg.scripts['generate:vapid'], 'node scripts/generate-vapid-keys.js');
   assert.match(render, /key: VAPID_PRIVATE_KEY\s+sync: false/);
   assert.match(render, /key: VAPID_PUBLIC_KEY\s+sync: false/);

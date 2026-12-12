@@ -332,6 +332,7 @@
         marketFilterCity: 'All',
         marketCompareA: '',
         marketCompareB: '',
+        guidelineGroupBy: 'none',
         mobileNavOpen: false
       };
     }
@@ -474,13 +475,14 @@
         marketFilterCity: viewSource.marketFilterCity || 'All',
         marketCompareA: viewSource.marketCompareA || '',
         marketCompareB: viewSource.marketCompareB || '',
+        guidelineGroupBy: ['none','city','county','state'].includes(viewSource.guidelineGroupBy) ? viewSource.guidelineGroupBy : 'none',
         mobileNavOpen: false
       };
-      state = { ...serverState, notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
+      state = { ...serverState, users: usersSortedByName(Array.isArray(serverState.users) ? serverState.users : []), notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
     }
 
     const VIEW_STATE_STORAGE_PREFIX = 'fiberops-view-state:v1:';
-    const VALID_VIEW_TABS = new Set(['profile', 'jobs', 'guidelines', 'todo', 'dashboard', 'calendar', 'forecast', 'activity', 'attendance', 'admin']);
+    const VALID_VIEW_TABS = new Set(['profile', 'jobs', 'current-work', 'guidelines', 'todo', 'dashboard', 'calendar', 'forecast', 'activity', 'attendance', 'admin']);
     let pendingViewScrollRestore = null;
 
     function viewStateStorageKey(userId) {
@@ -510,6 +512,7 @@
         marketFilterCity: state.marketFilterCity || 'All',
         marketCompareA: state.marketCompareA || '',
         marketCompareB: state.marketCompareB || '',
+        guidelineGroupBy: ['none','city','county','state'].includes(state.guidelineGroupBy) ? state.guidelineGroupBy : 'none',
         // While a refresh is restoring a saved position, keep the original value
         // until the browser has applied it; otherwise the first render would store 0.
         scrollY: pendingViewScrollRestore !== null
@@ -549,6 +552,7 @@
       state.marketFilterCity = typeof saved.marketFilterCity === 'string' ? saved.marketFilterCity : 'All';
       state.marketCompareA = typeof saved.marketCompareA === 'string' ? saved.marketCompareA : '';
       state.marketCompareB = typeof saved.marketCompareB === 'string' ? saved.marketCompareB : '';
+      state.guidelineGroupBy = ['none','city','county','state'].includes(saved.guidelineGroupBy) ? saved.guidelineGroupBy : 'none';
       pendingViewScrollRestore = Number.isFinite(Number(saved.scrollY)) ? Math.max(0, Number(saved.scrollY)) : 0;
       return true;
     }
@@ -890,7 +894,7 @@
         if (['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || ['Doubt Raised', 'Query Raised'].includes(log.action)) item.queries += 1;
         if (Date.parse(log.timestamp || '') > Date.parse(item.lastActive || '')) item.lastActive = log.timestamp;
       });
-      return [...metrics.values()].sort((a, b) => b.completed - a.completed || b.updates - a.updates || a.name.localeCompare(b.name));
+      return [...metrics.values()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }));
     }
 
     function formatDT(iso) {
@@ -1777,7 +1781,7 @@
     function renderMonitoringEnhancements() {
       const today=isoDaysOffset(0); const start=new Date(`${today}T12:00:00`); const day=start.getDay(); const offset=(day+6)%7; const weekStart=new Date(start);weekStart.setDate(start.getDate()-offset);const lastWeekStart=new Date(weekStart);lastWeekStart.setDate(weekStart.getDate()-7);const lastWeekEnd=new Date(weekStart);lastWeekEnd.setDate(weekStart.getDate()-1);const monthStart=`${today.slice(0,7)}-01`;const priorMonth=addMonthsToKey(today.slice(0,7),-1);const priorMonthStart=`${priorMonth}-01`;const priorMonthEnd=isoDaysOffset(0).slice(0,7)===today.slice(0,7)?new Date(new Date(`${monthStart}T12:00:00`).getTime()-86400000).toISOString().slice(0,10):today;
       const key=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;const thisWeek=periodSummary(key(weekStart),today);const lastWeek=periodSummary(key(lastWeekStart),key(lastWeekEnd));const thisMonth=periodSummary(monthStart,today);const lastMonth=periodSummary(priorMonthStart, new Date(new Date(`${monthStart}T12:00:00`).getTime()-86400000).toISOString().slice(0,10));
-      const from=state.dashboardDateFrom||monthStart;const to=state.dashboardDateTo||today;const custom=periodSummary(from,to);const employeeWorkload=(state.users||[]).filter(user=>user.enabled!==false).map(user=>{const tasks=(state.jobs||[]).flatMap(job=>job.tasks||[]).filter(task=>task.assignedTo===user.id);return {user,active:tasks.filter(task=>task.status!=='Completed'&&!task.archivedAt).length,completed:tasks.filter(task=>task.status==='Completed').length,total:tasks.length};}).sort((a,b)=>b.active-a.active||a.user.name.localeCompare(b.user.name));
+      const from=state.dashboardDateFrom||monthStart;const to=state.dashboardDateTo||today;const custom=periodSummary(from,to);const employeeWorkload=(state.users||[]).filter(user=>user.enabled!==false).map(user=>{const tasks=(state.jobs||[]).flatMap(job=>job.tasks||[]).filter(task=>task.assignedTo===user.id);return {user,active:tasks.filter(task=>task.status!=='Completed'&&!task.archivedAt).length,completed:tasks.filter(task=>task.status==='Completed').length,total:tasks.length};}).sort((a,b)=>String(a.user.name||'').localeCompare(String(b.user.name||''),undefined,{sensitivity:'base'}));
       const planned=(state.forecastPlans||[]).filter(plan=>plan.month>=from.slice(0,7)&&plan.month<=to.slice(0,7)).reduce((sum,plan)=>sum+(plan.plannedJobs||[]).filter(job=>job.plannedDate>=from&&job.plannedDate<=to).length,0);const rangeDeliveries=getJobDeliveryEvents().filter(event=>event.deliveryDate>=from&&event.deliveryDate<=to).length;
       const csvRows=[['Metric','Value'],['Date range',`${from} to ${to}`],['Jobs created',custom.created],['Jobs delivered',custom.delivered],['Delivery performance %',custom.onTimePct],['Tasks completed',custom.completedTasks],['Activity updates',custom.updates],['Planned jobs',planned],['Actual deliveries',rangeDeliveries],[],['Employee','Active Tasks','Completed Tasks','Total Assigned'] ,...employeeWorkload.map(item=>[item.user.name,item.active,item.completed,item.total])];
       return `<section class="fiber-data-panel rounded-2xl border p-4 sm:p-5 space-y-4"><div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-wider text-blue-600">Reporting workspace</p><h3 class="text-lg font-bold">Performance Comparisons & Custom Reports</h3><p class="text-xs text-slate-500">Metrics use recorded job and task events. Employee workload is the current assigned-task snapshot.</p></div><button type="button" id="export-selected-monitoring-report" class="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold">Export selected report</button></div><div class="flex flex-wrap items-end gap-2"><label class="text-xs font-semibold text-slate-600">From<input id="monitoring-date-from" type="date" value="${esc(from)}" class="block mt-1 rounded-lg border px-3 py-2 text-sm"></label><label class="text-xs font-semibold text-slate-600">To<input id="monitoring-date-to" type="date" min="${esc(from)}" value="${esc(to)}" class="block mt-1 rounded-lg border px-3 py-2 text-sm"></label><button type="button" id="apply-monitoring-date-range" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Apply range</button></div><div class="grid grid-cols-2 xl:grid-cols-4 gap-3">${[['Jobs created',custom.created],['Jobs delivered',custom.delivered],['Delivery performance',`${custom.onTimePct}%`],['Tasks completed',custom.completedTasks]].map(([label,value])=>`<div class="rounded-xl border p-3"><p class="text-xs text-slate-500">${label}</p><p class="text-2xl font-bold mt-1">${value}</p></div>`).join('')}</div><div class="grid grid-cols-1 md:grid-cols-2 gap-3"><div class="rounded-xl border p-3"><h4 class="text-sm font-bold">This week vs last week</h4><div class="grid grid-cols-2 gap-3 mt-2 text-xs"><div><p class="text-slate-500">This week</p><b>${thisWeek.created} created · ${thisWeek.delivered} delivered</b></div><div><p class="text-slate-500">Last week</p><b>${lastWeek.created} created · ${lastWeek.delivered} delivered</b></div></div></div><div class="rounded-xl border p-3"><h4 class="text-sm font-bold">This month vs last month</h4><div class="grid grid-cols-2 gap-3 mt-2 text-xs"><div><p class="text-slate-500">This month</p><b>${thisMonth.created} created · ${thisMonth.delivered} delivered</b></div><div><p class="text-slate-500">Last month</p><b>${lastMonth.created} created · ${lastMonth.delivered} delivered</b></div></div></div></div><div class="rounded-xl border p-3"><div class="flex items-center justify-between gap-2"><h4 class="text-sm font-bold">Planned vs actual delivery</h4><span class="text-xs text-slate-500">${planned} planned · ${rangeDeliveries} delivered</span></div><div class="h-2 rounded-full bg-slate-100 mt-3 overflow-hidden"><div class="h-full bg-blue-600" style="width:${planned?Math.min(100,rangeDeliveries/planned*100):0}%"></div></div></div><div class="rounded-xl border overflow-hidden"><div class="p-3 border-b"><h4 class="text-sm font-bold">Employee workload & completion comparison</h4></div><div class="overflow-x-auto"><table class="w-full min-w-[520px] text-xs"><thead class="bg-slate-50 text-slate-500"><tr><th class="text-left p-3">Employee</th><th class="text-right p-3">Active</th><th class="text-right p-3">Completed</th><th class="text-right p-3">Total</th></tr></thead><tbody class="divide-y">${employeeWorkload.map(item=>`<tr><td class="p-3 font-semibold">${esc(item.user.name)}</td><td class="p-3 text-right">${item.active}</td><td class="p-3 text-right text-emerald-700 font-bold">${item.completed}</td><td class="p-3 text-right">${item.total}</td></tr>`).join('')||'<tr><td colspan="4" class="p-5 text-center text-slate-500">No active employees available.</td></tr>'}</tbody></table></div></div></section>`;
@@ -1968,6 +1972,54 @@
               <p class="text-sm text-slate-500 mt-1">${q ? 'Try another search term.' : 'Tasks assigned to you will appear here automatically.'}</p>
             </div>`}
         </section>`;
+    }
+
+
+    function renderCurrentWorkTab() {
+      const currentUser = getCurrentUser();
+      const managerView = ['Admin', 'Moderator'].includes(currentUser?.role);
+      const workItems = (state.jobs || []).filter(job => !job.archivedAt).flatMap(job =>
+        (job.tasks || []).filter(task => task.assignedTo && task.status !== 'Completed' && !task.archivedAt).map(task => ({ job, task }))
+      );
+      const visibleUsers = managerView
+        ? usersSortedByName(state.users || []).filter(user => user.enabled !== false || workItems.some(item => item.task.assignedTo === user.id))
+        : (currentUser ? [currentUser] : []);
+      const employeeGroups = visibleUsers.map(user => ({
+        user,
+        items: workItems.filter(item => item.task.assignedTo === user.id).sort((a, b) =>
+          String(a.job.projectNumber || '').localeCompare(String(b.job.projectNumber || ''), undefined, { sensitivity: 'base' }) ||
+          String(a.task.name || '').localeCompare(String(b.task.name || ''), undefined, { sensitivity: 'base' })
+        )
+      }));
+      const activeEmployeeCount = employeeGroups.filter(group => group.items.length).length;
+      const totalTasks = employeeGroups.reduce((sum, group) => sum + group.items.length, 0);
+      const today = isoDaysOffset(0);
+      const rows = employeeGroups.map(({ user, items }) => `
+        <section class="current-work-employee-card rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden" data-current-work-employee="${esc(user.id)}" data-current-work-search="${esc([user.name, user.employeeId, ...items.flatMap(({job,task}) => [job.projectNumber, job.cityName, job.state, job.hubId, job.infiniumId, job.clliCode, job.status, task.name, task.category, task.subgroup, task.status, task.priority, task.note])].filter(Boolean).join(' '))}">
+          <header class="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 border-b border-slate-100 bg-slate-50/70">
+            <div class="flex items-center gap-3 min-w-0">${avatarMarkup(user, 'w-11 h-11')}<div class="min-w-0"><h3 class="font-bold text-slate-900 truncate">${esc(user.name)}</h3><p class="text-xs text-slate-500">${esc(user.employeeId || 'No Employee ID')} · ${esc(user.role || 'Employee')}${user.enabled === false ? ' · Login disabled' : ''}</p></div></div>
+            <span class="px-3 py-1.5 rounded-full text-xs font-bold ${items.length ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-500'}">${items.length} active ${items.length === 1 ? 'task' : 'tasks'}</span>
+          </header>
+          ${items.length ? `<div class="divide-y divide-slate-100">${items.map(({job,task}) => {
+            const dueDate = task.dueDate || job.dueDate || '';
+            const isOverdue = dueDate && dueDate < today;
+            const statusTone = task.status === 'Have Doubt' || task.status === 'Need Query Raise' ? 'bg-amber-50 text-amber-700 border-amber-200' : task.status === 'QC Required' ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-blue-50 text-blue-700 border-blue-200';
+            return `<article class="current-work-task-row p-4 sm:px-5 flex flex-col xl:flex-row xl:items-center justify-between gap-3" data-current-work-row data-current-work-search="${esc([job.projectNumber,job.cityName,job.state,job.hubId,job.infiniumId,job.clliCode,job.status,task.name,task.category,task.subgroup,task.status,task.priority,task.note].filter(Boolean).join(' '))}">
+              <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><span class="text-[10px] uppercase tracking-wider text-blue-600 font-bold">${esc(job.projectNumber || 'Unnumbered Job')}</span><span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold ${statusTone}">${esc(task.status || 'Not Started')}</span>${dueDate ? `<span class="text-[10px] font-semibold ${isOverdue ? 'text-rose-600' : 'text-slate-400'}">Due ${esc(dueDate)}${isOverdue ? ' · Overdue' : ''}</span>` : ''}</div>
+                <h4 class="text-sm font-bold text-slate-900 mt-1">${esc(task.name || 'Unnamed task')}</h4><p class="text-xs text-slate-500 mt-1">${esc(task.category || 'Uncategorized')} · ${esc(task.subgroup || 'No subgroup')} · ${esc(job.cityName || 'City not specified')}, ${esc(job.state || 'State not specified')}</p>
+                <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[10px] text-slate-500"><span>Job status: <b class="text-slate-700">${esc(jobStatusDisplayLabel(job.status) || 'Not set')}</b></span>${job.hubId ? `<span>HUB: <b class="text-slate-700">${esc(job.hubId)}</b></span>` : ''}${job.infiniumId ? `<span>Infinium: <b class="text-slate-700">${esc(job.infiniumId)}</b></span>` : ''}${job.clliCode ? `<span>CLLI: <b class="text-slate-700">${esc(job.clliCode)}</b></span>` : ''}${task.priority ? `<span>Priority: <b class="text-slate-700">${esc(task.priority)}</b></span>` : ''}</div>
+                ${task.note ? `<p class="text-xs text-slate-500 mt-2 line-clamp-2">${esc(task.note)}</p>` : ''}
+              </div>
+              <button type="button" data-current-work-open-job="${esc(job.id)}" class="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-blue-600 text-white text-xs font-semibold">Job Details <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i></button>
+            </article>`;
+          }).join('')}</div>` : '<div class="p-5 text-sm text-slate-400">No active assigned tasks.</div>'}
+        </section>
+      `).join('');
+      return `<section class="fiber-module-page current-work-page space-y-5">
+        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] tracking-[.22em] uppercase text-blue-600 font-bold">Employee workload · Live assignments</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Current Work</h2><p class="text-sm text-slate-500 mt-1">Active, non-completed tasks grouped by employee with their related job details.</p></div><div class="w-full sm:w-auto"><input id="current-work-search" type="search" autocomplete="off" placeholder="Search employee, job or task…" class="w-full sm:w-72 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"></div></div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3"><div class="rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Employees with work</p><p class="text-2xl font-bold text-slate-900 mt-1">${activeEmployeeCount}</p></div><div class="rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Active tasks</p><p class="text-2xl font-bold text-slate-900 mt-1">${totalTasks}</p></div><div class="hidden sm:block rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Employees shown</p><p class="text-2xl font-bold text-slate-900 mt-1">${employeeGroups.length}</p></div></div>
+        ${rows || '<div class="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">No employee records are available.</div>'}
+      </section>`;
     }
 
     function renderSetupPage() {
@@ -2613,6 +2665,7 @@
         { label: 'Workspace', items: [
           { id: 'dashboard', label: 'Dashboard', detail: 'Monitoring & performance', icon: 'layout-dashboard' },
           { id: 'jobs', label: 'Jobs & Tasks', detail: 'Projects and assignments', icon: 'folder-kanban' },
+          { id: 'current-work', label: 'Current Work', detail: 'Employee-wise active assignments', icon: 'briefcase-business' },
           { id: 'todo', label: 'My To-Do', detail: 'Your assigned work', icon: 'list-checks', count: todoCount }
         ]},
         { label: 'Operations', items: [
@@ -2695,6 +2748,7 @@
         <main id="fiber-main-content" class="fiber-app-main min-w-0">
           ${state.activeTab === 'profile' ? renderProfileTab() : ''}
           ${state.activeTab === 'jobs' ? renderJobsTab(canCreateJob) : ''}
+          ${state.activeTab === 'current-work' ? renderCurrentWorkTab() : ''}
           ${state.activeTab === 'guidelines' ? renderGuidelinesTab() : ''}
           ${state.activeTab === 'todo' ? renderTodoTab() : ''}
           ${state.activeTab === 'dashboard' ? renderDashboardTab() : ''}
@@ -2737,16 +2791,72 @@
     function canManageGuidelines() { return ['Admin','Moderator'].includes(getCurrentUser()?.role); }
     function isGuidelineFavorite(id) { return (getCurrentUser()?.favoriteGuidelineIds || []).includes(id); }
     async function toggleGuidelineFavorite(id) { try { const result=await apiRequest('/api/my/guidelines/favorite',{method:'POST',body:JSON.stringify({id})}); applyServerState(result.state,true); render(); showToast(result.added?'Guideline bookmarked.':'Bookmark removed.'); } catch(error){ showToast(error.message||'Could not update bookmark.','error'); } }
-    function renderGuidelinesTab() {
-      const items = Array.isArray(state.guidelines) ? state.guidelines : [];
-      const groups = new Map();
-      for (const item of items) { const key = `${(item.county||'').trim().toLowerCase()}|${(item.state||'').trim().toLowerCase()}`; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(item); }
-      const cards = [...groups.values()].map(group => group.length > 1 ? `
-        <button type="button" data-guideline-search="${esc(group.map(x=>Object.values(x).join(' ')).join(' '))}" data-guideline-stack="${esc(group.map(x=>x.id).join(','))}" class="fiber-guideline-card text-left rounded-2xl border border-slate-200 bg-white p-5 shadow-sm hover:shadow-md transition relative overflow-hidden"><div class="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-500 to-cyan-400"></div><div class="flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">County collection · ${group.length} markets</p><h3 class="text-lg font-bold text-slate-900 mt-2">${esc(group[0].county||'County not specified')}</h3><p class="text-sm text-slate-500">${esc(group[0].state||'State not specified')}</p></div><span class="rounded-xl bg-blue-50 text-blue-700 px-3 py-2 text-xs font-bold">${group.length} Cities</span></div><div class="mt-4 flex flex-wrap gap-2">${group.slice(0,4).map(x=>`<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs">${esc(x.market||'Unnamed market')}</span>`).join('')}${group.length>4?`<span class="text-xs text-slate-400">+${group.length-4} more</span>`:''}</div><p class="text-xs text-blue-600 font-semibold mt-4">Choose a market <span aria-hidden="true">→</span></p></button>` : guidelineCard(group[0])).join('');
-      const isAdmin = getCurrentUser()?.role === 'Admin';
-      return `<section class="fiber-module-page fiber-guidelines-page space-y-5"><div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] tracking-[.22em] uppercase text-blue-600 font-bold">Knowledge base · Field reference</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Guidelines</h2><p class="text-sm text-slate-500 mt-1">County, city and village standards, websites and special requirements.</p></div><div class="flex flex-wrap gap-2">${canManageGuidelines()?'<button id="guideline-add" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">＋ Add Guideline</button>':''}<button type="button" id="guidelines-export" class="px-3 py-2.5 rounded-xl border border-blue-200 bg-white text-blue-700 text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Export</button>${isAdmin?'<button type="button" id="guidelines-backup" class="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold"><i data-lucide="shield-check" class="w-3.5 h-3.5 inline mr-1"></i>Backup</button><button type="button" id="guidelines-restore" class="px-3 py-2.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-bold"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button><input id="guidelines-restore-file" type="file" accept="application/json,.json" class="hidden"><button type="button" id="guidelines-clean" class="px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean Database</button>':''}</div></div><div class="flex flex-wrap gap-3"><input id="guideline-search" placeholder="Search all fields, including Special Requirements…" class="flex-1 min-w-[220px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"><select id="guideline-favorite-filter" class="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs"><option value="all">All Guidelines</option><option value="favorites">Important Guidelines</option></select><span class="px-3 py-2.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold">${items.length} Guidelines</span></div><div id="guideline-card-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">${cards || '<div class="fiber-empty-state col-span-full"><p class="font-semibold">No guidelines added yet</p><p class="text-sm mt-1">Admin or Moderator can add the first guideline.</p></div>'}</div></section>`;
+    function guidelinesSortedByName(items = state.guidelines || []) {
+      return [...items].sort((a, b) =>
+        String(a.market || '').localeCompare(String(b.market || ''), undefined, { sensitivity: 'base' }) ||
+        String(a.county || '').localeCompare(String(b.county || ''), undefined, { sensitivity: 'base' }) ||
+        String(a.state || '').localeCompare(String(b.state || ''), undefined, { sensitivity: 'base' }) ||
+        String(a.authority || '').localeCompare(String(b.authority || ''), undefined, { sensitivity: 'base' })
+      );
     }
-    function guidelineCard(g) { return `<article data-guideline-search="${esc(Object.values(g).join(' '))}" class="fiber-guideline-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm hover:shadow-md transition"><div class="flex items-start justify-between gap-3"><div><span class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">${esc(g.authority||'Authority not set')}</span><h3 class="text-lg font-bold text-slate-900 mt-1">${esc(g.market||'Unnamed market')}</h3><p class="text-xs text-slate-500">${esc(g.county||'County not specified')} · ${esc(g.state||'')}</p></div><div class="flex items-center gap-2"><button type="button" data-guideline-favorite="${esc(g.id)}" class="text-xs font-bold ${isGuidelineFavorite(g.id)?'text-amber-600':'text-slate-400'}" aria-label="${isGuidelineFavorite(g.id)?'Remove bookmark':'Bookmark guideline'}" title="Important Guideline">${isGuidelineFavorite(g.id)?'★':'☆'}</button><button data-guideline-open="${esc(g.id)}" class="text-blue-600 text-xs font-bold">Open ↗</button></div></div><div class="mt-4 space-y-1.5 text-xs text-slate-600"><p><b>Template:</b> ${esc(g.template||'—')}</p><p><b>Engineer:</b> ${esc(g.engineer||'—')}</p><p><b>Scale:</b> ${esc(g.scale||'—')}</p></div><div class="mt-4 pt-3 border-t border-slate-100 flex justify-between gap-2 text-[10px] text-slate-400"><span>Added ${esc((g.createdAt||'').slice(0,10)||'—')}</span><span>Updated ${esc(g.updationDate||'—')}</span></div><button data-guideline-open="${esc(g.id)}" class="w-full mt-3 py-2 rounded-lg bg-slate-50 hover:bg-blue-50 text-blue-700 text-xs font-semibold">View guideline details</button></article>`; }
+
+    function guidelineGroupCard(groupBy, group) {
+      const items = guidelinesSortedByName(group.items);
+      const first = items[0] || {};
+      const uniqueCities = new Set(items.map(item => String(item.market || '').trim()).filter(Boolean));
+      const uniqueCounties = new Set(items.map(item => String(item.county || '').trim()).filter(Boolean));
+      const heading = groupBy === 'city'
+        ? (first.market || 'City not specified')
+        : groupBy === 'county'
+          ? (first.county || 'County not specified')
+          : (first.state || 'State not specified');
+      const subtitle = groupBy === 'city'
+        ? [first.county, first.state].filter(Boolean).join(' · ')
+        : groupBy === 'county'
+          ? (first.state || 'State not specified')
+          : `${uniqueCounties.size} ${uniqueCounties.size === 1 ? 'county' : 'counties'} · ${uniqueCities.size} ${uniqueCities.size === 1 ? 'city' : 'cities'}`;
+      const kind = groupBy === 'city' ? 'City collection' : groupBy === 'county' ? 'County collection' : 'State collection';
+      const searchText = items.map(item => Object.values(item).map(value => String(value ?? '')).join(' ')).join(' ');
+      const preview = items.slice(0, 4).map(item => `<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs">${esc(item.market || item.county || item.state || 'Unnamed guideline')}</span>`).join('');
+      return `<button type="button" data-guideline-search="${esc(searchText)}" data-guideline-stack="${esc(items.map(item => item.id).join(','))}" class="fiber-guideline-card text-left rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition-all relative overflow-hidden cursor-pointer">
+        <div class="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-500 to-cyan-400"></div>
+        <div class="flex items-start justify-between gap-3"><div class="min-w-0"><p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">${kind}</p><h3 class="text-lg font-bold text-slate-900 mt-2">${esc(heading)}</h3><p class="text-sm text-slate-500">${esc(subtitle || 'Location not specified')}</p></div><span class="shrink-0 rounded-xl bg-blue-50 text-blue-700 px-3 py-2 text-xs font-bold">${items.length} ${items.length === 1 ? 'Guideline' : 'Guidelines'}</span></div>
+        <div class="mt-4 flex flex-wrap gap-2">${preview}${items.length > 4 ? `<span class="text-xs text-slate-400">+${items.length - 4} more</span>` : ''}</div>
+        <p class="text-xs text-blue-600 font-semibold mt-4">Choose a guideline <span aria-hidden="true">→</span></p>
+      </button>`;
+    }
+
+    function renderGuidelinesTab() {
+      const items = guidelinesSortedByName(Array.isArray(state.guidelines) ? state.guidelines : []);
+      const groupBy = ['none', 'city', 'county', 'state'].includes(state.guidelineGroupBy) ? state.guidelineGroupBy : 'none';
+      let cards = '';
+      if (groupBy === 'none') {
+        cards = items.map(guidelineCard).join('');
+      } else {
+        const groups = new Map();
+        for (const item of items) {
+          const norm = value => String(value || '').trim().toLocaleLowerCase();
+          const key = groupBy === 'city'
+            ? `${norm(item.market)}|${norm(item.county)}|${norm(item.state)}`
+            : groupBy === 'county'
+              ? `${norm(item.county)}|${norm(item.state)}`
+              : norm(item.state);
+          if (!groups.has(key)) groups.set(key, { items: [], title: groupBy === 'city' ? item.market : groupBy === 'county' ? item.county : item.state });
+          groups.get(key).items.push(item);
+        }
+        const grouped = [...groups.values()].sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' }));
+        cards = grouped.map(group => group.items.length > 1 ? guidelineGroupCard(groupBy, group) : guidelineCard(group.items[0])).join('');
+      }
+      const isAdmin = getCurrentUser()?.role === 'Admin';
+      const groupingButtons = [['none', 'None'], ['city', 'City'], ['county', 'County'], ['state', 'State']].map(([key, label]) => `<button type="button" data-guideline-group="${key}" aria-pressed="${groupBy === key ? 'true' : 'false'}" class="px-3.5 py-2 rounded-xl border text-xs font-semibold transition ${groupBy === key ? 'bg-blue-600 text-white border-blue-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'}">${label}</button>`).join('');
+      return `<section class="fiber-module-page fiber-guidelines-page space-y-5">
+        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] tracking-[.22em] uppercase text-blue-600 font-bold">Knowledge base · Field reference</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Guidelines</h2><p class="text-sm text-slate-500 mt-1">County, city and village standards, websites and special requirements.</p></div><div class="flex flex-wrap gap-2">${canManageGuidelines() ? '<button id="guideline-add" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">＋ Add Guideline</button>' : ''}<button type="button" id="guidelines-export" class="px-3 py-2.5 rounded-xl border border-blue-200 bg-white text-blue-700 text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Export All Fields</button>${isAdmin ? '<button type="button" id="guidelines-backup" class="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold"><i data-lucide="shield-check" class="w-3.5 h-3.5 inline mr-1"></i>Backup</button><button type="button" id="guidelines-restore" class="px-3 py-2.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-bold"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button><input id="guidelines-restore-file" type="file" accept="application/json,.json" class="hidden"><button type="button" id="guidelines-clean" class="px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean Database</button>' : ''}</div></div>
+        <div class="flex flex-wrap items-center gap-2"><span class="text-xs font-bold text-slate-500 mr-1">Categorize:</span>${groupingButtons}</div>
+        <div class="flex flex-wrap gap-3"><input id="guideline-search" placeholder="Search all fields, including Special Requirements…" class="flex-1 min-w-[220px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"><select id="guideline-favorite-filter" class="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs"><option value="all">All Guidelines</option><option value="favorites">Important Guidelines</option></select><span class="px-3 py-2.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold">${items.length} Guidelines</span></div>
+        <div id="guideline-card-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">${cards || '<div class="fiber-empty-state col-span-full"><p class="font-semibold">No guidelines added yet</p><p class="text-sm mt-1">Admin or Moderator can add the first guideline.</p></div>'}</div>
+      </section>`;
+    }
+    function guidelineCard(g) { return `<article data-guideline-search="${esc(Object.values(g).join(' '))}" class="fiber-guideline-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition-all"><div class="flex items-start justify-between gap-3"><div><span class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">${esc(g.authority||'Authority not set')}</span><h3 class="text-lg font-bold text-slate-900 mt-1">${esc(g.market||'Unnamed market')}</h3><p class="text-xs text-slate-500">${esc(g.county||'County not specified')} · ${esc(g.state||'')}</p></div><div class="flex items-center gap-2"><button type="button" data-guideline-favorite="${esc(g.id)}" class="text-xs font-bold ${isGuidelineFavorite(g.id)?'text-amber-600':'text-slate-400'}" aria-label="${isGuidelineFavorite(g.id)?'Remove bookmark':'Bookmark guideline'}" title="Important Guideline">${isGuidelineFavorite(g.id)?'★':'☆'}</button><button data-guideline-open="${esc(g.id)}" class="text-blue-600 text-xs font-bold">Open ↗</button></div></div><div class="mt-4 space-y-1.5 text-xs text-slate-600"><p><b>Template:</b> ${esc(g.template||'—')}</p><p><b>Engineer:</b> ${esc(g.engineer||'—')}</p><p><b>Scale:</b> ${esc(g.scale||'—')}</p></div><div class="mt-4 pt-3 border-t border-slate-100 flex justify-between gap-2 text-[10px] text-slate-400"><span>Added ${esc((g.createdAt||'').slice(0,10)||'—')}</span><span>Updated ${esc(g.updationDate||'—')}</span></div><button data-guideline-open="${esc(g.id)}" class="w-full mt-3 py-2 rounded-lg bg-slate-50 hover:bg-blue-50 text-blue-700 text-xs font-semibold">View guideline details</button></article>`; }
     
 function openGuidelineDetail(id) {
   const g = (state.guidelines || []).find(x => x.id === id);
@@ -2858,9 +2968,10 @@ function openGuidelineDetail(id) {
             </p>
           </div>
 
-          <button id="close-modal-btn" class="text-2xl text-slate-500">
-            ×
-          </button>
+          <div class="flex flex-wrap items-center justify-end gap-2 shrink-0">
+            ${canManageGuidelines() ? `<button data-guideline-edit="${esc(g.id)}" class="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Edit</button><button data-guideline-delete="${esc(g.id)}" class="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold">Delete</button>` : ''}
+            <button id="close-modal-btn" type="button" class="text-2xl text-slate-500 rounded-lg w-9 h-9 hover:bg-slate-100" aria-label="Close guideline details">×</button>
+          </div>
         </div>
 
         <div class="fiber-guideline-modal__body p-5 space-y-5">
@@ -2934,19 +3045,6 @@ function openGuidelineDetail(id) {
 
           </div>
 
-          ${canManageGuidelines() ? `
-            <div class="flex justify-end gap-2">
-              <button data-guideline-edit="${esc(g.id)}"
-                      class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">
-                Edit
-              </button>
-
-              <button data-guideline-delete="${esc(g.id)}"
-                      class="px-4 py-2 rounded-lg bg-rose-50 text-rose-700 text-sm font-semibold">
-                Delete
-              </button>
-            </div>
-          ` : ''}
 
         </div>
       </div>
@@ -3075,9 +3173,9 @@ function openGuidelineForm(id = null) {
   openModal(`
     <div class="fiber-guideline-modal fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
       <div class="fiber-guideline-modal__card fiber-guideline-form-card w-full max-w-4xl bg-white rounded-2xl shadow-2xl">
-        <div class="fiber-guideline-modal__header p-5 border-b border-slate-200 bg-white/95 backdrop-blur flex justify-between items-center gap-3">
-          <div><p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">Knowledge Base</p><h3 class="text-lg font-bold text-slate-900">${id ? 'Edit' : 'Add'} Guideline</h3><p class="text-xs text-slate-500 mt-1">All fields are optional. Save the details you have and edit the guideline later.</p></div>
-          <button id="close-modal-btn" type="button" class="text-2xl text-slate-500 rounded-lg w-9 h-9 hover:bg-slate-100" aria-label="Close guideline form">×</button>
+        <div class="fiber-guideline-modal__header p-4 sm:p-5 border-b border-slate-200 bg-white/95 backdrop-blur flex flex-wrap justify-between items-center gap-3">
+          <div class="min-w-0"><p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">Knowledge Base</p><h3 class="text-lg font-bold text-slate-900">${id ? 'Edit' : 'Add'} Guideline</h3><p class="text-xs text-slate-500 mt-1">All fields are optional. Save the details you have and edit the guideline later.</p></div>
+          <div class="flex items-center gap-2 shrink-0"><button type="button" id="close-form" class="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold">Cancel</button><button id="guideline-save-top" type="submit" form="guideline-form" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Save Guideline</button><button id="close-modal-btn" type="button" class="text-2xl text-slate-500 rounded-lg w-9 h-9 hover:bg-slate-100" aria-label="Close guideline form">×</button></div>
         </div>
         <form id="guideline-form" class="fiber-guideline-form">
           <div class="fiber-guideline-form__body p-5 space-y-4">
@@ -3096,10 +3194,6 @@ function openGuidelineForm(id = null) {
               </div>
               <div id="guideline-requirements" contenteditable="true" class="fiber-guideline-editor min-h-[220px] max-h-[420px] overflow-y-auto border border-slate-200 rounded-xl p-4 text-sm prose max-w-none" data-placeholder="Enter detailed requirements…">${g.requirements || ''}</div>
             </section>
-          </div>
-          <div class="fiber-guideline-form__footer flex justify-end gap-2 p-4 border-t border-slate-200 bg-white/95">
-            <button type="button" id="close-form" class="px-4 py-2 rounded-lg border border-slate-300 text-sm">Cancel</button>
-            <button type="submit" class="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Save Guideline</button>
           </div>
         </form>
       </div>
@@ -3229,7 +3323,7 @@ function openGuidelineForm(id = null) {
       if (!job || !selected.length) return showToast('Select at least one task first.', 'warn');
       const manager = ['Admin', 'Moderator'].includes(getCurrentUser()?.role);
       const actionOptions = `${manager ? '<option value="assign">Bulk Reassign</option>' : ''}<option value="status">Bulk Status Update</option>${manager ? '<option value="priority">Bulk Priority Update</option><option value="archive">Bulk Archive</option><option value="restore">Restore Archived Tasks</option>' : ''}`;
-      openModal(`<div class="fiber-bulk-modal w-full max-w-xl bg-white rounded-2xl shadow-2xl p-5 sm:p-6 space-y-4"><div class="flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">Bulk task operations</p><h3 class="text-lg font-bold text-slate-900">Update ${selected.length} selected task${selected.length === 1 ? '' : 's'}</h3><p class="text-xs text-slate-500 mt-1">${esc(job.projectNumber)} · Changes are applied together and recorded in Activity Log.</p></div><button id="close-modal-btn" type="button" class="text-2xl text-slate-400">×</button></div><form id="bulk-task-form" class="space-y-3"><label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1">Action</span><select id="bulk-action-type" name="action" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm">${actionOptions}</select></label>${manager ? `<label id="bulk-assignee-wrap" class="hidden block"><span class="block text-xs font-semibold text-slate-600 mb-1">Assign to</span><select name="assignee" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm"><option value="">Unassigned</option>${state.users.filter(user => user.enabled !== false).map(user => `<option value="${esc(user.id)}">${esc(user.name)}</option>`).join('')}</select></label>` : ''}<label id="bulk-status-wrap" class="hidden block"><span class="block text-xs font-semibold text-slate-600 mb-1">New status</span><select name="status" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm">${TASK_STATUSES.map(status => `<option value="${esc(status)}">${esc(status)}</option>`).join('')}</select></label>${manager ? `<label id="bulk-priority-wrap" class="hidden block"><span class="block text-xs font-semibold text-slate-600 mb-1">New priority</span><select name="priority" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm">${['Normal','Low','Medium','High','Critical'].map(priority => `<option value="${priority}">${priority}</option>`).join('')}</select></label>` : ''}<label id="bulk-reason-wrap" class="hidden block"><span class="block text-xs font-semibold text-slate-600 mb-1">Resolution / Reopen reason</span><textarea name="reason" rows="3" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm" placeholder="Required when resolving doubts/queries or reopening completed tasks"></textarea></label><p id="bulk-action-hint" class="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600">Select an action to see its details.</p><div class="flex justify-end gap-2"><button type="button" id="bulk-cancel" class="px-4 py-2 rounded-lg border border-slate-300 text-sm">Cancel</button><button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">Apply to ${selected.length} Tasks</button></div></form></div>`);
+      openModal(`<div class="fiber-bulk-modal w-full max-w-xl bg-white rounded-2xl shadow-2xl p-5 sm:p-6 space-y-4"><div class="flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">Bulk task operations</p><h3 class="text-lg font-bold text-slate-900">Update ${selected.length} selected task${selected.length === 1 ? '' : 's'}</h3><p class="text-xs text-slate-500 mt-1">${esc(job.projectNumber)} · Changes are applied together and recorded in Activity Log.</p></div><button id="close-modal-btn" type="button" class="text-2xl text-slate-400">×</button></div><form id="bulk-task-form" class="space-y-3"><label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1">Action</span><select id="bulk-action-type" name="action" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm">${actionOptions}</select></label>${manager ? `<label id="bulk-assignee-wrap" class="hidden block"><span class="block text-xs font-semibold text-slate-600 mb-1">Assign to</span><select name="assignee" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm"><option value="">Unassigned</option>${usersSortedByName(state.users.filter(user => user.enabled !== false)).map(user => `<option value="${esc(user.id)}">${esc(user.name)}</option>`).join('')}</select></label>` : ''}<label id="bulk-status-wrap" class="hidden block"><span class="block text-xs font-semibold text-slate-600 mb-1">New status</span><select name="status" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm">${TASK_STATUSES.map(status => `<option value="${esc(status)}">${esc(status)}</option>`).join('')}</select></label>${manager ? `<label id="bulk-priority-wrap" class="hidden block"><span class="block text-xs font-semibold text-slate-600 mb-1">New priority</span><select name="priority" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm">${['Normal','Low','Medium','High','Critical'].map(priority => `<option value="${priority}">${priority}</option>`).join('')}</select></label>` : ''}<label id="bulk-reason-wrap" class="hidden block"><span class="block text-xs font-semibold text-slate-600 mb-1">Resolution / Reopen reason</span><textarea name="reason" rows="3" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm" placeholder="Required when resolving doubts/queries or reopening completed tasks"></textarea></label><p id="bulk-action-hint" class="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600">Select an action to see its details.</p><div class="flex justify-end gap-2"><button type="button" id="bulk-cancel" class="px-4 py-2 rounded-lg border border-slate-300 text-sm">Cancel</button><button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">Apply to ${selected.length} Tasks</button></div></form></div>`);
       const actionSelect = document.getElementById('bulk-action-type');
       const syncFields = () => {
         const action = actionSelect?.value;
@@ -3510,7 +3604,7 @@ function openGuidelineForm(id = null) {
               <option value="All">All Statuses</option>
               ${TASK_STATUSES.map(st => `<option value="${st}" ${state.statusFilter === st ? 'selected' : ''}>${st}</option>`).join('')}
             </select>
-            <select id="task-assignee-filter" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="All">All Employees</option>${state.users.map(user => `<option value="${esc(user.id)}" ${state.taskAssigneeFilter === user.id ? 'selected' : ''}>${esc(user.name)}</option>`).join('')}</select>
+            <select id="task-assignee-filter" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="All">All Employees</option>${usersSortedByName(state.users).map(user => `<option value="${esc(user.id)}" ${state.taskAssigneeFilter === user.id ? 'selected' : ''}>${esc(user.name)}</option>`).join('')}</select>
             <select id="task-priority-filter" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="All">All Priorities</option>${['Critical','High','Medium','Low','Normal'].map(value => `<option value="${value}" ${state.taskPriorityFilter === value ? 'selected' : ''}>${value}</option>`).join('')}</select>
             <select id="task-due-filter" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="All">All Due Dates</option>${['Overdue','Today','Upcoming','No deadline'].map(value => `<option value="${value}" ${state.taskDueFilter === value ? 'selected' : ''}>${value}</option>`).join('')}</select>
             <span id="task-search-result-count" class="fiber-task-result-count hidden" aria-live="polite"></span>
@@ -3549,7 +3643,7 @@ function openGuidelineForm(id = null) {
                       <div class="fiber-task-row-controls flex flex-wrap items-center gap-2">
                         ${(canRevert || (t.assignedTo === u.id && !t.locked && !t.archivedAt)) ? `<button type="button" data-edit-task-note="${esc(t.id)}" data-job-id="${esc(selectedJob.id)}" class="px-2 py-1 border border-slate-200 rounded-md text-xs">${t.note ? 'Edit Note' : 'Add Note'}</button>` : ''}
                         ${canRevert ? `<button type="button" data-edit-task-plan="${esc(t.id)}" data-job-id="${esc(selectedJob.id)}" class="px-2 py-1 border border-violet-200 bg-violet-50 text-violet-700 rounded-md text-xs">Plan</button>` : ''}
-                        ${canRevert ? `<select data-assign-task="${t.id}" data-job-id="${selectedJob.id}" title="Assign task to employee" class="fiber-task-assign-select max-w-40 px-2 py-1 border border-slate-300 rounded-md text-xs bg-white"><option value="">Unassigned</option>${state.users.filter(employee => employee.enabled !== false || t.assignedTo === employee.id).map(employee => `<option value="${employee.id}" ${t.assignedTo === employee.id ? 'selected' : ''}>${esc(employee.name)}${employee.enabled === false ? ' · Login Revoked (current assignment)' : ''}</option>`).join('')}</select>` : ''}
+                        ${canRevert ? `<select data-assign-task="${t.id}" data-job-id="${selectedJob.id}" title="Assign task to employee" class="fiber-task-assign-select max-w-40 px-2 py-1 border border-slate-300 rounded-md text-xs bg-white"><option value="">Unassigned</option>${usersSortedByName(state.users.filter(employee => employee.enabled !== false || t.assignedTo === employee.id)).map(employee => `<option value="${employee.id}" ${t.assignedTo === employee.id ? 'selected' : ''}>${esc(employee.name)}${employee.enabled === false ? ' · Login Revoked (current assignment)' : ''}</option>`).join('')}</select>` : ''}
                         <div class="fiber-task-path-controls flex items-center gap-1 min-w-0" data-task-path-controls="${esc(t.id)}">
                           <input data-task-path-input="${t.id}" data-job-id="${selectedJob.id}" ${(t.locked && !canRevert) || (!canRevert && (Boolean(t.archivedAt) || t.assignedTo !== u.id)) ? 'disabled title="Archived, completed or assigned to another employee"' : ''} value="${esc(t.filePath)}" placeholder="Task file path (optional)..." class="fiber-task-path-input w-48 sm:w-56 px-2.5 py-1 border border-slate-300 rounded-md text-xs font-mono bg-white" />
                           ${t.filePath ? `<button data-copy-path="${esc(t.filePath)}" data-task-copy-path="${esc(t.id)}" title="Copy Path" class="p-1.5 border border-slate-200 rounded-md hover:bg-slate-100 text-slate-600"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>` : ''}
@@ -4811,6 +4905,8 @@ function openGuidelineForm(id = null) {
       document.getElementById('fiber-install-center-btn')?.addEventListener('click', openPwaInstallCenter);
       document.getElementById('profile-push-manage')?.addEventListener('click', openPwaInstallCenter);
       document.getElementById('guideline-add')?.addEventListener('click',()=>openGuidelineForm());
+      document.getElementById('current-work-search')?.addEventListener('input', () => { const query = document.getElementById('current-work-search').value.trim().toLowerCase(); document.querySelectorAll('.current-work-employee-card').forEach(card => { const employeeMatch = (card.dataset.currentWorkSearch || '').toLowerCase().includes(query); let visibleTasks = 0; card.querySelectorAll('[data-current-work-row]').forEach(row => { const match = !query || (row.dataset.currentWorkSearch || '').toLowerCase().includes(query) || (card.querySelector('header')?.textContent || '').toLowerCase().includes(query); row.style.display = match ? '' : 'none'; if (match) visibleTasks += 1; }); card.style.display = !query || employeeMatch ? '' : 'none'; if (query && employeeMatch && card.querySelectorAll('[data-current-work-row]').length && !visibleTasks && !(card.querySelector('header')?.textContent || '').toLowerCase().includes(query)) card.style.display = 'none'; }); });
+      document.querySelectorAll('[data-current-work-open-job]').forEach(button => button.addEventListener('click', () => { const job = state.jobs.find(item => item.id === button.dataset.currentWorkOpenJob); if (!job) return; state.activeTab = 'jobs'; state.jobViewMode = 'detail'; state.selectedJobId = job.id; state.jobSearchQuery = ''; state.showArchivedTasks = false; persistViewState(); render(); }));
       const downloadGuidelines = async (url, fallbackName, label) => {
         try {
           const response = await fetch(url, { credentials: 'same-origin' });
@@ -4841,6 +4937,7 @@ function openGuidelineForm(id = null) {
         catch (error) { showToast(error.message || 'Guidelines cleanup failed.', 'error'); }
       });
       const filterGuidelines = () => { const q=(document.getElementById('guideline-search')?.value||'').toLowerCase(); const favoritesOnly=document.getElementById('guideline-favorite-filter')?.value==='favorites'; document.querySelectorAll('#guideline-card-grid article,#guideline-card-grid > button').forEach(card=>{const ids=(card.dataset.guidelineStack||'').split(',').filter(Boolean);const favorite=favoritesOnly && (ids.length?ids.some(id=>isGuidelineFavorite(id)):isGuidelineFavorite(card.querySelector('[data-guideline-favorite]')?.dataset.guidelineFavorite));const matches=(card.dataset.guidelineSearch||card.textContent).toLowerCase().includes(q);card.style.display=matches&&(!favoritesOnly||favorite)?'':'none';}); };
+      document.querySelectorAll('[data-guideline-group]').forEach(button => button.addEventListener('click', () => { state.guidelineGroupBy = button.dataset.guidelineGroup; persistViewState(); render(); }));
       document.getElementById('guideline-search')?.addEventListener('input',filterGuidelines);
       document.getElementById('guideline-favorite-filter')?.addEventListener('change',filterGuidelines);
       document.querySelectorAll('[data-guideline-favorite]').forEach(button=>button.addEventListener('click',event=>{event.stopPropagation();toggleGuidelineFavorite(button.dataset.guidelineFavorite);}));

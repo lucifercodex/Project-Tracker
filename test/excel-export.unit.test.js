@@ -39,17 +39,18 @@ test('Excel export creates a valid OOXML workbook with current workspace sheets'
     attendanceLogs: [{ id: 'att-1', userId: 'usr-1', userName: 'Ada Lovelace', shift: 'General', date: '2026-12-02', punchIn: '2026-12-02T08:00:00.000Z', punchOut: '2026-12-02T17:30:00.000Z', workedHours: 9.5, scheduledHours: 9.5, overtimeHours: 0 }],
     activityLogs: [{ id: 'act-1', timestamp: '2026-12-02T12:00:00.000Z', userName: 'Ada Lovelace', userRole: 'Admin', action: 'Task Status Updated', projectNumber: 'JOB-001', taskName: 'Centerline', oldStatus: 'Not Started', newStatus: 'In Progress', filePath: '/data/roads.shp', note: 'Working' }],
     forecastPlans: [{ month: '2027-01', monthlyTarget: 10, weeklyTargets: [{ weekStart: '2026-12-28', targetCount: 4 }], plannedJobs: [{ id: 'plan-1', title: 'North Build', projectNumber: 'P-100', plannedDate: '2027-01-06', notes: 'Prepare permits' }], updatedBy: 'Ada', updatedAt: '2026-12-06T08:00:00.000Z' }],
+    guidelines: [{ id: 'gdl-abcdefgh', authority: 'City', market: 'Austin', state: 'Texas', county: 'Travis', coArea: 'CLLI-AUS', exch: 'AUS', countyGis: 'https://example.org/gis', utility: 'https://example.org/utility', plats: 'https://example.org/plats', jurisdiction: 'https://example.org/jurisdiction', engineer: 'Jane Engineer', phone: '555-0101', template: 'Fiber OSP', taxDistrict: 'TX-1', scale: '1 inch = 100 feet', requirements: '<p>Complete field standards</p>', updationDate: '2026-12-04', otherWebsite1: 'https://example.org/one', otherWebsite2: 'https://example.org/two', createdAt: '2026-12-01T00:00:00.000Z', createdBy: 'Ada', updatedAt: '2026-12-04T00:00:00.000Z', updatedBy: 'Ada', legacyExtraField: 'Legacy value' }],
     sessions: [{ tokenHash: 'DO_NOT_EXPORT_SESSION' }]
   };
   const sheets = buildExportSheets(db, new Date('2026-12-05T12:00:00.000Z'));
-  assert.deepEqual(sheets.map(sheet => sheet.name), ['Summary', 'Jobs', 'Tasks', 'Users', 'Attendance', 'Activity Log', 'Forecast Summary', 'Weekly Targets', 'Planned Jobs']);
+  assert.deepEqual(sheets.map(sheet => sheet.name), ['Summary', 'Jobs', 'Tasks', 'Users', 'Attendance', 'Activity Log', 'Forecast Summary', 'Weekly Targets', 'Planned Jobs', 'Guidelines']);
 
   const workbook = createXlsxWorkbook(db, new Date('2026-12-05T12:00:00.000Z'));
   assert.ok(Buffer.isBuffer(workbook));
   assert.equal(workbook.subarray(0, 2).toString('hex'), '504b');
   assert.ok(workbook.length > 1000);
   const workbookXml = unzipEntry(workbook, 'xl/workbook.xml');
-  for (const name of ['Summary', 'Jobs', 'Tasks', 'Users', 'Attendance', 'Activity Log', 'Forecast Summary', 'Weekly Targets', 'Planned Jobs']) assert.ok(workbookXml.includes(`name="${name}"`));
+  for (const name of ['Summary', 'Jobs', 'Tasks', 'Users', 'Attendance', 'Activity Log', 'Forecast Summary', 'Weekly Targets', 'Planned Jobs', 'Guidelines']) assert.ok(workbookXml.includes(`name="${name}"`));
   const usersXml = unzipEntry(workbook, 'xl/worksheets/sheet4.xml');
   assert.ok(usersXml.includes('Ada Lovelace'));
   assert.ok(!usersXml.includes('DO_NOT_EXPORT_HASH'));
@@ -60,6 +61,8 @@ test('Excel export creates a valid OOXML workbook with current workspace sheets'
   const plannedXml = unzipEntry(workbook, 'xl/worksheets/sheet9.xml');
   assert.ok(plannedXml.includes('North Build'));
   assert.ok(plannedXml.includes('Prepare permits'));
+  const guidelinesXml = unzipEntry(workbook, 'xl/worksheets/sheet10.xml');
+  for (const value of ['CLLI-AUS', 'Complete field standards', 'https://example.org/utility', 'Jane Engineer', 'Legacy value']) assert.ok(guidelinesXml.includes(value));
   assert.equal(MIME_XLSX, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 });
 
