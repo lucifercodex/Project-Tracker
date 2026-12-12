@@ -16,6 +16,7 @@ const { upsertPushSubscription, listUserPushDevices, removePushDevice, unbindPus
 const QRCode = require('qrcode');
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const { validateForecastPlans } = require('./forecast-planning');
+const { cleanGuideline } = require('./guidelines');
 const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
 const path = require('path');
 const crypto = require('crypto');

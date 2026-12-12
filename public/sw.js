@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_VERSION = 'fiberops-shell-v2.4.0.1';
+const CACHE_VERSION = 'fiberops-shell-v2.4.1.0';
 
 self.addEventListener('install', event => {
   event.waitUntil(self.skipWaiting());

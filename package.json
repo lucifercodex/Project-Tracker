@@ -1,8 +1,8 @@
 {
   "name": "fiberops-task-logger",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "private": true,
-  "description": "FiberOps 2.4.0 web app with installable PWA, session-bound device registration and Web Push delivery",
+  "description": "FiberOps 2.4.1 web app with installable PWA, session-bound device registration and Web Push delivery",
   "main": "server.js",
   "engines": {
     "node": ">=20.18.0"

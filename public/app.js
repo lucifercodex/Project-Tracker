@@ -3045,7 +3045,7 @@ function openGuidelineForm(id = null) {
     <div class="fiber-guideline-modal fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
       <div class="fiber-guideline-modal__card fiber-guideline-form-card w-full max-w-4xl bg-white rounded-2xl shadow-2xl">
         <div class="fiber-guideline-modal__header p-5 border-b border-slate-200 bg-white/95 backdrop-blur flex justify-between items-center gap-3">
-          <div><p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">Knowledge Base</p><h3 class="text-lg font-bold text-slate-900">${id ? 'Edit' : 'Add'} Guideline</h3><p class="text-xs text-slate-500 mt-1">Scroll inside this panel to complete every field.</p></div>
+          <div><p class="text-[10px] uppercase tracking-widest text-blue-600 font-bold">Knowledge Base</p><h3 class="text-lg font-bold text-slate-900">${id ? 'Edit' : 'Add'} Guideline</h3><p class="text-xs text-slate-500 mt-1">All fields are optional. Save the details you have and edit the guideline later.</p></div>
           <button id="close-modal-btn" type="button" class="text-2xl text-slate-500 rounded-lg w-9 h-9 hover:bg-slate-100" aria-label="Close guideline form">×</button>
         </div>
         <form id="guideline-form" class="fiber-guideline-form">

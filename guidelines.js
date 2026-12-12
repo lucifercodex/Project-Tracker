@@ -1,6 +1,6 @@
  'use strict';
 
-const GUIDELINE_TEXT_FIELDS = ['authority','market','state','template','countyGis','utility','plats','jurisdiction','engineer','phone','coArea','exch','taxDistrict','county','scale','requirements','updationDate'];
+const GUIDELINE_TEXT_FIELDS = ['authority','market','state','template','countyGis','utility','plats','jurisdiction','engineer','phone','coArea','exch','taxDistrict','county','scale','requirements','updationDate','otherWebsite1','otherWebsite2'];
 
 function cleanGuideline(input, partial = false) {
   const value = {};
@@ -17,7 +17,7 @@ function cleanGuideline(input, partial = false) {
     const date = new Date(Date.UTC(year, month - 1, day));
     if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) throw new Error('Updation Date must be a real calendar date.');
   }
-  for (const key of ['countyGis','utility','plats','jurisdiction']) {
+  for (const key of ['countyGis','utility','plats','jurisdiction','otherWebsite1','otherWebsite2']) {
     if (value[key]) {
       let url; try { url = new URL(value[key]); } catch (_) { throw new Error(`Enter a valid ${key} URL.`); }
       if (!['http:','https:'].includes(url.protocol)) throw new Error(`Only HTTP/HTTPS links are allowed for ${key}.`);
