@@ -5,12 +5,18 @@ const QUERY_STATUSES = new Set(['Have Doubt', 'Need Query Raise']);
 const ACTIVE_TASK_STATUSES = new Set(['Not Started', 'In Progress', 'QC Required', 'Have Doubt', 'Need Query Raise']);
 const DEFAULT_ESCALATION_MS = 4 * 60 * 60 * 1000;
 
+const dateFormatterCache = new Map();
 function dateKeyInZone(value, timeZone = 'Asia/Kolkata') {
   const date = value instanceof Date ? value : new Date(value);
   if (!Number.isFinite(date.getTime())) return '';
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(date);
+  let formatter = dateFormatterCache.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+    });
+    dateFormatterCache.set(timeZone, formatter);
+  }
+  const parts = formatter.formatToParts(date);
   const data = Object.fromEntries(parts.map(part => [part.type, part.value]));
   return `${data.year}-${data.month}-${data.day}`;
 }
@@ -43,9 +49,16 @@ function processSmartNotifications(db, options = {}) {
   let created = 0;
   let updated = 0;
 
-  const exists = (userId, eventKey) => db.notifications.some(item =>
-    item && item.type === 'smart-reminder' && item.userId === userId && item.eventKey === eventKey
-  );
+  const keyFor = (userId, eventKey) => `${userId}\0${eventKey}`;
+  const existingKeys = new Set();
+  const notificationById = new Map();
+  for (const item of db.notifications) {
+    if (!item) continue;
+    if (item.id) notificationById.set(item.id, item);
+    if (item.type === 'smart-reminder') existingKeys.add(keyFor(item.userId, item.eventKey));
+  }
+  const exists = (userId, eventKey) => existingKeys.has(keyFor(userId, eventKey));
+  const createdItems = [];
 
   function add(user, details) {
     if (!user || !user.id || exists(user.id, details.eventKey)) return null;
@@ -62,7 +75,9 @@ function processSmartNotifications(db, options = {}) {
       escalationLevel: 0, escalationHistory: [],
       history: [{ action: 'created', at: nowIso, actor: 'System', note: 'Automatic FiberOps reminder generated.' }]
     };
-    db.notifications.unshift(item);
+    existingKeys.add(keyFor(user.id, details.eventKey));
+    notificationById.set(item.id, item);
+    createdItems.unshift(item);
     created += 1;
     return item;
   }
@@ -141,7 +156,7 @@ function processSmartNotifications(db, options = {}) {
   for (const item of db.notifications) {
     if (!item || item.type !== 'smart-reminder' || item.resolvedAt) continue;
     if (item.category === 'escalation') {
-      const source = db.notifications.find(candidate => candidate && candidate.id === item.sourceNotificationId);
+      const source = notificationById.get(item.sourceNotificationId);
       if (source && source.resolvedAt) {
         item.resolvedAt = nowIso;
         item.readAt = item.readAt || nowIso;
@@ -187,6 +202,7 @@ function processSmartNotifications(db, options = {}) {
     && item.targetRole === 'employee' && !item.acknowledgedAt && !item.resolvedAt && Number(item.escalationLevel || 0) < 1
     && Number.isFinite(Date.parse(item.createdAt)) && nowMs - Date.parse(item.createdAt) >= escalationAfterMs);
 
+  const escalationItems = [];
   for (const source of sourceAlerts) {
     const targetManagers = managers.filter(manager => manager.id !== source.userId);
     if (!targetManagers.length) continue;
@@ -210,13 +226,56 @@ function processSmartNotifications(db, options = {}) {
         eventKey, escalationLevel: 1, escalatedAt: escalationAt,
         history: (source.history || []).map(entry => ({ ...entry }))
       };
-      db.notifications.unshift(managerItem);
+      existingKeys.add(keyFor(manager.id, eventKey));
+      notificationById.set(managerItem.id, managerItem);
+      escalationItems.unshift(managerItem);
       created += 1;
     }
   }
 
+  if (escalationItems.length || createdItems.length) {
+    db.notifications = escalationItems.concat(createdItems, db.notifications);
+  }
+
+  // Keep the single JSONB workspace payload compact: retain all non-smart
+  // notifications, all of today's smart reminders (for same-day idempotency),
+  // and recent unresolved approaching/query/escalation alerts. Drop older
+  // previous-day smart reminders beyond 300 per user (the UI display limit).
+  let pruned = 0;
+  if (db.notifications.length > 1000) {
+    const perUserSmartHistory = new Map();
+    const retained = [];
+    for (const item of db.notifications) {
+      if (!item || item.type !== 'smart-reminder') {
+        retained.push(item);
+        continue;
+      }
+      const createdMs = Date.parse(item.createdAt || '');
+      const createdDay = Number.isFinite(createdMs) ? dateKeyInZone(new Date(createdMs), timeZone) : '';
+      if (createdDay === today) {
+        retained.push(item);
+        continue;
+      }
+      const isRecentActionable = !item.resolvedAt
+        && ['approaching', 'unresolved-query', 'escalation'].includes(item.category)
+        && Number.isFinite(createdMs) && nowMs - createdMs <= 48 * 60 * 60 * 1000;
+      if (isRecentActionable) {
+        retained.push(item);
+        continue;
+      }
+      const seen = perUserSmartHistory.get(item.userId) || 0;
+      if (seen < 300) {
+        perUserSmartHistory.set(item.userId, seen + 1);
+        retained.push(item);
+      } else {
+        pruned += 1;
+      }
+    }
+    if (pruned > 0) db.notifications = retained;
+  }
+
   if (db.notifications.length > 50000) db.notifications.length = 50000;
-  return { created, updated, changed: created > 0 || updated > 0, today };
+  return { created, updated, pruned, changed: created > 0 || updated > 0 || pruned > 0, today };
 }
 
 function acknowledgeSmartNotifications(db, userId, ids, now = new Date().toISOString(), actorName = userId) {

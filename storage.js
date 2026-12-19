@@ -124,6 +124,10 @@ class FileStorage {
     return { id: file, body: fs.readFileSync(file) };
   }
 
+  async patchKeys(db, _keys) {
+    return this.write(db);
+  }
+
   async health() {
     return { ok: true, backend: 'file' };
   }
@@ -224,8 +228,9 @@ class PostgresStorage {
 
   async write(db) {
     db.updatedAt = new Date().toISOString();
-    const snapshot = cloneDB(db);
-    const expectedRevision = Number(snapshot.revision) - 1;
+    const expectedRevision = Number(db.revision) - 1;
+    const targetRevision = db.revision;
+    const serialized = JSON.stringify(db);
     const persist = async () => {
       try {
         // One atomic compare-and-swap removes the previous SELECT FOR UPDATE +
@@ -236,7 +241,7 @@ class PostgresStorage {
              SET revision = $1, payload = $2::jsonb, updated_at = NOW()
            WHERE id = 1 AND revision = $3
            RETURNING revision`,
-          [snapshot.revision, JSON.stringify(snapshot), expectedRevision]
+          [targetRevision, serialized, expectedRevision]
         );
         if (!result.rowCount) {
           await this.refreshFromDatabase();
@@ -274,6 +279,57 @@ class PostgresStorage {
     const result = await this.pool.query('SELECT id, payload FROM fiberops_safety_backups ORDER BY id DESC LIMIT 1');
     if (!result.rowCount) return null;
     return { id: String(result.rows[0].id), body: Buffer.from(JSON.stringify(result.rows[0].payload, null, 2), 'utf8') };
+  }
+
+  async patchKeys(db, keys) {
+    if (!Array.isArray(keys) || !keys.length) return this.write(db);
+    const uniqueKeys = [...new Set([...keys, 'revision', 'updatedAt'])];
+    for (const key of uniqueKeys) {
+      if (typeof key !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+        return this.write(db);
+      }
+    }
+    db.updatedAt = new Date().toISOString();
+    const expectedRevision = Number(db.revision) - 1;
+    const targetRevision = db.revision;
+    const params = [targetRevision, expectedRevision];
+    let expr = 'payload';
+    for (const key of uniqueKeys) {
+      const keyIdx = params.push(key);
+      const valIdx = params.push(JSON.stringify(db[key]));
+      expr = `jsonb_set(${expr}, ARRAY[$${keyIdx}::text], $${valIdx}::jsonb, true)`;
+    }
+    const sql = `
+      UPDATE fiberops_state
+         SET revision = $1,
+             payload = ${expr},
+             updated_at = NOW()
+       WHERE id = 1 AND revision = $2
+       RETURNING revision
+    `;
+    const persist = async () => {
+      try {
+        const result = await this.pool.query(sql, params);
+        if (!result.rowCount) {
+          await this.refreshFromDatabase();
+          const conflict = new Error('The Neon workspace was updated by another app instance. Latest data has been reloaded; retry the change.');
+          conflict.code = 'REVISION_CONFLICT';
+          throw conflict;
+        }
+        this.state = db;
+      } catch (error) {
+        if (error.code !== 'REVISION_CONFLICT') {
+          try { await this.refreshFromDatabase(); } catch (refreshError) {
+            this.logger.error('Could not refresh workspace after a database write error:', refreshError.message);
+          }
+        }
+        throw error;
+      }
+    };
+
+    const pending = this.writeQueue.then(persist, persist);
+    this.writeQueue = pending.catch(() => {});
+    await pending;
   }
 
   async health() {

@@ -4,7 +4,7 @@ const express = require('express');
 const compression = require('compression');
 const http = require('http');
 const { Server } = require('socket.io');
-const { createStorage, emptyDB, normalizeDB } = require('./storage');
+const { createStorage, emptyDB, normalizeDB, FileStorage } = require('./storage');
 const { same, mergeNewEntries } = require('./activity-history');
 const { passwordValidationError } = require('./password-policy');
 const { requiredTaskAuditActions } = require('./task-audit');
@@ -43,7 +43,7 @@ server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 server.requestTimeout = 60000;
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number.parseInt(process.env.PORT || '', 10) || 3000;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 let storage = null;
 const SESSION_COOKIE = 'fiberops_session';
@@ -63,6 +63,12 @@ function readDB() {
 
 async function writeDB(db) {
   if (!storage) throw new Error('Storage is not ready.');
+  return storage.write(db);
+}
+
+async function writeDBKeys(db, keys) {
+  if (!storage) throw new Error('Storage is not ready.');
+  if (typeof storage.patchKeys === 'function') return storage.patchKeys(db, keys);
   return storage.write(db);
 }
 
@@ -88,7 +94,11 @@ function getWebPushClient() {
 
 function installBaseUrl(req) {
   const configured = String(process.env.PUBLIC_APP_URL || '').trim();
-  const base = configured || `${req.protocol}://${req.get('host')}`;
+  const forwardedProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+  const forwardedHost = String(req.get('x-forwarded-host') || '').split(',')[0].trim();
+  const proto = forwardedProto || req.protocol;
+  const host = forwardedHost || req.get('host');
+  const base = configured || `${proto}://${host}`;
   const parsed = new URL(base);
   if (parsed.protocol !== 'https:' && !(process.env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1'].includes(parsed.hostname))) {
     throw new Error('PUBLIC_APP_URL must use HTTPS in production.');
@@ -146,14 +156,22 @@ function publicState(db, viewer = null) {
   };
 }
 
+function isSecureRequest(res) {
+  const req = res && res.req;
+  const forwardedProto = req && req.headers ? String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() : '';
+  return process.env.NODE_ENV === 'production' || Boolean(req && req.secure) || forwardedProto === 'https';
+}
+
 function setSessionCookie(res, token) {
-  const secure = process.env.NODE_ENV === 'production';
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure ? '; Secure' : ''}`);
+  const secure = isSecureRequest(res);
+  const sameSite = secure ? 'None' : 'Lax';
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure ? '; Secure' : ''}`);
 }
 
 function clearSessionCookie(res) {
-  const secure = process.env.NODE_ENV === 'production';
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure ? '; Secure' : ''}`);
+  const secure = isSecureRequest(res);
+  const sameSite = secure ? 'None' : 'Lax';
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=0${secure ? '; Secure' : ''}`);
 }
 
 async function makePasswordHash(password, salt = crypto.randomBytes(16).toString('hex')) {
@@ -201,7 +219,18 @@ function checkSameOrigin(req, res, next) {
   if (origin) {
     try {
       const parsed = new URL(origin);
-      if (parsed.host !== req.headers.host) return res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      const allowedHosts = new Set();
+      if (req.headers.host) allowedHosts.add(String(req.headers.host).trim().toLowerCase());
+      const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim().toLowerCase();
+      if (forwardedHost) allowedHosts.add(forwardedHost);
+      for (const envUrl of [process.env.PUBLIC_APP_URL, process.env.APP_URL]) {
+        if (!envUrl) continue;
+        try { allowedHosts.add(new URL(String(envUrl).trim()).host.toLowerCase()); } catch (_) {}
+      }
+      const sameOriginHeader = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase() === 'same-origin';
+      if (!allowedHosts.has(parsed.host.toLowerCase()) && !sameOriginHeader) {
+        return res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      }
     } catch (_) {
       return res.status(403).json({ ok: false, error: 'Invalid request origin.' });
     }
@@ -283,6 +312,17 @@ function emitStateSync(db) {
   for (const socket of io.sockets.sockets.values()) {
     const user = getActiveSocketUser(socket, db);
     if (user) socket.emit('state:sync', publicState(db, user));
+  }
+}
+
+function emitNotificationsSync(db) {
+  for (const socket of io.sockets.sockets.values()) {
+    const user = getActiveSocketUser(socket, db);
+    if (!user) continue;
+    const notifications = Array.isArray(db.notifications)
+      ? db.notifications.filter(item => item.userId === user.id).slice(0, 300).map(item => { const { pushDelivery, ...safe } = item; return safe; })
+      : [];
+    socket.emit('notifications:sync', { revision: db.revision, notifications });
   }
 }
 
@@ -620,10 +660,9 @@ app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : false);
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.run.app");
   res.setHeader('Cache-Control', req.path.startsWith('/api/') ? 'no-store' : 'no-cache');
   next();
 });
@@ -641,6 +680,9 @@ app.use(express.json({ limit: '25mb' }));
 app.use('/api', checkSameOrigin);
 
 app.get('/healthz', asyncRoute(async (req, res) => {
+  if (!storage) {
+    return res.status(503).json({ ok: false, service: 'fiberops', error: 'Storage is initializing.' });
+  }
   try {
     const storageStatus = await storage.health();
     res.json({ ok: true, service: 'fiberops', storage: storageStatus.backend, databaseLatencyMs: storageStatus.latencyMs ?? null, time: new Date().toISOString() });
@@ -790,17 +832,30 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
     const user = db.users.find(u => u.employeeId.toLowerCase() === String(employeeId || '').trim().toLowerCase() && u.enabled !== false);
     const valid = user ? await verifyPassword(String(password || ''), user) : false;
     if (!valid) return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
-    db = readDB();
-    const currentUser = db.users.find(u => u.id === user.id && u.enabled !== false);
-    if (!currentUser || !await verifyPassword(String(password || ''), currentUser)) return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
     const oldSession = getSession(req, db);
     const token = crypto.randomBytes(32).toString('base64url');
-    if (oldSession) unbindPushSession(db, oldSession.session.tokenHash);
-    db.sessions = db.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && (!oldSession || s.tokenHash !== oldSession.session.tokenHash));
-    prunePushSubscriptions(db, Date.now());
-    db.sessions.push({ tokenHash: hashToken(token), userId: currentUser.id, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString() });
-    db.revision += 1;
-    await writeDB(db);
+    const tokenHash = hashToken(token);
+    let currentUser = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      db = readDB();
+      currentUser = db.users.find(u => u.id === user.id && u.enabled !== false);
+      if (!currentUser) return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+      if (currentUser.passwordHash !== user.passwordHash && !await verifyPassword(String(password || ''), currentUser)) {
+        return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+      }
+      if (oldSession) unbindPushSession(db, oldSession.session.tokenHash);
+      db.sessions = db.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && (!oldSession || s.tokenHash !== oldSession.session.tokenHash));
+      prunePushSubscriptions(db, Date.now());
+      db.sessions.push({ tokenHash, userId: currentUser.id, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString() });
+      db.revision += 1;
+      try {
+        await writeDBKeys(db, ['sessions', 'pushSubscriptions']);
+        break;
+      } catch (error) {
+        if (error.code === 'REVISION_CONFLICT' && attempt === 0) continue;
+        throw error;
+      }
+    }
     setSessionCookie(res, token);
     return res.json({ ok: true, user: publicUser(currentUser), state: publicState(db, currentUser) });
   } catch (error) {
@@ -823,7 +878,7 @@ app.post('/api/auth/logout', requireAuth, asyncRoute(async (req, res) => {
   unbindPushSession(db, req.auth.session.tokenHash);
   for (const socket of io.sockets.sockets.values()) if (socket.data.sessionTokenHash === req.auth.session.tokenHash) socket.disconnect(true);
   db.revision += 1;
-  await writeDB(db);
+  await writeDBKeys(db, ['sessions', 'pushSubscriptions']);
   clearSessionCookie(res);
   res.json({ ok: true });
 }));
@@ -848,7 +903,7 @@ app.post('/api/auth/password', requireAuth, async (req, res) => {
     db.pushSubscriptions = (db.pushSubscriptions || []).filter(subscription => retainedPushSessions.has(subscription.sessionTokenHash));
     disconnectUserSockets(user.id, req.auth.session.tokenHash);
     db.revision += 1;
-    await writeDB(db);
+    await writeDBKeys(db, ['users', 'sessions', 'pushSubscriptions']);
     emitStateSync(db);
     res.json({ ok: true, user: publicUser(user), state: publicState(db, user) });
   } catch (error) {
@@ -1760,7 +1815,10 @@ io.on('connection', socket => {
       let db = readDB();
       const activeUser = getActiveSocketUser(socket, db);
       if (!activeUser) return;
-      socket.emit('state:sync', publicState(db, activeUser));
+      const knownRevision = Number(socket.handshake.auth && socket.handshake.auth.knownRevision);
+      if (!Number.isFinite(knownRevision) || knownRevision < Number(db.revision || 0)) {
+        socket.emit('state:sync', publicState(db, activeUser));
+      }
       const created = backfillExistingAssignments(db, socket.data.user.id);
       if (created.length) {
         db.revision += 1;
@@ -1828,7 +1886,7 @@ async function runSmartNotificationCycle() {
     if (result.changed || shiftResult.changed) {
       db.revision += 1;
       await writeDB(db);
-      emitStateSync(db);
+      emitNotificationsSync(db);
       console.log(`Notifications: ${result.created + shiftResult.created} created, ${result.updated} escalated/updated.`);
     }
   } catch (error) {
@@ -1903,39 +1961,90 @@ async function runPushDeliveryCycle() {
   }
 }
 
-async function startServer() {
-  storage = await createStorage({
-    databaseUrl: process.env.DATABASE_URL,
-    dataDir: DATA_DIR,
-    nodeEnv: process.env.NODE_ENV,
-    logger: console
-  });
-  const socketSessionSweep = setInterval(revalidateConnectedSockets, 15000);
-  socketSessionSweep.unref();
-  await runSmartNotificationCycle();
-  const smartNotificationSweep = setInterval(() => { runSmartNotificationCycle(); }, 60000);
-  smartNotificationSweep.unref();
-  await runPushDeliveryCycle();
-  const pushDeliverySweep = setInterval(() => { runPushDeliveryCycle(); }, 20000);
-  pushDeliverySweep.unref();
-  server.listen(PORT, '0.0.0.0', () => {
-    const backend = process.env.DATABASE_URL ? 'Neon PostgreSQL' : `local file storage (${DATA_DIR})`;
-    console.log(`FiberOps running on port ${PORT}`);
-    console.log(`Storage backend: ${backend}`);
+let storageRetryTimer = null;
+let shuttingDown = false;
+
+async function initializeStorageWithRetry(attempt = 1) {
+  if (shuttingDown) return;
+  try {
+    if (process.env.DATABASE_URL) {
+      storage = await createStorage({
+        databaseUrl: process.env.DATABASE_URL,
+        dataDir: DATA_DIR,
+        nodeEnv: process.env.NODE_ENV,
+        logger: console
+      });
+      console.log('Storage backend: PostgreSQL');
+    } else if (process.env.NODE_ENV === 'production') {
+      console.warn('WARNING: DATABASE_URL is not configured in production; falling back to local file storage. Configure DATABASE_URL for persistent PostgreSQL storage across restarts.');
+      storage = await new FileStorage(DATA_DIR, console).init();
+      console.log(`Storage backend: local file storage (${DATA_DIR})`);
+    } else {
+      storage = await createStorage({
+        databaseUrl: process.env.DATABASE_URL,
+        dataDir: DATA_DIR,
+        nodeEnv: process.env.NODE_ENV,
+        logger: console
+      });
+      console.log(`Storage backend: local file storage (${DATA_DIR})`);
+    }
     if (process.env.NODE_ENV === 'production' && !process.env.SETUP_KEY && readDB().users.length === 0) {
       console.warn('WARNING: Set SETUP_KEY before exposing the first-run setup page publicly.');
     }
+    // Kick off initial notification and push sweeps once storage is ready.
+    void runSmartNotificationCycle().then(() => runPushDeliveryCycle());
+  } catch (error) {
+    if (shuttingDown) return;
+    if (!process.env.DATABASE_URL) {
+      console.error('FiberOps storage initialization failed:', error.message);
+      process.exit(1);
+    }
+    const delayMs = Math.min(30000, 2000 * (2 ** Math.min(attempt - 1, 4)));
+    console.error(`FiberOps database initialization failed (attempt ${attempt}): ${error.message}. Retrying in ${delayMs}ms...`);
+    storageRetryTimer = setTimeout(() => {
+      storageRetryTimer = null;
+      void initializeStorageWithRetry(attempt + 1);
+    }, delayMs);
+    storageRetryTimer.unref();
+  }
+}
+
+async function startServer() {
+  const socketSessionSweep = setInterval(revalidateConnectedSockets, 15000);
+  socketSessionSweep.unref();
+  const smartNotificationSweep = setInterval(() => { runSmartNotificationCycle(); }, 60000);
+  smartNotificationSweep.unref();
+  const pushDeliverySweep = setInterval(() => { runPushDeliveryCycle(); }, 20000);
+  pushDeliverySweep.unref();
+  server.on('error', error => {
+    console.error('FiberOps server failed to listen:', error.message);
+    process.exit(1);
+  });
+  // Bind the HTTP port immediately so Cloud Run health checks pass while storage initializes.
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`FiberOps running on port ${PORT}`);
+    void initializeStorageWithRetry();
   });
 }
 
 async function shutdown() {
+  shuttingDown = true;
+  if (storageRetryTimer) {
+    clearTimeout(storageRetryTimer);
+    storageRetryTimer = null;
+  }
   const forceExit = setTimeout(() => process.exit(1), 10000);
   forceExit.unref();
-  server.close(async () => {
+  const finalize = async () => {
     try { if (storage) await storage.close(); } catch (error) { console.error('Storage shutdown error:', error.message); }
     clearTimeout(forceExit);
     process.exit(0);
-  });
+  };
+  if (server.listening) {
+    server.close(() => { void finalize(); });
+  } else {
+    void finalize();
+  }
 }
 
 startServer().catch(error => {

@@ -558,26 +558,160 @@
       return true;
     }
 
+    const TAB_DATA_DEPENDENCIES = {
+      profile: ['users', 'attendanceLogs', 'jobs'],
+      jobs: ['jobs', 'users', 'viewPreferences'],
+      'current-work': ['jobs', 'users'],
+      todo: ['jobs', 'users', 'personalTasks'],
+      dashboard: ['jobs', 'users', 'attendanceLogs', 'forecastPlans', 'activityLogs'],
+      calendar: ['jobs', 'activityLogs', 'users'],
+      forecast: ['forecastPlans', 'jobs', 'activityLogs', 'users'],
+      attendance: ['attendanceLogs', 'users'],
+      guidelines: ['guidelines', 'users'],
+      activity: ['activityLogs', 'users'],
+      admin: ['users', 'jobs', 'attendanceLogs', 'adminAuditLogs', 'activityLogs', 'guidelines']
+    };
+
+    function getChangedStateSlices(previous, next) {
+      if (!previous || !next) return null;
+      const stable = value => JSON.stringify(stableViewCompare(value));
+      const keys = ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'forecastPlans', 'personalTasks', 'guidelines', 'notifications', 'viewPreferences'];
+      const changed = [];
+      for (const key of keys) {
+        if (stable(previous[key] ?? null) !== stable(next[key] ?? null)) changed.push(key);
+      }
+      return changed;
+    }
+
+    function updateNotificationBadgeUI() {
+      const btn = document.getElementById('notification-center-btn');
+      if (!btn) return;
+      const count = notificationCount();
+      let badge = btn.querySelector('.fiber-notification-count');
+      if (count > 0) {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'fiber-notification-count';
+          btn.appendChild(badge);
+        }
+        if (badge.textContent !== String(count)) badge.textContent = String(count);
+      } else if (badge) {
+        badge.remove();
+      }
+    }
+
+    function isEditingInsideMain() {
+      const main = document.getElementById('fiber-main-content');
+      const active = document.activeElement;
+      if (!main || !active || !main.contains(active)) return false;
+      const tag = active.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable;
+    }
+
+    function updateShellChrome(u, openPunch, todoCount) {
+      const syncDot = document.getElementById('sync-status-dot');
+      if (syncDot) syncDot.className = `fiber-sync-dot ${connectionState === 'connected' ? 'is-connected' : 'is-pending'}`;
+      const syncText = document.getElementById('sync-status-text');
+      if (syncText) syncText.textContent = savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : 'Reconnecting…';
+      const jobCountEl = document.getElementById('header-job-count');
+      if (jobCountEl) jobCountEl.textContent = `${state.jobs.length} jobs`;
+      updateNotificationBadgeUI();
+      updateHeaderTodoCount();
+      const punchBtn = document.getElementById('punch-btn');
+      if (punchBtn) {
+        const punchedIn = Boolean(openPunch);
+        const targetState = punchedIn ? 'in' : 'out';
+        if (punchBtn.dataset.punchState !== targetState) {
+          punchBtn.dataset.punchState = targetState;
+          punchBtn.className = `fiber-punch-control ${punchedIn ? 'is-punched-in' : 'is-punched-out'}`;
+          punchBtn.innerHTML = `<i data-lucide="${punchedIn ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${punchedIn ? 'Punch Out' : 'Punch In'}</span>`;
+          if (window.lucide) lucide.createIcons({ nodes: [punchBtn] });
+        }
+      }
+      const switchBtn = document.getElementById('switch-user-btn');
+      if (switchBtn && u) {
+        const nextTitle = `My Profile · ${u.name} · ${u.employeeId} · ${u.role}`;
+        if (switchBtn.title !== nextTitle) switchBtn.title = nextTitle;
+        switchBtn.setAttribute('aria-label', `Open My Profile for ${u.name}`);
+        const avatarSig = `${u.avatar || ''}|${u.initials || ''}|${u.name || ''}`;
+        if (switchBtn.dataset.avatarSig !== avatarSig) {
+          switchBtn.dataset.avatarSig = avatarSig;
+          switchBtn.innerHTML = avatarMarkup(u, 'w-9 h-9');
+        }
+      }
+      document.querySelectorAll('.fiber-sidebar [data-tab]').forEach(link => {
+        const isActive = link.dataset.tab === state.activeTab;
+        link.classList.toggle('is-active', isActive);
+        link.setAttribute('aria-current', isActive ? 'page' : 'false');
+      });
+      const profileLink = document.querySelector('.fiber-sidebar-profile');
+      if (profileLink && u) {
+        const avatarEl = profileLink.querySelector('.fiber-account-avatar');
+        if (avatarEl && avatarEl.textContent !== String(u.initials || '')) avatarEl.textContent = u.initials || '';
+        const nameEl = profileLink.querySelector('.fiber-sidebar-profile-text strong');
+        if (nameEl && nameEl.textContent !== String(u.name || '')) nameEl.textContent = u.name || '';
+      }
+      const todoBadge = document.querySelector('[data-header-todo-count]');
+      if (todoBadge && todoBadge.textContent !== String(todoCount)) todoBadge.textContent = String(todoCount);
+      const progressBar = document.querySelector('.fiber-global-progress');
+      if (progressBar) progressBar.classList.toggle('is-active', savesPending > 0);
+    }
+
     function startSocket() {
       if (socket || !window.io || !currentSessionUser || currentSessionUser.mustChangePassword) return;
       connectionState = 'connecting';
-      socket = io({ withCredentials: true, transports: ['websocket', 'polling'], tryAllTransports: true, timeout: 12000, reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 750, reconnectionDelayMax: 5000, randomizationFactor: 0.5 });
-      socket.on('connect', () => { connectionState = 'connected'; updateSyncIndicator(); });
+      socket = io({
+        withCredentials: true,
+        transports: ['websocket', 'polling'],
+        tryAllTransports: true,
+        timeout: 12000,
+        reconnection: true,
+        reconnectionAttempts: Infinity,
+        reconnectionDelay: 750,
+        reconnectionDelayMax: 5000,
+        randomizationFactor: 0.5,
+        auth: { knownRevision: Number(state.revision || 0) }
+      });
+      socket.on('connect', () => {
+        connectionState = 'connected';
+        if (socket.auth) socket.auth.knownRevision = Number(state.revision || 0);
+        updateSyncIndicator();
+      });
       socket.on('disconnect', () => { connectionState = 'connecting'; updateSyncIndicator(); });
       socket.on('assignment:notifications', notifications => receiveAssignmentNotifications(notifications));
       socket.on('assignment:notifications:acknowledged', ids => removeAssignmentNotifications(ids));
+      socket.on('notifications:sync', payload => {
+        if (!payload || !Array.isArray(payload.notifications)) return;
+        if (Number(payload.revision || 0) > Number(state.revision || 0)) state.revision = Number(payload.revision);
+        state.notifications = payload.notifications;
+        updateNotificationBadgeUI();
+      });
       socket.on('state:sync', serverState => {
         if (!serverState || !Array.isArray(serverState.jobs) || savesPending > 0) return;
         if (Number(serverState.revision || 0) <= Number(state.revision || 0)) return;
         const previousState = state;
         const taskChanges = collectTaskOnlyChanges(previousState, serverState);
+        const changedSlices = getChangedStateSlices(previousState, serverState);
         applyServerState(serverState, true);
+        if (socket && socket.auth) socket.auth.knownRevision = Number(state.revision || 0);
         if (taskChanges) {
           taskChanges.forEach(change => syncTaskRowUI(change.jobId, change.taskId));
           refreshTaskDependentPanels(taskChanges);
           updateHeaderTodoCount();
+          updateNotificationBadgeUI();
           return;
         }
+        if (Array.isArray(changedSlices) && changedSlices.length === 0) return;
+        if (Array.isArray(changedSlices) && changedSlices.length === 1 && changedSlices[0] === 'notifications') {
+          updateNotificationBadgeUI();
+          return;
+        }
+        const relevantKeys = TAB_DATA_DEPENDENCIES[state.activeTab] || [];
+        const affectsActiveTab = !Array.isArray(changedSlices) || changedSlices.some(key => relevantKeys.includes(key));
+        const u = getCurrentUser();
+        const todoCount = getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
+        updateShellChrome(u, u ? getOpenPunch(u.id) : null, todoCount);
+        if (!affectsActiveTab || isEditingInsideMain()) return;
         render({ preserveCharts: state.activeTab === 'dashboard' });
       });
       socket.on('connect_error', () => { connectionState = 'degraded'; updateSyncIndicator(); });
@@ -1805,6 +1939,7 @@
       // the full viewport instead of being trapped in the 252px sidebar column.
       app.classList.add('fiber-public-page');
       app.classList.remove('fiber-sidebar-collapsed', 'fiber-mobile-open');
+      delete app.dataset.shellSignature;
       return app;
     }
 
@@ -2561,7 +2696,7 @@
       updateTodoSummary();
       if (needsMainRefresh) {
         const main = document.getElementById('fiber-main-content');
-        if (main) { main.innerHTML = renderTodoTab(); if (window.lucide) lucide.createIcons(); bindEvents(); }
+        if (main) { main.innerHTML = renderTodoTab(); if (window.lucide) lucide.createIcons({ nodes: [main] }); bindEvents(); }
       }
     }
 
@@ -2670,6 +2805,51 @@
       app.classList.toggle('fiber-sidebar-collapsed', sidebarCollapsed);
       app.classList.remove('fiber-mobile-open');
       const todoCount = getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
+      const shellSignature = `${u.id}:${canManageUsers ? 1 : 0}:${canManageShifts ? 1 : 0}`;
+      const existingMain = document.getElementById('fiber-main-content');
+      const shellMounted = Boolean(existingMain && app.dataset.shellSignature === shellSignature);
+      const mainMarkup = `
+          ${state.activeTab === 'profile' ? renderProfileTab() : ''}
+          ${state.activeTab === 'jobs' ? renderJobsTab(canCreateJob) : ''}
+          ${state.activeTab === 'current-work' ? renderCurrentWorkTab() : ''}
+          ${state.activeTab === 'guidelines' ? renderGuidelinesTab() : ''}
+          ${state.activeTab === 'todo' ? renderTodoTab() : ''}
+          ${state.activeTab === 'dashboard' ? renderDashboardTab() : ''}
+          ${state.activeTab === 'calendar' ? renderCalendarTab() : ''}
+          ${state.activeTab === 'forecast' ? renderForecastTab() : ''}
+          ${state.activeTab === 'activity' ? renderActivityTab() : ''}
+          ${state.activeTab === 'attendance' ? renderAttendanceTab() : ''}
+          ${state.activeTab === 'admin' ? renderAdminTab(canManageUsers, canManageShifts) : ''}
+      `;
+
+      if (shellMounted) {
+        // Persistent shell mode: never tear down <header> or <aside> on tab/filter/sync updates.
+        updateShellChrome(u, openPunch, todoCount);
+        if (preserveDashboardCharts) {
+          const nextMain = document.createElement('div');
+          nextMain.innerHTML = mainMarkup;
+          for (const chart of chartInstances) {
+            const currentPanel = chart.canvas && chart.canvas.closest('.fiber-chart-panel');
+            const nextCanvas = chart.canvas && nextMain.querySelector(`#${chart.canvas.id}`);
+            const nextPanel = nextCanvas && nextCanvas.closest('.fiber-chart-panel');
+            if (currentPanel && nextPanel) nextPanel.replaceWith(currentPanel);
+          }
+          existingMain.replaceChildren(...Array.from(nextMain.childNodes));
+        } else {
+          existingMain.innerHTML = mainMarkup;
+        }
+        if (window.lucide) lucide.createIcons({ nodes: [existingMain] });
+        bindEvents();
+        if (state.activeTab === 'dashboard') initDashboardCharts({ animate: !preserveDashboardCharts });
+        persistViewState();
+        if (pendingViewScrollRestore !== null) {
+          const y = pendingViewScrollRestore;
+          pendingViewScrollRestore = null;
+          requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }));
+        }
+        return;
+      }
+
       const navProfile = { id: 'profile', label: 'My Profile' };
       const navGroups = [
         { label: 'Workspace', items: [
@@ -2691,6 +2871,7 @@
           ...(canManageShifts ? [{ id: 'admin', label: canManageUsers ? 'Admin Panel' : 'Assign Shifts', detail: 'Users and controls', icon: 'shield-check' }] : [])
         ]}
       ];
+      const avatarSig = `${u.avatar || ''}|${u.initials || ''}|${u.name || ''}`;
       const pageMarkup = `
         <header class="fiber-app-header sticky top-0 z-40">
           <div class="fiber-topbar-inner w-full px-4 sm:px-6 xl:px-7 flex items-center justify-between gap-3">
@@ -2699,7 +2880,7 @@
               <div class="fiber-brand-mark"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" /></div>
               <div class="min-w-0">
                 <div class="flex items-center gap-2"><h1 class="fiber-brand-title truncate">FiberOps</h1><span class="fiber-brand-version">WORKSPACE</span></div>
-                <p class="fiber-brand-status"><span id="sync-status-dot" class="fiber-sync-dot ${connectionState === 'connected' ? 'is-connected' : 'is-pending'}"></span><span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : 'Reconnecting…'}</span><span class="fiber-brand-separator">·</span><span>${state.jobs.length} jobs</span></p>
+                <p class="fiber-brand-status"><span id="sync-status-dot" class="fiber-sync-dot ${connectionState === 'connected' ? 'is-connected' : 'is-pending'}"></span><span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : 'Reconnecting…'}</span><span class="fiber-brand-separator">·</span><span id="header-job-count">${state.jobs.length} jobs</span></p>
               </div>
             </div>
 
@@ -2711,8 +2892,8 @@
               <button type="button" id="fiber-install-center-btn" title="Install FiberOps & bind this device" class="fiber-header-icon-control" aria-label="Install FiberOps and manage devices"><i data-lucide="smartphone" class="w-4 h-4"></i></button>
               <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="bell" class="w-4 h-4"></i>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
               ${canManageUsers ? `<button id="export-workspace-excel" class="fiber-header-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Excel</span></button>` : ''}
-              <button id="punch-btn" class="fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${openPunch ? 'Punch Out' : 'Punch In'}</span></button>
-              <button id="switch-user-btn" type="button" title="${esc(u.name)} · ${esc(u.employeeId)} · ${esc(u.role)}" aria-label="Profile menu for ${esc(u.name)}" class="fiber-account-control fiber-account-avatar-only">${avatarMarkup(u, 'w-9 h-9')}</button>
+              <button id="punch-btn" data-punch-state="${openPunch ? 'in' : 'out'}" class="fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${openPunch ? 'Punch Out' : 'Punch In'}</span></button>
+              <button id="switch-user-btn" type="button" data-avatar-sig="${esc(avatarSig)}" title="My Profile · ${esc(u.name)} · ${esc(u.employeeId)} · ${esc(u.role)}" aria-label="Open My Profile for ${esc(u.name)}" class="fiber-account-control fiber-account-avatar-only">${avatarMarkup(u, 'w-9 h-9')}</button>
               <span class="fiber-header-divider" aria-hidden="true"></span>
             </div>
           </div>
@@ -2755,41 +2936,16 @@
         </aside>
         <button type="button" id="fiber-sidebar-backdrop" class="fiber-sidebar-backdrop" aria-label="Close navigation"></button>
 
-        <main id="fiber-main-content" class="fiber-app-main min-w-0">
-          ${state.activeTab === 'profile' ? renderProfileTab() : ''}
-          ${state.activeTab === 'jobs' ? renderJobsTab(canCreateJob) : ''}
-          ${state.activeTab === 'current-work' ? renderCurrentWorkTab() : ''}
-          ${state.activeTab === 'guidelines' ? renderGuidelinesTab() : ''}
-          ${state.activeTab === 'todo' ? renderTodoTab() : ''}
-          ${state.activeTab === 'dashboard' ? renderDashboardTab() : ''}
-          ${state.activeTab === 'calendar' ? renderCalendarTab() : ''}
-          ${state.activeTab === 'forecast' ? renderForecastTab() : ''}
-          ${state.activeTab === 'activity' ? renderActivityTab() : ''}
-          ${state.activeTab === 'attendance' ? renderAttendanceTab() : ''}
-          ${state.activeTab === 'admin' ? renderAdminTab(canManageUsers, canManageShifts) : ''}
-        </main>
+        <main id="fiber-main-content" class="fiber-app-main min-w-0">${mainMarkup}</main>
       `;
 
-      if (preserveDashboardCharts) {
-        const nextTree = document.createElement('div');
-        nextTree.innerHTML = pageMarkup;
-        // Move the existing chart panels, not just their canvases. Chart.js keeps
-        // its ResizeObserver attached to the same parent, avoiding resize churn.
-        for (const chart of chartInstances) {
-          const currentPanel = chart.canvas && chart.canvas.closest('.fiber-chart-panel');
-          const nextCanvas = chart.canvas && nextTree.querySelector(`#${chart.canvas.id}`);
-          const nextPanel = nextCanvas && nextCanvas.closest('.fiber-chart-panel');
-          if (currentPanel && nextPanel) nextPanel.replaceWith(currentPanel);
-        }
-        app.replaceChildren(...Array.from(nextTree.childNodes));
-      } else {
-        app.innerHTML = pageMarkup;
-      }
+      app.innerHTML = pageMarkup;
+      app.dataset.shellSignature = shellSignature;
 
       applyTheme(getTheme(), false);
       if (window.lucide) lucide.createIcons();
       bindEvents();
-      if (state.activeTab === 'dashboard') initDashboardCharts({ animate: !preserveDashboardCharts });
+      if (state.activeTab === 'dashboard') initDashboardCharts({ animate: true });
       persistViewState();
       if (pendingViewScrollRestore !== null) {
         const y = pendingViewScrollRestore;
@@ -4890,12 +5046,18 @@ function openGuidelineForm(id = null) {
         appShell?.classList.remove('fiber-mobile-open');
         mobileNavToggle?.setAttribute('aria-expanded', 'false');
       };
-      mobileNavToggle?.addEventListener('click', () => {
+      const bindShellOnce = (id, handler) => {
+        const el = document.getElementById(id);
+        if (!el || el.dataset.shellBound === '1') return;
+        el.dataset.shellBound = '1';
+        el.addEventListener('click', handler);
+      };
+      bindShellOnce('mobile-nav-toggle', () => {
         const open = appShell?.classList.toggle('fiber-mobile-open') || false;
-        mobileNavToggle.setAttribute('aria-expanded', String(open));
+        mobileNavToggle?.setAttribute('aria-expanded', String(open));
       });
-      document.getElementById('fiber-sidebar-backdrop')?.addEventListener('click', closeMobileNavigation);
-      document.getElementById('sidebar-collapse-toggle')?.addEventListener('click', () => {
+      bindShellOnce('fiber-sidebar-backdrop', closeMobileNavigation);
+      bindShellOnce('sidebar-collapse-toggle', () => {
         if (!appShell) return;
         const collapsed = appShell.classList.toggle('fiber-sidebar-collapsed');
         localStorage.setItem('fiberops-sidebar-collapsed', collapsed ? '1' : '0');
@@ -4904,12 +5066,12 @@ function openGuidelineForm(id = null) {
           button.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
           button.setAttribute('aria-label', button.title);
           button.innerHTML = `<i data-lucide="${collapsed ? 'panel-left-open' : 'panel-left-close'}" class="w-4 h-4"></i>`;
-          if (window.lucide) lucide.createIcons();
+          if (window.lucide) lucide.createIcons({ nodes: [button] });
         }
       });
-      document.getElementById('global-search-btn')?.addEventListener('click', openGlobalSearch);
-      document.getElementById('notification-center-btn')?.addEventListener('click', openNotificationCenter);
-      document.getElementById('fiber-install-center-btn')?.addEventListener('click', openPwaInstallCenter);
+      bindShellOnce('global-search-btn', openGlobalSearch);
+      bindShellOnce('notification-center-btn', openNotificationCenter);
+      bindShellOnce('fiber-install-center-btn', openPwaInstallCenter);
       document.getElementById('profile-push-manage')?.addEventListener('click', openPwaInstallCenter);
       document.getElementById('guideline-add')?.addEventListener('click',()=>openGuidelineForm());
       document.getElementById('current-work-search')?.addEventListener('input', () => { const query = document.getElementById('current-work-search').value.trim().toLowerCase(); document.querySelectorAll('.current-work-employee-card').forEach(card => { const employeeMatch = (card.dataset.currentWorkSearch || '').toLowerCase().includes(query); let visibleTasks = 0; card.querySelectorAll('[data-current-work-row]').forEach(row => { const match = !query || (row.dataset.currentWorkSearch || '').toLowerCase().includes(query) || (card.querySelector('header')?.textContent || '').toLowerCase().includes(query); row.style.display = match ? '' : 'none'; if (match) visibleTasks += 1; }); card.style.display = !query || employeeMatch ? '' : 'none'; if (query && employeeMatch && card.querySelectorAll('[data-current-work-row]').length && !visibleTasks && !(card.querySelector('header')?.textContent || '').toLowerCase().includes(query)) card.style.display = 'none'; }); });
@@ -5011,7 +5173,12 @@ function openGuidelineForm(id = null) {
         };
       });
       const switchBtn = document.getElementById('switch-user-btn');
-      if (switchBtn) switchBtn.onclick = openLoginModal;
+      if (switchBtn) switchBtn.onclick = () => {
+        closeMobileNavigation();
+        state.activeTab = 'profile';
+        saveState(false);
+        render();
+      };
       const themeBtn = document.getElementById('theme-toggle-btn');
       if (themeBtn) { applyTheme(getTheme(), false); themeBtn.onclick = () => applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); }
       const selfPasswordBtn = document.getElementById('self-password-btn');

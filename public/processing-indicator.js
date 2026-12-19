@@ -112,7 +112,7 @@
      avoiding noise from boot-time configuration and background connectivity checks. */
   if (typeof window.fetch === 'function') {
     const nativeFetch = window.fetch.bind(window);
-    window.fetch = function (input, init) {
+    const trackedFetch = function (input, init) {
       let requestUrl = '';
       try { requestUrl = typeof input === 'string' ? input : (input && input.url) || ''; } catch (_) { /* Ignore unusual Request objects. */ }
       const isApiRequest = /(?:^|\/)api\//.test(requestUrl);
@@ -125,6 +125,21 @@
       catch (error) { finish(); throw error; }
       return Promise.resolve(request).finally(finish);
     };
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(window, 'fetch');
+      if (!descriptor || descriptor.configurable) {
+        Object.defineProperty(window, 'fetch', {
+          value: trackedFetch,
+          writable: true,
+          configurable: true,
+          enumerable: descriptor ? descriptor.enumerable : true
+        });
+      } else if (descriptor.writable || descriptor.set) {
+        window.fetch = trackedFetch;
+      }
+    } catch (_) {
+      /* Host environment locks window.fetch as read-only; keep native fetch intact. */
+    }
   }
 
   window.FiberProcessing = Object.freeze({ acknowledge, begin });
