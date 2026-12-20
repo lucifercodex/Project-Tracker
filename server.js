@@ -94,16 +94,36 @@ function getWebPushClient() {
 
 function installBaseUrl(req) {
   const configured = String(process.env.PUBLIC_APP_URL || '').trim();
-  const forwardedProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+  const forwardedProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
   const forwardedHost = String(req.get('x-forwarded-host') || '').split(',')[0].trim();
-  const proto = forwardedProto || req.protocol;
-  const host = forwardedHost || req.get('host');
-  const base = configured || `${proto}://${host}`;
-  const parsed = new URL(base);
-  if (parsed.protocol !== 'https:' && !(process.env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1'].includes(parsed.hostname))) {
-    throw new Error('PUBLIC_APP_URL must use HTTPS in production.');
+  const rawHost = forwardedHost || String(req.get('host') || '').trim();
+  const localHosts = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+  // Always derive the URL from the active request host first so domain changes
+  // automatically regenerate the QR code and install URL instead of sticking to an old URL.
+  if (rawHost && !/[\s/@\\?#]/.test(rawHost)) {
+    const rawHostname = rawHost.replace(/^\[(.*)\](?::\d+)?$/, '$1').replace(/:\d+$/, '').toLowerCase();
+    const isLocal = localHosts.has(rawHostname);
+    const proto = forwardedProto === 'https' || forwardedProto === 'http'
+      ? forwardedProto
+      : (isLocal ? (req.protocol || 'http') : 'https');
+    try {
+      const dynamicParsed = new URL(`${proto}://${rawHost}`);
+      if (dynamicParsed.protocol === 'https:' || (dynamicParsed.protocol === 'http:' && (isLocal || process.env.NODE_ENV !== 'production'))) {
+        return dynamicParsed.origin;
+      }
+    } catch (_) { /* fall back to configured URL below */ }
   }
-  return parsed.origin;
+
+  if (configured) {
+    const parsed = new URL(configured);
+    if (parsed.protocol !== 'https:' && !(process.env.NODE_ENV !== 'production' && localHosts.has(parsed.hostname))) {
+      throw new Error('PUBLIC_APP_URL must use HTTPS in production.');
+    }
+    return parsed.origin;
+  }
+
+  throw new Error('Unable to determine application URL.');
 }
 
 function parseCookies(header = '') {
@@ -709,7 +729,10 @@ app.get('/install/qr.svg', asyncRoute(async (req, res) => {
     color: { dark: '#0f1c30', light: '#ffffff' }
   });
   res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Vary', 'Host, X-Forwarded-Host, X-Forwarded-Proto');
   res.send(svg);
 }));
 

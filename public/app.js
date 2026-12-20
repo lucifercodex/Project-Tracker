@@ -644,6 +644,7 @@
         link.classList.toggle('is-active', isActive);
         link.setAttribute('aria-current', isActive ? 'page' : 'false');
       });
+      syncSidebarActivePill({ immediate: false });
       const profileLink = document.querySelector('.fiber-sidebar-profile');
       if (profileLink && u) {
         const avatarEl = profileLink.querySelector('.fiber-account-avatar');
@@ -718,8 +719,31 @@
       updateSyncIndicator();
     }
 
+    const tabPanelCache = new Map();
+    const tabScrollPositions = new Map();
+    let lastRenderedTab = null;
+
+    function clearTabPanelCache() {
+      tabPanelCache.clear();
+      tabScrollPositions.clear();
+      lastRenderedTab = null;
+    }
+
+    function tabCacheKey(tabId, canCreateJob, canManageUsers, canManageShifts) {
+      const rev = Number(state.revision || 0);
+      const u = getCurrentUser();
+      const base = `${rev}:${u ? u.id : ''}:${u ? u.avatar || '' : ''}`;
+      if (tabId === 'jobs') return `${base}:${canCreateJob}:${state.jobViewMode}:${state.jobListDisplayMode}:${state.selectedJobId || ''}:${state.jobSearchQuery}:${state.jobStatusFilter}:${state.jobAssigneeFilter}:${state.jobPriorityFilter}:${state.jobDueFilter}:${state.jobTaskCategoryFilter}:${state.showArchivedJobs}:${state.showArchivedTasks}:${state.searchQuery}:${state.statusFilter}:${state.categoryFilter}:${state.taskAssigneeFilter}:${state.taskPriorityFilter}:${state.taskDueFilter}:${JSON.stringify(state.jobListColumnPreferences || null)}`;
+      if (tabId === 'todo') return `${base}:${state.todoFilter}:${state.todoSearchQuery}`;
+      if (tabId === 'calendar') return `${base}:${state.calendarMonthKey}`;
+      if (tabId === 'guidelines') return `${base}:${state.guidelineGroupBy}`;
+      if (tabId === 'admin') return `${base}:${canManageUsers}:${canManageShifts}`;
+      return base;
+    }
+
     function setAuthenticated(data, options = {}) {
       if (socket) { socket.disconnect(); socket = null; }
+      clearTabPanelCache();
       currentSessionUser = data.user;
       assignmentNotificationQueue = [];
       applyServerState(data.state, false);
@@ -920,10 +944,11 @@
     }
 
     async function openPwaInstallCenter() {
+      const dynamicQrSrc = `/install/qr.svg?v=${encodeURIComponent(location.origin)}&t=${Date.now()}`;
       openModal(`<section class="w-full max-w-2xl max-h-[90vh] overflow-y-auto custom-scroll bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6">
         <div class="flex items-start justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-wider text-blue-600">FiberOps app</p><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">Install & Device Notifications</h3><p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Install FiberOps, then bind this device to your signed-in employee account.</p></div><button id="pwa-center-close" type="button" class="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500" aria-label="Close">×</button></div>
         <div class="grid grid-cols-1 sm:grid-cols-[190px_1fr] gap-5 mt-5">
-          ${isMobileInstallDevice() ? '' : `<div class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-center"><img src="/install/qr.svg" alt="Scan to open FiberOps installation page" class="w-full max-w-[170px] mx-auto rounded-xl bg-white p-2"><p class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 mt-2">Scan with your phone camera</p><a href="/" class="text-[10px] text-blue-600 break-all">${esc(location.origin)}</a></div>`}
+          ${isMobileInstallDevice() ? '' : `<div class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-center"><img src="${esc(dynamicQrSrc)}" alt="Scan to open FiberOps installation page" class="w-full max-w-[170px] mx-auto rounded-xl bg-white p-2"><p class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 mt-2">Scan with your phone camera</p><a href="${esc(location.origin)}/" class="text-[10px] text-blue-600 dark:text-blue-400 break-all">${esc(location.origin)}</a></div>`}
           <div class="space-y-3 min-w-0">
             <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">1. Install FiberOps</h4><p id="pwa-install-help" class="text-xs leading-5 text-slate-500 dark:text-slate-400 mt-1">${esc(getPwaInstallInstructions())}</p><button id="pwa-install-action" type="button" class="mt-3 px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">${deferredPwaInstallPrompt ? 'Install FiberOps' : isPwaInstalled() ? 'Installed on this device' : 'Show install instructions'}</button></div>
             <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">2. Bind this device</h4><p id="pwa-device-status" class="text-xs text-slate-500 dark:text-slate-400 mt-1">Checking account and device binding…</p>${currentSessionUser ? '<button id="pwa-bind-action" type="button" class="mt-3 px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Bind this device & enable notifications</button><button id="pwa-test-action" type="button" class="mt-3 ml-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold">Send test</button>' : '<p class="text-xs text-amber-700 mt-3">Sign in on the phone or computer you want to bind. A desktop login does not bind your phone.</p>'}</div>
@@ -2204,49 +2229,124 @@
 
     function renderLoginPage() {
       const app = preparePublicAppLayout();
+      const waveSvgPaths = `
+        <path class="fiber-orbis-wave-path-secondary" d="M0,0 L70,0 C114,96 22,190 76,288 C122,374 42,468 78,560 L0,560 Z"></path>
+        <path class="fiber-orbis-wave-path-primary" d="M0,0 L56,0 C98,96 12,188 62,286 C108,376 28,468 62,560 L0,560 Z"></path>`;
       app.innerHTML = `
         <section class="fiber-aurora-login" aria-label="FiberOps sign in">
-          <div class="fiber-aurora-grid" aria-hidden="true"></div>
-          <div class="fiber-aurora-glow glow-one" aria-hidden="true"></div>
-          <div class="fiber-aurora-glow glow-two" aria-hidden="true"></div>
-          <div class="fiber-aurora-ribbon ribbon-one" aria-hidden="true"></div>
-          <div class="fiber-aurora-ribbon ribbon-two" aria-hidden="true"></div>
-          <div class="fiber-aurora-ribbon ribbon-three" aria-hidden="true"></div>
-          <div class="fiber-aurora-stars" aria-hidden="true"></div>
-          <button id="login-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Day mode</span></button>
+          <div class="fiber-orbis-backdrop" aria-hidden="true">
+            <span class="fiber-orbis-sphere sphere-lg"></span>
+            <span class="fiber-orbis-sphere sphere-sm"></span>
+          </div>
+          <button id="login-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
           <main class="fiber-aurora-stage">
-            <section class="fiber-aurora-card" aria-labelledby="fiber-login-title">
-              <div class="fiber-aurora-brand-mark"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
-              <div class="fiber-aurora-heading">
-                <p class="fiber-aurora-kicker">FIBEROPS · TASK & DELIVERY INTELLIGENCE</p>
-                <h1 id="fiber-login-title">Welcome back</h1>
-                <p>Sign in to your workspace and keep your operations in sync.</p>
+            <section id="fiber-orbis-card" class="fiber-orbis-card" aria-labelledby="fiber-login-title">
+              <!-- Left pane (revealed when swapped): App Install & Access Info -->
+              <div class="fiber-orbis-pane fiber-orbis-pane--access" aria-label="Install app and access help">
+                <div class="fiber-aurora-heading">
+                  <p class="fiber-aurora-kicker">FiberOps Workspace</p>
+                  <h2>App &amp; access</h2>
+                  <p>Install FiberOps on your phone or request workspace credentials from your administrator.</p>
+                </div>
+                <ul class="fiber-orbis-access-steps">
+                  <li>
+                    <strong>New account or password reset</strong>
+                    <span>Employee IDs and temporary passwords are issued by your FiberOps administrator.</span>
+                  </li>
+                  <li>
+                    <strong>Install on mobile or desktop</strong>
+                    <span>Open the QR setup flow to pin FiberOps to your home screen and enable alerts.</span>
+                  </li>
+                </ul>
+                <button id="fiber-login-install-btn" type="button" class="fiber-orbis-install-btn"><i data-lucide="smartphone" class="w-4 h-4"></i><span>Install FiberOps / Scan QR</span></button>
+                <button type="button" class="fiber-orbis-inline-swap" data-orbis-swap="signin"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i><span>Back to sign in</span></button>
               </div>
-              <form id="page-login-form" class="fiber-aurora-form" novalidate>
-                <div class="fiber-aurora-field">
-                  <label for="fiber-login-employee">Employee ID</label>
-                  <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" /></div>
+
+              <!-- Right pane (default visible): Sign In Form -->
+              <div class="fiber-orbis-pane fiber-orbis-pane--signin">
+                <div class="fiber-aurora-heading">
+                  <p class="fiber-aurora-kicker">FiberOps · Task &amp; Delivery</p>
+                  <h1 id="fiber-login-title">Sign in</h1>
+                  <p>Enter your Employee ID to continue to your workspace.</p>
                 </div>
-                <div class="fiber-aurora-field">
-                  <label for="fiber-login-password">Password</label>
-                  <div class="fiber-aurora-input-wrap"><i data-lucide="lock-keyhole" aria-hidden="true"></i><input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" /><button type="button" id="fiber-login-password-toggle" class="fiber-aurora-eye" aria-label="Show password"><i data-lucide="eye" class="w-4 h-4"></i></button></div>
+                <form id="page-login-form" class="fiber-aurora-form" novalidate>
+                  <div class="fiber-aurora-field">
+                    <label for="fiber-login-employee">Employee ID</label>
+                    <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" /></div>
+                  </div>
+                  <div class="fiber-aurora-field">
+                    <label for="fiber-login-password">Password</label>
+                    <div class="fiber-aurora-input-wrap"><i data-lucide="lock-keyhole" aria-hidden="true"></i><input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" /><button type="button" id="fiber-login-password-toggle" class="fiber-aurora-eye" aria-label="Show password"><i data-lucide="eye" class="w-4 h-4"></i></button></div>
+                  </div>
+                  <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                  <div id="login-progress-panel" class="fiber-aurora-progress-panel hidden" aria-live="polite"><div class="flex items-center justify-between gap-3"><span id="login-progress-label">Verifying credentials…</span><span class="fiber-aurora-progress-dots">● ● ●</span></div><div class="fiber-aurora-progress"><span id="login-progress-fill"></span></div></div>
+                </form>
+                <div class="fiber-aurora-footer">
+                  <span>FiberOps secure workspace</span>
+                  <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-orbis-swap="access">Need help? →</button>
                 </div>
-                <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
-                <div id="login-progress-panel" class="fiber-aurora-progress-panel hidden" aria-live="polite"><div class="flex items-center justify-between gap-3"><span id="login-progress-label">Verifying credentials…</span><span class="fiber-aurora-progress-dots">● ● ●</span></div><div class="fiber-aurora-progress"><span id="login-progress-fill"></span></div></div>
-                <p class="fiber-aurora-help">Forgot your password? Contact your Administrator for a temporary password.</p>
-              </form>
-              <button id="fiber-login-install-btn" type="button" class="mt-3 w-full px-4 py-2.5 rounded-xl border border-cyan-500/30 bg-cyan-400/10 text-cyan-100 text-xs font-semibold"><i data-lucide="smartphone" class="inline w-4 h-4 mr-1"></i>Install FiberOps / Scan QR</button>
-              <div class="fiber-aurora-footer"><span><i></i> SECURE AUTHENTICATED ACCESS</span><span>FIBEROPS WORKSPACE</span></div>
+              </div>
+
+              <!-- Liquid sliding wave overlay panel -->
+              <aside class="fiber-orbis-liquid" aria-label="Switch panel">
+                <div class="fiber-orbis-wave-fill" aria-hidden="true">
+                  <div class="fiber-orbis-wave-ribbon"></div>
+                  <svg class="fiber-orbis-wave-svg fiber-orbis-wave-svg--right" viewBox="0 0 120 560" preserveAspectRatio="none" aria-hidden="true">${waveSvgPaths}</svg>
+                  <svg class="fiber-orbis-wave-svg fiber-orbis-wave-svg--left" viewBox="0 0 120 560" preserveAspectRatio="none" aria-hidden="true">${waveSvgPaths}</svg>
+                </div>
+                <div class="fiber-orbis-liquid-inner">
+                  <div class="fiber-orbis-liquid-copy fiber-orbis-liquid-copy--access">
+                    <div class="fiber-orbis-logo-badge"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+                    <h2>Hello, welcome back</h2>
+                    <p>New to this device or need access help? Open the quick guide and QR installer.</p>
+                    <button type="button" class="fiber-orbis-swap-btn" data-orbis-swap="access"><span>App &amp; access</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                  </div>
+                  <div class="fiber-orbis-liquid-copy fiber-orbis-liquid-copy--signin">
+                    <div class="fiber-orbis-logo-badge"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+                    <h2>Ready to sign in?</h2>
+                    <p>Keep your jobs, shifts, and delivery timelines in sync with your team.</p>
+                    <button type="button" class="fiber-orbis-swap-btn" data-orbis-swap="signin"><i data-lucide="arrow-left" class="w-4 h-4"></i><span>Sign in</span></button>
+                  </div>
+                </div>
+              </aside>
             </section>
           </main>
         </section>`;
       applyTheme(getTheme(), false);
-      if (window.lucide) lucide.createIcons();
+      if (window.lucide) lucide.createIcons({ nodes: [app] });
+
+      const orbisCard = document.getElementById('fiber-orbis-card');
+      const accessPane = orbisCard?.querySelector('.fiber-orbis-pane--access');
+      const signinPane = orbisCard?.querySelector('.fiber-orbis-pane--signin');
+      let swapTimer = null;
+      const setOrbisSide = side => {
+        if (!orbisCard) return;
+        const showAccess = side === 'access';
+        orbisCard.classList.add('is-animating');
+        orbisCard.classList.toggle('is-swapped', showAccess);
+        if (accessPane) accessPane.setAttribute('aria-hidden', String(!showAccess));
+        if (signinPane) signinPane.setAttribute('aria-hidden', String(showAccess));
+        if (swapTimer) clearTimeout(swapTimer);
+        swapTimer = setTimeout(() => orbisCard.classList.remove('is-animating'), 740);
+        if (!showAccess) {
+          setTimeout(() => document.getElementById('fiber-login-employee')?.focus({ preventScroll: true }), 260);
+        }
+      };
+      if (accessPane) accessPane.setAttribute('aria-hidden', 'true');
+      if (signinPane) signinPane.setAttribute('aria-hidden', 'false');
+      app.querySelectorAll('[data-orbis-swap]').forEach(btn => {
+        btn.addEventListener('click', () => setOrbisSide(btn.getAttribute('data-orbis-swap')));
+      });
+
       const loginThemeToggle = document.getElementById('login-theme-toggle');
       const syncLoginThemeLabel = () => {
         const dark = getTheme() === 'dark';
-        if (loginThemeToggle) loginThemeToggle.innerHTML = dark ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>';
-        if (window.lucide) lucide.createIcons();
+        if (loginThemeToggle) {
+          loginThemeToggle.innerHTML = dark ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>';
+          loginThemeToggle.setAttribute('aria-pressed', String(!dark));
+          loginThemeToggle.title = dark ? 'Switch to Day mode' : 'Switch to Night mode';
+          if (window.lucide) lucide.createIcons({ nodes: [loginThemeToggle] });
+        }
       };
       if (loginThemeToggle) loginThemeToggle.onclick = () => { applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); syncLoginThemeLabel(); };
       syncLoginThemeLabel();
@@ -2258,7 +2358,7 @@
         passwordInput.type = show ? 'text' : 'password';
         passwordToggle.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
         passwordToggle.innerHTML = `<i data-lucide="${show ? 'eye-off' : 'eye'}" class="w-4 h-4"></i>`;
-        if (window.lucide) lucide.createIcons();
+        if (window.lucide) lucide.createIcons({ nodes: [passwordToggle] });
       };
       document.getElementById('page-login-form').onsubmit = async e => {
         e.preventDefault();
@@ -2401,7 +2501,7 @@
       const button = document.getElementById('theme-toggle-btn');
       if (button) {
         button.innerHTML = selected === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span class="hidden sm:inline">Day</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span class="hidden sm:inline">Night</span>';
-        if (window.lucide) lucide.createIcons();
+        if (window.lucide) lucide.createIcons({ nodes: [button] });
       }
       updateChartTheme(selected);
       if (animate) window.setTimeout(() => document.documentElement.classList.remove('fiber-theme-transition'), 650);
@@ -2824,7 +2924,36 @@
 
       if (shellMounted) {
         // Persistent shell mode: never tear down <header> or <aside> on tab/filter/sync updates.
+        const activeTab = state.activeTab;
+        const previousTab = lastRenderedTab;
+        const switchingTab = Boolean(previousTab && previousTab !== activeTab);
+        if (switchingTab) {
+          tabScrollPositions.set(previousTab, Math.max(0, Math.round(window.scrollY || 0)));
+          if (previousTab !== 'dashboard') {
+            const cachedPrev = tabPanelCache.get(previousTab);
+            if (cachedPrev) {
+              cachedPrev.nodes = Array.from(existingMain.childNodes);
+            }
+          }
+        }
         updateShellChrome(u, openPunch, todoCount);
+
+        const cacheableTab = activeTab !== 'dashboard';
+        const nextCacheKey = cacheableTab ? tabCacheKey(activeTab, canCreateJob, canManageUsers, canManageShifts) : '';
+        const cachedEntry = cacheableTab && options.fromTabSwitch ? tabPanelCache.get(activeTab) : null;
+        if (cachedEntry && cachedEntry.key === nextCacheKey && cachedEntry.nodes && cachedEntry.nodes.length) {
+          // Restore the cached DOM nodes for this tab without rebuilding or re-scanning icons.
+          existingMain.replaceChildren(...cachedEntry.nodes);
+          lastRenderedTab = activeTab;
+          persistViewState();
+          const savedScroll = pendingViewScrollRestore !== null
+            ? pendingViewScrollRestore
+            : (tabScrollPositions.get(activeTab) || 0);
+          pendingViewScrollRestore = null;
+          requestAnimationFrame(() => window.scrollTo({ top: savedScroll, behavior: 'auto' }));
+          return;
+        }
+
         if (preserveDashboardCharts) {
           const nextMain = document.createElement('div');
           nextMain.innerHTML = mainMarkup;
@@ -2840,12 +2969,20 @@
         }
         if (window.lucide) lucide.createIcons({ nodes: [existingMain] });
         bindEvents();
-        if (state.activeTab === 'dashboard') initDashboardCharts({ animate: !preserveDashboardCharts });
+        if (cacheableTab) {
+          tabPanelCache.set(activeTab, { key: nextCacheKey, nodes: Array.from(existingMain.childNodes) });
+        }
+        lastRenderedTab = activeTab;
+        if (activeTab !== 'dashboard') hasAnimatedDashboardKpis = false;
+        if (activeTab === 'dashboard') initDashboardCharts({ animate: !preserveDashboardCharts });
         persistViewState();
         if (pendingViewScrollRestore !== null) {
           const y = pendingViewScrollRestore;
           pendingViewScrollRestore = null;
           requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }));
+        } else if (switchingTab) {
+          const targetY = tabScrollPositions.get(activeTab) || 0;
+          requestAnimationFrame(() => window.scrollTo({ top: targetY, behavior: 'auto' }));
         }
         return;
       }
@@ -2906,6 +3043,7 @@
             <button type="button" id="sidebar-collapse-toggle" class="fiber-sidebar-collapse" title="Collapse sidebar" aria-label="Collapse sidebar"><i data-lucide="panel-left-close" class="w-4 h-4"></i></button>
           </div>
           <nav class="fiber-app-nav custom-scroll" aria-label="Main navigation">
+            <span class="fiber-sidebar-pill" aria-hidden="true"></span>
             ${navGroups.map(group => `
               <section class="fiber-nav-group">
                 <h2 class="fiber-sidebar-section-label">${group.label}</h2>
@@ -2941,11 +3079,21 @@
 
       app.innerHTML = pageMarkup;
       app.dataset.shellSignature = shellSignature;
+      clearTabPanelCache();
+      lastRenderedTab = state.activeTab;
 
       applyTheme(getTheme(), false);
       if (window.lucide) lucide.createIcons();
       bindEvents();
+      const mountedMain = document.getElementById('fiber-main-content');
+      if (mountedMain && state.activeTab !== 'dashboard') {
+        tabPanelCache.set(state.activeTab, {
+          key: tabCacheKey(state.activeTab, canCreateJob, canManageUsers, canManageShifts),
+          nodes: Array.from(mountedMain.childNodes)
+        });
+      }
       if (state.activeTab === 'dashboard') initDashboardCharts({ animate: true });
+      requestAnimationFrame(() => syncSidebarActivePill({ immediate: true }));
       persistViewState();
       if (pendingViewScrollRestore !== null) {
         const y = pendingViewScrollRestore;
@@ -4166,6 +4314,41 @@ function openGuidelineForm(id = null) {
         `;
       }
 
+      const sparkDays = Array.from({ length: 8 }, (_, i) => isoDaysOffset(-(7 - i)));
+      const sparkDayKeys = sparkDays;
+      const jobCreatedCounts = sparkDayKeys.map(d => jobs.filter(j => String(j.createdAt || '').slice(0, 10) <= d).length);
+      const deliveredEvents = getJobDeliveryEvents();
+      const deliveredCounts = sparkDayKeys.map(d => deliveredEvents.filter(e => e.deliveryDate && e.deliveryDate <= d).length);
+      const activityEvents = Array.isArray(state.activityLogs) ? state.activityLogs : [];
+      const completionTrend = sparkDayKeys.map(d => activityEvents.filter(l => l.action === 'Task Completed' && String(l.timestamp || '').slice(0, 10) <= d).length);
+      const doubtTrend = sparkDayKeys.map(d => activityEvents.filter(l => /doubt|query/i.test(`${l.action || ''} ${l.newValue || ''}`) && String(l.timestamp || '').slice(0, 10) === d).length);
+      const buildSmoothPath = (vals, minTop = 10, height = 44) => {
+        const clean = vals.map(v => Number(v) || 0);
+        const max = Math.max(...clean, 1);
+        const min = Math.min(...clean);
+        const span = Math.max(max - min, max > 0 ? max : 1);
+        const pts = clean.map((v, idx) => {
+          const x = (idx / Math.max(clean.length - 1, 1)) * 200;
+          const ratio = span === 0 ? 0.35 : (v - min) / span;
+          const y = (minTop + height) - (0.15 + ratio * 0.85) * height;
+          return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+        });
+        let d = `M${pts[0][0]},${pts[0][1]}`;
+        for (let i = 1; i < pts.length; i++) {
+          const [px, py] = pts[i - 1];
+          const [cx, cy] = pts[i];
+          const mx = Number(((px + cx) / 2).toFixed(1));
+          d += ` C${mx},${py} ${mx},${cy} ${cx},${cy}`;
+        }
+        return d;
+      };
+      const kpiWaveMarkup = (vals, tone) => {
+        const linePath = buildSmoothPath(vals, 8, 42);
+        const backPath = buildSmoothPath(vals.map((v, idx) => v * (0.72 + (idx / 14) * 0.14) + (idx % 2 === 0 ? 0.15 : 0)), 14, 38);
+        return `<span class="fiber-kpi-wave fiber-kpi-wave--${tone}" aria-hidden="true"><svg viewBox="0 0 200 60" preserveAspectRatio="none"><path d="${backPath} L200,60 L0,60 Z" fill="var(--kpi-w1)"></path><path d="${linePath} L200,60 L0,60 Z" fill="var(--kpi-w2)"></path><path d="${linePath}" fill="none" stroke="var(--kpi-stroke)" stroke-width="2" stroke-linecap="round"></path></svg></span>`;
+      };
+      const kpiStaticClass = hasAnimatedDashboardKpis ? ' is-static' : '';
+
       const selectedMode = modes.find(mode => mode.id === state.dashboardMode);
       return `
         <div class="fiber-monitoring space-y-5 sm:space-y-6 min-w-0">
@@ -4175,10 +4358,10 @@ function openGuidelineForm(id = null) {
           </div>
 
           <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
-            <button type="button" id="monitor-total-jobs" class="fiber-kpi-card text-left rounded-2xl border border-blue-100 bg-gradient-to-br from-white to-blue-50 p-4 sm:p-5 cursor-pointer hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-blue-400 transition"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Total Jobs</span><span class="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center"><i data-lucide="briefcase-business" class="w-4 h-4"></i></span></div><p data-monitor-total-jobs-value class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${totalJobs}</p><p class="text-[10px] text-slate-500 mt-1">Click to view all projects</p></button>
-            <button type="button" id="monitor-delivered-jobs" class="fiber-kpi-card text-left rounded-2xl border border-emerald-100 bg-gradient-to-br from-white to-emerald-50 p-4 sm:p-5 cursor-pointer hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-emerald-400 transition"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Delivered Jobs</span><span class="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center"><i data-lucide="package-check" class="w-4 h-4"></i></span></div><p data-monitor-delivered-jobs-value class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${deliveredJobs}</p><p data-monitor-delivered-jobs-detail class="text-[10px] text-slate-500 mt-1">${totalJobs ? Math.round(deliveredJobs / totalJobs * 100) : 0}% · Click to view delivered jobs</p></button>
-            <button type="button" id="monitor-completed-tasks" class="fiber-kpi-card text-left rounded-2xl border border-violet-100 bg-gradient-to-br from-white to-violet-50 p-4 sm:p-5 cursor-pointer hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-violet-400 transition"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Task Completion</span><span class="w-8 h-8 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center"><i data-lucide="chart-no-axes-combined" class="w-4 h-4"></i></span></div><p data-monitor-completion-value class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${completionPct}%</p><p data-monitor-completion-detail class="text-[10px] text-slate-500 mt-1">${completedTasks.toLocaleString()} of ${totalTasks.toLocaleString()} · Click to view</p></button>
-            <button type="button" id="monitor-open-doubts" aria-label="Open ${doubtTasks} doubt and query tasks" class="fiber-kpi-card text-left rounded-2xl border border-amber-100 bg-gradient-to-br from-white to-amber-50 p-4 sm:p-5 cursor-pointer hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-amber-400 transition"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Open Doubts / Queries</span><span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center"><i data-lucide="message-circle-warning" class="w-4 h-4"></i></span></div><p data-monitor-doubts-value class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${doubtTasks}</p><p class="text-[10px] text-slate-500 mt-1">Click to open the matching tasks <i data-lucide="arrow-up-right" class="inline w-3 h-3"></i></p></button>
+            <button type="button" id="monitor-total-jobs" class="fiber-kpi-card${kpiStaticClass} text-left rounded-2xl border border-blue-100 bg-gradient-to-br from-white to-blue-50 p-4 sm:p-5 cursor-pointer hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-blue-400 transition">${kpiWaveMarkup(jobCreatedCounts, 'blue')}<div class="fiber-kpi-content"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Total Jobs</span><span class="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center"><i data-lucide="briefcase-business" class="w-4 h-4"></i></span></div><p data-monitor-total-jobs-value data-kpi-target="${totalJobs}" data-kpi-suffix="" class="fiber-kpi-num text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${totalJobs}</p><p class="text-[10px] text-slate-500 mt-1">Click to view all projects</p></div></button>
+            <button type="button" id="monitor-delivered-jobs" class="fiber-kpi-card${kpiStaticClass} text-left rounded-2xl border border-emerald-100 bg-gradient-to-br from-white to-emerald-50 p-4 sm:p-5 cursor-pointer hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-emerald-400 transition">${kpiWaveMarkup(deliveredCounts, 'emerald')}<div class="fiber-kpi-content"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Delivered Jobs</span><span class="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center"><i data-lucide="package-check" class="w-4 h-4"></i></span></div><p data-monitor-delivered-jobs-value data-kpi-target="${deliveredJobs}" data-kpi-suffix="" class="fiber-kpi-num text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${deliveredJobs}</p><p data-monitor-delivered-jobs-detail class="text-[10px] text-slate-500 mt-1">${totalJobs ? Math.round(deliveredJobs / totalJobs * 100) : 0}% · Click to view delivered jobs</p></div></button>
+            <button type="button" id="monitor-completed-tasks" class="fiber-kpi-card${kpiStaticClass} text-left rounded-2xl border border-violet-100 bg-gradient-to-br from-white to-violet-50 p-4 sm:p-5 cursor-pointer hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-violet-400 transition">${kpiWaveMarkup(completionTrend, 'violet')}<div class="fiber-kpi-content"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Task Completion</span><span class="w-8 h-8 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center"><i data-lucide="chart-no-axes-combined" class="w-4 h-4"></i></span></div><p data-monitor-completion-value data-kpi-target="${completionPct}" data-kpi-suffix="%" class="fiber-kpi-num text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${completionPct}%</p><p data-monitor-completion-detail class="text-[10px] text-slate-500 mt-1">${completedTasks.toLocaleString()} of ${totalTasks.toLocaleString()} · Click to view</p></div></button>
+            <button type="button" id="monitor-open-doubts" aria-label="Open ${doubtTasks} doubt and query tasks" class="fiber-kpi-card${kpiStaticClass} text-left rounded-2xl border border-amber-100 bg-gradient-to-br from-white to-amber-50 p-4 sm:p-5 cursor-pointer hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-amber-400 transition">${kpiWaveMarkup(doubtTrend.some(v => v > 0) ? doubtTrend : [0, doubtTasks], 'amber')}<div class="fiber-kpi-content"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Open Doubts / Queries</span><span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center"><i data-lucide="message-circle-warning" class="w-4 h-4"></i></span></div><p data-monitor-doubts-value data-kpi-target="${doubtTasks}" data-kpi-suffix="" class="fiber-kpi-num text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${doubtTasks}</p><p class="text-[10px] text-slate-500 mt-1">Click to open the matching tasks <i data-lucide="arrow-up-right" class="inline w-3 h-3"></i></p></div></button>
           </div>
 
           <div class="fiber-monitor-tabs flex items-center gap-1.5 overflow-x-auto custom-scroll p-1.5 bg-white border border-slate-200 rounded-2xl shadow-sm w-full">
@@ -4189,6 +4372,61 @@ function openGuidelineForm(id = null) {
           <p class="text-[10px] text-slate-400 text-right">Charts reflect synchronized workspace data and permanent activity history. Period comparisons use recorded events; planned-versus-actual counts use saved forecast entries and delivery history.</p>
         </div>
       `;
+    }
+
+    function syncSidebarActivePill({ immediate = false } = {}) {
+      const nav = document.querySelector('.fiber-sidebar .fiber-app-nav');
+      const pill = nav?.querySelector('.fiber-sidebar-pill');
+      if (!nav || !pill) return;
+      const activeLink = nav.querySelector('.fiber-sidebar-link.is-active');
+      if (!activeLink || !activeLink.offsetWidth || !activeLink.offsetHeight) {
+        pill.classList.remove('is-ready');
+        nav.removeAttribute('data-pill-ready');
+        return;
+      }
+      const navRect = nav.getBoundingClientRect();
+      const linkRect = activeLink.getBoundingClientRect();
+      const x = Math.round(linkRect.left - navRect.left + nav.scrollLeft);
+      const y = Math.round(linkRect.top - navRect.top + nav.scrollTop);
+      const w = Math.round(linkRect.width);
+      const h = Math.round(linkRect.height);
+      const applyPosition = () => {
+        pill.style.width = `${w}px`;
+        pill.style.height = `${h}px`;
+        pill.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        pill.classList.add('is-ready');
+        nav.setAttribute('data-pill-ready', 'true');
+      };
+      if (immediate || !pill.classList.contains('is-ready')) {
+        const prevTransition = pill.style.transition;
+        pill.style.transition = 'none';
+        applyPosition();
+        void pill.offsetWidth;
+        pill.style.transition = prevTransition;
+      } else {
+        applyPosition();
+      }
+    }
+
+    let hasAnimatedDashboardKpis = false;
+    function animateKpiCounters(animate) {
+      if (!animate || hasAnimatedDashboardKpis) return;
+      const nodes = Array.from(document.querySelectorAll('.fiber-monitoring [data-kpi-target]'));
+      if (!nodes.length) return;
+      hasAnimatedDashboardKpis = true;
+      const duration = 560;
+      const start = performance.now();
+      const tick = now => {
+        const t = Math.min(1, (now - start) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        for (const el of nodes) {
+          const target = Number(el.dataset.kpiTarget || 0);
+          const suffix = el.dataset.kpiSuffix || '';
+          el.textContent = `${Math.round(target * eased)}${suffix}`;
+        }
+        if (t < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
     }
 
     function initDashboardCharts({ animate = true } = {}) {
@@ -4209,6 +4447,7 @@ function openGuidelineForm(id = null) {
       // them with update('none'), so animation never restarts on background sync.
       const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const animateCharts = Boolean(animate && !reduceMotion);
+      animateKpiCounters(animateCharts);
       const palette = { blue: '#3b82f6', green: '#10b981', amber: '#f59e0b', violet: '#8b5cf6', rose: '#f43f5e', slate: '#94a3b8', cyan: '#06b6d4', indigo: '#6366f1' };
       const themeGridColor = getTheme() === 'dark' ? 'rgba(148,163,184,.16)' : 'rgba(100,116,139,.12)';
       const themeTextColor = getTheme() === 'dark' ? '#b7c6da' : '#64748b';
@@ -4615,7 +4854,7 @@ function openGuidelineForm(id = null) {
 
     function renderCalendarLegend() {
       return `<div class="fiber-calendar-legend flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] sm:text-xs">
-        <span class="inline-flex items-center gap-1.5"><span class="fiber-calendar-legend-swatch holiday"></span>Holiday · every Sunday and 1st/3rd Saturday (work permitted)</span>
+        <span class="inline-flex items-center gap-1.5"><span class="fiber-calendar-legend-swatch holiday" aria-hidden="true">7</span>Holiday · red date (Sunday &amp; 1st/3rd Saturday, work permitted)</span>
         <span class="inline-flex items-center gap-1.5"><span class="fiber-calendar-legend-swatch target"></span>Daily target</span>
         <span class="inline-flex items-center gap-1.5"><span class="fiber-calendar-legend-swatch delivered"></span>Delivered</span>
         <span class="inline-flex items-center gap-1.5"><span class="fiber-calendar-legend-swatch due"></span>Delivery commitment</span>
@@ -4647,9 +4886,8 @@ function openGuidelineForm(id = null) {
     }
 
     function getMonthDueJobs(monthKey) {
-      // Delivery commitments are based on the job's due date, not its current status.
-      // Keep completed jobs visible too: the calendar represents committed deadlines.
-      return state.jobs.filter(job => /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate.slice(0, 7) === monthKey);
+      // Exclude Delivered jobs so completed deliveries stop appearing as pending due items.
+      return state.jobs.filter(job => job.status !== 'Delivered' && /^\d{4}-\d{2}-\d{2}$/.test(job.dueDate || '') && job.dueDate.slice(0, 7) === monthKey);
     }
 
     // Backward-compatible alias for older callers while all calendar views use commitments.
@@ -4669,7 +4907,7 @@ function openGuidelineForm(id = null) {
       const cellPadding = compact ? 'p-1' : 'p-1.5 sm:p-2';
       return `
         <div class="fiber-calendar-grid grid grid-cols-7 gap-1 ${compact ? 'fiber-calendar-compact' : ''}">
-          ${headings.map((label, index) => `<div class="text-center text-[9px] sm:text-[10px] font-bold uppercase tracking-wide py-1 ${index === 6 ? 'text-rose-600 dark:text-rose-300' : 'text-slate-500 dark:text-slate-400'}">${label}</div>`).join('')}
+          ${headings.map((label, index) => `<div class="text-center text-[9px] sm:text-[10px] font-bold uppercase tracking-wide py-1 ${index === 6 ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'}">${label}</div>`).join('')}
           ${days.map(day => {
             const dayDeliveries = ['delivered', 'ongoing', 'count'].includes(mode) ? deliveries.filter(event => event.deliveryDate === day.key) : [];
             const dayDue = ['delivered', 'ongoing', 'count', 'planned'].includes(mode) ? dueJobs.filter(job => job.dueDate === day.key) : [];
@@ -4695,7 +4933,7 @@ function openGuidelineForm(id = null) {
             const moreCount = Math.max(0, dayDeliveries.length - eventLimit) + Math.max(0, dayDue.length - eventLimit) + Math.max(0, dayPlanned.length - eventLimit);
             const dateLabel = `${formatCalendarDay(day.key)}${holidayLabel ? ` · ${holidayLabel} (work permitted)` : ''}`;
             return `<button type="button" data-calendar-day="${day.key}" data-calendar-mode="${mode}" title="${esc(dateLabel)}" aria-label="${esc(dateLabel)}" class="fiber-calendar-day ${cellHeight} ${cellPadding} min-w-0 text-left rounded-lg border transition ${holiday}${dim}${today}">
-              <div class="flex items-center justify-between gap-1"><span class="fiber-calendar-day-number text-xs font-bold">${day.day}</span><span class="flex items-center gap-1">${holidayLabel ? '<span class="fiber-calendar-holiday-mark" aria-label="Holiday">H</span>' : ''}${count ? `<span class="fiber-calendar-count">${count}</span>` : ''}</span></div>
+              <div class="flex items-center justify-between gap-1"><span class="fiber-calendar-day-number text-xs font-bold">${day.day}</span>${count ? `<span class="fiber-calendar-count">${count}</span>` : ''}</div>
               ${dailyTarget > 0 ? `<div class="fiber-calendar-day-target" title="Daily allocation from weekly target">${compact ? 'Tgt' : 'Target'} ${dailyTarget}</div>` : ''}
               <div class="fiber-calendar-events mt-1 space-y-0.5 text-[8px] sm:text-[9px] leading-tight">${eventLabels}</div>
               ${moreCount ? `<span class="fiber-calendar-more">+${moreCount} more</span>` : ''}
@@ -4733,10 +4971,10 @@ function openGuidelineForm(id = null) {
       const unscheduled = deliveries.filter(event => event.unscheduled).length;
       const riskJobs = state.jobs.filter(job => ['Overdue','High','Medium'].includes(riskForJob(job)));
       return `<section class="space-y-5 min-w-0">
-        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-600">Delivery operations</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Delivery Calendar</h2><p class="text-sm font-semibold text-blue-700 dark:text-blue-300">${esc(formatMonthLabel(monthKey))}</p><p class="text-sm text-slate-500 dark:text-slate-400">Delivery commitments and completed delivery history. Weeks run Monday through Sunday.</p></div><div class="flex items-center gap-2"><button data-calendar-nav="-1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Previous</button><button data-calendar-nav="0" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Today</button><button data-calendar-nav="1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Next</button></div></div>
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3"><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">Delivered jobs</p><p class="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">${deliveries.length}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">On time</p><p class="text-2xl font-bold text-emerald-600 mt-1">${onTime}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">Overdue</p><p class="text-2xl font-bold text-rose-600 mt-1">${overdue}</p></div><div class="fiber-data-panel rounded-xl border p-4"><p class="text-xs text-slate-500">No due date at delivery</p><p class="text-2xl font-bold text-slate-700 dark:text-slate-200 mt-1">${unscheduled}</p></div></div>
-        ${riskJobs.length ? `<section class="fiber-data-panel rounded-2xl border p-4 space-y-3"><div><h3 class="font-bold text-slate-900">Overdue & Delivery Risk</h3><p class="text-xs text-slate-500">Open jobs past due or approaching their deadlines with incomplete work.</p></div><div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">${riskJobs.map(job=>`<div class="rounded-xl border p-3 flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-xs font-bold">${esc(job.projectNumber)}</p><p class="text-[11px] text-slate-500">${esc(job.cityName)}, ${esc(job.state)} · Due ${esc(job.dueDate)}</p></div><span class="text-[10px] font-bold px-2 py-1 rounded-full ${riskForJob(job)==='Overdue'?'bg-rose-100 text-rose-700':riskForJob(job)==='High'?'bg-orange-100 text-orange-700':'bg-amber-100 text-amber-700'}">${riskForJob(job)==='Overdue'?'Overdue':`${riskForJob(job)} Risk`}</span><button type="button" data-calendar-open-job="${esc(job.id)}" class="text-xs text-blue-700 font-semibold">Open</button></div>`).join('')}</div></section>` : ''}${renderCalendarLegend()}<section class="fiber-data-panel rounded-2xl border p-3 sm:p-5"><div class="flex items-center justify-between gap-3 mb-4"><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(monthKey))}</h3><span class="text-xs text-slate-500">${deliveries.length} deliveries</span></div>${renderCalendarMonthGrid(monthKey, 'delivered')}</section>
-        <section class="fiber-data-panel rounded-2xl border overflow-hidden"><div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700"><h3 class="font-bold text-slate-900 dark:text-slate-100">Delivery records</h3><p class="text-xs text-slate-500">Only jobs currently marked Delivered appear here. If a job is reopened or moved to another status, it is removed from live delivery totals; its previous status transitions remain available in Activity Logs. Task completion and job status Completed do not count as delivery.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[700px] text-xs"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Performance</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="divide-y divide-slate-100 dark:divide-slate-800">${deliveries.map(event => `<tr><td class="p-3">${esc(formatDT(event.timestamp))}</td><td class="p-3 font-semibold">${esc(event.projectNumber)}</td><td class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td class="p-3">${esc(event.employee)}</td><td class="p-3">${event.jobId ? `<button data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 font-semibold">Open</button>` : 'Historical job'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-8 text-center text-slate-500">No jobs were delivered in this month.</td></tr>'}</tbody></table></div></section>
+        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-600 dark:text-emerald-400">Delivery operations</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Delivery Calendar</h2><p class="text-sm font-semibold text-blue-700 dark:text-blue-300">${esc(formatMonthLabel(monthKey))}</p><p class="text-sm text-slate-500 dark:text-slate-400">Open due commitments and completed delivery history. Weeks run Monday through Sunday.</p></div><div class="flex items-center gap-2"><button data-calendar-nav="-1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Previous</button><button data-calendar-nav="0" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Today</button><button data-calendar-nav="1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Next</button></div></div>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3"><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">Delivered jobs</p><p class="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">${deliveries.length}</p></div><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">On time</p><p class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">${onTime}</p></div><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">Overdue</p><p class="text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1">${overdue}</p></div><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">No due date at delivery</p><p class="text-2xl font-bold text-slate-700 dark:text-slate-200 mt-1">${unscheduled}</p></div></div>
+        ${riskJobs.length ? `<section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl p-4 space-y-3"><div><h3 class="font-bold text-slate-900 dark:text-slate-100">Overdue & Delivery Risk</h3><p class="text-xs text-slate-500 dark:text-slate-400">Open jobs past due or approaching their deadlines with incomplete work.</p></div><div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">${riskJobs.map(job=>`<div class="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-3 flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-xs font-bold text-slate-900 dark:text-slate-100">${esc(job.projectNumber)}</p><p class="text-[11px] text-slate-500 dark:text-slate-400">${esc(job.cityName)}, ${esc(job.state)} · Due ${esc(job.dueDate)}</p></div><span class="shrink-0 text-[10px] font-bold px-2 py-1 rounded-full ${riskForJob(job)==='Overdue'?'bg-rose-100 text-rose-700':riskForJob(job)==='High'?'bg-orange-100 text-orange-700':'bg-amber-100 text-amber-700'}">${riskForJob(job)==='Overdue'?'Overdue':`${riskForJob(job)} Risk`}</span><button type="button" data-calendar-open-job="${esc(job.id)}" class="shrink-0 text-xs text-blue-700 dark:text-blue-300 font-semibold">Open</button></div>`).join('')}</div></section>` : ''}${renderCalendarLegend()}<section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl p-3 sm:p-5"><div class="flex items-center justify-between gap-3 mb-4"><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(monthKey))}</h3><span class="text-xs text-slate-500 dark:text-slate-400">${deliveries.length} deliveries</span></div>${renderCalendarMonthGrid(monthKey, 'delivered')}</section>
+        <section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl overflow-hidden"><div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700"><h3 class="font-bold text-slate-900 dark:text-slate-100">Delivery records</h3><p class="text-xs text-slate-500 dark:text-slate-400">Only jobs currently marked Delivered appear here. If a job is reopened or moved to another status, it is removed from live delivery totals; its previous status transitions remain available in Activity Logs. Task completion and job status Completed do not count as delivery.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[700px] text-xs text-slate-700 dark:text-slate-200"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Performance</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">${deliveries.map(event => `<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60"><td class="p-3">${esc(formatDT(event.timestamp))}</td><td class="p-3 font-semibold text-slate-900 dark:text-slate-100">${esc(event.projectNumber)}</td><td class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td class="p-3">${esc(event.employee)}</td><td class="p-3">${event.jobId ? `<button data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 dark:text-blue-300 font-semibold">Open</button>` : 'Historical job'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-8 text-center text-slate-500 dark:text-slate-400">No jobs were delivered in this month.</td></tr>'}</tbody></table></div></section>
       </section>`;
     }
 
@@ -4802,13 +5040,13 @@ function openGuidelineForm(id = null) {
       const deliveredCurrent = getMonthEvents(current).length;
       const dueUpcoming = getMonthDueJobs(upcoming).length;
       const plannedCount = Number(plan.monthlyTarget || 0);
-      return `<section class="fiber-forecast-page space-y-5 min-w-0"><div class="fiber-forecast-heading"><p class="text-[10px] font-bold uppercase tracking-[.18em] text-blue-600">Production planning</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Forecast & Planning</h2><p class="text-sm text-slate-500 dark:text-slate-400">Monthly job volumes and numeric delivery targets. Job names are intentionally hidden in this view.</p></div>
-        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-previous rounded-2xl border p-3 sm:p-4 space-y-3"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-emerald-600">Previous month · historical</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(previous))}</h3><p class="text-xs text-slate-500">Monthly totals only</p></div><span class="px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">Historical</span></div><div class="grid grid-cols-2 gap-3"><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900 p-4"><p class="text-xs text-emerald-700 dark:text-emerald-300">Delivered jobs</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100">${deliveredPrevious}</p></div><div class="fiber-forecast-metric rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900 p-4"><p class="text-xs text-amber-700 dark:text-amber-300">Jobs with due commitments</p><p class="text-3xl font-bold text-amber-900 dark:text-amber-100">${duePrevious}</p></div></div>${renderCalendarMonthGrid(previous, 'count', null, true)}<p class="text-xs text-slate-500">Daily cells show counts only; no job names are displayed.</p></section>
-        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-current rounded-2xl border p-3 sm:p-4 space-y-3"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-amber-600">This month · live workload</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(current))}</h3><p class="text-xs text-slate-500">Monthly totals only</p></div><span class="px-3 py-1.5 rounded-full bg-amber-100 text-amber-700 text-xs font-bold">Current month</span></div><div class="grid grid-cols-2 gap-3"><div class="fiber-forecast-metric rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900 p-4"><p class="text-xs text-amber-700 dark:text-amber-300">Jobs with due commitments</p><p class="text-3xl font-bold text-amber-900 dark:text-amber-100">${dueCurrent}</p></div><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900 p-4"><p class="text-xs text-emerald-700 dark:text-emerald-300">Delivered jobs</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100">${deliveredCurrent}</p></div></div>${renderCalendarMonthGrid(current, 'count', null, true)}<p class="text-xs text-slate-500">Daily cells show the number of due commitments and deliveries only.</p></section>
-        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-upcoming rounded-2xl border p-3 sm:p-4 space-y-3"><div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-blue-600">Upcoming month · forecast</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(upcoming))}</h3><p class="text-xs text-slate-500">Job volume and weekly numeric targets</p></div><span class="text-xs text-slate-500">${dueUpcoming} jobs currently due this month</span></div>
-          <div class="fiber-forecast-metrics grid grid-cols-2 xl:grid-cols-3 gap-3"><div class="fiber-forecast-metric rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 p-3"><p class="text-xs text-blue-700 dark:text-blue-300">Monthly job target</p><p class="text-3xl font-bold text-blue-900 dark:text-blue-100">${plannedCount}</p></div><div class="fiber-forecast-metric rounded-xl bg-slate-50 dark:bg-slate-800 border p-3"><p class="text-xs text-slate-500">Weekly targets total</p><p class="text-3xl font-bold text-slate-900 dark:text-slate-100">${weeklyTotal}</p></div><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900 p-3"><p class="text-xs text-emerald-700 dark:text-emerald-300">Jobs with due commitments</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100">${dueUpcoming}</p></div></div>
-          <div class="grid grid-cols-1 xl:grid-cols-12 gap-5"><div class="xl:col-span-8 space-y-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">Monthly count calendar</h4>${renderCalendarMonthGrid(upcoming, 'planned', plan, true)}<p class="text-xs text-slate-500">Calendar cells show numeric planned allocations only. No individual job names are shown.</p></div><div class="xl:col-span-4 space-y-3"><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100">Monthly job target</h4>${manager ? `<label class="block text-xs text-slate-500 mt-2 mb-1">Total jobs planned</label><input data-forecast-monthly-target="${upcoming}" type="number" min="0" max="50000" value="${plan.monthlyTarget}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-semibold" />` : `<p class="text-3xl font-bold mt-2">${plan.monthlyTarget}</p>`}</div><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100 mb-2">Weekly job targets</h4><div class="space-y-3">${weekStarts.map((weekStart, index) => { const end = addDaysToKey(weekStart, 6); const count = weeklyTargets.get(weekStart) || 0; return `<div class="border-t border-slate-100 dark:border-slate-800 pt-2 flex items-center justify-between gap-2"><div><p class="text-xs font-semibold text-slate-800 dark:text-slate-200">Week ${index + 1}</p><p class="text-[10px] text-slate-500">${weekStart.slice(5)} – ${end.slice(5)}</p></div>${manager ? `<input data-forecast-week-target="${weekStart}" data-forecast-month="${upcoming}" type="number" min="0" max="10000" value="${count}" aria-label="Week ${index + 1} target" class="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-sm text-right" />` : `<strong class="text-lg">${count}</strong>`}</div>`; }).join('')}</div></div></div></div>
-          ${weeklyTotal > plan.monthlyTarget && plan.monthlyTarget > 0 ? '<p class="text-xs font-semibold text-rose-600">Weekly target total exceeds the monthly target. Review the allocation.</p>' : ''}<p class="text-[10px] text-slate-400">${plan.updatedAt ? `Last updated by ${esc(plan.updatedBy || 'Manager')} · ${esc(formatDT(plan.updatedAt))}` : 'Forecast not saved yet.'}</p>
+      return `<section class="fiber-forecast-page space-y-5 min-w-0"><div class="fiber-forecast-heading"><p class="text-[10px] font-bold uppercase tracking-[.18em] text-blue-600 dark:text-blue-400">Production planning</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Forecast & Planning</h2><p class="text-sm text-slate-500 dark:text-slate-400">Monthly job volumes and numeric delivery targets. Job names are intentionally hidden in this view.</p></div>
+        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-previous bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">Previous month · historical</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(previous))}</h3><p class="text-xs text-slate-500 dark:text-slate-400">Monthly totals only</p></div><span class="px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">Historical</span></div><div class="grid grid-cols-2 gap-3"><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900 p-4"><p class="text-xs text-emerald-700 dark:text-emerald-300">Delivered jobs</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100">${deliveredPrevious}</p></div><div class="fiber-forecast-metric rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900 p-4"><p class="text-xs text-amber-700 dark:text-amber-300">Jobs with due commitments</p><p class="text-3xl font-bold text-amber-900 dark:text-amber-100">${duePrevious}</p></div></div>${renderCalendarMonthGrid(previous, 'count', null, true)}<p class="text-xs text-slate-500 dark:text-slate-400">Daily cells show counts only; no job names are displayed.</p></section>
+        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-current bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">This month · live workload</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(current))}</h3><p class="text-xs text-slate-500 dark:text-slate-400">Monthly totals only</p></div><span class="px-3 py-1.5 rounded-full bg-amber-100 text-amber-700 text-xs font-bold">Current month</span></div><div class="grid grid-cols-2 gap-3"><div class="fiber-forecast-metric rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900 p-4"><p class="text-xs text-amber-700 dark:text-amber-300">Jobs with due commitments</p><p class="text-3xl font-bold text-amber-900 dark:text-amber-100">${dueCurrent}</p></div><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900 p-4"><p class="text-xs text-emerald-700 dark:text-emerald-300">Delivered jobs</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100">${deliveredCurrent}</p></div></div>${renderCalendarMonthGrid(current, 'count', null, true)}<p class="text-xs text-slate-500 dark:text-slate-400">Daily cells show the number of due commitments and deliveries only.</p></section>
+        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-upcoming bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3"><div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-blue-600 dark:text-blue-400">Upcoming month · forecast</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(upcoming))}</h3><p class="text-xs text-slate-500 dark:text-slate-400">Job volume and weekly numeric targets</p></div><span class="text-xs text-slate-500 dark:text-slate-400">${dueUpcoming} jobs currently due this month</span></div>
+          <div class="fiber-forecast-metrics grid grid-cols-2 xl:grid-cols-3 gap-3"><div class="fiber-forecast-metric rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 p-3"><p class="text-xs text-blue-700 dark:text-blue-300">Monthly job target</p><p class="text-3xl font-bold text-blue-900 dark:text-blue-100">${plannedCount}</p></div><div class="fiber-forecast-metric rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3"><p class="text-xs text-slate-600 dark:text-slate-300">Weekly targets total</p><p class="text-3xl font-bold text-slate-900 dark:text-slate-100">${weeklyTotal}</p></div><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900 p-3"><p class="text-xs text-emerald-700 dark:text-emerald-300">Jobs with due commitments</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100">${dueUpcoming}</p></div></div>
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-5"><div class="xl:col-span-8 space-y-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">Monthly count calendar</h4>${renderCalendarMonthGrid(upcoming, 'planned', plan, true)}<p class="text-xs text-slate-500 dark:text-slate-400">Calendar cells show numeric planned allocations only. No individual job names are shown.</p></div><div class="xl:col-span-4 space-y-3"><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100">Monthly job target</h4>${manager ? `<label class="block text-xs text-slate-500 dark:text-slate-400 mt-2 mb-1">Total jobs planned</label><input data-forecast-monthly-target="${upcoming}" type="number" min="0" max="50000" value="${plan.monthlyTarget}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-semibold" />` : `<p class="text-3xl font-bold text-slate-900 dark:text-slate-100 mt-2">${plan.monthlyTarget}</p>`}</div><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100 mb-2">Weekly job targets</h4><div class="space-y-3">${weekStarts.map((weekStart, index) => { const end = addDaysToKey(weekStart, 6); const count = weeklyTargets.get(weekStart) || 0; return `<div class="border-t border-slate-200/80 dark:border-slate-800 pt-2 flex items-center justify-between gap-2"><div><p class="text-xs font-semibold text-slate-800 dark:text-slate-200">Week ${index + 1}</p><p class="text-[10px] text-slate-500 dark:text-slate-400">${weekStart.slice(5)} – ${end.slice(5)}</p></div>${manager ? `<input data-forecast-week-target="${weekStart}" data-forecast-month="${upcoming}" type="number" min="0" max="10000" value="${count}" aria-label="Week ${index + 1} target" class="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1.5 text-sm text-right" />` : `<strong class="text-lg text-slate-900 dark:text-slate-100">${count}</strong>`}</div>`; }).join('')}</div></div></div></div>
+          ${weeklyTotal > plan.monthlyTarget && plan.monthlyTarget > 0 ? '<p class="text-xs font-semibold text-rose-600 dark:text-rose-400">Weekly target total exceeds the monthly target. Review the allocation.</p>' : ''}<p class="text-[10px] text-slate-500 dark:text-slate-400">${plan.updatedAt ? `Last updated by ${esc(plan.updatedBy || 'Manager')} · ${esc(formatDT(plan.updatedAt))}` : 'Forecast not saved yet.'}</p>
         </section></section>`;
     }
 
@@ -5068,6 +5306,7 @@ function openGuidelineForm(id = null) {
           button.innerHTML = `<i data-lucide="${collapsed ? 'panel-left-open' : 'panel-left-close'}" class="w-4 h-4"></i>`;
           if (window.lucide) lucide.createIcons({ nodes: [button] });
         }
+        requestAnimationFrame(() => syncSidebarActivePill({ immediate: true }));
       });
       bindShellOnce('global-search-btn', openGlobalSearch);
       bindShellOnce('notification-center-btn', openNotificationCenter);
@@ -5118,9 +5357,10 @@ function openGuidelineForm(id = null) {
       document.querySelectorAll('[data-tab]').forEach(b => {
         b.onclick = () => {
           closeMobileNavigation();
+          if (state.activeTab === b.dataset.tab) return;
           state.activeTab = b.dataset.tab;
           saveState(false);
-          render();
+          render({ fromTabSwitch: true });
         };
       });
       document.querySelectorAll('[data-calendar-nav]').forEach(button => {
@@ -5175,9 +5415,10 @@ function openGuidelineForm(id = null) {
       const switchBtn = document.getElementById('switch-user-btn');
       if (switchBtn) switchBtn.onclick = () => {
         closeMobileNavigation();
+        if (state.activeTab === 'profile') return;
         state.activeTab = 'profile';
         saveState(false);
-        render();
+        render({ fromTabSwitch: true });
       };
       const themeBtn = document.getElementById('theme-toggle-btn');
       if (themeBtn) { applyTheme(getTheme(), false); themeBtn.onclick = () => applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); }
@@ -5411,7 +5652,11 @@ function openGuidelineForm(id = null) {
       document.getElementById('export-selected-monitoring-report')?.addEventListener('click', () => { const from=state.dashboardDateFrom||`${isoDaysOffset(0).slice(0,7)}-01`; const to=state.dashboardDateTo||isoDaysOffset(0); const logs=dateRangeActivity(from,to); const deliveries=getJobDeliveryEvents().filter(event=>event.deliveryDate>=from&&event.deliveryDate<=to); const eligible=deliveries.filter(event=>event.dueDate); const onTime=eligible.filter(event=>event.onTime).length; const workload=(state.users||[]).map(user=>{const tasks=(state.jobs||[]).flatMap(job=>job.tasks||[]).filter(task=>task.assignedTo===user.id);return [user.name,tasks.filter(task=>task.status!=='Completed'&&!task.archivedAt).length,tasks.filter(task=>task.status==='Completed').length,tasks.length];}); const planned=(state.forecastPlans||[]).filter(plan=>plan.month>=from.slice(0,7)&&plan.month<=to.slice(0,7)).reduce((sum,plan)=>sum+(plan.plannedJobs||[]).filter(job=>job.plannedDate>=from&&job.plannedDate<=to).length,0); downloadCSV(`fiberops-monitoring-${from}-to-${to}.csv`,['Report','Value'],[['Date range',`${from} to ${to}`],['Jobs created',logs.filter(log=>log.action==='Job Created').length],['Jobs delivered',deliveries.length],['Delivery performance',eligible.length?`${Math.round(onTime/eligible.length*100)}%`:'N/A'],['Tasks completed',logs.filter(log=>log.action==='Task Completed').length],['Planned jobs',planned],['Actual deliveries',deliveries.length],[],['Employee','Active Tasks','Completed Tasks','Total Assigned'],...workload]); });
 
       document.querySelectorAll('[data-dash-mode]').forEach(b => {
-        b.onclick = () => { state.dashboardMode = b.dataset.dashMode; render(); };
+        b.onclick = () => {
+          if (b.dataset.dashMode === state.dashboardMode) return;
+          state.dashboardMode = b.dataset.dashMode;
+          render();
+        };
       });
       document.getElementById('market-filter-state')?.addEventListener('change', event => { state.marketFilterState = event.target.value || 'All'; state.marketFilterCity = 'All'; render(); });
       document.getElementById('market-filter-city')?.addEventListener('change', event => { state.marketFilterCity = event.target.value || 'All'; render(); });

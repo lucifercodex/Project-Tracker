@@ -22,9 +22,9 @@ test('boot, setup, login and set-password screens opt out of the Horizon workspa
 test('Aurora login uses a full-width public root and responsive centered card', () => {
   assert.match(html, /#app\.fiber-public-page\s*\{[^}]*display:\s*block\s*!important;[^}]*grid-template-columns:\s*none\s*!important;[^}]*grid-template-rows:\s*none\s*!important;/s);
   assert.match(app, /class=\"fiber-aurora-login\"/);
-  assert.match(app, /class=\"fiber-aurora-card\"/);
-  assert.match(html, /\.fiber-aurora-card\s*\{[^}]*width:min\(100%,420px\)/s);
-  assert.match(html, /@media\(max-width:640px\)[\s\S]*?\.fiber-aurora-card/);
+  assert.match(app, /class=\"fiber-orbis-card\"/);
+  assert.match(html, /\.fiber-orbis-card\s*\{[^}]*width:\s*min\(100%,\s*880px\)/s);
+  assert.match(html, /@media\s*\(max-width:\s*820px\)[\s\S]*?\.fiber-orbis-card/);
 });
 
 test('Aurora login keeps Employee ID, password, show/hide and fluid input behavior on mobile', () => {
@@ -32,5 +32,5 @@ test('Aurora login keeps Employee ID, password, show/hide and fluid input behavi
   assert.match(app, /name=\"password\" type=\"password\" required autocomplete=\"current-password\"/);
   assert.match(app, /fiber-login-password-toggle/);
   assert.match(app, /fiber-aurora-input-wrap/);
-  assert.match(html, /\.fiber-aurora-input-wrap input\s*\{[^}]*width:100%[^}]*min-width:0/s);
+  assert.match(html, /\.fiber-aurora-input-wrap input\s*\{[^}]*width:\s*100%[^}]*min-width:\s*0/s);
 });

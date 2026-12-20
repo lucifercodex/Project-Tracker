@@ -13,9 +13,11 @@ test('day/night mode persists and animates theme changes', () => {
   assert.match(app, /theme-toggle-btn/);
   assert.match(html, /data-theme="dark"/);
   assert.match(html, /fiber-theme-transition/);
-  const configAt = html.indexOf("darkMode: ['selector', '[data-theme=\"dark\"]']");
+  const tailwindConfig = fs.readFileSync(path.join(root, 'public', 'tailwind-config.js'), 'utf8');
+  assert.match(tailwindConfig, /darkMode:\s*\['selector',\s*'\[data-theme="dark"\]'\]/);
   const tailwindAt = html.indexOf('https://cdn.tailwindcss.com/3.4.17');
-  assert.ok(configAt >= 0 && tailwindAt > configAt, 'Tailwind must bind dark: variants to FiberOps data-theme before CDN initialization');
+  const configAt = html.indexOf('/tailwind-config.js');
+  assert.ok(tailwindAt >= 0 && configAt > tailwindAt, 'tailwind-config.js must run after cdn.tailwindcss.com so the CDN does not overwrite window.tailwind.config');
 });
 test('employees can change their own password using the authenticated password API', () => {
   assert.match(app, /function openSelfPasswordModal\(/);
