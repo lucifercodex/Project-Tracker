@@ -19,6 +19,7 @@ const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const { validateForecastPlans } = require('./forecast-planning');
 const { cleanGuideline } = require('./guidelines');
 const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
+const { currentDeliveredJobLogs } = require('./public/calendar-utils');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
@@ -389,7 +390,7 @@ function validateIncomingState(db, incoming, actor) {
 
   const admin = actor.role === 'Admin';
   const manager = admin || actor.role === 'Moderator';
-  const jobFields = new Set(['id', 'state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'status', 'priority', 'createdBy', 'createdAt', 'archivedAt', 'tasks']);
+  const jobFields = new Set(['id', 'state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'status', 'priority', 'createdBy', 'createdAt', 'archivedAt', 'otpMissRemark', 'otpMissRemarkBy', 'otpMissRemarkAt', 'tasks']);
   const taskFields = new Set(['id', 'category', 'subgroup', 'name', 'status', 'filePath', 'note', 'updatedBy', 'updatedAt', 'locked', 'assignedTo', 'priority', 'archivedAt', 'dueDate', 'dependsOn']);
   const attendanceFields = new Set(['id', 'userId', 'userName', 'shift', 'date', 'punchIn', 'punchOut', 'workedHours', 'scheduledHours', 'overtimeHours', 'overtimeStartedAt', 'overtimeExtensionAcknowledgedAt']);
   const oldJobs = new Map(db.jobs.map(j => [j.id, j]));
@@ -404,6 +405,9 @@ function validateIncomingState(db, incoming, actor) {
     for (const field of ['state', 'cityName', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'outputFilePath', 'createdBy', 'createdAt']) {
       if (!safeString(job[field] || '', field === 'inputDataPath' || field === 'outputFilePath' ? 4000 : 200)) return `Invalid job field: ${field}.`;
     }
+    if (!safeString(job.otpMissRemark || '', 1000)) return 'OTP miss remark must be 1000 characters or fewer.';
+    if (!safeString(job.otpMissRemarkBy || '', 200)) return 'Invalid OTP miss remark author.';
+    if (job.otpMissRemarkAt !== undefined && job.otpMissRemarkAt !== null && job.otpMissRemarkAt !== '' && !Number.isFinite(Date.parse(job.otpMissRemarkAt))) return 'Invalid OTP miss remark timestamp.';
     const old = oldJobs.get(job.id);
     if (!old) {
       if (!manager) return 'Only Admin or Moderator can create jobs.';
@@ -415,6 +419,8 @@ function validateIncomingState(db, incoming, actor) {
       const protectedJobKeys = ['state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'createdBy', 'createdAt', 'archivedAt'];
       const metadataChanged = protectedJobKeys.some(k => !same(old[k], job[k]));
       if (metadataChanged && !manager) return 'Only Admin or Moderator can edit job details.';
+      const otpRemarkChanged = ['otpMissRemark', 'otpMissRemarkBy', 'otpMissRemarkAt'].some(k => (old[k] || '') !== (job[k] || ''));
+      if (otpRemarkChanged && !manager) return 'Only Admin or Moderator can add or edit OTP miss remarks.';
       if (old.projectNumber.toLowerCase() !== job.projectNumber.toLowerCase() && db.jobs.some(j => j.id !== job.id && j.projectNumber.toLowerCase() === job.projectNumber.toLowerCase())) return `Project number ${job.projectNumber} already exists.`;
       if (old.status !== job.status && (!manager || !JOB_STATUSES.has(job.status))) return 'Only Admin or Moderator can change job status.';
       const previousJobPriority = old.priority || 'Normal';
@@ -1346,6 +1352,69 @@ app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'
   appendActivity(db, req.auth.user, willArchive ? 'Job Archived' : 'Job Restored', job.projectNumber, 'Job', wasArchived ? 'Archived' : 'Active', willArchive ? 'Archived' : 'Active');
   db.revision += 1;
   await writeDB(db);
+  const next = publicState(db, req.auth.user);
+  emitStateSync(db);
+  res.json({ ok: true, state: next });
+}));
+
+function hasJobMissedOtp(db, job) {
+  if (!job) return false;
+  const isoDateRe = /^\d{4}-\d{2}-\d{2}$/;
+  if (job.status === 'Delivered') {
+    const deliveredLogs = currentDeliveredJobLogs(db.activityLogs || [], [job]);
+    const log = deliveredLogs[0];
+    if (!log) return false;
+    const dueMatch = String(log.note || '').match(/Due date at delivery:\s*(\d{4}-\d{2}-\d{2}|Unscheduled)/i);
+    const dueDate = dueMatch ? (dueMatch[1] === 'Unscheduled' ? '' : dueMatch[1]) : (job.dueDate || '');
+    if (!isoDateRe.test(dueDate)) return false;
+    const deliveryDate = appDateFor(new Date(log.timestamp));
+    return Boolean(deliveryDate && deliveryDate > dueDate);
+  }
+  const today = appDateFor(new Date());
+  return Boolean(isoDateRe.test(job.dueDate || '') && job.dueDate < today);
+}
+
+app.patch('/api/jobs/:id/otp-remark', requireAuth, requireRole('Admin', 'Moderator'), asyncRoute(async (req, res) => {
+  const db = req.auth.db;
+  const job = db.jobs.find(j => j.id === req.params.id);
+  if (!job) return res.status(404).json({ ok: false, error: 'Job not found.' });
+  const rawRemark = req.body && req.body.remark !== undefined ? req.body.remark : '';
+  if (typeof rawRemark !== 'string' || !safeString(rawRemark, 1000)) {
+    return res.status(400).json({ ok: false, error: 'OTP miss remark must be text of 1000 characters or fewer.' });
+  }
+  const remark = rawRemark.trim();
+  const previousRemark = String(job.otpMissRemark || '').trim();
+  if (remark && !hasJobMissedOtp(db, job) && !previousRemark) {
+    return res.status(400).json({ ok: false, error: 'This job has not missed its commitment (OTP) date.' });
+  }
+  if (remark === previousRemark) return res.json({ ok: true, state: publicState(db, req.auth.user) });
+
+  job.otpMissRemark = remark;
+  job.otpMissRemarkBy = remark ? req.auth.user.name : '';
+  job.otpMissRemarkAt = remark ? new Date().toISOString() : '';
+
+  appendActivity(
+    db,
+    req.auth.user,
+    'OTP Miss Remark Updated',
+    job.projectNumber,
+    'Job Level',
+    previousRemark ? 'Remark set' : 'No remark',
+    remark ? 'Remark saved' : 'Remark cleared',
+    '',
+    remark || 'OTP miss remark cleared.'
+  );
+  db.revision += 1;
+  try {
+    await writeDB(db);
+  } catch (error) {
+    const conflict = error.code === 'REVISION_CONFLICT';
+    return res.status(conflict ? 409 : 503).json({
+      ok: false,
+      error: conflict ? error.message : 'Unable to save OTP miss remark because storage is temporarily unavailable.',
+      ...(conflict ? { state: publicState(readDB(), req.auth.user) } : {})
+    });
+  }
   const next = publicState(db, req.auth.user);
   emitStateSync(db);
   res.json({ ok: true, state: next });

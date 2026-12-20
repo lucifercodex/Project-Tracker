@@ -526,6 +526,12 @@
     #app .fiber-job-card-meta strong { color:#334155; font-weight:650; overflow-wrap:anywhere; }
     #app .fiber-job-card-progress { background:#e2e8f0; }
     #app .fiber-job-card-empty { background:#fff; border-color:#dfe6ef; color:#64748b; }
+    #app .fiber-job-card.is-otp-miss { border-color:#fecdd3; box-shadow:0 6px 18px rgba(190,24,93,.07); }
+    #app .fiber-job-card.is-otp-miss:hover { border-color:#fb7185; }
+    #app .fiber-otp-miss-badge { background:#ffe4e6; border-color:#fda4af; color:#be123c; }
+    #app .fiber-otp-miss-box { background:#fff1f2; border-color:#fecdd3; color:#881337; }
+    #app .fiber-otp-miss-btn { background:#ffffff; border-color:#fda4af; color:#be123c; }
+    #app .fiber-otp-miss-btn:hover { background:#ffe4e6; }
     html[data-theme="dark"] #app .fiber-calendar-legend { color:#9fb0c7 !important; }
     html[data-theme="dark"] #app .fiber-calendar-legend-swatch.holiday { background:#152237 !important; border-color:#30415a !important; color:#f87171 !important; }
     html[data-theme="dark"] #app .fiber-calendar-legend-swatch.target { background:#1b3557 !important; border-color:#2e527d !important; }
@@ -557,6 +563,12 @@
     html[data-theme="dark"] #app .fiber-job-card-meta strong { color:#dbe7f5 !important; }
     html[data-theme="dark"] #app .fiber-job-card-progress { background:#26364d !important; }
     html[data-theme="dark"] #app .fiber-job-card-empty { background:#111c2e !important; border-color:#30415a !important; color:#9fb0c7 !important; }
+    html[data-theme="dark"] #app .fiber-job-card.is-otp-miss { border-color:#881337 !important; box-shadow:0 10px 24px rgba(136,19,55,.22) !important; }
+    html[data-theme="dark"] #app .fiber-job-card.is-otp-miss:hover { border-color:#fb7185 !important; }
+    html[data-theme="dark"] #app .fiber-otp-miss-badge { background:rgba(159,18,57,.28) !important; border-color:#be123c !important; color:#fda4af !important; }
+    html[data-theme="dark"] #app .fiber-otp-miss-box { background:rgba(136,19,55,.20) !important; border-color:#881337 !important; color:#fecdd3 !important; }
+    html[data-theme="dark"] #app .fiber-otp-miss-btn { background:rgba(15,23,42,.55) !important; border-color:#be123c !important; color:#fda4af !important; }
+    html[data-theme="dark"] #app .fiber-otp-miss-btn:hover { background:rgba(159,18,57,.38) !important; }
     @media (prefers-reduced-motion: reduce) {
       #app .fiber-job-card, #app .fiber-job-view-button { transition:none !important; }
       #app .fiber-job-card:hover { transform:none !important; }
@@ -2821,114 +2833,6 @@
         min-height: 30px !important;
       }
     }
-    /* Lightweight glossy sliding pill for the left navigation bar only (transform/opacity only). */
-    #app .fiber-app-nav { position: relative; }
-    #app .fiber-app-nav .fiber-nav-group { position: relative; z-index: 1; }
-    #app .fiber-app-nav .fiber-sidebar-pill {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 0;
-      height: 0;
-      z-index: 0;
-      border-radius: 11px;
-      pointer-events: none;
-      opacity: 0;
-      background: linear-gradient(135deg, #3b82f6 0%, #2563eb 55%, #1d4ed8 100%);
-      box-shadow:
-        0 6px 16px rgba(37, 99, 235, .28),
-        inset 0 1px 0 rgba(255, 255, 255, .42);
-      transform: translate3d(0, 0, 0);
-      will-change: transform;
-      transition:
-        transform .34s cubic-bezier(.32, 1.22, .42, 1),
-        opacity .18s ease;
-    }
-    #app .fiber-app-nav .fiber-sidebar-pill.is-ready { opacity: 1; }
-    html[data-theme="dark"] #app .fiber-app-nav .fiber-sidebar-pill {
-      background: linear-gradient(135deg, #3b82f6 0%, #2563eb 52%, #1e40af 100%);
-      box-shadow:
-        0 6px 18px rgba(37, 99, 235, .38),
-        inset 0 1px 0 rgba(191, 219, 254, .34);
-    }
-    #app .fiber-app-nav .fiber-sidebar-link {
-      position: relative;
-      z-index: 1;
-    }
-    #app .fiber-app-nav[data-pill-ready="true"] .fiber-sidebar-link.is-active {
-      color: #ffffff;
-      background: transparent;
-      border-color: transparent;
-      box-shadow: none;
-    }
-    #app .fiber-app-nav[data-pill-ready="true"] .fiber-sidebar-link.is-active .fiber-sidebar-link-icon {
-      color: #ffffff;
-    }
-    #app .fiber-app-nav[data-pill-ready="true"] .fiber-sidebar-link.is-active .fiber-sidebar-count {
-      color: #1d4ed8;
-      background: rgba(255, 255, 255, .92);
-    }
-    html[data-theme="dark"] #app .fiber-app-nav[data-pill-ready="true"] .fiber-sidebar-link.is-active {
-      color: #ffffff;
-      background: transparent;
-      border-color: transparent;
-      box-shadow: none;
-    }
-    html[data-theme="dark"] #app .fiber-app-nav[data-pill-ready="true"] .fiber-sidebar-link.is-active .fiber-sidebar-link-icon {
-      color: #ffffff;
-    }
-    html[data-theme="dark"] #app .fiber-app-nav[data-pill-ready="true"] .fiber-sidebar-link.is-active .fiber-sidebar-count {
-      color: #ffffff;
-      background: rgba(255, 255, 255, .22);
-    }
-    /* Lightweight revenue-style KPI wave sparkline & counter reveal (compositor-only, runs once). */
-    @keyframes fiber-kpi-wave-reveal {
-      from { opacity: 0; transform: translate3d(0, 10px, 0); }
-      to { opacity: 1; transform: translate3d(0, 0, 0); }
-    }
-    #app .fiber-monitoring .fiber-kpi-card {
-      position: relative;
-      overflow: hidden;
-    }
-    #app .fiber-monitoring .fiber-kpi-content {
-      position: relative;
-      z-index: 1;
-    }
-    #app .fiber-monitoring .fiber-kpi-num {
-      font-variant-numeric: tabular-nums;
-    }
-    #app .fiber-monitoring .fiber-kpi-wave {
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      height: 52%;
-      pointer-events: none;
-      z-index: 0;
-      opacity: .92;
-      animation: fiber-kpi-wave-reveal .65s cubic-bezier(.16, 1, .3, 1) both;
-    }
-    #app .fiber-monitoring .fiber-kpi-wave svg {
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
-    #app .fiber-monitoring .fiber-kpi-wave path {
-      vector-effect: non-scaling-stroke;
-    }
-    #app .fiber-monitoring .fiber-kpi-wave--blue { --kpi-w1: rgba(37, 99, 235, .14); --kpi-w2: rgba(56, 189, 248, .22); --kpi-stroke: rgba(37, 99, 235, .52); }
-    #app .fiber-monitoring .fiber-kpi-wave--emerald { --kpi-w1: rgba(16, 185, 129, .14); --kpi-w2: rgba(52, 211, 153, .22); --kpi-stroke: rgba(5, 150, 105, .52); }
-    #app .fiber-monitoring .fiber-kpi-wave--violet { --kpi-w1: rgba(124, 58, 237, .12); --kpi-w2: rgba(167, 139, 250, .2); --kpi-stroke: rgba(109, 40, 217, .5); }
-    #app .fiber-monitoring .fiber-kpi-wave--amber { --kpi-w1: rgba(245, 158, 11, .14); --kpi-w2: rgba(251, 191, 36, .22); --kpi-stroke: rgba(217, 119, 6, .52); }
-    html[data-theme="dark"] #app .fiber-monitoring .fiber-kpi-wave--blue { --kpi-w1: rgba(59, 130, 246, .22); --kpi-w2: rgba(56, 189, 248, .28); --kpi-stroke: rgba(96, 165, 250, .72); }
-    html[data-theme="dark"] #app .fiber-monitoring .fiber-kpi-wave--emerald { --kpi-w1: rgba(16, 185, 129, .2); --kpi-w2: rgba(52, 211, 153, .26); --kpi-stroke: rgba(52, 211, 153, .72); }
-    html[data-theme="dark"] #app .fiber-monitoring .fiber-kpi-wave--violet { --kpi-w1: rgba(139, 92, 246, .2); --kpi-w2: rgba(167, 139, 250, .26); --kpi-stroke: rgba(196, 181, 253, .7); }
-    html[data-theme="dark"] #app .fiber-monitoring .fiber-kpi-wave--amber { --kpi-w1: rgba(245, 158, 11, .2); --kpi-w2: rgba(251, 191, 36, .26); --kpi-stroke: rgba(251, 191, 36, .72); }
-    #app .fiber-monitoring .fiber-kpi-card.is-static .fiber-kpi-wave { animation: none; }
-    @media (prefers-reduced-motion: reduce) {
-      #app .fiber-app-nav .fiber-sidebar-pill { transition: none !important; }
-      #app .fiber-monitoring .fiber-kpi-wave { animation: none !important; }
-    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -2943,6 +2847,6 @@
   <script src="/output-path.js?v=2.4.6.0" defer></script>
   <script src="/calendar-utils.js?v=2.4.6.0" defer></script>
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
-  <script src="/app.js?v=2.4.6.7" defer></script>
+  <script src="/app.js?v=2.4.6.11" defer></script>
 </body>
 </html>

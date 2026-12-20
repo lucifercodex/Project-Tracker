@@ -84,12 +84,10 @@ test('2.0.2 personal notifications are private, persistent, read-aware and backe
   assert.match(server, /restored\.notifications\s*=\s*mergeNewEntries/);
 });
 
-test('2.0.2 Monitoring, delivery risk and attendance reminders include the approved actions', () => {
-  assert.match(app, /Performance Comparisons & Custom Reports/);
-  assert.match(app, /apply-monitoring-date-range/);
-  assert.match(app, /export-selected-monitoring-report/);
-  assert.match(app, /This week vs last week/);
-  assert.match(app, /This month vs last month/);
+test('2.0.2 delivery risk and attendance reminders include the approved actions', () => {
+  assert.doesNotMatch(app, /Performance Comparisons & Custom Reports/);
+  assert.doesNotMatch(app, /apply-monitoring-date-range/);
+  assert.doesNotMatch(app, /export-selected-monitoring-report/);
   assert.match(app, /Overdue & Delivery Risk/);
   assert.match(app, /Snooze 5 min/);
   assert.match(app, /Extend Shift \(OT\)/);
