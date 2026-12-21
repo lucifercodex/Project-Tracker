@@ -3075,13 +3075,6 @@ io.on('connection', socket => {
   })();
 });
 
-app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), {
-  etag: true,
-  maxAge: process.env.NODE_ENV === 'production' ? '7d' : 0,
-  setHeaders(res) {
-    res.setHeader('Cache-Control', 'public, max-age=604800');
-  }
-}));
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
   maxAge: process.env.NODE_ENV === 'production' ? '1d' : 0,

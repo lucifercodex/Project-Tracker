@@ -3359,153 +3359,24 @@
       border-color: var(--fo-line) !important;
     }
 
-    /* Phase 4: Interactive 3D login backdrop & collapsible bottom dock (no backdrop-filter over WebGL) */
-    .fiber-aurora-login {
-      position: relative;
-      overflow: hidden;
-    }
-    .fiber-login-3d-host {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      pointer-events: auto;
-    }
-    .fiber-login-3d-host canvas {
-      display: block;
-      width: 100%;
-      height: 100%;
-      cursor: grab;
-    }
-    .fiber-login-3d-host canvas:active {
-      cursor: grabbing;
-    }
-    .fiber-aurora-login .fiber-orbis-backdrop {
-      pointer-events: none;
-    }
-    .fiber-aurora-login .fiber-aurora-stage,
-    .fiber-aurora-login .fiber-aurora-theme-toggle {
-      position: relative;
-      z-index: 3;
-    }
-    .fiber-aurora-login .fiber-aurora-theme-toggle {
-      position: fixed;
-      backdrop-filter: none !important;
-      -webkit-backdrop-filter: none !important;
-    }
-    .fiber-aurora-login .fiber-orbis-card {
-      backdrop-filter: none !important;
-      -webkit-backdrop-filter: none !important;
-      background: rgba(255, 255, 255, 0.94);
-    }
-    html[data-theme="dark"] .fiber-aurora-login .fiber-orbis-card {
-      background: rgba(15, 26, 44, 0.92);
-    }
-    .fiber-login-3d-pins {
-      position: fixed;
-      inset: 0;
-      z-index: 2;
-      pointer-events: none;
-      overflow: hidden;
-    }
-    .fiber-login-3d-pin {
-      position: absolute;
-      left: 0;
-      top: 0;
-      display: inline-flex;
-      flex-direction: column;
-      align-items: center;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid rgba(56, 189, 248, 0.48);
-      background: rgba(10, 22, 42, 0.86);
-      color: #f1f5f9;
-      font-size: 10px;
-      line-height: 1.2;
-      cursor: pointer;
-      transition: opacity 0.2s ease, border-color 0.2s ease;
-    }
-    html[data-theme="light"] .fiber-login-3d-pin {
-      background: rgba(255, 255, 255, 0.92);
-      color: #0f172a;
-      border-color: rgba(37, 99, 235, 0.35);
-    }
-    .fiber-login-3d-pin:hover { border-color: #38bdf8; }
-    .fiber-login-3d-pin-label { font-weight: 700; white-space: nowrap; }
-    .fiber-login-3d-pin-sub { font-size: 9px; opacity: 0.72; white-space: nowrap; }
-
-    .fiber-login-3d-dock-wrap {
-      position: fixed;
-      bottom: 16px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 4;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 6px;
-      max-width: min(94vw, 560px);
-      transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
-    }
-    .fiber-login-3d-dock-wrap.is-collapsed .fiber-login-3d-dock {
-      display: none;
-    }
-    .fiber-login-3d-dock-toggle {
-      padding: 4px 12px;
-      border-radius: 999px;
-      border: 1px solid rgba(148, 163, 184, 0.35);
-      background: rgba(15, 26, 44, 0.88);
-      color: #dbeafe;
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    html[data-theme="light"] .fiber-login-3d-dock-toggle {
-      background: rgba(255, 255, 255, 0.92);
-      color: #1e293b;
-      border-color: rgba(148, 163, 184, 0.5);
-    }
-    .fiber-login-3d-dock {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      padding: 5px;
-      border-radius: 12px;
-      border: 1px solid rgba(148, 163, 184, 0.32);
-      background: rgba(15, 26, 44, 0.9);
-      box-shadow: 0 12px 30px rgba(2, 6, 23, 0.32);
-    }
-    html[data-theme="light"] .fiber-login-3d-dock {
-      background: rgba(255, 255, 255, 0.94);
-      border-color: rgba(203, 213, 225, 0.9);
-      box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
-    }
-    .fiber-login-3d-scene-btn {
-      padding: 6px 12px;
-      border-radius: 8px;
-      border: 0;
-      background: transparent;
-      color: #cbd5e1;
-      font-size: 11px;
-      font-weight: 600;
-      white-space: nowrap;
-      cursor: pointer;
-      transition: background-color 0.16s ease, color 0.16s ease;
-    }
-    html[data-theme="light"] .fiber-login-3d-scene-btn { color: #475569; }
-    .fiber-login-3d-scene-btn:hover { color: #ffffff; background: rgba(59, 130, 246, 0.25); }
-    html[data-theme="light"] .fiber-login-3d-scene-btn:hover { color: #0f172a; background: rgba(37, 99, 235, 0.1); }
-    .fiber-login-3d-scene-btn.is-active {
-      background: #2563eb;
-      color: #ffffff;
-    }
-    @media (max-width: 640px) {
-      .fiber-login-3d-pins { display: none; }
-      .fiber-login-3d-dock-wrap { bottom: 10px; }
-      .fiber-login-3d-scene-btn { padding: 6px 9px; font-size: 10px; }
-    }
-
     /* Full-page 409 Maintenance Error Page */
+    .fiber-market-cadence {
+      background: var(--fo-surface-muted) !important;
+      border-color: var(--fo-line) !important;
+    }
+    .fiber-market-cadence button {
+      color: var(--fo-ink-muted);
+      background: transparent;
+      cursor: pointer;
+    }
+    .fiber-market-cadence button:hover {
+      color: var(--fo-ink);
+    }
+    .fiber-market-cadence button.is-active {
+      background: var(--fo-accent);
+      color: #ffffff;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+    }
     .fiber-maint-page {
       min-height: 100vh;
       width: 100%;
@@ -3758,6 +3629,6 @@
   <script src="/output-path.js?v=2.4.6.0" defer></script>
   <script src="/calendar-utils.js?v=2.4.6.0" defer></script>
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
-  <script src="/app.js?v=2.4.6.19" defer></script>
+  <script src="/app.js?v=2.4.6.23" defer></script>
 </body>
 </html>

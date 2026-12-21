@@ -467,8 +467,7 @@
         dashboardDateTo: '',
         marketFilterState: 'All',
         marketFilterCity: 'All',
-        marketCompareA: '',
-        marketCompareB: '',
+        marketTrendGranularity: 'monthly',
         guidelineGroupBy: 'none',
         mobileNavOpen: false
       };
@@ -645,8 +644,7 @@
         dashboardDateTo: viewSource.dashboardDateTo || '',
         marketFilterState: viewSource.marketFilterState || 'All',
         marketFilterCity: viewSource.marketFilterCity || 'All',
-        marketCompareA: viewSource.marketCompareA || '',
-        marketCompareB: viewSource.marketCompareB || '',
+        marketTrendGranularity: viewSource.marketTrendGranularity === 'weekly' ? 'weekly' : 'monthly',
         guidelineGroupBy: ['none','city','county','state'].includes(viewSource.guidelineGroupBy) ? viewSource.guidelineGroupBy : 'none',
         mobileNavOpen: false
       };
@@ -683,8 +681,7 @@
         todoSearchQuery: state.todoSearchQuery || '',
         marketFilterState: state.marketFilterState || 'All',
         marketFilterCity: state.marketFilterCity || 'All',
-        marketCompareA: state.marketCompareA || '',
-        marketCompareB: state.marketCompareB || '',
+        marketTrendGranularity: state.marketTrendGranularity === 'weekly' ? 'weekly' : 'monthly',
         guidelineGroupBy: ['none','city','county','state'].includes(state.guidelineGroupBy) ? state.guidelineGroupBy : 'none',
         // While a refresh is restoring a saved position, keep the original value
         // until the browser has applied it; otherwise the first render would store 0.
@@ -723,8 +720,7 @@
       state.todoSearchQuery = typeof saved.todoSearchQuery === 'string' ? saved.todoSearchQuery.slice(0, 250) : '';
       state.marketFilterState = typeof saved.marketFilterState === 'string' ? saved.marketFilterState : 'All';
       state.marketFilterCity = typeof saved.marketFilterCity === 'string' ? saved.marketFilterCity : 'All';
-      state.marketCompareA = typeof saved.marketCompareA === 'string' ? saved.marketCompareA : '';
-      state.marketCompareB = typeof saved.marketCompareB === 'string' ? saved.marketCompareB : '';
+      state.marketTrendGranularity = saved.marketTrendGranularity === 'weekly' ? 'weekly' : 'monthly';
       state.guidelineGroupBy = ['none','city','county','state'].includes(saved.guidelineGroupBy) ? saved.guidelineGroupBy : 'none';
       pendingViewScrollRestore = Number.isFinite(Number(saved.scrollY)) ? Math.max(0, Number(saved.scrollY)) : 0;
       return true;
@@ -928,10 +924,6 @@
       currentSessionUser = data.user;
       assignmentNotificationQueue = [];
       applyServerState(data.state, false);
-      if (window.__fiberLogin3D && typeof window.__fiberLogin3D.destroy === 'function') {
-        try { window.__fiberLogin3D.destroy(); } catch (_) {}
-        window.__fiberLogin3D = null;
-      }
       if (options.restoreView) restoreViewState();
       else {
         state.activeTab = 'dashboard';
@@ -2539,10 +2531,6 @@
           try { socket.disconnect(); } catch (_) {}
           socket = null;
         }
-        if (window.__fiberLogin3D && typeof window.__fiberLogin3D.destroy === 'function') {
-          try { window.__fiberLogin3D.destroy(); } catch (_) {}
-          window.__fiberLogin3D = null;
-        }
         try { closeModal(); } catch (_) {}
         currentSessionUser = null;
         state.currentUserId = null;
@@ -2559,10 +2547,6 @@
 
     function renderMaintenancePage(options = {}) {
       const app = preparePublicAppLayout();
-      if (window.__fiberLogin3D && typeof window.__fiberLogin3D.destroy === 'function') {
-        try { window.__fiberLogin3D.destroy(); } catch (_) {}
-        window.__fiberLogin3D = null;
-      }
       stopQrLoginTimers();
       try { closeModal(); } catch (_) {}
       const reason = options.reason || 'direct';
@@ -2810,23 +2794,6 @@
       applyTheme(getTheme(), false);
       if (window.lucide) lucide.createIcons({ nodes: [app] });
 
-      // Mount interactive Three.js 3D login backdrop (disposed automatically on login/navigation).
-      if (window.__fiberLogin3D && typeof window.__fiberLogin3D.destroy === 'function') {
-        try { window.__fiberLogin3D.destroy(); } catch (_) {}
-        window.__fiberLogin3D = null;
-      }
-      const loginSection = app.querySelector('.fiber-aurora-login');
-      if (loginSection) {
-        import('/login-3d.js?v=1.0.0').then(mod => {
-          if (!loginSection.isConnected || currentSessionUser) return;
-          if (mod && typeof mod.mountLogin3D === 'function') {
-            window.__fiberLogin3D = mod.mountLogin3D(loginSection, {
-              theme: getTheme()
-            });
-          }
-        }).catch(() => { /* Fallback silently to CSS Aurora background if WebGL module unavailable. */ });
-      }
-
       const orbisCard = document.getElementById('fiber-orbis-card');
       const accessPane = orbisCard?.querySelector('.fiber-orbis-pane--access');
       const signinPane = orbisCard?.querySelector('.fiber-orbis-pane--signin');
@@ -2851,10 +2818,6 @@
       });
       app.querySelectorAll('[data-open-signup]').forEach(btn => {
         btn.addEventListener('click', () => {
-          if (window.__fiberLogin3D && typeof window.__fiberLogin3D.destroy === 'function') {
-            try { window.__fiberLogin3D.destroy(); } catch (_) {}
-            window.__fiberLogin3D = null;
-          }
           renderSignupPage();
         });
       });
@@ -2873,9 +2836,6 @@
         const nextTheme = getTheme() === 'dark' ? 'light' : 'dark';
         applyTheme(nextTheme, true);
         syncLoginThemeLabel();
-        if (window.__fiberLogin3D && typeof window.__fiberLogin3D.setTheme === 'function') {
-          window.__fiberLogin3D.setTheme(nextTheme);
-        }
       };
       syncLoginThemeLabel();
       document.getElementById('fiber-login-install-btn')?.addEventListener('click', openPwaInstallCenter);
@@ -5601,31 +5561,45 @@ function openGuidelineForm(id = null) {
           filteredActiveCount += metrics.active;
           filteredOverdueCount += metrics.overdue;
         }
-        const selectedCompareA = marketGroupMap.has(state.marketCompareA) ? state.marketCompareA : (marketGroups[0]?.key || '');
-        const selectedCompareB = marketGroupMap.has(state.marketCompareB) && state.marketCompareB !== selectedCompareA
-          ? state.marketCompareB : (marketGroups.find(market => market.key !== selectedCompareA)?.key || '');
-        state.marketCompareA = selectedCompareA;
-        state.marketCompareB = selectedCompareB;
-        const comparisonMarkets = [selectedCompareA, selectedCompareB].filter(Boolean).map(key => marketGroupMap.get(key)).filter(Boolean);
-        const comparisonRows = comparisonMarkets.map(market => ({ market, ...marketMetricsMap.get(market.key) }));
+        const marketWeekly = state.marketTrendGranularity === 'weekly';
+        const marketOverviewHeight = Math.max(288, Math.min(900, filteredMarketGroups.length * 34 + 64));
         const option = (value, label, selected) => `<option value="${esc(value)}" ${selected === value ? 'selected' : ''}>${esc(label)}</option>`;
         contentHtml = `
           <section class="fiber-data-panel rounded-2xl border border-slate-200 bg-white overflow-hidden min-w-0">
-            <div class="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2"><div><h3 class="text-sm font-bold text-slate-900">Market Intelligence</h3><p class="text-xs text-slate-500 mt-1">Job counts, delivery health, historical market trends and project drill-down.</p></div><button type="button" id="export-market-report" class="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold"><i data-lucide="download" class="w-3.5 h-3.5"></i> Export filtered markets</button></div>
-            <div class="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+            <div class="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2"><div><h3 class="text-sm font-bold text-slate-900">Market Intelligence</h3><p class="text-xs text-slate-500 mt-1">All markets so far across job workload, delivery health, and monthly or weekly delivery trends.</p></div><button type="button" id="export-market-report" class="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold"><i data-lucide="download" class="w-3.5 h-3.5"></i> Export filtered markets</button></div>
+            <div class="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 items-end">
               <label class="text-[11px] font-semibold text-slate-600">Filter by State<select id="market-filter-state" class="block w-full mt-1 rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white">${option('All','All States',state.marketFilterState)}${marketStateOptions.map(value=>option(value,value,state.marketFilterState)).join('')}</select></label>
               <label class="text-[11px] font-semibold text-slate-600">Filter by Market<select id="market-filter-city" class="block w-full mt-1 rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white">${option('All','All Markets',state.marketFilterCity)}${marketGroups.filter(market=>state.marketFilterState==='All'||market.state===state.marketFilterState).map(market=>option(market.key,`${market.name}, ${market.state}`,state.marketFilterCity)).join('')}</select></label>
-              <label class="text-[11px] font-semibold text-slate-600">Compare Market A<select id="market-compare-a" class="block w-full mt-1 rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white">${marketGroups.map(market=>option(market.key,`${market.name}, ${market.state}`,selectedCompareA)).join('') || '<option value="">No markets</option>'}</select></label>
-              <label class="text-[11px] font-semibold text-slate-600">Compare Market B<select id="market-compare-b" class="block w-full mt-1 rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white">${option('','None',selectedCompareB)}${marketGroups.filter(market=>market.key!==selectedCompareA).map(market=>option(market.key,`${market.name}, ${market.state}`,selectedCompareB)).join('')}</select></label>
+              <div>
+                <span class="block text-[11px] font-semibold text-slate-600">Delivery Trend View</span>
+                <div class="fiber-market-cadence mt-1 inline-flex w-full rounded-lg border border-slate-200 p-0.5 bg-slate-100" role="group" aria-label="Market delivery cadence">
+                  <button type="button" data-market-granularity="monthly" class="flex-1 px-3 py-1.5 rounded-md text-xs font-semibold transition ${!marketWeekly ? 'is-active' : ''}" aria-pressed="${String(!marketWeekly)}">Monthly</button>
+                  <button type="button" data-market-granularity="weekly" class="flex-1 px-3 py-1.5 rounded-md text-xs font-semibold transition ${marketWeekly ? 'is-active' : ''}" aria-pressed="${String(marketWeekly)}">Weekly</button>
+                </div>
+              </div>
             </div>
             <div class="grid grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6 gap-3 px-3 sm:px-4 pb-4">
-              ${[['Markets',filteredMarketGroups.length,'map-pinned','blue'],['Total Jobs',marketJobCount,'briefcase-business','slate'],['Delivered',filteredDeliveredCount,'package-check','emerald'],['Completed · Awaiting Delivery',filteredCompletedAwaitingCount,'clipboard-check','indigo'],['Active',filteredActiveCount,'activity','blue'],['Overdue',filteredOverdueCount,'alarm-clock','rose']].map(([label,value,icon,color])=>`<div class="rounded-xl border border-slate-200 bg-slate-50/80 p-3"><div class="flex items-center justify-between gap-2"><span class="text-[11px] font-semibold text-slate-500">${label}</span><i data-lucide="${icon}" class="w-4 h-4 text-${color}-600"></i></div><p class="text-2xl font-bold text-slate-900 mt-1">${value}</p></div>`).join('')}
+              ${[['Markets',filteredMarketGroups.length,'map-pinned','blue'],['Total Jobs',marketJobCount,'briefcase-business','slate'],['Delivered',filteredDeliveredCount,'package-check','emerald'],['Completed · Awaiting Delivery',filteredCompletedAwaitingCount,'clipboard-check','indigo'],['Active',filteredActiveCount,'activity','blue'],['Overdue',filteredOverdueCount,'alarm-clock','rose']].map(([label,value,icon,color])=>`<div class="rounded-xl border border-slate-200 bg-slate-50/80 p-3"><div class="flex items-center justify-between gap-2"><span class="text-[11px] font-semibold text-slate-500">${label}</span><i data-lucide="${icon}" class="w-4 h-4 text-${color}-600"></i></div><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${value}</p></div>`).join('')}
             </div>
             <div class="grid grid-cols-1 2xl:grid-cols-2 gap-4 px-3 sm:px-4 pb-4">
-              ${dashboardChartPanel('Monthly Market Delivery Trends', 'Delivered jobs per month, based only on explicit job-level Delivered status history', 'dash-market-trend', 'h-72 sm:h-80')}
-              <section class="fiber-chart-panel rounded-xl border border-slate-200 bg-white p-3 sm:p-4 min-w-0"><div class="mb-3"><h4 class="text-sm font-bold text-slate-900">Market-to-Market Comparison</h4><p class="text-[11px] text-slate-500 mt-1">Compare total, delivered, completed-awaiting-delivery, active and overdue projects.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[420px] text-xs"><thead class="text-slate-500 bg-slate-50"><tr><th class="text-left p-2.5">Market</th><th class="text-right p-2.5">Total</th><th class="text-right p-2.5">Delivered</th><th class="text-right p-2.5">Completed · Awaiting Delivery</th><th class="text-right p-2.5">Active</th><th class="text-right p-2.5">Overdue</th></tr></thead><tbody class="divide-y divide-slate-100">${comparisonRows.map(row=>`<tr><td class="p-2.5 font-semibold text-slate-800">${esc(row.market.name)}, ${esc(row.market.state)}</td><td class="p-2.5 text-right">${row.total}</td><td class="p-2.5 text-right text-emerald-700 font-bold">${row.delivered}</td><td class="p-2.5 text-right text-indigo-700 font-semibold">${row.completedAwaitingDelivery}</td><td class="p-2.5 text-right text-blue-700 font-semibold">${row.active}</td><td class="p-2.5 text-right text-rose-700 font-semibold">${row.overdue}</td></tr>`).join('') || '<tr><td colspan="6" class="p-5 text-center text-slate-500">Select markets to compare.</td></tr>'}</tbody></table></div></section>
+              ${dashboardChartPanel(`${marketWeekly ? 'Weekly' : 'Monthly'} Market Delivery Trends`, `All ${filteredMarketGroups.length} filtered market${filteredMarketGroups.length === 1 ? '' : 's'} so far (${marketWeekly ? 'last 12 Monday–Sunday weeks' : 'last 12 months'}), starting from 0 based only on explicit job-level Delivered status history`, 'dash-market-trend', 'h-72 sm:h-80')}
+              <section class="fiber-chart-panel bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 min-w-0">
+                <div class="flex items-start justify-between gap-3 mb-4">
+                  <div class="min-w-0">
+                    <h3 class="text-sm sm:text-base font-bold text-slate-900">All Markets Overview (So Far)</h3>
+                    <p class="text-[11px] sm:text-xs text-slate-500 mt-1">All ${filteredMarketGroups.length} filtered market${filteredMarketGroups.length === 1 ? '' : 's'} comparing Delivered, Completed awaiting delivery, Active, and Overdue jobs from 0</p>
+                    <p class="text-[10px] text-blue-600 mt-1">Click any market bar to open matching projects</p>
+                  </div>
+                  <span class="shrink-0 text-[11px] font-semibold text-slate-500 tabular-nums">${filteredMarketGroups.length} markets</span>
+                </div>
+                <div class="overflow-y-auto custom-scroll max-h-80 sm:max-h-96 pr-1">
+                  <div class="fiber-chart-canvas-wrap" style="height:${marketOverviewHeight}px;">
+                    <canvas id="dash-market-all" role="img" aria-label="All Markets Overview Chart"></canvas>
+                  </div>
+                </div>
+              </section>
             </div>
-            <div class="px-4 py-3 border-y border-slate-100 bg-slate-50/60 flex flex-wrap justify-between gap-2"><div><h4 class="text-sm font-bold text-slate-900">Market Job Directory</h4><p class="text-[11px] text-slate-500">${marketJobCount} projects across ${filteredMarketGroups.length} filtered markets · select a project number to open details.</p></div><span class="text-[11px] text-slate-500">${allMarketCount} markets overall</span></div>
+            <div class="px-4 py-3 border-y border-slate-100 bg-slate-50/60 flex flex-wrap justify-between gap-2"><div><h4 class="text-sm font-bold text-slate-900">Market Job Directory</h4><p class="text-[11px] text-slate-500">${marketJobCount} projects across ${filteredMarketGroups.length} filtered markets · select a project number to open details.</p></div><span class="text-[11px] text-slate-500 tabular-nums">${allMarketCount} markets overall</span></div>
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 p-3 sm:p-4">
               ${filteredMarketGroups.map(market => {
                 const metrics = marketMetricsMap.get(market.key);
@@ -5809,8 +5783,11 @@ function openGuidelineForm(id = null) {
       const mount = (id, type, data, options = {}) => {
         const canvas = document.getElementById(id);
         if (!canvas) return;
-        const hasValues = (data.labels || []).length > 0 && (data.datasets || []).some(dataset =>
-          (dataset.data || []).some(value => Number(value) > 0)
+        const { allowZeroData = false, ...chartLibOptions } = options;
+        const hasValues = (data.labels || []).length > 0 && (
+          allowZeroData
+            ? (data.datasets || []).length > 0
+            : (data.datasets || []).some(dataset => (dataset.data || []).some(value => Number(value) > 0))
         );
         if (!hasValues) {
           const note = document.createElement('div');
@@ -5819,11 +5796,11 @@ function openGuidelineForm(id = null) {
           canvas.parentElement.appendChild(note);
           return;
         }
-        const mergedOptions = { ...common, ...options };
+        const mergedOptions = { ...common, ...chartLibOptions };
         // Horizontal bar charts use their row axis for hit testing. The default
         // index/x interaction can select a neighboring project at the same x position.
-        if (options.indexAxis === 'y' && !options.interaction) mergedOptions.interaction = { mode: 'nearest', intersect: true, axis: 'xy' };
-        const chartConfig = { type, data, options: { ...mergedOptions, plugins: { ...common.plugins, ...(options.plugins || {}) } } };
+        if (chartLibOptions.indexAxis === 'y' && !chartLibOptions.interaction) mergedOptions.interaction = { mode: 'nearest', intersect: true, axis: 'xy' };
+        const chartConfig = { type, data, options: { ...mergedOptions, plugins: { ...common.plugins, ...(chartLibOptions.plugins || {}) } } };
         // Reuse an existing chart on live socket refreshes; replacing datasets and
         // updating without animation avoids blank frames and repeated canvas setup.
         const previous = typeof Chart.getChart === 'function' ? Chart.getChart(canvas) : null;
@@ -5908,37 +5885,149 @@ function openGuidelineForm(id = null) {
       } else if (state.dashboardMode === 'market') {
         const groupMap = new Map();
         const jobs = state.jobs || [];
+        const dateRe = /^\d{4}-\d{2}-\d{2}$/;
         for (let j = 0; j < jobs.length; j++) {
           const job = jobs[j];
           const name = String(job.cityName || '').trim() || 'Unspecified Market';
           const region = String(job.state || '').trim() || 'Unspecified State';
           const key = `${name.toLocaleLowerCase()}|${region.toLocaleLowerCase()}`;
-          if (!groupMap.has(key)) groupMap.set(key, { name, state: region, key });
+          let group = groupMap.get(key);
+          if (!group) {
+            group = { name, state: region, key, jobs: [], total: 0, delivered: 0, completedAwaitingDelivery: 0, active: 0, overdue: 0 };
+            groupMap.set(key, group);
+          }
+          group.jobs.push(job);
+          group.total += 1;
+          const due = job.dueDate || '';
+          const isPast = Boolean(due && due < today);
+          if (job.status === 'Delivered') group.delivered += 1;
+          else if (dateRe.test(due) && due < today) group.overdue += 1;
+          else if (job.status === 'Completed' && !isPast) group.completedAwaitingDelivery += 1;
+          else if (job.status !== 'Completed' && !isPast) group.active += 1;
         }
-        const groups = [...groupMap.values()];
-        const selectedKeys = [state.marketCompareA, state.marketCompareB].filter((key, index, all) => key && all.indexOf(key) === index);
-        const selectedGroups = selectedKeys.map(key => groupMap.get(key)).filter(Boolean);
-        const trendGroups = selectedGroups.length ? selectedGroups : groups.slice(0, 5);
-        const todayKey = dateKeyInAppTime(new Date());
-        const months = Array.from({ length: 12 }, (_, index) => addMonthsToKey(todayKey.slice(0, 7), index - 11));
-        const labels = months.map(formatMonthLabel);
+        const filteredMarkets = [...groupMap.values()]
+          .filter(market =>
+            (state.marketFilterState === 'All' || market.state === state.marketFilterState)
+            && (state.marketFilterCity === 'All' || market.key === state.marketFilterCity)
+          )
+          .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name) || a.state.localeCompare(b.state));
+
+        const marketWeekly = state.marketTrendGranularity === 'weekly';
+        const nowKey = dateKeyInAppTime(new Date());
+        const buckets = [];
+        if (marketWeekly) {
+          const nowDate = new Date(`${nowKey}T12:00:00.000Z`);
+          const mondayOffset = (nowDate.getUTCDay() + 6) % 7;
+          const currentMonday = addDaysToKey(nowKey, -mondayOffset);
+          for (let i = 11; i >= 0; i--) {
+            const startKey = addDaysToKey(currentMonday, -7 * i);
+            const endKey = addDaysToKey(startKey, 7);
+            const endLabel = addDaysToKey(endKey, -1);
+            buckets.push({ key: startKey, startKey, endKey, label: `${formatCompactDateWithYear(startKey)} – ${formatCompactDateWithYear(endLabel)}` });
+          }
+        } else {
+          for (let i = 11; i >= 0; i--) {
+            const month = addMonthsToKey(nowKey.slice(0, 7), -i);
+            const nextMonth = addMonthsToKey(month, 1);
+            buckets.push({ key: month, startKey: `${month}-01`, endKey: `${nextMonth}-01`, label: formatMonthLabel(month) });
+          }
+        }
+        const minStart = buckets[0].startKey;
+        const maxEnd = buckets[buckets.length - 1].endKey;
         const deliveries = getJobDeliveryEvents();
-        const marketMonthCounts = new Map();
+        const marketBucketCounts = new Map();
         for (let i = 0; i < deliveries.length; i++) {
           const event = deliveries[i];
-          if (!event.job) continue;
-          const mKey = `${String(event.job.cityName || 'Unspecified Market').trim().toLocaleLowerCase()}|${String(event.job.state || 'Unspecified State').trim().toLocaleLowerCase()}|${event.deliveryDate.slice(0, 7)}`;
-          marketMonthCounts.set(mKey, (marketMonthCounts.get(mKey) || 0) + 1);
+          if (!event.job || !event.deliveryDate || event.deliveryDate < minStart || event.deliveryDate >= maxEnd) continue;
+          let bucketKey = '';
+          for (let b = 0; b < buckets.length; b++) {
+            if (event.deliveryDate >= buckets[b].startKey && event.deliveryDate < buckets[b].endKey) {
+              bucketKey = buckets[b].key;
+              break;
+            }
+          }
+          if (!bucketKey) continue;
+          const mKey = `${String(event.job.cityName || 'Unspecified Market').trim().toLocaleLowerCase()}|${String(event.job.state || 'Unspecified State').trim().toLocaleLowerCase()}|${bucketKey}`;
+          marketBucketCounts.set(mKey, (marketBucketCounts.get(mKey) || 0) + 1);
         }
+        const marketPalette = [
+          palette.blue, palette.green, palette.violet, palette.amber, palette.cyan,
+          palette.rose, palette.indigo, '#0ea5e9', '#10b981', '#ec4899', '#eab308', '#64748b'
+        ];
+        const trendDatasets = filteredMarkets.map((market, index) => ({
+          label: `${market.name}, ${market.state}`,
+          marketKey: market.key,
+          data: buckets.map(bucket => marketBucketCounts.get(`${market.key}|${bucket.key}`) || 0),
+          borderColor: marketPalette[index % marketPalette.length],
+          backgroundColor: 'transparent',
+          tension: 0.3,
+          pointRadius: 3,
+          borderWidth: 2
+        }));
+        const maxTrendVal = trendDatasets.reduce((max, ds) => Math.max(max, ...ds.data), 0);
         mount('dash-market-trend', 'line', {
-          labels,
-          datasets: trendGroups.map((market, index) => ({
-            label: `${market.name}, ${market.state}`,
-            data: months.map(month => marketMonthCounts.get(`${market.key}|${month}`) || 0),
-            borderColor: [palette.blue, palette.green, palette.violet, palette.amber, palette.cyan][index % 5],
-            backgroundColor: 'transparent', tension: .32, pointRadius: 3, borderWidth: 2
-          }))
-        }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, plugins: { legend: { position: 'bottom' } } });
+          labels: buckets.map(bucket => bucket.label),
+          datasets: trendDatasets
+        }, {
+          allowZeroData: true,
+          scales: {
+            x: { grid: { display: false } },
+            y: { beginAtZero: true, suggestedMax: maxTrendVal > 0 ? undefined : 1, ticks: { precision: 0 }, grid: { color: themeGridColor } }
+          },
+          plugins: { legend: { position: 'bottom' } },
+          ...monitoringChartClickOptions((active, chart) => {
+            const ds = chart.data.datasets[active.datasetIndex];
+            const market = filteredMarkets.find(m => m.key === ds?.marketKey);
+            if (!market) return;
+            const bucket = buckets[active.index];
+            const matchingIds = new Set(
+              deliveries
+                .filter(ev => ev.job && bucket && ev.deliveryDate >= bucket.startKey && ev.deliveryDate < bucket.endKey)
+                .map(ev => ev.job.id)
+            );
+            const jobsInBucket = market.jobs.filter(j => matchingIds.has(j.id));
+            openMonitoringJobDrilldown(
+              `${market.name}, ${market.state} · ${bucket ? bucket.label : ''}`,
+              jobsInBucket.length ? jobsInBucket : market.jobs,
+              jobsInBucket.length ? 'Delivered jobs in this period.' : 'No deliveries recorded in this period yet (showing all market jobs).'
+            );
+          })
+        });
+
+        const overviewMarketKeys = filteredMarkets.map(m => m.key);
+        const maxOverviewTotal = filteredMarkets.reduce((max, m) => Math.max(max, m.total), 0);
+        mount('dash-market-all', 'bar', {
+          labels: filteredMarkets.map(m => `${m.name}, ${m.state}`),
+          datasets: [
+            { label: 'Delivered', marketKeys: overviewMarketKeys, data: filteredMarkets.map(m => m.delivered), backgroundColor: palette.green, borderRadius: 4 },
+            { label: 'Completed · Awaiting Delivery', marketKeys: overviewMarketKeys, data: filteredMarkets.map(m => m.completedAwaitingDelivery), backgroundColor: palette.indigo, borderRadius: 4 },
+            { label: 'Active', marketKeys: overviewMarketKeys, data: filteredMarkets.map(m => m.active), backgroundColor: palette.blue, borderRadius: 4 },
+            { label: 'Overdue', marketKeys: overviewMarketKeys, data: filteredMarkets.map(m => m.overdue), backgroundColor: palette.rose, borderRadius: 4 }
+          ]
+        }, {
+          allowZeroData: true,
+          indexAxis: 'y',
+          scales: {
+            x: { stacked: true, beginAtZero: true, suggestedMax: maxOverviewTotal > 0 ? undefined : 1, ticks: { precision: 0 }, grid: { color: themeGridColor } },
+            y: { stacked: true, ticks: { autoSkip: false }, grid: { display: false } }
+          },
+          plugins: {
+            legend: { position: 'bottom' },
+            tooltip: {
+              callbacks: {
+                footer: items => {
+                  const total = (items || []).reduce((sum, item) => sum + Number(item.parsed?.x || 0), 0);
+                  return `Total jobs so far: ${total}`;
+                }
+              }
+            }
+          },
+          ...monitoringChartClickOptions((active, chart) => {
+            const key = chart.data.datasets[active.datasetIndex]?.marketKeys?.[active.index];
+            const market = filteredMarkets.find(m => m.key === key);
+            if (market) openMonitoringJobDrilldown(`${market.name}, ${market.state} · All Projects`, market.jobs);
+          })
+        });
       } else if (state.dashboardMode === 'employee') {
         const employees = buildEmployeeMetrics().slice(0, 25);
         mount('dash-employee-productivity', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Tasks Completed', data: employees.map(employee => employee.completed), backgroundColor: palette.green, borderRadius: 4 }, { label: 'Tracked Updates', data: employees.map(employee => employee.updates), backgroundColor: palette.blue, borderRadius: 4 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } }, y: { grid: { display: false } } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const user = state.users.find(item => item.name === name); if (user) openMonitoringTaskDrilldown(`${name} · Assigned Tasks`, monitoringTaskRefs(task => task.assignedTo === user.id)); else openMonitoringActivityDrilldown(`${name} · Activity`, state.activityLogs.filter(log => log.userName === name)); }) });
@@ -7251,8 +7340,14 @@ function openGuidelineForm(id = null) {
       });
       document.getElementById('market-filter-state')?.addEventListener('change', event => { state.marketFilterState = event.target.value || 'All'; state.marketFilterCity = 'All'; render(); });
       document.getElementById('market-filter-city')?.addEventListener('change', event => { state.marketFilterCity = event.target.value || 'All'; render(); });
-      document.getElementById('market-compare-a')?.addEventListener('change', event => { state.marketCompareA = event.target.value || ''; if (state.marketCompareA === state.marketCompareB) state.marketCompareB = ''; render(); });
-      document.getElementById('market-compare-b')?.addEventListener('change', event => { state.marketCompareB = event.target.value || ''; render(); });
+      document.querySelectorAll('[data-market-granularity]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const next = btn.dataset.marketGranularity === 'weekly' ? 'weekly' : 'monthly';
+          if (state.marketTrendGranularity === next) return;
+          state.marketTrendGranularity = next;
+          render();
+        });
+      });
       document.getElementById('export-market-report')?.addEventListener('click', () => {
         const today = isoDaysOffset(0);
         const matching = (state.jobs || []).filter(job => {
