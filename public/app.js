@@ -441,7 +441,7 @@
         appTimeZone: 'Asia/Kolkata',
         revision: 0,
         currentUserId: null,
-        activeTab: 'profile',
+        activeTab: 'dashboard',
         todoFilter: 'active',
         todoSearchQuery: '',
         selectedJobId: null,
@@ -478,6 +478,19 @@
     let socket = null;
     let currentSessionUser = null;
     let serverMaintenanceMode = false;
+    let serverMaintenanceMeta = { updatedAt: '', updatedBy: '' };
+    const MAINTENANCE_ERROR_TEXT = '409 - Server maintenance is in the way.';
+    let isRenderingMaintenanceLogout = false;
+    function setMaintenanceMeta(source) {
+      if (!source || typeof source !== 'object') return;
+      if (typeof source.maintenanceMode === 'boolean') serverMaintenanceMode = source.maintenanceMode;
+      if (typeof source.maintenanceUpdatedAt === 'string') serverMaintenanceMeta.updatedAt = source.maintenanceUpdatedAt;
+      if (typeof source.maintenanceUpdatedBy === 'string') serverMaintenanceMeta.updatedBy = source.maintenanceUpdatedBy;
+    }
+    function isMaintenancePayload(status, data, msg = '') {
+      if (data && data.maintenance === true) return true;
+      return Number(status) === 409 && String(msg || (data && data.error) || '').includes('Server maintenance is in the way');
+    }
     let qrLoginPollTimer = null;
     let qrLoginCountdownTimer = null;
     function stopQrLoginTimers() {
@@ -557,6 +570,18 @@
               continue;
             }
             if (!response.ok) {
+              const errMsg = data.error || `Request failed (${response.status})`;
+              if (isMaintenancePayload(response.status, data, errMsg)) {
+                setMaintenanceMeta({ ...data, maintenanceMode: true });
+                const err = new Error(data.error || MAINTENANCE_ERROR_TEXT);
+                err.status = 409;
+                err.maintenance = true;
+                err.data = data;
+                if (currentSessionUser && currentSessionUser.role !== 'Admin') {
+                  forceMaintenanceLogout({ ...data, reason: 'session' });
+                }
+                throw err;
+              }
               if (response.status === 401 && currentSessionUser) {
                 currentSessionUser = null;
                 assignmentNotificationQueue = [];
@@ -564,7 +589,10 @@
                 state.currentUserId = null;
                 renderLoginPage();
               }
-              throw new Error(data.error || `Request failed (${response.status})`);
+              const err = new Error(errMsg);
+              err.status = response.status;
+              err.data = data;
+              throw err;
             }
             return data;
           } catch (error) {
@@ -587,10 +615,10 @@
 
     function applyServerState(serverState, preserveView = true) {
       // Server state contains business records only. Always restore the client-side view
-      // defaults after login/setup so every employee lands on their Profile page.
+      // defaults after login/setup so every employee lands on the Dashboard.
       const viewSource = preserveView ? state : createInitialState();
       const view = {
-        activeTab: viewSource.activeTab || 'profile',
+        activeTab: viewSource.activeTab || 'dashboard',
         todoFilter: viewSource.todoFilter || 'active',
         todoSearchQuery: viewSource.todoSearchQuery || '',
         selectedJobId: viewSource.selectedJobId || null,
@@ -622,7 +650,7 @@
         guidelineGroupBy: ['none','city','county','state'].includes(viewSource.guidelineGroupBy) ? viewSource.guidelineGroupBy : 'none',
         mobileNavOpen: false
       };
-      if (typeof serverState.maintenanceMode === 'boolean') serverMaintenanceMode = serverState.maintenanceMode;
+      setMaintenanceMeta(serverState);
       state = { ...serverState, users: usersSortedByName(Array.isArray(serverState.users) ? serverState.users : []), notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], personalTasks: Array.isArray(serverState.personalTasks) ? serverState.personalTasks : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
     }
 
@@ -676,7 +704,7 @@
       if (!saved || saved.version !== 1) return false;
       const canOpenAdmin = ['Admin', 'Moderator'].includes(currentSessionUser.role);
       const safeTab = VALID_VIEW_TABS.has(saved.activeTab) && (saved.activeTab !== 'admin' || canOpenAdmin)
-        ? saved.activeTab : 'profile';
+        ? saved.activeTab : 'dashboard';
       state.activeTab = safeTab;
       state.selectedJobId = saved.selectedJobId && state.jobs.some(job => job.id === saved.selectedJobId) ? saved.selectedJobId : null;
       state.jobViewMode = state.selectedJobId && saved.jobViewMode === 'detail' ? 'detail' : 'list';
@@ -858,7 +886,17 @@
         if (!affectsActiveTab || isEditingInsideMain()) return;
         render({ preserveCharts: state.activeTab === 'dashboard' });
       });
-      socket.on('connect_error', () => { connectionState = 'degraded'; updateSyncIndicator(); });
+      socket.on('maintenance:logout', payload => {
+        forceMaintenanceLogout({ ...(payload || {}), reason: 'forced' });
+      });
+      socket.on('connect_error', err => {
+        if (err && err.message === 'maintenance_mode') {
+          forceMaintenanceLogout({ error: MAINTENANCE_ERROR_TEXT, reason: 'forced' });
+          return;
+        }
+        connectionState = 'degraded';
+        updateSyncIndicator();
+      });
       updateSyncIndicator();
     }
 
@@ -890,7 +928,15 @@
       currentSessionUser = data.user;
       assignmentNotificationQueue = [];
       applyServerState(data.state, false);
+      if (window.__fiberLogin3D && typeof window.__fiberLogin3D.destroy === 'function') {
+        try { window.__fiberLogin3D.destroy(); } catch (_) {}
+        window.__fiberLogin3D = null;
+      }
       if (options.restoreView) restoreViewState();
+      else {
+        state.activeTab = 'dashboard';
+        persistViewState();
+      }
       startSocket();
       startShiftReminderMonitor();
     }
@@ -940,9 +986,16 @@
       try {
         const response = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
         const session = await response.json();
-        serverMaintenanceMode = Boolean(session.maintenanceMode);
+        setMaintenanceMeta(session);
         if (session.setupRequired) return renderSetupPage();
         if (location.pathname === '/qr-login') return renderQrApprovePage();
+        if (session.maintenanceBlocked) {
+          return renderMaintenancePage({
+            reason: 'forced',
+            updatedAt: session.maintenanceUpdatedAt || '',
+            updatedBy: session.maintenanceUpdatedBy || ''
+          });
+        }
         if (session.authenticated) {
           setAuthenticated(session, { restoreView: true });
           render();
@@ -955,6 +1008,13 @@
             requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }));
           }
           return;
+        }
+        if (location.pathname === '/maintenance' && session.maintenanceMode) {
+          return renderMaintenancePage({
+            reason: 'direct',
+            updatedAt: session.maintenanceUpdatedAt || '',
+            updatedBy: session.maintenanceUpdatedBy || ''
+          });
         }
         if (location.pathname === '/signup') return renderSignupPage();
         renderLoginPage();
@@ -971,8 +1031,10 @@
     // =========================================================================
     // 3. UTILITIES: TOASTS, MODALS, CSV EXPORT, BADGES
     // =========================================================================
-    function showToast(msg, type = 'success') {
+    let activeUndoToastCleanup = null;
+    function showToast(msg, type = 'success', options = {}) {
       const container = document.getElementById('toast-container');
+      if (!container) return;
       const colors = {
         success: 'bg-emerald-600 text-white',
         error: 'bg-rose-600 text-white',
@@ -980,10 +1042,72 @@
         warn: 'bg-amber-500 text-slate-950'
       };
       const el = document.createElement('div');
-      el.className = `px-4 py-2.5 rounded-lg shadow-lg text-sm font-medium flex items-center gap-2 transition-all ${colors[type] || colors.info}`;
-      el.textContent = msg;
+      el.className = `fiber-toast px-4 py-2.5 rounded-lg shadow-lg text-sm font-medium flex items-center gap-3 transition-all ${colors[type] || colors.info}`;
+      const textSpan = document.createElement('span');
+      textSpan.className = 'flex-1 min-w-0';
+      textSpan.textContent = msg;
+      el.appendChild(textSpan);
+      const duration = Math.max(2000, Number(options.duration || 3500));
+      let timer = null;
+      const dismiss = () => {
+        if (timer) clearTimeout(timer);
+        if (el.isConnected) el.remove();
+      };
+      if (options.actionLabel && typeof options.onAction === 'function') {
+        if (activeUndoToastCleanup) { try { activeUndoToastCleanup(); } catch (_) {} }
+        activeUndoToastCleanup = dismiss;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'fiber-toast-action px-2.5 py-1 rounded-md bg-white/20 hover:bg-white/30 text-white text-xs font-bold whitespace-nowrap shrink-0';
+        btn.textContent = options.actionLabel;
+        btn.onclick = async () => {
+          btn.disabled = true;
+          btn.textContent = 'Undoing…';
+          dismiss();
+          if (activeUndoToastCleanup === dismiss) activeUndoToastCleanup = null;
+          await options.onAction();
+        };
+        el.appendChild(btn);
+      }
       container.appendChild(el);
-      setTimeout(() => { el.remove(); }, 3500);
+      timer = setTimeout(() => {
+        if (activeUndoToastCleanup === dismiss) activeUndoToastCleanup = null;
+        dismiss();
+      }, duration);
+    }
+
+    function openKeyboardShortcutsModal() {
+      const shortcuts = [
+        ['/', 'Focus search on the current page'],
+        ['Ctrl + K / ⌘ + K', 'Open global search across jobs, tasks & guidelines'],
+        ['Esc', 'Close active modal, clear task selection, or close menu'],
+        ['?', 'Show this keyboard shortcuts guide']
+      ];
+      openModal(`
+        <div class="fiber-shortcuts-modal bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6 space-y-4">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-wider text-blue-600">Productivity</p>
+              <h3 class="text-lg font-bold text-slate-900 mt-0.5">Keyboard Shortcuts</h3>
+              <p class="text-xs text-slate-500 mt-1">Move faster across tasks, jobs, and global search.</p>
+            </div>
+            <button id="close-modal-btn" type="button" class="text-2xl leading-none text-slate-400 hover:text-slate-600" aria-label="Close">×</button>
+          </div>
+          <div class="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+            ${shortcuts.map(([key, desc]) => `
+              <div class="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+                <span class="text-slate-700">${esc(desc)}</span>
+                <kbd class="fiber-kbd px-2 py-1 rounded-md font-mono text-[11px] font-semibold whitespace-nowrap shrink-0">${esc(key)}</kbd>
+              </div>
+            `).join('')}
+          </div>
+          <div class="flex justify-end">
+            <button id="shortcuts-done-btn" type="button" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Done</button>
+          </div>
+        </div>
+      `);
+      document.getElementById('close-modal-btn')?.addEventListener('click', closeModal);
+      document.getElementById('shortcuts-done-btn')?.addEventListener('click', closeModal);
     }
 
     function openModal(html) {
@@ -1157,12 +1281,44 @@
     document.addEventListener('input', event => { if (event.target.closest && event.target.closest('#modal-root') && ['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName)) modalHasUnsavedChanges = true; });
     document.addEventListener('change', event => { if (event.target.closest && event.target.closest('#modal-root') && ['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName)) modalHasUnsavedChanges = true; });
     document.addEventListener('keydown', event => {
+      const target = event.target;
+      const inEditable = Boolean(target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable));
       if (event.key === 'Escape') {
         const root = document.getElementById('modal-root');
-        if (root && !root.classList.contains('hidden')) { event.preventDefault(); if (shiftReminderModalOpen && activeShiftReminderType === 'punch-out' && activeShiftReminderKey) { try { const reminder = JSON.parse(localStorage.getItem(activeShiftReminderKey) || '{}'); reminder.snoozeUntil = Date.now() + 5 * 60 * 1000; localStorage.setItem(activeShiftReminderKey, JSON.stringify(reminder)); } catch (_) {} } shiftReminderModalOpen = false; activeShiftReminderType = ''; activeShiftReminderKey = ''; closeModal('confirm'); }
-        else { const app = document.getElementById('app'); if (app?.classList.contains('fiber-mobile-open')) { app.classList.remove('fiber-mobile-open'); document.getElementById('mobile-nav-toggle')?.setAttribute('aria-expanded', 'false'); } }
+        if (root && !root.classList.contains('hidden')) {
+          event.preventDefault();
+          if (shiftReminderModalOpen && activeShiftReminderType === 'punch-out' && activeShiftReminderKey) {
+            try { const reminder = JSON.parse(localStorage.getItem(activeShiftReminderKey) || '{}'); reminder.snoozeUntil = Date.now() + 5 * 60 * 1000; localStorage.setItem(activeShiftReminderKey, JSON.stringify(reminder)); } catch (_) {}
+          }
+          shiftReminderModalOpen = false; activeShiftReminderType = ''; activeShiftReminderKey = ''; closeModal('confirm');
+        } else if (currentSessionUser && Array.isArray(state.selectedTaskIds) && state.selectedTaskIds.length) {
+          event.preventDefault();
+          state.selectedTaskIds = [];
+          document.querySelectorAll('[data-select-bulk-task]').forEach(cb => { cb.checked = false; });
+          const toolbar = document.getElementById('bulk-task-toolbar');
+          if (toolbar) toolbar.classList.add('hidden');
+          showToast('Task selection cleared.', 'info');
+        } else {
+          const app = document.getElementById('app');
+          if (app?.classList.contains('fiber-mobile-open')) { app.classList.remove('fiber-mobile-open'); document.getElementById('mobile-nav-toggle')?.setAttribute('aria-expanded', 'false'); }
+        }
+        return;
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && currentSessionUser) { event.preventDefault(); openGlobalSearch(); }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && currentSessionUser) { event.preventDefault(); openGlobalSearch(); return; }
+      if (!currentSessionUser || inEditable || event.ctrlKey || event.metaKey || event.altKey) return;
+      const modalOpen = Boolean(document.getElementById('modal-root') && !document.getElementById('modal-root').classList.contains('hidden'));
+      if (modalOpen) return;
+      if (event.key === '/') {
+        const searchTarget = ['#task-search-input', '#current-work-search', '#job-search-input', '#guideline-search-input']
+          .map(sel => document.querySelector(sel))
+          .find(el => el && el.offsetParent !== null);
+        event.preventDefault();
+        if (searchTarget) { searchTarget.focus(); searchTarget.select?.(); }
+        else openGlobalSearch();
+      } else if (event.key === '?') {
+        event.preventDefault();
+        openKeyboardShortcutsModal();
+      }
     });
     window.addEventListener('beforeunload', event => { if (modalHasUnsavedChanges) { event.preventDefault(); event.returnValue = ''; } });
 
@@ -2306,29 +2462,29 @@
       const today = isoDaysOffset(0);
       const rows = employeeGroups.map(({ user, items }) => `
         <section class="current-work-employee-card rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden" data-current-work-employee="${esc(user.id)}" data-current-work-search="${esc([user.name, user.employeeId, ...items.flatMap(({job,task}) => [job.projectNumber, job.cityName, job.state, job.hubId, job.infiniumId, job.clliCode, job.status, task.name, task.category, task.subgroup, task.status, task.priority, task.note])].filter(Boolean).join(' '))}">
-          <header class="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 border-b border-slate-100 bg-slate-50/70">
+          <header class="current-work-card-header flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 border-b border-slate-100">
             <div class="flex items-center gap-3 min-w-0">${avatarMarkup(user, 'w-11 h-11')}<div class="min-w-0"><h3 class="font-bold text-slate-900 truncate">${esc(user.name)}</h3><p class="text-xs text-slate-500">${esc(user.employeeId || 'No Employee ID')} · ${esc(user.role || 'Employee')}${user.enabled === false ? ' · Login disabled' : ''}</p></div></div>
-            <span class="px-3 py-1.5 rounded-full text-xs font-bold ${items.length ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-500'}">${items.length} active ${items.length === 1 ? 'task' : 'tasks'}</span>
+            <span class="current-work-count-badge ${items.length ? 'is-active' : 'is-idle'} px-3 py-1.5 rounded-full text-xs font-bold">${items.length} active ${items.length === 1 ? 'task' : 'tasks'}</span>
           </header>
           ${items.length ? `<div class="divide-y divide-slate-100">${items.map(({job,task}) => {
             const dueDate = task.dueDate || job.dueDate || '';
             const isOverdue = dueDate && dueDate < today;
             const statusTone = task.status === 'Have Doubt' || task.status === 'Need Query Raise' ? 'bg-amber-50 text-amber-700 border-amber-200' : task.status === 'QC Required' ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-blue-50 text-blue-700 border-blue-200';
             return `<article class="current-work-task-row p-4 sm:px-5 flex flex-col xl:flex-row xl:items-center justify-between gap-3" data-current-work-row data-current-work-search="${esc([job.projectNumber,job.cityName,job.state,job.hubId,job.infiniumId,job.clliCode,job.status,task.name,task.category,task.subgroup,task.status,task.priority,task.note].filter(Boolean).join(' '))}">
-              <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><span class="text-[10px] uppercase tracking-wider text-blue-600 font-bold">${esc(job.projectNumber || 'Unnumbered Job')}</span><span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold ${statusTone}">${esc(task.status || 'Not Started')}</span>${dueDate ? `<span class="text-[10px] font-semibold ${isOverdue ? 'text-rose-600' : 'text-slate-400'}">Due ${esc(dueDate)}${isOverdue ? ' · Overdue' : ''}</span>` : ''}</div>
+              <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><span class="current-work-project-tag text-[10px] uppercase tracking-wider font-bold">${esc(job.projectNumber || 'Unnumbered Job')}</span><span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold ${statusTone}">${esc(task.status || 'Not Started')}</span>${dueDate ? `<span class="text-[10px] font-semibold ${isOverdue ? 'current-work-overdue' : 'text-slate-400'}">Due ${esc(dueDate)}${isOverdue ? ' · Overdue' : ''}</span>` : ''}</div>
                 <h4 class="text-sm font-bold text-slate-900 mt-1">${esc(task.name || 'Unnamed task')}</h4><p class="text-xs text-slate-500 mt-1">${esc(task.category || 'Uncategorized')} · ${esc(task.subgroup || 'No subgroup')} · ${esc(job.cityName || 'City not specified')}, ${esc(job.state || 'State not specified')}</p>
-                <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[10px] text-slate-500"><span>Job status: <b class="text-slate-700">${esc(jobStatusDisplayLabel(job.status) || 'Not set')}</b></span>${job.hubId ? `<span>HUB: <b class="text-slate-700">${esc(job.hubId)}</b></span>` : ''}${job.infiniumId ? `<span>Infinium: <b class="text-slate-700">${esc(job.infiniumId)}</b></span>` : ''}${job.clliCode ? `<span>CLLI: <b class="text-slate-700">${esc(job.clliCode)}</b></span>` : ''}${task.priority ? `<span>Priority: <b class="text-slate-700">${esc(task.priority)}</b></span>` : ''}</div>
+                <div class="current-work-meta flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[10px] text-slate-500"><span>Job status: <b class="text-slate-700">${esc(jobStatusDisplayLabel(job.status) || 'Not set')}</b></span>${job.hubId ? `<span>HUB: <b class="text-slate-700">${esc(job.hubId)}</b></span>` : ''}${job.infiniumId ? `<span>Infinium: <b class="text-slate-700">${esc(job.infiniumId)}</b></span>` : ''}${job.clliCode ? `<span>CLLI: <b class="text-slate-700">${esc(job.clliCode)}</b></span>` : ''}${task.priority ? `<span>Priority: <b class="text-slate-700">${esc(task.priority)}</b></span>` : ''}</div>
                 ${task.note ? `<p class="text-xs text-slate-500 mt-2 line-clamp-2">${esc(task.note)}</p>` : ''}
               </div>
-              <button type="button" data-current-work-open-job="${esc(job.id)}" class="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-blue-600 text-white text-xs font-semibold">Job Details <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i></button>
+              <button type="button" data-current-work-open-job="${esc(job.id)}" class="current-work-open-btn shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold">Job Details <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i></button>
             </article>`;
-          }).join('')}</div>` : '<div class="p-5 text-sm text-slate-400">No active assigned tasks.</div>'}
+          }).join('')}</div>` : '<div class="current-work-empty-row p-5 text-sm text-slate-400">No active assigned tasks.</div>'}
         </section>
       `).join('');
       return `<section class="fiber-module-page current-work-page space-y-5">
-        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] tracking-[.22em] uppercase text-blue-600 font-bold">Employee workload · Live assignments</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Current Work</h2><p class="text-sm text-slate-500 mt-1">Active, non-completed tasks grouped by employee with their related job details.</p></div><div class="w-full sm:w-auto"><input id="current-work-search" type="search" autocomplete="off" placeholder="Search employee, job or task…" class="w-full sm:w-72 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"></div></div>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3"><div class="rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Employees with work</p><p class="text-2xl font-bold text-slate-900 mt-1">${activeEmployeeCount}</p></div><div class="rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Active tasks</p><p class="text-2xl font-bold text-slate-900 mt-1">${totalTasks}</p></div><div class="hidden sm:block rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Employees shown</p><p class="text-2xl font-bold text-slate-900 mt-1">${employeeGroups.length}</p></div></div>
-        ${rows || '<div class="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">No employee records are available.</div>'}
+        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="current-work-kicker text-[10px] tracking-[.22em] uppercase font-bold">Employee workload · Live assignments</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Current Work</h2><p class="text-sm text-slate-500 mt-1">Active, non-completed tasks grouped by employee with their related job details.</p></div><div class="w-full sm:w-auto"><input id="current-work-search" type="search" autocomplete="off" placeholder="Search employee, job or task…" class="current-work-search w-full sm:w-72 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"></div></div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3"><div class="current-work-kpi rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Employees with work</p><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${activeEmployeeCount}</p></div><div class="current-work-kpi rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Active tasks</p><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${totalTasks}</p></div><div class="current-work-kpi hidden sm:block rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Employees shown</p><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${employeeGroups.length}</p></div></div>
+        ${rows || '<div class="current-work-empty-card rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">No employee records are available.</div>'}
       </section>`;
     }
 
@@ -2365,6 +2521,202 @@
           showToast('Administrator account created. Welcome to FiberOps.');
         } catch (error) { showToast(error.message, 'error'); }
       };
+    }
+
+    function forceMaintenanceLogout(payload = {}) {
+      if (isRenderingMaintenanceLogout) return;
+      isRenderingMaintenanceLogout = true;
+      try {
+        setMaintenanceMeta({ ...payload, maintenanceMode: true });
+        stopQrLoginTimers();
+        if (shiftReminderInterval) { clearInterval(shiftReminderInterval); shiftReminderInterval = null; }
+        shiftReminderModalOpen = false;
+        activeShiftReminderType = '';
+        activeShiftReminderKey = '';
+        if (assignmentPopupTimer) { clearTimeout(assignmentPopupTimer); assignmentPopupTimer = null; }
+        assignmentNotificationQueue = [];
+        if (socket) {
+          try { socket.disconnect(); } catch (_) {}
+          socket = null;
+        }
+        if (window.__fiberLogin3D && typeof window.__fiberLogin3D.destroy === 'function') {
+          try { window.__fiberLogin3D.destroy(); } catch (_) {}
+          window.__fiberLogin3D = null;
+        }
+        try { closeModal(); } catch (_) {}
+        currentSessionUser = null;
+        state.currentUserId = null;
+        renderMaintenancePage({
+          reason: payload.reason || 'forced',
+          message: payload.error || MAINTENANCE_ERROR_TEXT,
+          updatedAt: payload.maintenanceUpdatedAt || serverMaintenanceMeta.updatedAt || '',
+          updatedBy: payload.maintenanceUpdatedBy || serverMaintenanceMeta.updatedBy || ''
+        });
+      } finally {
+        setTimeout(() => { isRenderingMaintenanceLogout = false; }, 120);
+      }
+    }
+
+    function renderMaintenancePage(options = {}) {
+      const app = preparePublicAppLayout();
+      if (window.__fiberLogin3D && typeof window.__fiberLogin3D.destroy === 'function') {
+        try { window.__fiberLogin3D.destroy(); } catch (_) {}
+        window.__fiberLogin3D = null;
+      }
+      stopQrLoginTimers();
+      try { closeModal(); } catch (_) {}
+      const reason = options.reason || 'direct';
+      const updatedAt = options.updatedAt || serverMaintenanceMeta.updatedAt || '';
+      const updatedBy = options.updatedBy || serverMaintenanceMeta.updatedBy || '';
+      const errorHeadline = options.message || MAINTENANCE_ERROR_TEXT;
+      const reasonNote = reason === 'forced' || reason === 'session'
+        ? 'Your active session was signed out safely when Maintenance Mode was turned on. Only Administrator accounts can access FiberOPS right now.'
+        : reason === 'qr'
+          ? 'QR / Microsoft Authenticator sign-in is paused for non-Administrator accounts while maintenance is in progress.'
+          : reason === 'login'
+            ? 'Standard workspace sign-in is temporarily paused. Only Administrator accounts can sign in right now.'
+            : 'FiberOPS is temporarily paused for maintenance. Non-Administrator access will resume once maintenance finishes.';
+      const updatedLabel = updatedAt ? (() => {
+        try {
+          const formatted = new Date(updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+          return `${updatedBy ? `Updated by ${esc(updatedBy)} · ` : 'Updated '}${esc(formatted)}`;
+        } catch (_) {
+          return updatedBy ? `Updated by ${esc(updatedBy)}` : '';
+        }
+      })() : (updatedBy ? `Updated by ${esc(updatedBy)}` : '');
+
+      app.innerHTML = `
+        <main class="fiber-maint-page" aria-labelledby="fiber-maint-title">
+          <header class="fiber-maint-header">
+            <a href="/" id="maint-brand-link" class="fiber-maint-brand" aria-label="FiberOPS">
+              <span class="fiber-brand-mark" aria-hidden="true">
+                <img src="/assets/fiberops-logo.png" alt="" />
+              </span>
+              <span class="fiber-brand-title">FiberOPS</span>
+            </a>
+            <button id="maint-theme-toggle" type="button" class="fiber-maint-theme-btn" aria-label="Switch day or night mode">
+              <i data-lucide="moon" class="w-4 h-4"></i>
+              <span>Night mode</span>
+            </button>
+          </header>
+
+          <section class="fiber-maint-content" role="alert" aria-live="polite">
+            <div class="fiber-maint-card">
+              <div class="fiber-maint-top-row">
+                <div class="fiber-maint-code tabular-nums" aria-hidden="true">409</div>
+                <div class="fiber-maint-icon" aria-hidden="true">
+                  <i data-lucide="wrench" class="w-6 h-6"></i>
+                </div>
+              </div>
+
+              <div class="fiber-maint-copy">
+                <p class="fiber-maint-kicker">Maintenance Mode Active${updatedLabel ? ` · ${updatedLabel}` : ''}</p>
+                <h1 id="fiber-maint-title" class="fiber-maint-title">${esc(errorHeadline)}</h1>
+                <p class="fiber-maint-desc">${esc(reasonNote)}</p>
+              </div>
+
+              <div class="fiber-maint-actions">
+                <button id="maint-check-status-btn" type="button" class="fiber-maint-btn fiber-maint-btn--primary">
+                  <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                  <span>Check status</span>
+                </button>
+                <button id="maint-admin-login-btn" type="button" class="fiber-maint-btn fiber-maint-btn--secondary">
+                  <i data-lucide="shield" class="w-4 h-4"></i>
+                  <span>Administrator sign in</span>
+                </button>
+              </div>
+
+              <p id="maint-status-feedback" class="fiber-maint-feedback hidden" aria-live="polite"></p>
+
+              <div class="fiber-maint-details">
+                <div class="fiber-maint-detail-item">
+                  <strong>Your work is safe</strong>
+                  <span>All saved jobs, tasks, attendance records, and logs stay securely stored on the server.</span>
+                </div>
+                <div class="fiber-maint-detail-item">
+                  <strong>Automatic access restore</strong>
+                  <span>As soon as an Administrator turns Maintenance Mode off, you can sign back in normally.</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <footer class="fiber-maint-footer">
+            <span>FiberOPS</span>
+            <span aria-hidden="true">·</span>
+            <span>HTTP 409 Conflict</span>
+            <span aria-hidden="true">·</span>
+            <span>Non-Admin sessions signed out</span>
+          </footer>
+        </main>`;
+
+      applyTheme(getTheme(), false);
+      if (window.lucide) lucide.createIcons({ nodes: [app] });
+
+      const themeBtn = document.getElementById('maint-theme-toggle');
+      const syncMaintThemeBtn = () => {
+        if (!themeBtn) return;
+        const dark = getTheme() === 'dark';
+        themeBtn.innerHTML = dark
+          ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>'
+          : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>';
+        themeBtn.setAttribute('aria-pressed', String(!dark));
+        if (window.lucide) lucide.createIcons({ nodes: [themeBtn] });
+      };
+      if (themeBtn) {
+        themeBtn.onclick = () => {
+          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+          syncMaintThemeBtn();
+        };
+      }
+      syncMaintThemeBtn();
+
+      const goToLogin = () => {
+        try { if (location.pathname === '/maintenance') history.replaceState({}, '', '/'); } catch (_) {}
+        renderLoginPage();
+      };
+      document.getElementById('maint-admin-login-btn')?.addEventListener('click', goToLogin);
+      document.getElementById('maint-brand-link')?.addEventListener('click', e => {
+        e.preventDefault();
+        goToLogin();
+      });
+
+      const checkBtn = document.getElementById('maint-check-status-btn');
+      const feedback = document.getElementById('maint-status-feedback');
+      if (checkBtn) {
+        checkBtn.onclick = async () => {
+          const originalHtml = checkBtn.innerHTML;
+          checkBtn.disabled = true;
+          checkBtn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>Checking…</span>';
+          if (window.lucide) lucide.createIcons({ nodes: [checkBtn] });
+          try {
+            const resp = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
+            const session = await resp.json().catch(() => ({}));
+            setMaintenanceMeta(session);
+            if (!session.maintenanceMode) {
+              if (feedback) {
+                feedback.className = 'fiber-maint-feedback is-ok';
+                feedback.textContent = 'Maintenance Mode is now off. Redirecting you to sign in…';
+              }
+              setTimeout(goToLogin, 500);
+              return;
+            }
+            if (feedback) {
+              feedback.className = 'fiber-maint-feedback is-warn';
+              feedback.textContent = 'Still in maintenance (409). Please check again shortly.';
+            }
+          } catch (_) {
+            if (feedback) {
+              feedback.className = 'fiber-maint-feedback is-warn';
+              feedback.textContent = 'Unable to reach the server right now. Please try again.';
+            }
+          } finally {
+            checkBtn.disabled = false;
+            checkBtn.innerHTML = originalHtml;
+            if (window.lucide) lucide.createIcons({ nodes: [checkBtn] });
+          }
+        };
+      }
     }
 
     function renderLoginPage() {
@@ -2458,6 +2810,23 @@
       applyTheme(getTheme(), false);
       if (window.lucide) lucide.createIcons({ nodes: [app] });
 
+      // Mount interactive Three.js 3D login backdrop (disposed automatically on login/navigation).
+      if (window.__fiberLogin3D && typeof window.__fiberLogin3D.destroy === 'function') {
+        try { window.__fiberLogin3D.destroy(); } catch (_) {}
+        window.__fiberLogin3D = null;
+      }
+      const loginSection = app.querySelector('.fiber-aurora-login');
+      if (loginSection) {
+        import('/login-3d.js?v=1.0.0').then(mod => {
+          if (!loginSection.isConnected || currentSessionUser) return;
+          if (mod && typeof mod.mountLogin3D === 'function') {
+            window.__fiberLogin3D = mod.mountLogin3D(loginSection, {
+              theme: getTheme()
+            });
+          }
+        }).catch(() => { /* Fallback silently to CSS Aurora background if WebGL module unavailable. */ });
+      }
+
       const orbisCard = document.getElementById('fiber-orbis-card');
       const accessPane = orbisCard?.querySelector('.fiber-orbis-pane--access');
       const signinPane = orbisCard?.querySelector('.fiber-orbis-pane--signin');
@@ -2481,7 +2850,13 @@
         btn.addEventListener('click', () => setOrbisSide(btn.getAttribute('data-orbis-swap')));
       });
       app.querySelectorAll('[data-open-signup]').forEach(btn => {
-        btn.addEventListener('click', () => renderSignupPage());
+        btn.addEventListener('click', () => {
+          if (window.__fiberLogin3D && typeof window.__fiberLogin3D.destroy === 'function') {
+            try { window.__fiberLogin3D.destroy(); } catch (_) {}
+            window.__fiberLogin3D = null;
+          }
+          renderSignupPage();
+        });
       });
 
       const loginThemeToggle = document.getElementById('login-theme-toggle');
@@ -2494,7 +2869,14 @@
           if (window.lucide) lucide.createIcons({ nodes: [loginThemeToggle] });
         }
       };
-      if (loginThemeToggle) loginThemeToggle.onclick = () => { applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); syncLoginThemeLabel(); };
+      if (loginThemeToggle) loginThemeToggle.onclick = () => {
+        const nextTheme = getTheme() === 'dark' ? 'light' : 'dark';
+        applyTheme(nextTheme, true);
+        syncLoginThemeLabel();
+        if (window.__fiberLogin3D && typeof window.__fiberLogin3D.setTheme === 'function') {
+          window.__fiberLogin3D.setTheme(nextTheme);
+        }
+      };
       syncLoginThemeLabel();
       document.getElementById('fiber-login-install-btn')?.addEventListener('click', openPwaInstallCenter);
       document.getElementById('login-qr-btn')?.addEventListener('click', openQrLoginModal);
@@ -2543,6 +2925,16 @@
           panel.classList.add('hidden');
           button.disabled = false;
           buttonLabel.textContent = 'Sign in securely';
+          if (isMaintenancePayload(error.status, error.data, error.message)) {
+            setMaintenanceMeta({ ...(error.data || {}), maintenanceMode: true });
+            renderMaintenancePage({
+              reason: 'login',
+              message: error.message || MAINTENANCE_ERROR_TEXT,
+              updatedAt: (error.data && error.data.maintenanceUpdatedAt) || serverMaintenanceMeta.updatedAt || '',
+              updatedBy: (error.data && error.data.maintenanceUpdatedBy) || serverMaintenanceMeta.updatedBy || ''
+            });
+            return;
+          }
           showToast(error.message, 'error');
         }
       };
@@ -2926,11 +3318,17 @@
               const result = await resp.json().catch(() => ({}));
               if (closed) return;
               if (resp.status === 409) {
+                closed = true;
                 stopQrLoginTimers();
-                const msg = result.error || '409 - Server maintenance is in the way.';
-                const statusEl = document.getElementById('qr-login-status-text');
-                if (statusEl) statusEl.textContent = msg;
-                showToast(msg, 'error');
+                const msg = result.error || MAINTENANCE_ERROR_TEXT;
+                setMaintenanceMeta({ ...result, maintenanceMode: true });
+                closeModal();
+                renderMaintenancePage({
+                  reason: 'qr',
+                  message: msg,
+                  updatedAt: result.maintenanceUpdatedAt || serverMaintenanceMeta.updatedAt || '',
+                  updatedBy: result.maintenanceUpdatedBy || serverMaintenanceMeta.updatedBy || ''
+                });
                 return;
               }
               if (result.status === 'expired') {
@@ -3391,6 +3789,7 @@
           for (const axis of Object.values(chart.options.scales)) {
             axis.ticks = { ...(axis.ticks || {}), color: textColor };
             axis.grid = { ...(axis.grid || {}), color: gridColor };
+            axis.border = { ...(axis.border || {}), color: gridColor };
             if (axis.title) axis.title.color = textColor;
           }
         }
@@ -4584,12 +4983,15 @@ function openGuidelineForm(id = null) {
         if (['assign','priority','archive','restore'].includes(action) && !manager) return showToast('Only Admin or Moderator can perform this bulk action.', 'error');
         if (['archive','restore'].includes(action) && !confirm(`${action === 'archive' ? 'Archive' : 'Restore'} ${selected.length} selected tasks?`)) return;
         let changed = 0;
+        const undoSnapshots = [];
         for (const task of selected) {
           const previous = { ...task };
+          let mutated = false;
           if (action === 'assign') {
             const assigneeId = String(form.get('assignee') || '');
             if ((task.assignedTo || '') === assigneeId) continue;
             task.assignedTo = assigneeId;
+            mutated = true;
             const oldName = (state.users.find(user => user.id === previous.assignedTo) || {}).name || 'Unassigned';
             const newName = (state.users.find(user => user.id === assigneeId) || {}).name || 'Unassigned';
             logActivity('Task Assigned', job.projectNumber, task.name, oldName, newName, '', 'Bulk reassignment');
@@ -4598,6 +5000,7 @@ function openGuidelineForm(id = null) {
             const oldStatus = task.status;
             if (!task.assignedTo) task.assignedTo = actor.id;
             task.status = targetStatus; task.locked = targetStatus === 'Completed';
+            mutated = true;
             if (['Have Doubt','Need Query Raise'].includes(oldStatus) && !['Have Doubt','Need Query Raise'].includes(targetStatus)) {
               task.note = `Resolved: ${reason}`;
               logActivity('Query Resolved', job.projectNumber, task.name, oldStatus, targetStatus, task.filePath, reason);
@@ -4608,23 +5011,65 @@ function openGuidelineForm(id = null) {
             const priority = String(form.get('priority') || 'Normal');
             if ((task.priority || 'Normal') === priority) continue;
             task.priority = priority;
+            mutated = true;
             logActivity('Task Priority Updated', job.projectNumber, task.name, previous.priority || 'Normal', priority, '', 'Bulk priority update');
           } else if (action === 'archive') {
             if (task.archivedAt) continue;
             task.archivedAt = now;
+            mutated = true;
             logActivity('Task Archived', job.projectNumber, task.name, 'Active', 'Archived', '', 'Bulk task archive');
           } else if (action === 'restore') {
             if (!task.archivedAt) continue;
             task.archivedAt = null;
+            mutated = true;
             logActivity('Task Restored', job.projectNumber, task.name, 'Archived', 'Active', '', 'Bulk task restore');
           } else return showToast('Choose a valid bulk action.', 'error');
-          task.updatedBy = actor.name; task.updatedAt = now; changed += 1;
+          if (mutated) {
+            undoSnapshots.push({
+              taskId: task.id,
+              assignedTo: previous.assignedTo || '',
+              status: previous.status,
+              locked: Boolean(previous.locked),
+              note: previous.note || '',
+              priority: previous.priority || 'Normal',
+              archivedAt: previous.archivedAt || null,
+              updatedBy: previous.updatedBy || '',
+              updatedAt: previous.updatedAt || ''
+            });
+            task.updatedBy = actor.name; task.updatedAt = now; changed += 1;
+          }
         }
         if (!changed) return showToast('No selected tasks required changes.', 'info');
         const saved = await saveState();
         if (!saved) return;
+        const jobIdForUndo = job.id;
         state.selectedTaskIds = []; closeModal(); render();
-        showToast(`Updated ${changed} task${changed === 1 ? '' : 's'} successfully.`, 'success');
+        showToast(`Updated ${changed} task${changed === 1 ? '' : 's'}.`, 'success', {
+          duration: 5000,
+          actionLabel: 'Undo',
+          onAction: async () => {
+            const liveJob = state.jobs.find(item => item.id === jobIdForUndo);
+            if (!liveJob) return showToast('Job is no longer available to undo.', 'error');
+            let restored = 0;
+            for (const snap of undoSnapshots) {
+              const liveTask = (liveJob.tasks || []).find(t => t.id === snap.taskId);
+              if (!liveTask) continue;
+              liveTask.assignedTo = snap.assignedTo;
+              liveTask.status = snap.status;
+              liveTask.locked = snap.locked;
+              liveTask.note = snap.note;
+              liveTask.priority = snap.priority;
+              liveTask.archivedAt = snap.archivedAt;
+              liveTask.updatedBy = actor.name;
+              liveTask.updatedAt = new Date().toISOString();
+              logActivity('Bulk Change Undone', liveJob.projectNumber, liveTask.name, '', snap.status, liveTask.filePath || '', 'Undo within 5 seconds');
+              restored += 1;
+            }
+            if (!restored) return;
+            const undone = await saveState();
+            if (undone) { render(); showToast(`Reverted ${restored} task${restored === 1 ? '' : 's'}.`, 'info'); }
+          }
+        });
       });
     }
 
@@ -5421,7 +5866,7 @@ function openGuidelineForm(id = null) {
             { label: 'Doubt / Query', jobIds, data: doubtArr, backgroundColor: palette.amber, borderRadius: 4 },
             { label: 'Not Started / Other', jobIds, data: otherArr, backgroundColor: palette.slate, borderRadius: 4 }
           ]
-        }, { indexAxis: 'y', scales: { x: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { stacked: true, grid: { display: false } } }, plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { title: items => { const item = items && items[0]; const id = item?.dataset?.jobIds?.[item.dataIndex]; const job = state.jobs.find(entry => entry.id === id); return job ? job.projectNumber : String(item?.label || ''); }, label: context => ` ${context.dataset.label}: ${context.parsed.x} tasks` } } }, ...monitoringChartClickOptions((active, chart) => { const dataset = chart.data.datasets[active.datasetIndex]; const jobId = dataset?.jobIds?.[active.index]; const job = state.jobs.find(item => item.id === jobId); if (!job) return; const datasetLabel = dataset?.label || ''; const statusMap = { 'Completed': ['Completed'], 'In Progress': ['In Progress'], 'QC Required': ['QC Required'], 'Doubt / Query': ['Have Doubt', 'Need Query Raise'], 'Not Started / Other': ['Not Started'] }; const statuses = statusMap[datasetLabel] || []; if (statuses.length) openMonitoringTaskDrilldown(`${job.projectNumber} · ${datasetLabel}`, (job.tasks || []).filter(task => statuses.includes(task.status)).map(task => ({ job, task })), 'Tasks represented by this project segment.'); else openMonitoringJob(job.id); }) });
+        }, { indexAxis: 'y', scales: { x: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } }, y: { stacked: true, grid: { display: false } } }, plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { title: items => { const item = items && items[0]; const id = item?.dataset?.jobIds?.[item.dataIndex]; const job = state.jobs.find(entry => entry.id === id); return job ? job.projectNumber : String(item?.label || ''); }, label: context => ` ${context.dataset.label}: ${context.parsed.x} tasks` } } }, ...monitoringChartClickOptions((active, chart) => { const dataset = chart.data.datasets[active.datasetIndex]; const jobId = dataset?.jobIds?.[active.index]; const job = state.jobs.find(item => item.id === jobId); if (!job) return; const datasetLabel = dataset?.label || ''; const statusMap = { 'Completed': ['Completed'], 'In Progress': ['In Progress'], 'QC Required': ['QC Required'], 'Doubt / Query': ['Have Doubt', 'Need Query Raise'], 'Not Started / Other': ['Not Started'] }; const statuses = statusMap[datasetLabel] || []; if (statuses.length) openMonitoringTaskDrilldown(`${job.projectNumber} · ${datasetLabel}`, (job.tasks || []).filter(task => statuses.includes(task.status)).map(task => ({ job, task })), 'Tasks represented by this project segment.'); else openMonitoringJob(job.id); }) });
         const jobStatusLabels = JOB_STATUSES.map(jobStatusDisplayLabel);
         const jobStatusCounts = Object.create(null);
         for (let i = 0; i < state.jobs.length; i++) {
@@ -5448,7 +5893,7 @@ function openGuidelineForm(id = null) {
         }
         mount('dash-task-status', 'doughnut', { labels: TASK_STATUSES, datasets: [{ data: TASK_STATUSES.map(status => statusCounts[status] || 0), backgroundColor: [palette.slate, palette.blue, palette.green, palette.violet, palette.amber, palette.rose], borderWidth: 0, hoverOffset: 0 }] }, { ...doughnutOptions, ...monitoringChartClickOptions((active, chart) => { const status = chart.data.labels[active.index]; openMonitoringTaskDrilldown(`Tasks · ${status}`, monitoringTaskRefs(task => task.status === status)); }) });
         const entries = Object.entries(categories).sort((a, b) => b[1].total - a[1].total);
-        mount('dash-task-category', 'bar', { labels: entries.map(([name]) => name), datasets: [ { label: 'Completed (%)', data: entries.map(([, item]) => item.total ? Math.round(item.complete / item.total * 100) : 0), backgroundColor: palette.green, borderRadius: 5 }, { label: 'Needs Attention (%)', data: entries.map(([, item]) => item.total ? Math.round(item.attention / item.total * 100) : 0), backgroundColor: palette.amber, borderRadius: 5 } ] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, max: 100, ticks: { callback: value => `${value}%` }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, ...monitoringChartClickOptions((active, chart) => { const category = chart.data.labels[active.index]; const datasetLabel = chart.data.datasets[active.datasetIndex]?.label || ''; const onlyAttention = datasetLabel === 'Needs Attention (%)'; const refs = monitoringTaskRefs(task => (task.category || 'Other') === category && (!onlyAttention || ['Have Doubt', 'Need Query Raise'].includes(task.status))); openMonitoringTaskDrilldown(`${category} · ${datasetLabel}`, refs); }) });
+        mount('dash-task-category', 'bar', { labels: entries.map(([name]) => name), datasets: [ { label: 'Completed (%)', data: entries.map(([, item]) => item.total ? Math.round(item.complete / item.total * 100) : 0), backgroundColor: palette.green, borderRadius: 5 }, { label: 'Needs Attention (%)', data: entries.map(([, item]) => item.total ? Math.round(item.attention / item.total * 100) : 0), backgroundColor: palette.amber, borderRadius: 5 } ] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, max: 100, ticks: { callback: value => `${value}%` }, grid: { color: themeGridColor } }, y: { grid: { display: false } } }, ...monitoringChartClickOptions((active, chart) => { const category = chart.data.labels[active.index]; const datasetLabel = chart.data.datasets[active.datasetIndex]?.label || ''; const onlyAttention = datasetLabel === 'Needs Attention (%)'; const refs = monitoringTaskRefs(task => (task.category || 'Other') === category && (!onlyAttention || ['Have Doubt', 'Need Query Raise'].includes(task.status))); openMonitoringTaskDrilldown(`${category} · ${datasetLabel}`, refs); }) });
       } else if (state.dashboardMode === 'delivery') {
         const order = ['Delivered', 'Overdue', 'Due Today', 'Upcoming', 'Unscheduled'];
         const countsByBucket = Object.create(null);
@@ -5459,7 +5904,7 @@ function openGuidelineForm(id = null) {
         const counts = order.map(bucket => countsByBucket[bucket] || 0);
         mount('dash-delivery-status', 'doughnut', { labels: order, datasets: [{ data: counts, backgroundColor: [palette.green, palette.rose, palette.violet, palette.blue, palette.slate], borderWidth: 0, hoverOffset: 0 }] }, { ...doughnutOptions, ...monitoringChartClickOptions((active, chart) => { const bucket = chart.data.labels[active.index]; openMonitoringJobDrilldown(`Delivery · ${bucket}`, state.jobs.filter(job => deliveryBucketForJob(job, today) === bucket)); }) });
         const jobs = [...state.jobs].sort((a, b) => String(a.dueDate || '9999-99-99').localeCompare(String(b.dueDate || '9999-99-99'))).slice(0, 30);
-        mount('dash-delivery-readiness', 'bar', { labels: jobs.map(job => `${job.projectNumber}${job.dueDate ? ` · ${job.dueDate}` : ''}`), datasets: [{ label: 'Task completion %', jobIds: jobs.map(job => job.id), data: jobs.map(job => { const tasks = job.tasks || []; let done = 0; for (let t = 0; t < tasks.length; t++) if (tasks[t].status === 'Completed') done++; return tasks.length ? Math.round(done / tasks.length * 100) : 0; }), backgroundColor: jobs.map(job => { const bucket = deliveryBucketForJob(job, today); return bucket === 'Delivered' ? palette.green : bucket === 'Overdue' ? palette.rose : bucket === 'Due Today' ? palette.violet : palette.blue; }), borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, max: 100, ticks: { callback: value => `${value}%` }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, plugins: { legend: { display: false }, tooltip: { callbacks: { title: items => { const item = items && items[0]; const id = item?.dataset?.jobIds?.[item.dataIndex]; const job = state.jobs.find(entry => entry.id === id); return job ? `${job.projectNumber}${job.dueDate ? ` · ${job.dueDate}` : ''}` : String(item?.label || ''); }, label: context => ` ${context.parsed.x}% complete` } } }, ...monitoringChartClickOptions((active, chart) => { const jobId = chart.data.datasets[active.datasetIndex]?.jobIds?.[active.index]; const job = state.jobs.find(item => item.id === jobId); if (job) openMonitoringJob(job.id); }) });
+        mount('dash-delivery-readiness', 'bar', { labels: jobs.map(job => `${job.projectNumber}${job.dueDate ? ` · ${job.dueDate}` : ''}`), datasets: [{ label: 'Task completion %', jobIds: jobs.map(job => job.id), data: jobs.map(job => { const tasks = job.tasks || []; let done = 0; for (let t = 0; t < tasks.length; t++) if (tasks[t].status === 'Completed') done++; return tasks.length ? Math.round(done / tasks.length * 100) : 0; }), backgroundColor: jobs.map(job => { const bucket = deliveryBucketForJob(job, today); return bucket === 'Delivered' ? palette.green : bucket === 'Overdue' ? palette.rose : bucket === 'Due Today' ? palette.violet : palette.blue; }), borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, max: 100, ticks: { callback: value => `${value}%` }, grid: { color: themeGridColor } }, y: { grid: { display: false } } }, plugins: { legend: { display: false }, tooltip: { callbacks: { title: items => { const item = items && items[0]; const id = item?.dataset?.jobIds?.[item.dataIndex]; const job = state.jobs.find(entry => entry.id === id); return job ? `${job.projectNumber}${job.dueDate ? ` · ${job.dueDate}` : ''}` : String(item?.label || ''); }, label: context => ` ${context.parsed.x}% complete` } } }, ...monitoringChartClickOptions((active, chart) => { const jobId = chart.data.datasets[active.datasetIndex]?.jobIds?.[active.index]; const job = state.jobs.find(item => item.id === jobId); if (job) openMonitoringJob(job.id); }) });
       } else if (state.dashboardMode === 'market') {
         const groupMap = new Map();
         const jobs = state.jobs || [];
@@ -5493,11 +5938,11 @@ function openGuidelineForm(id = null) {
             borderColor: [palette.blue, palette.green, palette.violet, palette.amber, palette.cyan][index % 5],
             backgroundColor: 'transparent', tension: .32, pointRadius: 3, borderWidth: 2
           }))
-        }, { scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }, plugins: { legend: { position: 'bottom' } } });
+        }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, plugins: { legend: { position: 'bottom' } } });
       } else if (state.dashboardMode === 'employee') {
         const employees = buildEmployeeMetrics().slice(0, 25);
-        mount('dash-employee-productivity', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Tasks Completed', data: employees.map(employee => employee.completed), backgroundColor: palette.green, borderRadius: 4 }, { label: 'Tracked Updates', data: employees.map(employee => employee.updates), backgroundColor: palette.blue, borderRadius: 4 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const user = state.users.find(item => item.name === name); if (user) openMonitoringTaskDrilldown(`${name} · Assigned Tasks`, monitoringTaskRefs(task => task.assignedTo === user.id)); else openMonitoringActivityDrilldown(`${name} · Activity`, state.activityLogs.filter(log => log.userName === name)); }) });
-        mount('dash-employee-queries', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Doubts / Queries', data: employees.map(employee => employee.queries), backgroundColor: palette.amber, borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } }, plugins: { legend: { display: false } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const logs = state.activityLogs.filter(log => log.userName === name && (['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || ''))); openMonitoringActivityDrilldown(`${name} · Doubts & Queries`, logs); }) });
+        mount('dash-employee-productivity', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Tasks Completed', data: employees.map(employee => employee.completed), backgroundColor: palette.green, borderRadius: 4 }, { label: 'Tracked Updates', data: employees.map(employee => employee.updates), backgroundColor: palette.blue, borderRadius: 4 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } }, y: { grid: { display: false } } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const user = state.users.find(item => item.name === name); if (user) openMonitoringTaskDrilldown(`${name} · Assigned Tasks`, monitoringTaskRefs(task => task.assignedTo === user.id)); else openMonitoringActivityDrilldown(`${name} · Activity`, state.activityLogs.filter(log => log.userName === name)); }) });
+        mount('dash-employee-queries', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Doubts / Queries', data: employees.map(employee => employee.queries), backgroundColor: palette.amber, borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } }, y: { grid: { display: false } } }, plugins: { legend: { display: false } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const logs = state.activityLogs.filter(log => log.userName === name && (['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || ''))); openMonitoringActivityDrilldown(`${name} · Doubts & Queries`, logs); }) });
       } else {
         const weekly = state.dashboardMode === 'weekly';
         const nowKey = dateKeyInAppTime(new Date());
@@ -5558,9 +6003,9 @@ function openGuidelineForm(id = null) {
           if (index >= 0) delivered[index]++;
         }
         activeProjectSets.forEach((set, index) => { inProgress[index] = set.size; });
-        mount('dash-period-trend', 'line', { labels: buckets.map(bucket => bucket.label), datasets: [ { label: 'Tasks Completed', data: completed, borderColor: palette.green, backgroundColor: 'rgba(16,185,129,.12)', fill: true, tension: .35, pointRadius: 3, pointHoverRadius: 5 }, { label: 'Doubts / Queries', data: queries, borderColor: palette.amber, backgroundColor: 'rgba(245,158,11,.08)', fill: false, tension: .35, pointRadius: 3 } ] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; const label = chart.data.datasets[active.datasetIndex]?.label || 'Activity'; let logs = state.activityLogs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); if (label === 'Doubts / Queries') logs = logs.filter(log => ['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || '')); else if (label === 'Tasks Completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label}`, logs); }) });
-        mount('dash-period-workload', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'Tracked work updates', data: updates, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Tasks completed', data: completed, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; let logs = state.activityLogs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (label === 'Tasks completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label || 'Workload Activity'}`, logs); }) });
-        mount('dash-delivery-trend', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'In Progress', data: inProgress, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Delivered', data: delivered, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (!bucket) return; let jobs = []; if (label === 'Delivered') { const ids = new Set(deliveryEvents.filter(event => event.deliveryDate >= bucket.startKey && event.deliveryDate < bucket.endKey).map(event => event.jobId).filter(Boolean)); jobs = state.jobs.filter(job => ids.has(job.id) && job.status === 'Delivered'); } else { const projectNumbers = new Set(); state.activityLogs.forEach(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); if (eventDate < bucket.startKey || eventDate >= bucket.endKey || !['Job Created', 'Job Status Updated'].includes(log.action)) return; if (label === 'In Progress' && activeStatuses.has(log.newStatus)) projectNumbers.add(log.projectNumber); }); jobs = state.jobs.filter(job => projectNumbers.has(job.projectNumber)); } openMonitoringJobDrilldown(`${bucket.label} · ${label} Jobs`, jobs); }) });
+        mount('dash-period-trend', 'line', { labels: buckets.map(bucket => bucket.label), datasets: [ { label: 'Tasks Completed', data: completed, borderColor: palette.green, backgroundColor: 'rgba(16,185,129,.12)', fill: true, tension: .35, pointRadius: 3, pointHoverRadius: 5 }, { label: 'Doubts / Queries', data: queries, borderColor: palette.amber, backgroundColor: 'rgba(245,158,11,.08)', fill: false, tension: .35, pointRadius: 3 } ] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; const label = chart.data.datasets[active.datasetIndex]?.label || 'Activity'; let logs = state.activityLogs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); if (label === 'Doubts / Queries') logs = logs.filter(log => ['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || '')); else if (label === 'Tasks Completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label}`, logs); }) });
+        mount('dash-period-workload', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'Tracked work updates', data: updates, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Tasks completed', data: completed, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; let logs = state.activityLogs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (label === 'Tasks completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label || 'Workload Activity'}`, logs); }) });
+        mount('dash-delivery-trend', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'In Progress', data: inProgress, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Delivered', data: delivered, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (!bucket) return; let jobs = []; if (label === 'Delivered') { const ids = new Set(deliveryEvents.filter(event => event.deliveryDate >= bucket.startKey && event.deliveryDate < bucket.endKey).map(event => event.jobId).filter(Boolean)); jobs = state.jobs.filter(job => ids.has(job.id) && job.status === 'Delivered'); } else { const projectNumbers = new Set(); state.activityLogs.forEach(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); if (eventDate < bucket.startKey || eventDate >= bucket.endKey || !['Job Created', 'Job Status Updated'].includes(log.action)) return; if (label === 'In Progress' && activeStatuses.has(log.newStatus)) projectNumbers.add(log.projectNumber); }); jobs = state.jobs.filter(job => projectNumbers.has(job.projectNumber)); } openMonitoringJobDrilldown(`${bucket.label} · ${label} Jobs`, jobs); }) });
       }
     }
 
@@ -6036,10 +6481,59 @@ function openGuidelineForm(id = null) {
       });
     }
 
+    function renderForecastProgressBar({ monthKey, delivered, target, showPace = false, manager = false }) {
+      const safeDelivered = Math.max(0, Number(delivered || 0));
+      const safeTarget = Math.max(0, Number(target || 0));
+      if (!safeTarget) {
+        return `
+          <div class="fiber-forecast-progress-card rounded-xl border border-dashed border-slate-300 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0">
+              <p class="text-xs font-semibold text-slate-700">No target set for ${esc(formatMonthLabel(monthKey))}</p>
+              <p class="text-xs text-slate-500 mt-0.5 tabular-nums">${safeDelivered} delivered so far · set a monthly target to track pace and progress.</p>
+            </div>
+            ${manager ? `<button type="button" data-focus-forecast-target="${esc(monthKey)}" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0">Set target</button>` : ''}
+          </div>
+        `;
+      }
+      const pct = Math.round((safeDelivered / safeTarget) * 100);
+      const fillWidth = Math.min(100, Math.max(0, pct));
+      const delta = safeDelivered - safeTarget;
+      const statusText = delta >= 0 ? `${delta === 0 ? 'Target met' : `${delta} ahead of target`}` : `${Math.abs(delta)} remaining`;
+      let pacePct = null;
+      let paceLabel = '';
+      if (showPace) {
+        const now = new Date();
+        const year = Number(monthKey.slice(0, 4));
+        const monthIndex = Number(monthKey.slice(5, 7)) - 1;
+        const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+        if (daysInMonth > 0) {
+          const day = Math.min(daysInMonth, Math.max(1, now.getDate()));
+          pacePct = Math.round((day / daysInMonth) * 100);
+          const expectedByToday = Math.round((safeTarget * day) / daysInMonth);
+          paceLabel = `Expected pace today: ${expectedByToday} (${pacePct}%)`;
+        }
+      }
+      const barTone = pct >= 100 ? 'is-complete' : (pacePct !== null && pct + 10 < pacePct ? 'is-behind' : 'is-on-track');
+      return `
+        <div class="fiber-forecast-progress-card rounded-xl border border-slate-200 p-3.5 space-y-2">
+          <div class="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+            <span class="font-semibold text-slate-800 tabular-nums">${safeDelivered} delivered · ${safeTarget} planned (${pct}%)</span>
+            <span class="font-semibold tabular-nums ${delta >= 0 ? 'text-emerald-700' : 'text-amber-700'}">${esc(statusText)}</span>
+          </div>
+          <div class="fiber-forecast-bar-track relative h-2.5 rounded-full overflow-hidden" role="progressbar" aria-valuenow="${fillWidth}" aria-valuemin="0" aria-valuemax="100" aria-label="Monthly delivery target progress">
+            <div class="fiber-forecast-bar-fill ${barTone} h-full rounded-full" style="width:${fillWidth}%"></div>
+            ${pacePct !== null ? `<span class="fiber-forecast-pace-marker" style="left:${pacePct}%" title="${esc(paceLabel)}"></span>` : ''}
+          </div>
+          ${paceLabel ? `<p class="text-[11px] text-slate-500 tabular-nums">${esc(paceLabel)}</p>` : ''}
+        </div>
+      `;
+    }
+
     function renderForecastTab() {
       const current = currentMonthKey();
       const previous = addMonthsToKey(current, -1);
       const upcoming = addMonthsToKey(current, 1);
+      const currentPlan = getForecastPlan(current);
       const plan = getForecastPlan(upcoming);
       const weekStarts = calendarWeekStarts(upcoming);
       const weeklyTargets = new Map(plan.weeklyTargets.map(item => [item.weekStart, item.targetCount]));
@@ -6051,13 +6545,16 @@ function openGuidelineForm(id = null) {
       const deliveredCurrent = getMonthEvents(current).length;
       const dueUpcoming = getMonthDueJobs(upcoming).length;
       const plannedCount = Number(plan.monthlyTarget || 0);
-      return `<section class="fiber-forecast-page space-y-5 min-w-0"><div class="fiber-forecast-heading"><p class="text-[10px] font-bold uppercase tracking-[.18em] text-blue-600 dark:text-blue-400">Production planning</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Forecast & Planning</h2><p class="text-sm text-slate-500 dark:text-slate-400">Monthly job volumes and numeric delivery targets. Job names are intentionally hidden in this view.</p></div>
-        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-previous bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">Previous month · historical</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(previous))}</h3><p class="text-xs text-slate-500 dark:text-slate-400">Monthly totals only</p></div><span class="px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">Historical</span></div><div class="grid grid-cols-2 gap-3"><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900 p-4"><p class="text-xs text-emerald-700 dark:text-emerald-300">Delivered jobs</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100">${deliveredPrevious}</p></div><div class="fiber-forecast-metric rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900 p-4"><p class="text-xs text-amber-700 dark:text-amber-300">Jobs with due commitments</p><p class="text-3xl font-bold text-amber-900 dark:text-amber-100">${duePrevious}</p></div></div>${renderCalendarMonthGrid(previous, 'count', null, true)}<p class="text-xs text-slate-500 dark:text-slate-400">Daily cells show counts only; no job names are displayed.</p></section>
-        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-current bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">This month · live workload</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(current))}</h3><p class="text-xs text-slate-500 dark:text-slate-400">Monthly totals only</p></div><span class="px-3 py-1.5 rounded-full bg-amber-100 text-amber-700 text-xs font-bold">Current month</span></div><div class="grid grid-cols-2 gap-3"><div class="fiber-forecast-metric rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900 p-4"><p class="text-xs text-amber-700 dark:text-amber-300">Jobs with due commitments</p><p class="text-3xl font-bold text-amber-900 dark:text-amber-100">${dueCurrent}</p></div><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900 p-4"><p class="text-xs text-emerald-700 dark:text-emerald-300">Delivered jobs</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100">${deliveredCurrent}</p></div></div>${renderCalendarMonthGrid(current, 'count', null, true)}<p class="text-xs text-slate-500 dark:text-slate-400">Daily cells show the number of due commitments and deliveries only.</p></section>
-        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-upcoming bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3"><div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-blue-600 dark:text-blue-400">Upcoming month · forecast</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(upcoming))}</h3><p class="text-xs text-slate-500 dark:text-slate-400">Job volume and weekly numeric targets</p></div><span class="text-xs text-slate-500 dark:text-slate-400">${dueUpcoming} jobs currently due this month</span></div>
-          <div class="fiber-forecast-metrics grid grid-cols-2 xl:grid-cols-3 gap-3"><div class="fiber-forecast-metric rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 p-3"><p class="text-xs text-blue-700 dark:text-blue-300">Monthly job target</p><p class="text-3xl font-bold text-blue-900 dark:text-blue-100">${plannedCount}</p></div><div class="fiber-forecast-metric rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3"><p class="text-xs text-slate-600 dark:text-slate-300">Weekly targets total</p><p class="text-3xl font-bold text-slate-900 dark:text-slate-100">${weeklyTotal}</p></div><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900 p-3"><p class="text-xs text-emerald-700 dark:text-emerald-300">Jobs with due commitments</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100">${dueUpcoming}</p></div></div>
-          <div class="grid grid-cols-1 xl:grid-cols-12 gap-5"><div class="xl:col-span-8 space-y-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">Monthly count calendar</h4>${renderCalendarMonthGrid(upcoming, 'planned', plan, true)}<p class="text-xs text-slate-500 dark:text-slate-400">Calendar cells show numeric planned allocations only. No individual job names are shown.</p></div><div class="xl:col-span-4 space-y-3"><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100">Monthly job target</h4>${manager ? `<label class="block text-xs text-slate-500 dark:text-slate-400 mt-2 mb-1">Total jobs planned</label><input data-forecast-monthly-target="${upcoming}" type="number" min="0" max="50000" value="${plan.monthlyTarget}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-semibold" />` : `<p class="text-3xl font-bold text-slate-900 dark:text-slate-100 mt-2">${plan.monthlyTarget}</p>`}</div><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100 mb-2">Weekly job targets</h4><div class="space-y-3">${weekStarts.map((weekStart, index) => { const end = addDaysToKey(weekStart, 6); const count = weeklyTargets.get(weekStart) || 0; return `<div class="border-t border-slate-200/80 dark:border-slate-800 pt-2 flex items-center justify-between gap-2"><div><p class="text-xs font-semibold text-slate-800 dark:text-slate-200">Week ${index + 1}</p><p class="text-[10px] text-slate-500 dark:text-slate-400">${weekStart.slice(5)} – ${end.slice(5)}</p></div>${manager ? `<input data-forecast-week-target="${weekStart}" data-forecast-month="${upcoming}" type="number" min="0" max="10000" value="${count}" aria-label="Week ${index + 1} target" class="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1.5 text-sm text-right" />` : `<strong class="text-lg text-slate-900 dark:text-slate-100">${count}</strong>`}</div>`; }).join('')}</div></div></div></div>
-          ${weeklyTotal > plan.monthlyTarget && plan.monthlyTarget > 0 ? '<p class="text-xs font-semibold text-rose-600 dark:text-rose-400">Weekly target total exceeds the monthly target. Review the allocation.</p>' : ''}<p class="text-[10px] text-slate-500 dark:text-slate-400">${plan.updatedAt ? `Last updated by ${esc(plan.updatedBy || 'Manager')} · ${esc(formatDT(plan.updatedAt))}` : 'Forecast not saved yet.'}</p>
+      const currentTargetCount = Number(currentPlan.monthlyTarget || 0);
+      const weeklyDelta = weeklyTotal - plannedCount;
+      return `<section class="fiber-forecast-page space-y-5 min-w-0"><div class="fiber-forecast-heading"><p class="text-[10px] font-bold uppercase tracking-[.18em] text-blue-600 dark:text-blue-400">Production planning</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Forecast & Planning</h2><p class="text-sm text-slate-500 dark:text-slate-400">Monthly job volumes, delivery pace, and numeric targets. Job names are intentionally hidden in this view.</p></div>
+        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-previous bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3"><div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">Previous month · historical</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(previous))}</h3><p class="text-xs text-slate-500 dark:text-slate-400">Monthly totals only</p></div><span class="text-xs font-semibold text-emerald-700">Historical</span></div><div class="grid grid-cols-2 gap-3"><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900 p-4"><p class="text-xs text-emerald-700 dark:text-emerald-300">Delivered jobs</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100 tabular-nums">${deliveredPrevious}</p></div><div class="fiber-forecast-metric rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900 p-4"><p class="text-xs text-amber-700 dark:text-amber-300">Jobs with due commitments</p><p class="text-3xl font-bold text-amber-900 dark:text-amber-100 tabular-nums">${duePrevious}</p></div></div>${renderCalendarMonthGrid(previous, 'count', null, true)}<p class="text-xs text-slate-500 dark:text-slate-400">Daily cells show counts only; no job names are displayed.</p></section>
+        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-current bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3"><div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">This month · live workload</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(current))}</h3><p class="text-xs text-slate-500 dark:text-slate-400">Live delivery pace against your monthly target</p></div>${manager ? `<label class="flex items-center gap-2 text-xs text-slate-600"><span class="whitespace-nowrap">Monthly target</span><input data-forecast-monthly-target="${current}" type="number" min="0" max="50000" value="${currentTargetCount}" aria-label="Current month delivery target" class="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold tabular-nums text-right" /></label>` : `<span class="text-xs font-semibold text-amber-700">Current month</span>`}</div><div class="grid grid-cols-2 gap-3"><div class="fiber-forecast-metric rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900 p-4"><p class="text-xs text-amber-700 dark:text-amber-300">Jobs with due commitments</p><p class="text-3xl font-bold text-amber-900 dark:text-amber-100 tabular-nums">${dueCurrent}</p></div><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900 p-4"><p class="text-xs text-emerald-700 dark:text-emerald-300">Delivered jobs</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100 tabular-nums">${deliveredCurrent}</p></div></div>${renderForecastProgressBar({ monthKey: current, delivered: deliveredCurrent, target: currentTargetCount, showPace: true, manager })}${renderCalendarMonthGrid(current, 'count', null, true)}<p class="text-xs text-slate-500 dark:text-slate-400">Daily cells show the number of due commitments and deliveries only.</p></section>
+        <section class="fiber-data-panel fiber-forecast-panel fiber-forecast-upcoming bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3"><div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide text-blue-600 dark:text-blue-400">Upcoming month · forecast</p><h3 class="text-xl font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(upcoming))}</h3><p class="text-xs text-slate-500 dark:text-slate-400">Job volume and weekly numeric targets</p></div><span class="text-xs text-slate-500 dark:text-slate-400 tabular-nums">${dueUpcoming} jobs currently due this month</span></div>
+          <div class="fiber-forecast-metrics grid grid-cols-2 xl:grid-cols-3 gap-3"><div class="fiber-forecast-metric rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 p-3"><p class="text-xs text-blue-700 dark:text-blue-300">Monthly job target</p><p class="text-3xl font-bold text-blue-900 dark:text-blue-100 tabular-nums">${plannedCount}</p></div><div class="fiber-forecast-metric rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3"><p class="text-xs text-slate-600 dark:text-slate-300">Weekly targets total</p><p class="text-3xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">${weeklyTotal}</p></div><div class="fiber-forecast-metric rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900 p-3"><p class="text-xs text-emerald-700 dark:text-emerald-300">Jobs with due commitments</p><p class="text-3xl font-bold text-emerald-900 dark:text-emerald-100 tabular-nums">${dueUpcoming}</p></div></div>
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-5"><div class="xl:col-span-8 space-y-3"><h4 class="text-sm font-bold text-slate-900 dark:text-slate-100">Monthly count calendar</h4>${renderCalendarMonthGrid(upcoming, 'planned', plan, true)}<p class="text-xs text-slate-500 dark:text-slate-400">Calendar cells show numeric planned allocations only. No individual job names are shown.</p></div><div class="xl:col-span-4 space-y-3"><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100">Monthly job target</h4>${manager ? `<label class="block text-xs text-slate-500 dark:text-slate-400 mt-2 mb-1">Total jobs planned</label><input data-forecast-monthly-target="${upcoming}" type="number" min="0" max="50000" value="${plan.monthlyTarget}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-semibold tabular-nums" />` : `<p class="text-3xl font-bold text-slate-900 dark:text-slate-100 mt-2 tabular-nums">${plan.monthlyTarget}</p>`}</div><div class="fiber-forecast-side-card rounded-xl border border-slate-200 dark:border-slate-700 p-3"><h4 class="font-bold text-sm text-slate-900 dark:text-slate-100 mb-2">Weekly job targets</h4><div class="space-y-3">${weekStarts.map((weekStart, index) => { const end = addDaysToKey(weekStart, 6); const count = weeklyTargets.get(weekStart) || 0; return `<div class="border-t border-slate-200/80 dark:border-slate-800 pt-2 flex items-center justify-between gap-2"><div><p class="text-xs font-semibold text-slate-800 dark:text-slate-200">Week ${index + 1}</p><p class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">${weekStart.slice(5)} – ${end.slice(5)}</p></div>${manager ? `<input data-forecast-week-target="${weekStart}" data-forecast-month="${upcoming}" type="number" min="0" max="10000" value="${count}" aria-label="Week ${index + 1} target" class="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1.5 text-sm text-right tabular-nums" />` : `<strong class="text-lg text-slate-900 dark:text-slate-100 tabular-nums">${count}</strong>`}</div>`; }).join('')}</div></div></div></div>
+          ${weeklyTotal > 0 && plannedCount > 0 && weeklyDelta !== 0 ? `<div class="rounded-xl border ${weeklyDelta > 0 ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-amber-200 bg-amber-50 text-amber-800'} px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold"><span>${weeklyDelta > 0 ? `Weekly targets exceed the monthly target by ${weeklyDelta}.` : `Weekly targets are ${Math.abs(weeklyDelta)} below the monthly target.`}</span>${manager ? `<button type="button" data-match-forecast-target="${upcoming}" data-match-forecast-value="${weeklyTotal}" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 text-xs font-semibold whitespace-nowrap">Match monthly target (${weeklyTotal})</button>` : ''}</div>` : ''}
+          <p class="text-[10px] text-slate-500 dark:text-slate-400">${plan.updatedAt ? `Last updated by ${esc(plan.updatedBy || 'Manager')} · ${esc(formatDT(plan.updatedAt))}` : 'Forecast not saved yet.'}</p>
         </section></section>`;
     }
 
@@ -6125,7 +6622,7 @@ function openGuidelineForm(id = null) {
                   <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Maintenance Mode</h3>
                   <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${state.maintenanceMode ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-800/60 dark:text-amber-100' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}">${state.maintenanceMode ? 'MAINTENANCE ON' : 'ONLINE'}</span>
                 </div>
-                <p class="text-xs text-slate-600 dark:text-slate-300">${state.maintenanceMode ? 'Non-Admin logins, signups, and QR approvals are blocked with: <strong>409 - Server maintenance is in the way.</strong>' : 'Workspace sign-in is open to all active users. Enable Maintenance Mode to temporarily block non-Admin logins.'}</p>
+                <p class="text-xs text-slate-600 dark:text-slate-300">${state.maintenanceMode ? 'All non-Admin users are signed out and shown the full <strong>409 - Server maintenance is in the way.</strong> error page.' : 'Workspace sign-in is open to all active users. Enabling Maintenance Mode immediately signs out non-Admin users and shows the 409 Maintenance Error Page.'}</p>
                 ${state.maintenanceUpdatedAt ? `<p class="text-[11px] text-slate-500 dark:text-slate-400">Last updated by ${esc(state.maintenanceUpdatedBy || 'Admin')} · ${formatDT(state.maintenanceUpdatedAt)}</p>` : ''}
               </div>
               <button type="button" id="toggle-maintenance-btn" class="px-4 py-2 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-2 transition ${state.maintenanceMode ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-500 hover:bg-amber-600 text-slate-950'}">
@@ -6467,6 +6964,24 @@ function openGuidelineForm(id = null) {
         input.onchange = async () => {
           const value = Math.max(0, Math.min(50000, Math.trunc(Number(input.value) || 0)));
           await saveForecastPlan(input.dataset.forecastMonthlyTarget, plan => { plan.monthlyTarget = value; });
+        };
+      });
+      document.querySelectorAll('[data-focus-forecast-target]').forEach(button => {
+        button.onclick = () => {
+          const input = document.querySelector(`[data-forecast-monthly-target="${button.dataset.focusForecastTarget}"]`);
+          if (input) {
+            input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            input.focus();
+            input.select?.();
+          }
+        };
+      });
+      document.querySelectorAll('[data-match-forecast-target]').forEach(button => {
+        button.onclick = async () => {
+          const monthKey = button.dataset.matchForecastTarget;
+          const value = Math.max(0, Math.min(50000, Math.trunc(Number(button.dataset.matchForecastValue) || 0)));
+          await saveForecastPlan(monthKey, plan => { plan.monthlyTarget = value; });
+          showToast(`Monthly target matched to ${value}.`, 'success');
         };
       });
       document.querySelectorAll('[data-forecast-week-target]').forEach(input => {
@@ -7160,13 +7675,13 @@ function openGuidelineForm(id = null) {
         toggleMaintenanceBtn.onclick = async () => {
           const nextEnabled = !Boolean(state.maintenanceMode);
           const promptMsg = nextEnabled
-            ? 'Enable Maintenance Mode? Anyone except Admin trying to log in will see: "409 - Server maintenance is in the way."'
+            ? 'Enable Maintenance Mode? Active non-Admin users will be signed out immediately and shown the full "409 - Server maintenance is in the way." error page.'
             : 'Disable Maintenance Mode and restore login access for all active users?';
           if (!confirm(promptMsg)) return;
           toggleMaintenanceBtn.disabled = true;
           try {
             const data = await apiRequest('/api/admin/maintenance', { method: 'PATCH', body: JSON.stringify({ enabled: nextEnabled }) });
-            serverMaintenanceMode = Boolean(data.maintenanceMode);
+            setMaintenanceMeta({ maintenanceMode: Boolean(data.maintenanceMode), maintenanceUpdatedAt: data.state?.maintenanceUpdatedAt || '', maintenanceUpdatedBy: data.state?.maintenanceUpdatedBy || '' });
             applyServerState(data.state, true);
             render();
             showToast(data.message || (nextEnabled ? 'Maintenance Mode enabled.' : 'Maintenance Mode disabled.'), nextEnabled ? 'warn' : 'success');

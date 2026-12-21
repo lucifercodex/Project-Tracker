@@ -203,6 +203,15 @@ function isMaintenanceMode(db = readDB()) {
   return Boolean(db && db.settings && db.settings.maintenanceMode);
 }
 
+function maintenanceMeta(db = readDB()) {
+  const settings = db && db.settings && typeof db.settings === 'object' ? db.settings : {};
+  return {
+    maintenanceMode: Boolean(settings.maintenanceMode),
+    maintenanceUpdatedAt: settings.maintenanceUpdatedAt ? String(settings.maintenanceUpdatedAt) : '',
+    maintenanceUpdatedBy: settings.maintenanceUpdatedBy ? String(settings.maintenanceUpdatedBy) : ''
+  };
+}
+
 function deviceLabelFromHash(hash) {
   return hash ? `DEV-${String(hash).slice(0, 6).toUpperCase()}` : '';
 }
@@ -448,6 +457,16 @@ function requireAuth(req, res, next) {
   try {
     const auth = getSession(req);
     if (!auth) return res.status(401).json({ ok: false, error: 'Please sign in again.' });
+    if (isMaintenanceMode(auth.db) && auth.user.role !== 'Admin' && req.path !== '/api/auth/logout') {
+      clearSessionCookie(res);
+      return res.status(409).json({
+        ok: false,
+        code: 409,
+        maintenance: true,
+        error: MAINTENANCE_ERROR,
+        ...maintenanceMeta(auth.db)
+      });
+    }
     if (auth.user.mustChangePassword && !['/api/auth/password', '/api/auth/logout'].includes(req.path)) {
       return res.status(428).json({ ok: false, error: 'Change your temporary password before using FiberOps.' });
     }
@@ -553,12 +572,44 @@ function disconnectUserSockets(userId, exceptTokenHash = null) {
   }
 }
 
+function disconnectNonAdminSocketsForMaintenance(db) {
+  const payload = {
+    code: 409,
+    maintenance: true,
+    error: MAINTENANCE_ERROR,
+    ...maintenanceMeta(db)
+  };
+  for (const socket of io.sockets.sockets.values()) {
+    const role = socket.data && socket.data.user ? socket.data.user.role : '';
+    if (role !== 'Admin') {
+      try { socket.emit('maintenance:logout', payload); } catch (_) {}
+      setTimeout(() => {
+        try { socket.disconnect(true); } catch (_) {}
+      }, 60);
+    }
+  }
+}
+
 function getActiveSocketUser(socket, db = readDB()) {
   const tokenHash = socket.data.sessionTokenHash;
   const session = db.sessions.find(item => item.tokenHash === tokenHash && Date.parse(item.expiresAt) > Date.now());
   const user = session && db.users.find(item => item.id === session.userId && item.enabled !== false);
   if (!session || !user || user.mustChangePassword) {
     socket.disconnect(true);
+    return null;
+  }
+  if (isMaintenanceMode(db) && user.role !== 'Admin') {
+    try {
+      socket.emit('maintenance:logout', {
+        code: 409,
+        maintenance: true,
+        error: MAINTENANCE_ERROR,
+        ...maintenanceMeta(db)
+      });
+    } catch (_) {}
+    setTimeout(() => {
+      try { socket.disconnect(true); } catch (_) {}
+    }, 60);
     return null;
   }
   socket.data.user = publicUser(user);
@@ -1199,15 +1250,6 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
           : 'Your login access has been revoked. Please contact an administrator.'
       });
     }
-    const existingDeviceToken = readDeviceCookie(req);
-    const existingDeviceHash = existingDeviceToken ? hashToken(existingDeviceToken) : '';
-    if (user.boundDeviceIdHash && !safeHashEqual(existingDeviceHash, user.boundDeviceIdHash)) {
-      const label = user.boundDeviceLabel || deviceLabelFromHash(user.boundDeviceIdHash);
-      return res.status(403).json({
-        ok: false,
-        error: `This account is bound to device ${label}. Use Scan QR to Login with your bound device, or ask an Admin to reset the device binding.`
-      });
-    }
     const oldSession = getSession(req, db);
     const token = crypto.randomBytes(32).toString('base64url');
     const tokenHash = hashToken(token);
@@ -1227,14 +1269,6 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
           error: currentUser.pendingApproval
             ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
             : 'Your login access has been revoked. Please contact an administrator.'
-        };
-      }
-      if (currentUser.boundDeviceIdHash && !safeHashEqual(existingDeviceHash, currentUser.boundDeviceIdHash)) {
-        const label = currentUser.boundDeviceLabel || deviceLabelFromHash(currentUser.boundDeviceIdHash);
-        return {
-          skipWrite: true,
-          status: 403,
-          error: `This account is bound to device ${label}. Use Scan QR to Login with your bound device, or ask an Admin to reset the device binding.`
         };
       }
       if (oldSession) unbindPushSession(latest, oldSession.session.tokenHash);
@@ -1846,6 +1880,20 @@ app.patch('/api/admin/maintenance', requireAuth, requireRole('Admin'), asyncRout
     latest.settings.maintenanceMode = enabled;
     latest.settings.maintenanceUpdatedAt = new Date().toISOString();
     latest.settings.maintenanceUpdatedBy = actor.name;
+    let loggedOutCount = 0;
+    if (enabled && Array.isArray(latest.sessions)) {
+      const adminIds = new Set(latest.users.filter(u => u && u.role === 'Admin').map(u => u.id));
+      const keptSessions = [];
+      for (const sess of latest.sessions) {
+        if (sess && adminIds.has(sess.userId)) {
+          keptSessions.push(sess);
+        } else if (sess) {
+          loggedOutCount += 1;
+          unbindPushSession(latest, sess.tokenHash);
+        }
+      }
+      latest.sessions = keptSessions;
+    }
     if (previous !== enabled) {
       appendActivity(
         latest,
@@ -1856,31 +1904,53 @@ app.patch('/api/admin/maintenance', requireAuth, requireRole('Admin'), asyncRout
         previous ? 'Maintenance ON' : 'Online',
         enabled ? 'Maintenance ON' : 'Online',
         '',
-        enabled ? 'Non-Admin logins return: 409 - Server maintenance is in the way.' : 'Normal login access restored for all active users.'
+        enabled
+          ? `Non-Admin logins return: 409 - Server maintenance is in the way. Signed out ${loggedOutCount} active non-Admin session${loggedOutCount === 1 ? '' : 's'}.`
+          : 'Normal login access restored for all active users.'
       );
-      appendAdminAudit(latest, actor, enabled ? 'Maintenance Mode Enabled' : 'Maintenance Mode Disabled', enabled ? 'Blocked non-Admin login, QR approval, and signup with HTTP 409.' : 'Restored normal login access.');
+      appendAdminAudit(
+        latest,
+        actor,
+        enabled ? 'Maintenance Mode Enabled' : 'Maintenance Mode Disabled',
+        enabled
+          ? `Blocked non-Admin access with HTTP 409 and signed out ${loggedOutCount} non-Admin session${loggedOutCount === 1 ? '' : 's'}.`
+          : 'Restored normal login access.'
+      );
     }
-    return { actor, enabled };
+    return { actor, enabled, loggedOutCount };
   });
   if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  if (outcome.enabled) disconnectNonAdminSocketsForMaintenance(db);
   emitStateSync(db);
   return res.json({
     ok: true,
     maintenanceMode: outcome.enabled,
+    loggedOutCount: outcome.loggedOutCount || 0,
     state: publicState(db, outcome.actor),
     message: outcome.enabled
-      ? 'Maintenance Mode enabled. Non-Admin logins now show: 409 - Server maintenance is in the way.'
+      ? `Maintenance Mode enabled. ${outcome.loggedOutCount ? `Signed out ${outcome.loggedOutCount} non-Admin session${outcome.loggedOutCount === 1 ? '' : 's'}. ` : ''}Non-Admin users now see: 409 - Server maintenance is in the way.`
       : 'Maintenance Mode disabled. All active users can sign in again.'
   });
 }));
 
 app.get('/api/auth/session', (req, res) => {
   const db = readDB();
-  const maintenanceMode = isMaintenanceMode(db);
-  if (!db.users.length) return res.json({ authenticated: false, setupRequired: true, maintenanceMode });
+  const meta = maintenanceMeta(db);
+  if (!db.users.length) return res.json({ authenticated: false, setupRequired: true, ...meta });
   const auth = getSession(req, db);
-  if (!auth) return res.json({ authenticated: false, setupRequired: false, maintenanceMode });
-  res.json({ authenticated: true, user: publicUser(auth.user), state: publicState(db, auth.user), maintenanceMode });
+  if (!auth) return res.json({ authenticated: false, setupRequired: false, ...meta });
+  if (meta.maintenanceMode && auth.user.role !== 'Admin') {
+    clearSessionCookie(res);
+    return res.json({
+      authenticated: false,
+      setupRequired: false,
+      maintenanceBlocked: true,
+      code: 409,
+      error: MAINTENANCE_ERROR,
+      ...meta
+    });
+  }
+  res.json({ authenticated: true, user: publicUser(auth.user), state: publicState(db, auth.user), ...meta });
 });
 
 app.post('/api/auth/logout', requireAuth, asyncRoute(async (req, res) => {
@@ -2965,6 +3035,7 @@ io.use((socket, next) => {
     const req = socket.request;
     const auth = getSession(req);
     if (!auth || auth.user.mustChangePassword) return next(new Error('unauthorized'));
+    if (isMaintenanceMode(auth.db) && auth.user.role !== 'Admin') return next(new Error('maintenance_mode'));
     socket.data.user = publicUser(auth.user);
     socket.data.sessionTokenHash = auth.session.tokenHash;
     next();
@@ -3004,6 +3075,13 @@ io.on('connection', socket => {
   })();
 });
 
+app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three', 'build'), {
+  etag: true,
+  maxAge: process.env.NODE_ENV === 'production' ? '7d' : 0,
+  setHeaders(res) {
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+  }
+}));
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
   maxAge: process.env.NODE_ENV === 'production' ? '1d' : 0,
