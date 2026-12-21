@@ -2,6 +2,7 @@
 
 const ROLES = new Set(['Admin', 'Moderator', 'User']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
+const USER_LOCATIONS = new Set(['Berhampur', 'Bhubaneshwar', 'Balasore', 'Delhi']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed', 'Delivered']);
 const JOB_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
@@ -61,10 +62,26 @@ function validateBackupData(db, currentAdminId) {
     }
   }
 
+  if (db.settings !== undefined) {
+    if (!db.settings || typeof db.settings !== 'object' || Array.isArray(db.settings)) return 'Backup contains invalid workspace settings.';
+    if (db.settings.maintenanceMode !== undefined && typeof db.settings.maintenanceMode !== 'boolean') return 'Backup contains an invalid maintenance mode flag.';
+    if (db.settings.maintenanceUpdatedAt !== undefined && db.settings.maintenanceUpdatedAt !== '' && !validDate(db.settings.maintenanceUpdatedAt)) return 'Backup contains an invalid maintenance mode timestamp.';
+    if (db.settings.maintenanceUpdatedBy !== undefined && !text(db.settings.maintenanceUpdatedBy, 100)) return 'Backup contains an invalid maintenance mode actor.';
+  }
+
   const users = new Map();
   const employeeIds = new Set();
   for (const user of db.users) {
     if (!user || !validId(user.id) || !text(user.employeeId, 40, true) || !/^[A-Za-z0-9_-]{3,40}$/.test(user.employeeId) || !text(user.name, 100, true) || !ROLES.has(user.role) || !SHIFTS.has(user.shift)) return 'Backup contains an invalid employee account.';
+    if (user.location !== undefined && user.location !== '' && !USER_LOCATIONS.has(user.location)) return 'Backup contains an invalid employee location.';
+    if (user.pendingApproval !== undefined && typeof user.pendingApproval !== 'boolean') return 'Backup contains an invalid account approval flag.';
+    if (user.boundDeviceIdHash !== undefined && user.boundDeviceIdHash !== '' && !/^[a-f0-9]{64}$/i.test(user.boundDeviceIdHash)) return 'Backup contains an invalid bound device ID hash.';
+    if (user.boundDeviceLabel !== undefined && !text(user.boundDeviceLabel, 40)) return 'Backup contains an invalid bound device label.';
+    if (user.boundDeviceAt !== undefined && user.boundDeviceAt !== '' && !validDate(user.boundDeviceAt)) return 'Backup contains an invalid bound device timestamp.';
+    if (user.totpSecretEnc !== undefined && user.totpSecretEnc !== '' && !text(user.totpSecretEnc, 512)) return 'Backup contains an invalid authenticator secret.';
+    if (user.totpPendingSecretEnc !== undefined && user.totpPendingSecretEnc !== '' && !text(user.totpPendingSecretEnc, 512)) return 'Backup contains an invalid pending authenticator secret.';
+    if (user.totpLastStep !== undefined && (!Number.isInteger(user.totpLastStep) || user.totpLastStep < -1)) return 'Backup contains an invalid authenticator step counter.';
+    if (user.msAuthBoundAt !== undefined && user.msAuthBoundAt !== '' && !validDate(user.msAuthBoundAt)) return 'Backup contains an invalid authenticator binding timestamp.';
     const employeeId = user.employeeId.toLowerCase();
     if (employeeIds.has(employeeId)) return 'Backup contains duplicate employee IDs.';
     employeeIds.add(employeeId);

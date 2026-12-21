@@ -20,6 +20,11 @@
       Evening: { name: 'Evening', label: 'Evening (2:20 PM – 10:30 PM)', start: '14:20', end: '22:30', hours: 8 + 10 / 60 },
       Night:   { name: 'Night',   label: 'Night (10:30 PM – 6:30 AM)',  start: '22:30', end: '06:30', hours: 8.0 }
     };
+    const OFFICE_LOCATIONS = ['Berhampur', 'Bhubaneshwar', 'Balasore', 'Delhi'];
+    function locationOptionsMarkup(selected = '', placeholder = '') {
+      const head = placeholder ? `<option value="" ${!selected ? 'selected' : ''}>${esc(placeholder)}</option>` : '';
+      return head + OFFICE_LOCATIONS.map(loc => `<option value="${esc(loc)}" ${selected === loc ? 'selected' : ''}>${esc(loc)}</option>`).join('');
+    }
 
     const AVATAR_PRESETS = [
       ...Array.from({ length: 10 }, (_, index) => ({ id: `male-${index + 1}`, group: 'Male', label: `Male ${index + 1}`, image: `/assets/avatars/male-${index + 1}.webp` })),
@@ -472,6 +477,13 @@
     let state = createInitialState();
     let socket = null;
     let currentSessionUser = null;
+    let serverMaintenanceMode = false;
+    let qrLoginPollTimer = null;
+    let qrLoginCountdownTimer = null;
+    function stopQrLoginTimers() {
+      if (qrLoginPollTimer) { clearInterval(qrLoginPollTimer); qrLoginPollTimer = null; }
+      if (qrLoginCountdownTimer) { clearInterval(qrLoginCountdownTimer); qrLoginCountdownTimer = null; }
+    }
     let saveQueue = Promise.resolve();
     let savesPending = 0;
     let requestsPending = 0;
@@ -610,6 +622,7 @@
         guidelineGroupBy: ['none','city','county','state'].includes(viewSource.guidelineGroupBy) ? viewSource.guidelineGroupBy : 'none',
         mobileNavOpen: false
       };
+      if (typeof serverState.maintenanceMode === 'boolean') serverMaintenanceMode = serverState.maintenanceMode;
       state = { ...serverState, users: usersSortedByName(Array.isArray(serverState.users) ? serverState.users : []), notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], personalTasks: Array.isArray(serverState.personalTasks) ? serverState.personalTasks : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
     }
 
@@ -927,7 +940,9 @@
       try {
         const response = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
         const session = await response.json();
+        serverMaintenanceMode = Boolean(session.maintenanceMode);
         if (session.setupRequired) return renderSetupPage();
+        if (location.pathname === '/qr-login') return renderQrApprovePage();
         if (session.authenticated) {
           setAuthenticated(session, { restoreView: true });
           render();
@@ -941,6 +956,7 @@
           }
           return;
         }
+        if (location.pathname === '/signup') return renderSignupPage();
         renderLoginPage();
       } catch (_) {
         document.getElementById('app').innerHTML = '<div class="min-h-screen flex items-center justify-center p-6"><div class="max-w-md bg-white border border-rose-200 rounded-xl p-6"><h1 class="font-bold text-slate-900">Cannot connect to FiberOps server</h1><p class="text-sm text-slate-600 mt-2">Check your network connection and refresh this page. Data is stored on the server, not in this browser.</p></div></div>';
@@ -982,6 +998,7 @@
       const root = document.getElementById('modal-root');
       if (force === 'confirm' && modalHasUnsavedChanges && !confirm('Discard your unsaved changes?')) return false;
       modalHasUnsavedChanges = false;
+      stopQrLoginTimers();
       root.classList.add('hidden');
       root.innerHTML = '';
       return true;
@@ -2382,6 +2399,7 @@
                   </li>
                 </ul>
                 <button id="fiber-login-install-btn" type="button" class="fiber-orbis-install-btn"><i data-lucide="smartphone" class="w-4 h-4"></i><span>Install FiberOps / Scan QR</span></button>
+                <button type="button" class="fiber-orbis-inline-swap" data-open-signup><i data-lucide="user-plus" class="w-3.5 h-3.5"></i><span>New user? Apply for access</span></button>
                 <button type="button" class="fiber-orbis-inline-swap" data-orbis-swap="signin"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i><span>Back to sign in</span></button>
               </div>
 
@@ -2392,6 +2410,7 @@
                   <h1 id="fiber-login-title">Sign in</h1>
                   <p>Enter your Employee ID to continue to your workspace.</p>
                 </div>
+                ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
                 <form id="page-login-form" class="fiber-aurora-form" novalidate>
                   <div class="fiber-aurora-field">
                     <label for="fiber-login-employee">Employee ID</label>
@@ -2402,10 +2421,11 @@
                     <div class="fiber-aurora-input-wrap"><i data-lucide="lock-keyhole" aria-hidden="true"></i><input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" /><button type="button" id="fiber-login-password-toggle" class="fiber-aurora-eye" aria-label="Show password"><i data-lucide="eye" class="w-4 h-4"></i></button></div>
                   </div>
                   <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                  <button id="login-qr-btn" type="button" class="fiber-qr-login-btn"><i data-lucide="qr-code" class="w-4 h-4"></i><span>Scan QR / Microsoft Auth</span></button>
                   <div id="login-progress-panel" class="fiber-aurora-progress-panel hidden" aria-live="polite"><div class="flex items-center justify-between gap-3"><span id="login-progress-label">Verifying credentials…</span><span class="fiber-aurora-progress-dots">● ● ●</span></div><div class="fiber-aurora-progress"><span id="login-progress-fill"></span></div></div>
                 </form>
                 <div class="fiber-aurora-footer">
-                  <span>FiberOps secure workspace</span>
+                  <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-open-signup>New user? Apply / Sign up</button>
                   <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-orbis-swap="access">Need help? →</button>
                 </div>
               </div>
@@ -2460,6 +2480,9 @@
       app.querySelectorAll('[data-orbis-swap]').forEach(btn => {
         btn.addEventListener('click', () => setOrbisSide(btn.getAttribute('data-orbis-swap')));
       });
+      app.querySelectorAll('[data-open-signup]').forEach(btn => {
+        btn.addEventListener('click', () => renderSignupPage());
+      });
 
       const loginThemeToggle = document.getElementById('login-theme-toggle');
       const syncLoginThemeLabel = () => {
@@ -2474,6 +2497,7 @@
       if (loginThemeToggle) loginThemeToggle.onclick = () => { applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); syncLoginThemeLabel(); };
       syncLoginThemeLabel();
       document.getElementById('fiber-login-install-btn')?.addEventListener('click', openPwaInstallCenter);
+      document.getElementById('login-qr-btn')?.addEventListener('click', openQrLoginModal);
       const passwordInput = document.getElementById('fiber-login-password');
       const passwordToggle = document.getElementById('fiber-login-password-toggle');
       if (passwordToggle && passwordInput) passwordToggle.onclick = () => {
@@ -2522,6 +2546,768 @@
           showToast(error.message, 'error');
         }
       };
+    }
+
+    function renderMsAuthDetailsMarkup(data, ids) {
+      const accountName = data.accountName || 'FiberOPS';
+      const secretKey = data.secretKey || data.manualKey || '';
+      return `
+        <div class="text-center">
+          <div class="fiber-qr-frame">${data.qrSvg}</div>
+        </div>
+        <div class="rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 space-y-2.5 text-left">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <span class="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">Account Name</span>
+              <code class="text-xs font-mono font-bold text-slate-900 dark:text-slate-100 select-all">${esc(accountName)}</code>
+            </div>
+            <button type="button" id="${ids.copyAccount}" class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 text-[11px] font-semibold shrink-0 hover:bg-white dark:hover:bg-slate-700">Copy</button>
+          </div>
+          <div class="border-t border-slate-200 dark:border-slate-700 pt-2 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <span class="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">Secret Key</span>
+              <code class="text-[11px] font-mono font-bold text-slate-900 dark:text-slate-100 break-all select-all">${esc(secretKey)}</code>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" id="${ids.copyKey}" class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 text-[11px] font-semibold hover:bg-white dark:hover:bg-slate-700">Copy</button>
+              <button type="button" id="${ids.regenKey}" title="Generate new Secret Key" class="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 text-[11px] font-semibold hover:bg-white dark:hover:bg-slate-700 inline-flex items-center gap-1"><i data-lucide="refresh-cw" class="w-3 h-3"></i><span>New</span></button>
+            </div>
+          </div>
+        </div>
+        <ol class="text-xs text-slate-600 dark:text-slate-300 space-y-1 list-decimal pl-4 text-left">
+          <li>Open <strong>Microsoft Authenticator</strong> on your phone.</li>
+          <li>Tap <strong>+ → Other account</strong> and scan the QR code (or enter Account Name <strong>${esc(accountName)}</strong> + Secret Key).</li>
+          <li>Enter the 6-digit code shown under <strong>${esc(accountName)}</strong> below.</li>
+        </ol>
+        <a href="${esc(data.otpauthUrl)}" class="w-full py-2 px-3 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-200 text-xs font-bold flex items-center justify-center gap-2 hover:bg-blue-100 dark:hover:bg-blue-900/50">
+          <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+          <span>Open in Microsoft Authenticator</span>
+        </a>`;
+    }
+
+    async function openMsAuthSetupModal(targetUserId = '', targetUserName = '') {
+      stopQrLoginTimers();
+      openModal(`
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-sm w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">Microsoft Authenticator Setup</p>
+              <h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${targetUserName ? `Setup ${esc(targetUserName)}` : 'Setup FiberOPS'}</h3>
+            </div>
+            <button type="button" id="ms-setup-close-top" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <div id="ms-setup-body" class="text-center py-8 text-sm text-slate-500 dark:text-slate-400">Generating FiberOPS Account &amp; Secret Key…</div>
+        </div>`);
+      document.getElementById('ms-setup-close-top')?.addEventListener('click', closeModal);
+
+      const loadSetup = async () => {
+        const body = document.getElementById('ms-setup-body');
+        if (!body) return;
+        body.className = 'text-center py-8 text-sm text-slate-500 dark:text-slate-400';
+        body.textContent = 'Generating FiberOPS Account & Secret Key…';
+        try {
+          const data = await apiRequest('/api/auth/ms-auth/setup', {
+            method: 'POST',
+            body: JSON.stringify(targetUserId ? { userId: targetUserId } : {})
+          });
+          if (!document.getElementById('ms-setup-body')) return;
+          body.className = 'space-y-3 text-left';
+          body.innerHTML = `
+            ${renderMsAuthDetailsMarkup(data, { copyAccount: 'ms-setup-copy-acct', copyKey: 'ms-setup-copy-key', regenKey: 'ms-setup-regen-key' })}
+            <form id="ms-auth-verify-form" class="space-y-2.5 pt-1">
+              <label class="block">
+                <span class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">6-Digit Code from Microsoft Authenticator</span>
+                <input id="ms-auth-verify-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="\\d{6}" required placeholder="000000" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-center font-mono text-xl font-bold tracking-[0.35em]" />
+              </label>
+              <div id="ms-auth-verify-error" class="hidden text-xs font-semibold text-rose-600 dark:text-rose-400"></div>
+              <div class="flex items-center gap-2">
+                <button type="button" id="ms-setup-cancel" class="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200">Cancel</button>
+                <button type="submit" id="ms-setup-submit" class="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">Verify &amp; Bind</button>
+              </div>
+            </form>`;
+          if (window.lucide) lucide.createIcons({ nodes: [body] });
+          document.getElementById('ms-setup-cancel')?.addEventListener('click', closeModal);
+          document.getElementById('ms-setup-copy-acct')?.addEventListener('click', () => copyText(data.accountName || 'FiberOPS'));
+          document.getElementById('ms-setup-copy-key')?.addEventListener('click', () => copyText(data.secretKey || data.manualKey || ''));
+          document.getElementById('ms-setup-regen-key')?.addEventListener('click', loadSetup);
+          const codeInput = document.getElementById('ms-auth-verify-code');
+          codeInput?.addEventListener('input', () => { codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6); });
+          document.getElementById('ms-auth-verify-form')?.addEventListener('submit', async e => {
+            e.preventDefault();
+            const code = String(codeInput?.value || '').trim();
+            const errEl = document.getElementById('ms-auth-verify-error');
+            const submitBtn = document.getElementById('ms-setup-submit');
+            errEl.classList.add('hidden');
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Verifying…';
+            try {
+              const res = await apiRequest('/api/auth/ms-auth/verify', {
+                method: 'POST',
+                body: JSON.stringify(targetUserId ? { userId: targetUserId, code } : { code })
+              });
+              applyServerState(res.state, true);
+              closeModal();
+              render();
+              showToast(res.message || 'FiberOPS connected to Microsoft Authenticator!');
+            } catch (error) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = 'Verify & Bind';
+              errEl.textContent = error.message || 'Invalid code.';
+              errEl.classList.remove('hidden');
+            }
+          });
+        } catch (error) {
+          body.innerHTML = `<div class="py-4 text-xs font-semibold text-rose-600 dark:text-rose-400">${esc(error.message || 'Unable to generate Microsoft Authenticator setup.')}</div>`;
+        }
+      };
+      await loadSetup();
+    }
+
+    async function openQrLoginModal(initialMode = 'signin') {
+      stopQrLoginTimers();
+      let activeToken = '';
+      let activePollSecret = '';
+      let activeSetupToken = '';
+      let closed = false;
+      let mode = initialMode === 'setup' ? 'setup' : 'signin';
+
+      openModal(`
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-sm w-full p-6 text-center space-y-4 max-h-[92vh] overflow-y-auto">
+          <div class="flex items-start justify-between gap-3 text-left">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">Microsoft Authenticator</p>
+              <h3 id="qr-modal-heading" class="text-lg font-bold text-slate-900 dark:text-slate-100">Scan QR to Sign In</h3>
+            </div>
+            <button type="button" id="qr-login-close-top" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <div class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">
+            <button type="button" id="qr-tab-signin" class="py-2 rounded-lg transition">Sign In (No ID/Pass)</button>
+            <button type="button" id="qr-tab-setup" class="py-2 rounded-lg transition">Setup FiberOPS</button>
+          </div>
+          <div id="qr-login-body" class="space-y-3">
+            <div class="py-10 text-sm text-slate-500 dark:text-slate-400">Generating secure QR code…</div>
+          </div>
+          <div id="qr-login-footer" class="flex items-center justify-center gap-2 pt-1">
+            <button type="button" id="qr-login-refresh-btn" class="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>Refresh QR</button>
+            <button type="button" id="qr-login-cancel-btn" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">Cancel</button>
+          </div>
+        </div>`);
+
+      const cleanupAndClose = () => {
+        closed = true;
+        stopQrLoginTimers();
+        closeModal();
+      };
+      document.getElementById('qr-login-close-top')?.addEventListener('click', cleanupAndClose);
+      document.getElementById('qr-login-cancel-btn')?.addEventListener('click', cleanupAndClose);
+
+      const syncTabs = () => {
+        const signinTab = document.getElementById('qr-tab-signin');
+        const setupTab = document.getElementById('qr-tab-setup');
+        const refreshBtn = document.getElementById('qr-login-refresh-btn');
+        const heading = document.getElementById('qr-modal-heading');
+        if (heading) heading.textContent = mode === 'setup' ? 'Setup FiberOPS Key' : 'Scan QR to Sign In';
+        if (refreshBtn) refreshBtn.classList.toggle('hidden', mode === 'setup');
+        const activeCls = 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs';
+        const idleCls = 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white';
+        if (signinTab) signinTab.className = `py-2 rounded-lg transition ${mode === 'signin' ? activeCls : idleCls}`;
+        if (setupTab) setupTab.className = `py-2 rounded-lg transition ${mode === 'setup' ? activeCls : idleCls}`;
+      };
+
+      const renderSetupStep1 = () => {
+        stopQrLoginTimers();
+        mode = 'setup';
+        activeSetupToken = '';
+        syncTabs();
+        const body = document.getElementById('qr-login-body');
+        if (!body || closed) return;
+        body.innerHTML = `
+          ${serverMaintenanceMode ? '<div class="fiber-maintenance-banner text-left"><i data-lucide="alert-triangle" class="w-4 h-4"></i><span>409 - Server maintenance is in the way. Only Admin setup can proceed right now.</span></div>' : ''}
+          <p class="text-xs text-slate-600 dark:text-slate-300 text-left leading-relaxed">Verify your account once to create <strong>Account Name: FiberOPS</strong> and generate your <strong>Secret Key</strong> for Microsoft Authenticator. After setup, no ID or password is required to sign in.</p>
+          <div id="qr-setup-error" class="hidden text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl px-3 py-2 text-left"></div>
+          <form id="qr-setup-cred-form" class="space-y-3 text-left">
+            <label class="block">
+              <span class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Employee ID</span>
+              <input id="qr-setup-empid" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm" />
+            </label>
+            <label class="block">
+              <span class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Password</span>
+              <input id="qr-setup-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm" />
+            </label>
+            <button type="submit" id="qr-setup-gen-btn" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"><i data-lucide="key-round" class="w-4 h-4"></i><span>Generate FiberOPS &amp; Secret Key</span></button>
+          </form>`;
+        if (window.lucide) lucide.createIcons({ nodes: [body] });
+        document.getElementById('qr-setup-cred-form')?.addEventListener('submit', async e => {
+          e.preventDefault();
+          const empId = String(document.getElementById('qr-setup-empid')?.value || '').trim();
+          const pw = String(document.getElementById('qr-setup-password')?.value || '');
+          const errEl = document.getElementById('qr-setup-error');
+          const btn = document.getElementById('qr-setup-gen-btn');
+          errEl.classList.add('hidden');
+          btn.disabled = true;
+          btn.textContent = 'Generating…';
+          try {
+            const data = await apiRequest('/api/auth/ms-auth/setup-with-credentials', {
+              method: 'POST',
+              body: JSON.stringify({ employeeId: empId, password: pw })
+            });
+            if (closed) return;
+            activeSetupToken = String(data.setupToken || '');
+            renderSetupStep2(data);
+          } catch (error) {
+            btn.disabled = false;
+            btn.innerHTML = '<i data-lucide="key-round" class="w-4 h-4"></i><span>Generate FiberOPS &amp; Secret Key</span>';
+            if (window.lucide) lucide.createIcons({ nodes: [btn] });
+            const msg = error.message || 'Unable to verify credentials.';
+            errEl.textContent = msg;
+            errEl.classList.remove('hidden');
+            showToast(msg, 'error');
+          }
+        });
+      };
+
+      const renderSetupStep2 = data => {
+        const body = document.getElementById('qr-login-body');
+        if (!body || closed) return;
+        body.innerHTML = `
+          ${renderMsAuthDetailsMarkup(data, { copyAccount: 'qr-s2-copy-acct', copyKey: 'qr-s2-copy-key', regenKey: 'qr-s2-regen-key' })}
+          <form id="qr-s2-verify-form" class="space-y-2.5 pt-1 text-left">
+            <label class="block">
+              <span class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">6-Digit Code from Microsoft Authenticator</span>
+              <input id="qr-s2-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="\\d{6}" required placeholder="000000" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-center font-mono text-xl font-bold tracking-[0.35em]" />
+            </label>
+            <div id="qr-s2-error" class="hidden text-xs font-semibold text-rose-600 dark:text-rose-400"></div>
+            <button type="submit" id="qr-s2-submit" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">Verify, Bind &amp; Sign In</button>
+          </form>`;
+        if (window.lucide) lucide.createIcons({ nodes: [body] });
+        document.getElementById('qr-s2-copy-acct')?.addEventListener('click', () => copyText(data.accountName || 'FiberOPS'));
+        document.getElementById('qr-s2-copy-key')?.addEventListener('click', () => copyText(data.secretKey || data.manualKey || ''));
+        document.getElementById('qr-s2-regen-key')?.addEventListener('click', async () => {
+          try {
+            const next = await apiRequest('/api/auth/ms-auth/setup-with-credentials', {
+              method: 'POST',
+              body: JSON.stringify({ setupToken: activeSetupToken })
+            });
+            if (closed) return;
+            activeSetupToken = String(next.setupToken || activeSetupToken);
+            renderSetupStep2(next);
+            showToast('Generated a new Secret Key.');
+          } catch (error) {
+            showToast(error.message || 'Unable to regenerate Secret Key.', 'error');
+            renderSetupStep1();
+          }
+        });
+        const codeInput = document.getElementById('qr-s2-code');
+        codeInput?.addEventListener('input', () => { codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6); });
+        document.getElementById('qr-s2-verify-form')?.addEventListener('submit', async e => {
+          e.preventDefault();
+          const code = String(codeInput?.value || '').trim();
+          const errEl = document.getElementById('qr-s2-error');
+          const btn = document.getElementById('qr-s2-submit');
+          errEl.classList.add('hidden');
+          btn.disabled = true;
+          btn.textContent = 'Verifying…';
+          try {
+            const result = await apiRequest('/api/auth/ms-auth/verify-with-credentials', {
+              method: 'POST',
+              body: JSON.stringify({ setupToken: activeSetupToken, code })
+            });
+            closed = true;
+            stopQrLoginTimers();
+            setAuthenticated(result);
+            closeModal();
+            render();
+            promptInstallOrRebindOnPhone();
+            showToast(result.message || 'FiberOPS connected to Microsoft Authenticator!');
+          } catch (error) {
+            btn.disabled = false;
+            btn.textContent = 'Verify, Bind & Sign In';
+            const msg = error.message || 'Invalid 6-digit code.';
+            errEl.textContent = msg;
+            errEl.classList.remove('hidden');
+            showToast(msg, 'error');
+          }
+        });
+      };
+
+      const loadChallenge = async () => {
+        stopQrLoginTimers();
+        mode = 'signin';
+        syncTabs();
+        activeToken = '';
+        activePollSecret = '';
+        const body = document.getElementById('qr-login-body');
+        if (!body || closed) return;
+        body.innerHTML = '<div class="py-10 text-sm text-slate-500 dark:text-slate-400">Generating secure QR code…</div>';
+        try {
+          const data = await apiRequest('/api/auth/qr/create', { method: 'POST', body: '{}' });
+          if (closed || mode !== 'signin') return;
+          activeToken = String(data.qrToken || '');
+          activePollSecret = String(data.pollSecret || '');
+          if (typeof data.maintenanceMode === 'boolean') serverMaintenanceMode = data.maintenanceMode;
+          const expiresMs = Date.parse(data.expiresAt) || (Date.now() + 120000);
+          body.innerHTML = `
+            ${serverMaintenanceMode ? '<div class="fiber-maintenance-banner text-left"><i data-lucide="alert-triangle" class="w-4 h-4"></i><span>409 - Server maintenance is in the way. Only Admin approvals can sign in right now.</span></div>' : ''}
+            <div class="fiber-qr-frame">${data.qrSvg}</div>
+            <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">Scan with your phone camera to approve with <strong>Microsoft Authenticator</strong> (<strong>FiberOPS</strong>) — <strong>no Employee ID or Password required</strong>.</p>
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span id="qr-login-status-text">Waiting for Microsoft Auth…</span>
+              <span id="qr-login-countdown" class="font-mono text-slate-500 dark:text-slate-400"></span>
+            </div>
+            <form id="qr-modal-totp-form" class="pt-3 mt-1 border-t border-slate-200 dark:border-slate-700 space-y-2 text-left">
+              <label class="block">
+                <span class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1 text-center">Or enter the 6-digit code under FiberOPS</span>
+                <input id="qr-modal-totp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="\\d{6}" required placeholder="000000" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-center font-mono text-xl font-bold tracking-[0.35em]" />
+              </label>
+              <div id="qr-modal-totp-error" class="hidden text-[11px] font-semibold text-rose-600 dark:text-rose-400 text-center"></div>
+              <button type="submit" id="qr-modal-totp-submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">Sign In with 6-Digit Code</button>
+            </form>
+            <button type="button" id="qr-go-setup-btn" class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline">${data.enrolledCount === 0 ? 'First time? Click here to Setup FiberOPS & Secret Key →' : 'Need to link a phone? Setup FiberOPS & Secret Key →'}</button>`;
+          if (window.lucide) lucide.createIcons({ nodes: [body] });
+          document.getElementById('qr-go-setup-btn')?.addEventListener('click', renderSetupStep1);
+
+          const totpInput = document.getElementById('qr-modal-totp-code');
+          totpInput?.addEventListener('input', () => { totpInput.value = totpInput.value.replace(/\D/g, '').slice(0, 6); });
+          document.getElementById('qr-modal-totp-form')?.addEventListener('submit', async e => {
+            e.preventDefault();
+            const code = String(totpInput?.value || '').trim();
+            const errEl = document.getElementById('qr-modal-totp-error');
+            const submitBtn = document.getElementById('qr-modal-totp-submit');
+            errEl.classList.add('hidden');
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Verifying…';
+            try {
+              const result = await apiRequest('/api/auth/ms-auth/login', {
+                method: 'POST',
+                body: JSON.stringify({ code })
+              });
+              closed = true;
+              stopQrLoginTimers();
+              setAuthenticated(result);
+              closeModal();
+              render();
+              promptInstallOrRebindOnPhone();
+              showToast(`Signed in via Microsoft Authenticator as ${result.user.name}`);
+            } catch (error) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = 'Sign In with 6-Digit Code';
+              const msg = error.message || 'Invalid Microsoft Authenticator code.';
+              errEl.textContent = msg;
+              errEl.classList.remove('hidden');
+              showToast(msg, 'error');
+            }
+          });
+
+          const updateCountdown = () => {
+            const el = document.getElementById('qr-login-countdown');
+            if (!el) return;
+            const remaining = Math.max(0, Math.ceil((expiresMs - Date.now()) / 1000));
+            const mins = Math.floor(remaining / 60);
+            const secs = String(remaining % 60).padStart(2, '0');
+            el.textContent = `${mins}:${secs}`;
+            if (remaining <= 0) {
+              stopQrLoginTimers();
+              const statusEl = document.getElementById('qr-login-status-text');
+              if (statusEl) statusEl.textContent = 'QR expired — click Refresh QR';
+            }
+          };
+          updateCountdown();
+          qrLoginCountdownTimer = setInterval(updateCountdown, 1000);
+
+          qrLoginPollTimer = setInterval(async () => {
+            if (closed || mode !== 'signin' || !activeToken || !activePollSecret) return;
+            try {
+              const resp = await fetch(`/api/auth/qr/status?token=${encodeURIComponent(activeToken)}`, {
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: { 'X-QR-Poll-Secret': activePollSecret }
+              });
+              const result = await resp.json().catch(() => ({}));
+              if (closed) return;
+              if (resp.status === 409) {
+                stopQrLoginTimers();
+                const msg = result.error || '409 - Server maintenance is in the way.';
+                const statusEl = document.getElementById('qr-login-status-text');
+                if (statusEl) statusEl.textContent = msg;
+                showToast(msg, 'error');
+                return;
+              }
+              if (result.status === 'expired') {
+                stopQrLoginTimers();
+                const statusEl = document.getElementById('qr-login-status-text');
+                if (statusEl) statusEl.textContent = 'QR expired — click Refresh QR';
+                return;
+              }
+              if (resp.ok && result.status === 'approved' && result.user && result.state) {
+                closed = true;
+                stopQrLoginTimers();
+                setAuthenticated(result);
+                closeModal();
+                render();
+                promptInstallOrRebindOnPhone();
+                showToast(`Signed in via Microsoft Authenticator as ${result.user.name}`);
+              }
+            } catch (_) { /* Retry on next poll cycle while QR remains valid. */ }
+          }, 1000);
+        } catch (error) {
+          if (closed) return;
+          body.innerHTML = `<div class="py-6 text-xs text-rose-600 dark:text-rose-400 font-semibold">${esc(error.message || 'Unable to generate QR login code.')}</div>`;
+        }
+      };
+
+      document.getElementById('qr-tab-signin')?.addEventListener('click', loadChallenge);
+      document.getElementById('qr-tab-setup')?.addEventListener('click', renderSetupStep1);
+      document.getElementById('qr-login-refresh-btn')?.addEventListener('click', loadChallenge);
+      if (mode === 'setup') renderSetupStep1();
+      else await loadChallenge();
+    }
+
+    function renderQrApprovePage() {
+      const app = preparePublicAppLayout();
+      const token = String(new URLSearchParams(location.search).get('token') || '').trim();
+      const bindThemeToggle = () => {
+        const toggle = document.getElementById('qr-approve-theme-toggle');
+        const syncLabel = () => {
+          const dark = getTheme() === 'dark';
+          if (toggle) {
+            toggle.innerHTML = dark ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>';
+            toggle.setAttribute('aria-pressed', String(!dark));
+            if (window.lucide) lucide.createIcons({ nodes: [toggle] });
+          }
+        };
+        if (toggle) toggle.onclick = () => { applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); syncLabel(); };
+        syncLabel();
+      };
+      const goToLogin = () => {
+        try { history.replaceState({}, '', '/'); } catch (_) {}
+        renderLoginPage();
+      };
+
+      app.innerHTML = `
+        <section class="fiber-aurora-login" aria-label="FiberOps Microsoft Authenticator approval">
+          <div class="fiber-orbis-backdrop" aria-hidden="true">
+            <span class="fiber-orbis-sphere sphere-lg"></span>
+            <span class="fiber-orbis-sphere sphere-sm"></span>
+          </div>
+          <button id="qr-approve-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
+          <main class="fiber-aurora-stage">
+            <section class="fiber-signup-card" aria-labelledby="fiber-qr-approve-title">
+              <div class="fiber-signup-brand">
+                <div class="fiber-signup-logo"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+                <div>
+                  <p class="fiber-aurora-kicker" style="margin-bottom:2px;">Microsoft Authenticator</p>
+                  <h1 id="fiber-qr-approve-title" style="color:var(--orbis-ink);font-size:22px;line-height:1.15;font-weight:800;letter-spacing:-.03em;margin:0;">Approve with 6-Digit Code</h1>
+                </div>
+              </div>
+              ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator approvals remain available.</div></div></div>` : ''}
+              <div id="qr-approve-content">
+                ${!token ? `
+                  <div class="fiber-signup-notice" style="margin-bottom:14px;">
+                    <i data-lucide="alert-circle" class="w-4 h-4"></i>
+                    <span>This QR login link is missing a valid token. Open the login screen on your computer and scan a fresh QR code.</span>
+                  </div>
+                  <button type="button" id="qr-approve-back-login" class="fiber-aurora-submit"><span>Go to Sign In</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                ` : `
+                  <div id="qr-approve-auto-status" class="py-4 text-center space-y-2">
+                    <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-200 text-xs font-semibold">
+                      <span class="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
+                      <span>Checking bound phone…</span>
+                    </div>
+                  </div>
+                  <div id="qr-approve-fallback" class="hidden">
+                    <p style="color:var(--orbis-muted);font-size:13px;line-height:1.5;margin:0 0 14px;">First time on this phone? Enter the 6-digit code under <strong>FiberOPS</strong> in <strong>Microsoft Authenticator</strong> once to bind this phone. Future QR scans will log you in instantly — <strong>no ID, password, or code needed</strong>.</p>
+                    <div id="qr-approve-error" class="hidden mb-3 rounded-xl border border-rose-300 bg-rose-50 dark:bg-rose-950/40 dark:border-rose-700 px-3 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-200"></div>
+                    <form id="qr-approve-form" class="fiber-aurora-form">
+                      <div class="fiber-aurora-field">
+                        <label for="qr-approve-code">FiberOPS Code (Microsoft Authenticator)</label>
+                        <div class="fiber-aurora-input-wrap">
+                          <i data-lucide="shield-check" aria-hidden="true"></i>
+                          <input id="qr-approve-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="\\d{6}" required placeholder="000000" style="text-align:center;font-family:ui-monospace,monospace;font-size:22px;font-weight:800;letter-spacing:0.35em;" />
+                        </div>
+                      </div>
+                      <button id="qr-approve-submit-btn" type="submit" class="fiber-aurora-submit"><span class="qr-approve-btn-label">Bind Phone &amp; Sign In Desktop</span><i data-lucide="check-circle-2" class="w-4 h-4"></i></button>
+                    </form>
+                    <div class="fiber-signup-notice" style="margin-top:14px;">
+                      <i data-lucide="info" class="w-4 h-4"></i>
+                      <span>Not set up yet? On your computer click <strong>Scan QR / Microsoft Auth → Setup FiberOPS</strong> to generate your Account Name &amp; Secret Key.</span>
+                    </div>
+                  </div>
+                  <div class="fiber-aurora-footer" style="margin-top:14px;justify-content:center;">
+                    <button type="button" id="qr-approve-back-login" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i><span>Back to sign in</span></button>
+                  </div>
+                `}
+              </div>
+            </section>
+          </main>
+        </section>`;
+      applyTheme(getTheme(), false);
+      if (window.lucide) lucide.createIcons({ nodes: [app] });
+      bindThemeToggle();
+      document.getElementById('qr-approve-back-login')?.addEventListener('click', goToLogin);
+
+      const showApprovedState = (data, headline) => {
+        const content = document.getElementById('qr-approve-content');
+        if (!content) return;
+        content.innerHTML = `
+          <div class="space-y-4">
+            <div class="rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 p-4 text-left space-y-1.5">
+              <div class="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-bold text-sm"><i data-lucide="check-circle-2" class="w-4 h-4"></i><span>${esc(headline)}</span></div>
+              <p class="text-xs text-emerald-800 dark:text-emerald-200">${esc(data.message || 'Your desktop session is now signing in.')}</p>
+              <p class="text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">Linked Device: ${esc(data.deviceLabel || 'MS-AUTH')}</p>
+            </div>
+            <p class="text-xs text-center" style="color:var(--orbis-muted);">You can return to your computer now. Your workspace is opening automatically.</p>
+            <button type="button" id="qr-approve-done-login" class="fiber-aurora-submit"><span>Go to Sign In</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+          </div>`;
+        if (window.lucide) lucide.createIcons({ nodes: [content] });
+        document.getElementById('qr-approve-done-login')?.addEventListener('click', goToLogin);
+      };
+
+      const revealFallback = (errMsg = '') => {
+        document.getElementById('qr-approve-auto-status')?.classList.add('hidden');
+        document.getElementById('qr-approve-fallback')?.classList.remove('hidden');
+        if (errMsg) {
+          const errBox = document.getElementById('qr-approve-error');
+          if (errBox) { errBox.textContent = errMsg; errBox.classList.remove('hidden'); }
+        }
+      };
+
+      if (token) {
+        (async () => {
+          try {
+            const resp = await fetch('/api/auth/qr/auto-approve', {
+              method: 'POST',
+              credentials: 'same-origin',
+              cache: 'no-store',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (resp.ok && data.approved) {
+              showApprovedState(data, 'Instant QR Sign-In Complete');
+              showToast(data.message || 'Desktop signed in!');
+              return;
+            }
+            if (!resp.ok) {
+              const msg = data.error || 'Unable to verify QR code.';
+              revealFallback(msg);
+              showToast(msg, 'error');
+              return;
+            }
+            revealFallback();
+          } catch (_) {
+            revealFallback();
+          }
+        })();
+      }
+
+      const codeInput = document.getElementById('qr-approve-code');
+      codeInput?.addEventListener('input', () => { codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6); });
+
+      const form = document.getElementById('qr-approve-form');
+      if (form) form.onsubmit = async e => {
+        e.preventDefault();
+        const code = String(codeInput?.value || '').trim();
+        const btn = document.getElementById('qr-approve-submit-btn');
+        const label = btn.querySelector('.qr-approve-btn-label');
+        const errBox = document.getElementById('qr-approve-error');
+        errBox.classList.add('hidden');
+        errBox.textContent = '';
+        btn.disabled = true;
+        label.textContent = 'Verifying…';
+        try {
+          const data = await apiRequest('/api/auth/qr/approve', {
+            method: 'POST',
+            body: JSON.stringify({ token, code })
+          });
+          const content = document.getElementById('qr-approve-content');
+          if (content) {
+            content.innerHTML = `
+              <div class="space-y-4">
+                <div class="rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 p-4 text-left space-y-1.5">
+                  <div class="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-bold text-sm"><i data-lucide="check-circle-2" class="w-4 h-4"></i><span>Approved via Microsoft Authenticator</span></div>
+                  <p class="text-xs text-emerald-800 dark:text-emerald-200">${esc(data.message || 'Your desktop session is now signing in.')}</p>
+                  <p class="text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">Linked Device: ${esc(data.deviceLabel || 'MS-AUTH')}</p>
+                </div>
+                <p class="text-xs text-center" style="color:var(--orbis-muted);">You can return to your computer now. It will open your workspace automatically.</p>
+                <button type="button" id="qr-approve-done-login" class="fiber-aurora-submit"><span>Go to Sign In</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+              </div>`;
+            if (window.lucide) lucide.createIcons({ nodes: [content] });
+            document.getElementById('qr-approve-done-login')?.addEventListener('click', goToLogin);
+          }
+          showToast(data.message || 'Approved via Microsoft Authenticator!');
+        } catch (error) {
+          btn.disabled = false;
+          label.textContent = 'Verify & Sign In Desktop';
+          const msg = error.message || 'Unable to verify Microsoft Authenticator code.';
+          errBox.textContent = msg;
+          errBox.classList.remove('hidden');
+          showToast(msg, 'error');
+        }
+      };
+    }
+
+    function renderSignupPage() {
+      if (location.pathname !== '/signup') {
+        try { history.replaceState({}, '', '/signup'); } catch (_) {}
+      }
+      const app = preparePublicAppLayout();
+      const bindThemeToggle = () => {
+        const toggle = document.getElementById('signup-theme-toggle');
+        const syncLabel = () => {
+          const dark = getTheme() === 'dark';
+          if (toggle) {
+            toggle.innerHTML = dark ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>';
+            toggle.setAttribute('aria-pressed', String(!dark));
+            toggle.title = dark ? 'Switch to Day mode' : 'Switch to Night mode';
+            if (window.lucide) lucide.createIcons({ nodes: [toggle] });
+          }
+        };
+        if (toggle) toggle.onclick = () => { applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); syncLabel(); };
+        syncLabel();
+      };
+      const goBackToLogin = () => {
+        if (location.pathname === '/signup') {
+          try { history.replaceState({}, '', '/'); } catch (_) {}
+        }
+        renderLoginPage();
+      };
+
+      const renderForm = () => {
+        app.innerHTML = `
+          <section class="fiber-aurora-login" aria-label="FiberOps new user signup">
+            <div class="fiber-orbis-backdrop" aria-hidden="true">
+              <span class="fiber-orbis-sphere sphere-lg"></span>
+              <span class="fiber-orbis-sphere sphere-sm"></span>
+            </div>
+            <button id="signup-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
+            <main class="fiber-aurora-stage">
+              <section class="fiber-signup-card" aria-labelledby="fiber-signup-title">
+                <div class="fiber-signup-brand">
+                  <div class="fiber-signup-logo"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+                  <div>
+                    <p class="fiber-aurora-kicker" style="margin-bottom:2px;">FiberOps · New Account</p>
+                    <h1 id="fiber-signup-title" style="color:var(--orbis-ink);font-size:24px;line-height:1.15;font-weight:800;letter-spacing:-.03em;margin:0;">Apply for access</h1>
+                  </div>
+                </div>
+                <p style="color:var(--orbis-muted);font-size:13px;line-height:1.5;margin:0 0 18px;">Complete the application below to receive your one-time password (OTP). Your account will be created as a <strong>User</strong> with login revoked until an Admin approves it.</p>
+                <form id="page-signup-form" class="fiber-aurora-form">
+                  <div class="fiber-aurora-field">
+                    <label for="fiber-signup-name">Full Name *</label>
+                    <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-signup-name" name="name" required minlength="2" maxlength="100" autocomplete="name" placeholder="Enter your full name" /></div>
+                  </div>
+                  <div class="fiber-signup-grid">
+                    <div class="fiber-aurora-field">
+                      <label for="fiber-signup-employee">Employee ID *</label>
+                      <div class="fiber-aurora-input-wrap"><i data-lucide="id-card" aria-hidden="true"></i><input id="fiber-signup-employee" name="employeeId" required minlength="3" maxlength="40" pattern="[A-Za-z0-9_-]{3,40}" autocomplete="off" placeholder="e.g. EMP-106" style="text-transform:uppercase;" /></div>
+                    </div>
+                    <div class="fiber-aurora-field">
+                      <label for="fiber-signup-initials">Initials *</label>
+                      <div class="fiber-aurora-input-wrap"><input id="fiber-signup-initials" name="initials" required minlength="1" maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" autocomplete="off" placeholder="e.g. A.M" style="text-transform:uppercase;text-align:center;" /></div>
+                    </div>
+                  </div>
+                  <div class="fiber-aurora-field">
+                    <label for="fiber-signup-location">Location *</label>
+                    <div class="fiber-aurora-input-wrap"><i data-lucide="map-pin" aria-hidden="true"></i><select id="fiber-signup-location" name="location" required>${locationOptionsMarkup('', 'Select your office location')}</select></div>
+                  </div>
+                  <div class="fiber-signup-notice">
+                    <i data-lucide="shield-check" class="w-4 h-4"></i>
+                    <span>After applying, save the OTP shown on the next screen. You can sign in once an Admin restores your login access.</span>
+                  </div>
+                  <button id="signup-submit-btn" type="submit" class="fiber-aurora-submit"><span class="signup-btn-label">Submit Application &amp; Get OTP</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                </form>
+                <div class="fiber-aurora-footer" style="margin-top:16px;justify-content:center;">
+                  <button type="button" id="signup-back-login" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i><span>Already have an account? Back to sign in</span></button>
+                </div>
+              </section>
+            </main>
+          </section>`;
+        applyTheme(getTheme(), false);
+        if (window.lucide) lucide.createIcons({ nodes: [app] });
+        bindThemeToggle();
+        document.getElementById('signup-back-login')?.addEventListener('click', goBackToLogin);
+        document.getElementById('page-signup-form').onsubmit = async e => {
+          e.preventDefault();
+          const form = e.currentTarget;
+          const fd = new FormData(form);
+          const payload = {
+            name: String(fd.get('name') || '').trim(),
+            initials: String(fd.get('initials') || '').trim().toUpperCase(),
+            employeeId: String(fd.get('employeeId') || '').trim().toUpperCase(),
+            location: String(fd.get('location') || '').trim()
+          };
+          if (!OFFICE_LOCATIONS.includes(payload.location)) {
+            return showToast('Please select an office location.', 'error');
+          }
+          const btn = document.getElementById('signup-submit-btn');
+          const label = btn.querySelector('.signup-btn-label');
+          btn.disabled = true;
+          label.textContent = 'Submitting application…';
+          try {
+            const data = await apiRequest('/api/auth/signup', { method: 'POST', body: JSON.stringify(payload) });
+            showToast('Application submitted! Save your OTP below.');
+            renderSuccess(data);
+          } catch (error) {
+            btn.disabled = false;
+            label.textContent = 'Submit Application & Get OTP';
+            showToast(error.message, 'error');
+          }
+        };
+      };
+
+      const renderSuccess = data => {
+        const usr = data.user || {};
+        const otp = String(data.otp || '');
+        const summaryText = `FiberOps Account Application\nName: ${usr.name || ''}\nEmployee ID: ${usr.employeeId || ''}\nInitials: ${usr.initials || ''}\nLocation: ${usr.location || ''}\nOne-Time Password (OTP): ${otp}`;
+        app.innerHTML = `
+          <section class="fiber-aurora-login" aria-label="FiberOps signup confirmation">
+            <div class="fiber-orbis-backdrop" aria-hidden="true">
+              <span class="fiber-orbis-sphere sphere-lg"></span>
+              <span class="fiber-orbis-sphere sphere-sm"></span>
+            </div>
+            <button id="signup-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
+            <main class="fiber-aurora-stage">
+              <section class="fiber-signup-card" aria-labelledby="fiber-signup-done-title" style="display:grid;gap:16px;">
+                <div class="fiber-signup-brand" style="margin-bottom:0;">
+                  <div class="fiber-signup-logo" style="background:rgba(16,185,129,.14);border-color:rgba(16,185,129,.35);color:#10b981;"><i data-lucide="check-circle-2" class="w-6 h-6"></i></div>
+                  <div>
+                    <p class="fiber-aurora-kicker" style="margin-bottom:2px;color:#10b981;">Application Submitted</p>
+                    <h1 id="fiber-signup-done-title" style="color:var(--orbis-ink);font-size:22px;line-height:1.15;font-weight:800;letter-spacing:-.03em;margin:0;">Save your one-time OTP</h1>
+                  </div>
+                </div>
+                <div class="fiber-signup-summary">
+                  <div><span>Full Name</span><strong>${esc(usr.name || '')}</strong></div>
+                  <div><span>Employee ID</span><strong style="font-family:ui-monospace,monospace;">${esc(usr.employeeId || '')}</strong></div>
+                  <div><span>Initials</span><strong>${esc(usr.initials || '')}</strong></div>
+                  <div><span>Location</span><strong>${esc(usr.location || '')}</strong></div>
+                  <div><span>Account Role</span><strong>User</strong></div>
+                  <div><span>Login State</span><span class="fiber-signup-status-pill">REVOKED · Pending Approval</span></div>
+                </div>
+                <div>
+                  <label style="display:block;color:var(--orbis-label);font-size:12px;font-weight:600;margin:0 0 6px 2px;">Your One-Time Password (OTP)</label>
+                  <div class="fiber-otp-box" id="signup-otp-value">${esc(otp)}</div>
+                </div>
+                <div class="fiber-signup-actions">
+                  <button type="button" id="copy-signup-otp" class="fiber-signup-secondary-btn"><i data-lucide="copy" class="w-4 h-4"></i><span>Copy OTP</span></button>
+                  <button type="button" id="copy-signup-all" class="fiber-signup-secondary-btn"><i data-lucide="clipboard-list" class="w-4 h-4"></i><span>Copy Details</span></button>
+                </div>
+                <div class="fiber-signup-notice">
+                  <i data-lucide="clock" class="w-4 h-4"></i>
+                  <span>This OTP will not be shown again. Your profile is created with login access <strong>revoked</strong>. After an Admin approves and restores your access, sign in with your Employee ID and this OTP, then set your own password.</span>
+                </div>
+                <button type="button" id="signup-done-login" class="fiber-aurora-submit"><span>Back to Sign In</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+              </section>
+            </main>
+          </section>`;
+        applyTheme(getTheme(), false);
+        if (window.lucide) lucide.createIcons({ nodes: [app] });
+        bindThemeToggle();
+        document.getElementById('copy-signup-otp')?.addEventListener('click', () => copyText(otp));
+        document.getElementById('copy-signup-all')?.addEventListener('click', () => copyText(summaryText));
+        document.getElementById('signup-done-login')?.addEventListener('click', goBackToLogin);
+      };
+
+      renderForm();
     }
 
     function renderSetPasswordPage(u) {
@@ -5297,6 +6083,21 @@ function openGuidelineForm(id = null) {
             </div>
           </div>
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><h3 class="font-bold text-slate-900">Account information</h3><dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm"><div><dt class="text-xs text-slate-500">Employee name</dt><dd class="font-semibold mt-1">${esc(u.name)}</dd></div><div><dt class="text-xs text-slate-500">Employee ID</dt><dd class="font-semibold font-mono mt-1">${esc(u.employeeId)}</dd></div><div><dt class="text-xs text-slate-500">Account role</dt><dd class="font-semibold mt-1">${esc(u.role)}</dd></div><div><dt class="text-xs text-slate-500">Assigned shift</dt><dd class="font-semibold mt-1">${esc(u.shift || 'Not set')}</dd></div></dl></div>
+          <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="font-bold text-slate-900">Microsoft Authenticator (Passwordless Login)</h3>
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${u.msAuthEnabled ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}">${u.msAuthEnabled ? `CONNECTED · ${esc(u.boundDeviceLabel || 'MS-AUTH')}` : 'NOT CONNECTED'}</span>
+                </div>
+                <p class="text-xs text-slate-500 mt-1">Scan the QR code with Microsoft Authenticator to sign in later using QR or a 6-digit code — no Employee ID or password required.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button id="profile-msauth-setup" type="button" class="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"><i data-lucide="qr-code" class="w-4 h-4 inline mr-1"></i>${u.msAuthEnabled ? 'Reconnect Microsoft Auth' : 'Connect Microsoft Auth'}</button>
+                ${u.msAuthEnabled ? '<button id="profile-msauth-disconnect" type="button" class="px-3 py-2 rounded-lg border border-rose-200 text-rose-700 bg-rose-50 hover:bg-rose-100 text-xs font-semibold">Disconnect</button>' : ''}
+              </div>
+            </div>
+          </div>
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-bold text-slate-900">Install & Device Notifications</h3><p class="text-xs text-slate-500 mt-1">Bind this phone or computer after signing in on that same device. Signing out removes its binding.</p></div><button id="profile-push-manage" type="button" class="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"><i data-lucide="smartphone" class="w-4 h-4 inline mr-1"></i>Manage Devices</button></div></div>
         </section>`;
     }
@@ -5311,9 +6112,28 @@ function openGuidelineForm(id = null) {
               <p class="text-xs text-slate-500">${canManageUsers ? 'Create user accounts, manage roles, assign shifts, or remove inactive accounts.' : 'Assign Morning, General, Evening, or Night shifts to team members.'}</p>
             </div>
             <div class="flex items-center gap-2 text-xs">
+              ${(() => { const pendingCount = state.users.filter(u => u.enabled === false && u.pendingApproval).length; return pendingCount ? `<span class="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 font-bold text-amber-800 dark:text-amber-200">Pending Approval: ${pendingCount}</span>` : ''; })()}
               <span class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700">Total Users: ${state.users.length}</span>
             </div>
           </div>
+
+          ${canManageUsers ? `
+            <div class="fiber-maintenance-card ${state.maintenanceMode ? 'is-active' : ''} shadow-xs">
+              <div class="space-y-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <i data-lucide="${state.maintenanceMode ? 'alert-triangle' : 'shield-check'}" class="w-4 h-4 ${state.maintenanceMode ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}"></i>
+                  <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Maintenance Mode</h3>
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${state.maintenanceMode ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-800/60 dark:text-amber-100' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}">${state.maintenanceMode ? 'MAINTENANCE ON' : 'ONLINE'}</span>
+                </div>
+                <p class="text-xs text-slate-600 dark:text-slate-300">${state.maintenanceMode ? 'Non-Admin logins, signups, and QR approvals are blocked with: <strong>409 - Server maintenance is in the way.</strong>' : 'Workspace sign-in is open to all active users. Enable Maintenance Mode to temporarily block non-Admin logins.'}</p>
+                ${state.maintenanceUpdatedAt ? `<p class="text-[11px] text-slate-500 dark:text-slate-400">Last updated by ${esc(state.maintenanceUpdatedBy || 'Admin')} · ${formatDT(state.maintenanceUpdatedAt)}</p>` : ''}
+              </div>
+              <button type="button" id="toggle-maintenance-btn" class="px-4 py-2 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-2 transition ${state.maintenanceMode ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-500 hover:bg-amber-600 text-slate-950'}">
+                <i data-lucide="${state.maintenanceMode ? 'power' : 'wrench'}" class="w-3.5 h-3.5"></i>
+                <span>${state.maintenanceMode ? 'Disable Maintenance Mode' : 'Enable Maintenance Mode'}</span>
+              </button>
+            </div>
+          ` : ''}
 
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
             ${canManageUsers ? `
@@ -5347,6 +6167,12 @@ function openGuidelineForm(id = null) {
                     </select>
                   </div>
                   <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Location</label>
+                    <select name="location" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                      ${locationOptionsMarkup('', 'Select location')}
+                    </select>
+                  </div>
+                  <div>
                     <label class="block text-xs font-semibold text-slate-600 mb-1">Assigned Shift</label>
                     <select name="shift" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
                       ${Object.keys(SHIFTS).map(st => `<option value="${st}">${SHIFTS[st].name}</option>`).join('')}
@@ -5367,8 +6193,10 @@ function openGuidelineForm(id = null) {
                     <th class="px-4 py-3">User Name</th>
                     <th class="px-4 py-3">Employee ID</th>
                     <th class="px-4 py-3">Initials</th>
+                    <th class="px-4 py-3">Location</th>
                     <th class="px-4 py-3">Account Role</th>
                     <th class="px-4 py-3">Shift</th>
+                    ${canManageUsers ? '<th class="px-4 py-3">Device</th>' : ''}
                     ${canManageUsers ? '<th class="px-4 py-3">Login Access</th>' : ''}
                     ${canManageUsers ? '<th class="px-4 py-3 text-right">Actions</th>' : ''}
                   </tr>
@@ -5379,6 +6207,11 @@ function openGuidelineForm(id = null) {
                       <td data-label="User Name" class="px-4 py-3 font-semibold text-slate-900"><span class="inline-flex items-center gap-2">${avatarMarkup(usr, 'w-8 h-8')}<span>${esc(usr.name)} ${usr.id === currentU.id ? '<span class="text-[10px] text-blue-600 font-bold">(You)</span>' : ''}</span></span></td>
                       <td data-label="Employee ID" class="px-4 py-3 font-mono text-slate-700 font-semibold">${esc(usr.employeeId)}</td>
                       <td data-label="Initials" class="px-4 py-3"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-bold">${esc(usr.initials)}</span></td>
+                      <td data-label="Location" class="px-4 py-3">
+                        <select data-assign-location="${usr.id}" ${!canManageUsers ? 'disabled' : ''} class="px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white">
+                          ${locationOptionsMarkup(usr.location || '', 'Select location')}
+                        </select>
+                      </td>
                       <td data-label="Account Role" class="px-4 py-3">
                         ${canManageUsers ? `
                           <select data-change-role="${usr.id}" ${usr.id === currentU.id ? 'disabled' : ''} class="px-2 py-1 border border-slate-300 rounded-md text-xs bg-white font-semibold">
@@ -5393,11 +6226,14 @@ function openGuidelineForm(id = null) {
                           ${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}
                         </select>
                       </td>
-                      ${canManageUsers ? `<td data-label="Login Access" class="px-4 py-3"><span class="px-2 py-1 rounded-md text-[10px] font-bold ${usr.enabled === false ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">${usr.enabled === false ? 'REVOKED' : 'ACTIVE'}</span></td>` : ''}
+                      ${canManageUsers ? `<td data-label="Device" class="px-4 py-3 whitespace-nowrap">${usr.msAuthEnabled ? `<span class="px-2 py-1 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200 font-mono" title="Connected to Microsoft Authenticator">MS AUTH · ${esc(usr.boundDeviceLabel || 'LINKED')}</span>` : (usr.deviceBound ? `<span class="px-2 py-1 rounded-md text-[10px] font-bold bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200 font-mono" title="Bound device">BOUND · ${esc(usr.boundDeviceLabel || 'LINKED')}</span>` : '<span class="px-2 py-1 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">UNBOUND</span>')}</td>` : ''}
+                      ${canManageUsers ? `<td data-label="Login Access" class="px-4 py-3"><span class="px-2 py-1 rounded-md text-[10px] font-bold ${usr.enabled === false ? (usr.pendingApproval ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700') : 'bg-emerald-100 text-emerald-700'}">${usr.enabled === false ? (usr.pendingApproval ? 'PENDING APPROVAL' : 'REVOKED') : 'ACTIVE'}</span></td>` : ''}
                       ${canManageUsers ? `
                         <td data-label="Actions" class="px-4 py-3 text-right whitespace-nowrap space-x-1">
                           <button data-edit-user="${usr.id}" class="px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold">Edit</button>
-                          ${usr.id !== currentU.id ? `<button data-toggle-login="${usr.id}" class="px-2.5 py-1 rounded-md ${usr.enabled === false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'} border text-xs font-semibold">${usr.enabled === false ? 'Restore Login' : 'Revoke Login'}</button>` : ''}
+                          <button data-msauth-setup="${usr.id}" class="px-2.5 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold">${usr.msAuthEnabled ? 'Relink MS Auth' : 'MS Auth QR'}</button>
+                          ${usr.id !== currentU.id ? `<button data-toggle-login="${usr.id}" class="px-2.5 py-1 rounded-md ${usr.enabled === false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'} border text-xs font-semibold">${usr.enabled === false ? (usr.pendingApproval ? 'Approve & Restore' : 'Restore Login') : 'Revoke Login'}</button>` : ''}
+                          ${usr.deviceBound ? `<button data-reset-device="${usr.id}" class="px-2.5 py-1 rounded-md bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-xs font-semibold">Reset Device</button>` : ''}
                           <button data-reset-pw="${usr.id}" ${usr.id === currentU.id ? 'disabled title="Use Change Password for your own account"' : ''} class="px-2.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold">Reset PW</button>
                           ${usr.id !== currentU.id ? `
                             <button data-delete-user="${usr.id}" class="px-2.5 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold">Remove</button>
@@ -5536,6 +6372,16 @@ function openGuidelineForm(id = null) {
       bindShellOnce('notification-center-btn', openNotificationCenter);
       bindShellOnce('fiber-install-center-btn', openPwaInstallCenter);
       document.getElementById('profile-push-manage')?.addEventListener('click', openPwaInstallCenter);
+      document.getElementById('profile-msauth-setup')?.addEventListener('click', () => openMsAuthSetupModal());
+      document.getElementById('profile-msauth-disconnect')?.addEventListener('click', async () => {
+        if (!confirm('Disconnect Microsoft Authenticator from your account?')) return;
+        try {
+          const res = await apiRequest('/api/auth/ms-auth/disconnect', { method: 'POST', body: '{}' });
+          applyServerState(res.state, true);
+          render();
+          showToast(res.message || 'Microsoft Authenticator disconnected.');
+        } catch (error) { showToast(error.message, 'error'); }
+      });
       document.getElementById('guideline-add')?.addEventListener('click',()=>openGuidelineForm());
       document.getElementById('current-work-search')?.addEventListener('input', () => { const query = document.getElementById('current-work-search').value.trim().toLowerCase(); document.querySelectorAll('.current-work-employee-card').forEach(card => { const employeeMatch = (card.dataset.currentWorkSearch || '').toLowerCase().includes(query); let visibleTasks = 0; card.querySelectorAll('[data-current-work-row]').forEach(row => { const match = !query || (row.dataset.currentWorkSearch || '').toLowerCase().includes(query) || (card.querySelector('header')?.textContent || '').toLowerCase().includes(query); row.style.display = match ? '' : 'none'; if (match) visibleTasks += 1; }); card.style.display = !query || employeeMatch ? '' : 'none'; if (query && employeeMatch && card.querySelectorAll('[data-current-work-row]').length && !visibleTasks && !(card.querySelector('header')?.textContent || '').toLowerCase().includes(query)) card.style.display = 'none'; }); });
       document.querySelectorAll('[data-current-work-open-job]').forEach(button => button.addEventListener('click', () => { const job = state.jobs.find(item => item.id === button.dataset.currentWorkOpenJob); if (!job) return; state.activeTab = 'jobs'; state.jobViewMode = 'detail'; state.selectedJobId = job.id; state.jobSearchQuery = ''; state.showArchivedTasks = false; persistViewState(); render(); }));
@@ -6197,8 +7043,9 @@ function openGuidelineForm(id = null) {
                   <label class="block sm:col-span-2"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Full Name *</span><input name="name" required minlength="2" maxlength="100" value="${esc(usr.name)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" /></label>
                   <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Employee ID *</span><input name="employeeId" required minlength="3" maxlength="40" value="${esc(usr.employeeId)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase" /></label>
                   <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Initials *</span><input name="initials" required minlength="1" maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" value="${esc(usr.initials)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm uppercase" /></label>
+                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Location</span><select name="location" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${locationOptionsMarkup(usr.location || '', 'Select location')}</select></label>
                   <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Account Role</span><select name="role" ${selfEdit ? 'disabled' : ''} class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white"><option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option><option value="Moderator" ${usr.role === 'Moderator' ? 'selected' : ''}>Moderator</option><option value="Admin" ${usr.role === 'Admin' ? 'selected' : ''}>Admin</option></select>${selfEdit ? '<span class="text-[10px] text-slate-400">You cannot change your own role.</span>' : ''}</label>
-                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Assigned Shift</span><select name="shift" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}</select></label>
+                  <label class="block sm:col-span-2"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Assigned Shift</span><select name="shift" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}</select></label>
                 </div>
                 <div class="rounded-xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs text-blue-800 flex gap-2"><i data-lucide="shield-check" class="w-4 h-4 shrink-0 mt-0.5"></i><span>The account ID stays unchanged. Existing task assignments, attendance, passwords and historical activity remain linked to this account.</span></div>
                 <div class="flex justify-end gap-2 pt-2"><button type="button" id="cancel-edit-user" class="px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-700">Cancel</button><button type="submit" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold">Save Changes</button></div>
@@ -6214,6 +7061,7 @@ function openGuidelineForm(id = null) {
               name: String(fd.get('name') || '').trim(),
               employeeId: String(fd.get('employeeId') || '').trim().toUpperCase(),
               initials: String(fd.get('initials') || '').trim().toUpperCase(),
+              location: String(fd.get('location') || '').trim(),
               role: String(fd.get('role') || usr.role),
               shift: String(fd.get('shift') || usr.shift)
             };
@@ -6242,7 +7090,8 @@ function openGuidelineForm(id = null) {
           const fd = new FormData(e.target);
           const payload = {
             name: String(fd.get('name')).trim(), employeeId: String(fd.get('employeeId')).trim().toUpperCase(),
-            initials: String(fd.get('initials')).trim().toUpperCase(), role: fd.get('role'), shift: fd.get('shift')
+            initials: String(fd.get('initials')).trim().toUpperCase(), location: String(fd.get('location') || '').trim(),
+            role: fd.get('role'), shift: fd.get('shift')
           };
           try {
             const data = await apiRequest('/api/users', { method: 'POST', body: JSON.stringify(payload) });
@@ -6306,7 +7155,60 @@ function openGuidelineForm(id = null) {
         };
       });
 
-      document.querySelectorAll('[data-toggle-login]').forEach(button => { button.onclick = async () => { const usr=state.users.find(u=>u.id===button.dataset.toggleLogin); if(!usr)return; const enabled=usr.enabled===false; const promptText=enabled?`Restore login access for ${usr.name}?`:`Revoke login access for ${usr.name}? This immediately signs them out on all devices.`; if(!confirm(promptText))return; try{const data=await apiRequest(`/api/users/${encodeURIComponent(usr.id)}`,{method:'PATCH',body:JSON.stringify({enabled})});applyServerState(data.state,true);render();showToast(enabled?`Login restored for ${usr.name}.`:`Login revoked for ${usr.name}; all sessions terminated.`);}catch(error){showToast(error.message,'error');}}; });
+      const toggleMaintenanceBtn = document.getElementById('toggle-maintenance-btn');
+      if (toggleMaintenanceBtn) {
+        toggleMaintenanceBtn.onclick = async () => {
+          const nextEnabled = !Boolean(state.maintenanceMode);
+          const promptMsg = nextEnabled
+            ? 'Enable Maintenance Mode? Anyone except Admin trying to log in will see: "409 - Server maintenance is in the way."'
+            : 'Disable Maintenance Mode and restore login access for all active users?';
+          if (!confirm(promptMsg)) return;
+          toggleMaintenanceBtn.disabled = true;
+          try {
+            const data = await apiRequest('/api/admin/maintenance', { method: 'PATCH', body: JSON.stringify({ enabled: nextEnabled }) });
+            serverMaintenanceMode = Boolean(data.maintenanceMode);
+            applyServerState(data.state, true);
+            render();
+            showToast(data.message || (nextEnabled ? 'Maintenance Mode enabled.' : 'Maintenance Mode disabled.'), nextEnabled ? 'warn' : 'success');
+          } catch (error) {
+            toggleMaintenanceBtn.disabled = false;
+            showToast(error.message, 'error');
+          }
+        };
+      }
+      document.querySelectorAll('[data-msauth-setup]').forEach(btn => {
+        btn.onclick = () => {
+          const usr = state.users.find(u => u.id === btn.dataset.msauthSetup);
+          if (!usr) return;
+          openMsAuthSetupModal(usr.id, usr.name);
+        };
+      });
+      document.querySelectorAll('[data-reset-device]').forEach(btn => {
+        btn.onclick = async () => {
+          const usr = state.users.find(u => u.id === btn.dataset.resetDevice);
+          if (!usr) return;
+          if (!confirm(`Reset bound device & Microsoft Authenticator (${usr.boundDeviceLabel || 'linked phone'}) for ${usr.name}? They will need to reconnect a new phone.`)) return;
+          try {
+            const data = await apiRequest(`/api/users/${encodeURIComponent(usr.id)}`, { method: 'PATCH', body: JSON.stringify({ resetDevice: true }) });
+            applyServerState(data.state, true);
+            render();
+            showToast(`Reset bound device & Microsoft Authenticator for ${usr.name}.`);
+          } catch (error) { showToast(error.message, 'error'); }
+        };
+      });
+      document.querySelectorAll('[data-toggle-login]').forEach(button => { button.onclick = async () => { const usr=state.users.find(u=>u.id===button.dataset.toggleLogin); if(!usr)return; const enabled=usr.enabled===false; const promptText=enabled?(usr.pendingApproval?`Approve signup and restore login access for ${usr.name}?`:`Restore login access for ${usr.name}?`):`Revoke login access for ${usr.name}? This immediately signs them out on all devices.`; if(!confirm(promptText))return; try{const data=await apiRequest(`/api/users/${encodeURIComponent(usr.id)}`,{method:'PATCH',body:JSON.stringify({enabled})});applyServerState(data.state,true);render();showToast(enabled?(usr.pendingApproval?`Approved and restored login for ${usr.name}.`:`Login restored for ${usr.name}.`):`Login revoked for ${usr.name}; all sessions terminated.`);}catch(error){showToast(error.message,'error');}}; });
+      document.querySelectorAll('[data-assign-location]').forEach(sel => {
+        sel.onchange = async e => {
+          const usr = state.users.find(u => u.id === sel.dataset.assignLocation);
+          if (!usr) return;
+          const location = String(e.target.value || '').trim();
+          try {
+            const data = await apiRequest(`/api/users/${encodeURIComponent(usr.id)}`, { method: 'PATCH', body: JSON.stringify({ location }) });
+            applyServerState(data.state, true);
+            render(); showToast(location ? `Updated ${usr.name}'s location to ${location}.` : `Cleared location for ${usr.name}.`);
+          } catch (error) { showToast(error.message, 'error'); render(); }
+        };
+      });
       document.querySelectorAll('[data-assign-shift]').forEach(sel => {
         sel.onchange = async e => {
           const usr = state.users.find(u => u.id === sel.dataset.assignShift);

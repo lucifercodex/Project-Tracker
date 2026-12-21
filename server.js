@@ -55,11 +55,19 @@ const JOB_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed', 'Delivered']);
 const ROLES = new Set(['Admin', 'Moderator', 'User']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
+const USER_LOCATIONS = new Set(['Berhampur', 'Bhubaneshwar', 'Balasore', 'Delhi']);
 
+
+let dbMutationQueue = Promise.resolve();
 
 function readDB() {
   if (!storage) throw new Error('Storage is not ready.');
   return storage.read();
+}
+
+async function syncDBIfStale() {
+  if (!storage || typeof storage.syncIfStale !== 'function') return false;
+  return storage.syncIfStale();
 }
 
 async function writeDB(db) {
@@ -71,6 +79,36 @@ async function writeDBKeys(db, keys) {
   if (!storage) throw new Error('Storage is not ready.');
   if (typeof storage.patchKeys === 'function') return storage.patchKeys(db, keys);
   return storage.write(db);
+}
+
+function runSerializedDB(task) {
+  const pending = dbMutationQueue.then(task, task);
+  dbMutationQueue = pending.catch(() => {});
+  return pending;
+}
+
+async function mutateDB(mutator, { keys = null, maxAttempts = 4 } = {}) {
+  return runSerializedDB(async () => {
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      await syncDBIfStale();
+      const db = readDB();
+      const outcome = await mutator(db);
+      if (outcome && outcome.skipWrite) return { db, outcome, written: false };
+      const previousRevision = Number(db.revision || 0);
+      db.revision = previousRevision + 1;
+      try {
+        if (Array.isArray(keys) && keys.length) await writeDBKeys(db, keys);
+        else await writeDB(db);
+        return { db, outcome, written: true };
+      } catch (error) {
+        if (error && error.code === 'REVISION_CONFLICT' && attempt < maxAttempts - 1) {
+          await new Promise(resolve => setTimeout(resolve, 20 + Math.floor(Math.random() * 45)));
+          continue;
+        }
+        throw error;
+      }
+    }
+  });
 }
 
 function hashToken(token) {
@@ -154,9 +192,178 @@ function getSession(req, db = readDB()) {
   return { session, user, db };
 }
 
+const DEVICE_COOKIE = 'fiberops_device_id';
+const DEVICE_COOKIE_TTL_SEC = 365 * 24 * 60 * 60;
+const MAINTENANCE_ERROR = '409 - Server maintenance is in the way.';
+const QR_LOGIN_TTL_MS = 2 * 60 * 1000;
+const QR_MAX_CHALLENGES = 500;
+const qrLoginChallenges = new Map();
+
+function isMaintenanceMode(db = readDB()) {
+  return Boolean(db && db.settings && db.settings.maintenanceMode);
+}
+
+function deviceLabelFromHash(hash) {
+  return hash ? `DEV-${String(hash).slice(0, 6).toUpperCase()}` : '';
+}
+
+function readDeviceCookie(req) {
+  const raw = parseCookies(req.headers.cookie || '')[DEVICE_COOKIE] || '';
+  return /^[A-Za-z0-9_-]{24,128}$/.test(raw) ? raw : '';
+}
+
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const TOTP_PERIOD_SEC = 30;
+let cachedTotpKey = null;
+
+function getTotpEncryptionKey() {
+  if (cachedTotpKey) return cachedTotpKey;
+  const envSeed = process.env.TOTP_ENC_KEY || process.env.SESSION_SECRET || process.env.DATABASE_URL || '';
+  if (envSeed) {
+    cachedTotpKey = crypto.createHash('sha256').update(`fiberops-totp-key:${envSeed}`).digest();
+    return cachedTotpKey;
+  }
+  const keyPath = path.join(DATA_DIR, '.totp-key');
+  try {
+    if (fs.existsSync(keyPath)) {
+      const existing = Buffer.from(fs.readFileSync(keyPath, 'utf8').trim(), 'hex');
+      if (existing.length === 32) {
+        cachedTotpKey = existing;
+        return cachedTotpKey;
+      }
+    }
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const generated = crypto.randomBytes(32);
+    fs.writeFileSync(keyPath, generated.toString('hex'), { mode: 0o600 });
+    cachedTotpKey = generated;
+    return cachedTotpKey;
+  } catch (_) {
+    cachedTotpKey = crypto.createHash('sha256').update(`fiberops-totp-fallback:${DATA_DIR}`).digest();
+    return cachedTotpKey;
+  }
+}
+
+function encryptTotpSecret(base32Secret) {
+  const key = getTotpEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(String(base32Secret), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+}
+
+function decryptTotpSecret(payload) {
+  if (typeof payload !== 'string' || !payload) return '';
+  const parts = payload.split(':');
+  if (parts.length !== 3) return '';
+  try {
+    const key = getTotpEncryptionKey();
+    const iv = Buffer.from(parts[0], 'hex');
+    const tag = Buffer.from(parts[1], 'hex');
+    const enc = Buffer.from(parts[2], 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+  } catch (_) {
+    return '';
+  }
+}
+
+function base32Encode(buffer) {
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of buffer) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  return out;
+}
+
+function base32Decode(str) {
+  const clean = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const ch of clean) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function totpCodeForStep(base32Secret, step) {
+  const key = base32Decode(base32Secret);
+  if (!key.length) return '';
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const hmac = crypto.createHmac('sha1', key).update(counter).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, '0');
+}
+
+function verifyTotpCode(base32Secret, submittedCode, lastAcceptedStep = -1, nowMs = Date.now()) {
+  const clean = String(submittedCode || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(clean) || !base32Secret) return { valid: false, step: -1 };
+  const currentStep = Math.floor(nowMs / 1000 / TOTP_PERIOD_SEC);
+  const candidateBuf = Buffer.from(clean, 'utf8');
+  for (const offset of [0, -1, 1]) {
+    const step = currentStep + offset;
+    if (step < 0 || step <= Number(lastAcceptedStep ?? -1)) continue;
+    const expected = totpCodeForStep(base32Secret, step);
+    if (!expected) continue;
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (expectedBuf.length === candidateBuf.length && crypto.timingSafeEqual(expectedBuf, candidateBuf)) {
+      return { valid: true, step };
+    }
+  }
+  return { valid: false, step: -1 };
+}
+
+function msAuthLabelFromSecret(base32Secret) {
+  return `MS-${hashToken(String(base32Secret || '')).slice(0, 6).toUpperCase()}`;
+}
+
+function findUserByMsAuthCode(users, code) {
+  const matches = [];
+  for (const user of users || []) {
+    if (!user || !user.totpSecretEnc) continue;
+    const secret = decryptTotpSecret(user.totpSecretEnc);
+    if (!secret) continue;
+    const result = verifyTotpCode(secret, code, user.totpLastStep ?? -1);
+    if (result.valid) matches.push({ user, step: result.step });
+  }
+  return matches;
+}
+
 function publicUser(user) {
-  const { passwordHash, passwordSalt, ...safe } = user;
-  return safe;
+  const { passwordHash, passwordSalt, boundDeviceIdHash, totpSecret, totpSecretEnc, totpPendingSecretEnc, totpLastStep, ...safe } = user;
+  const msAuthEnabled = Boolean(totpSecretEnc);
+  return {
+    ...safe,
+    msAuthEnabled,
+    msAuthBoundAt: msAuthEnabled ? (user.msAuthBoundAt || '') : '',
+    deviceBound: Boolean(boundDeviceIdHash || msAuthEnabled),
+    boundDeviceLabel: (boundDeviceIdHash || msAuthEnabled)
+      ? (user.boundDeviceLabel || (msAuthEnabled ? 'MS-AUTH' : deviceLabelFromHash(boundDeviceIdHash)))
+      : ''
+  };
 }
 
 function publicState(db, viewer = null) {
@@ -173,6 +380,9 @@ function publicState(db, viewer = null) {
     personalTasks: (Array.isArray(db.personalTasks) ? db.personalTasks : []).filter(item => viewer && item.createdBy === viewer.id),
     guidelines: Array.isArray(db.guidelines) ? db.guidelines : [],
     notifications: viewer ? (Array.isArray(db.notifications) ? db.notifications.filter(item => item.userId === viewer.id).slice(0, 300).map(item => { const { pushDelivery, ...safe } = item; return safe; }) : []) : [],
+    maintenanceMode: isMaintenanceMode(db),
+    maintenanceUpdatedAt: db.settings && db.settings.maintenanceUpdatedAt ? db.settings.maintenanceUpdatedAt : '',
+    maintenanceUpdatedBy: db.settings && db.settings.maintenanceUpdatedBy ? db.settings.maintenanceUpdatedBy : '',
     appTimeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata'
   };
 }
@@ -183,16 +393,42 @@ function isSecureRequest(res) {
   return process.env.NODE_ENV === 'production' || Boolean(req && req.secure) || forwardedProto === 'https';
 }
 
-function setSessionCookie(res, token) {
+function appendAuthCookie(res, name, value, maxAgeSeconds) {
   const secure = isSecureRequest(res);
   const sameSite = secure ? 'None' : 'Lax';
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure ? '; Secure' : ''}`);
+  const cookie = `${name}=${encodeURIComponent(value)}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${Math.floor(maxAgeSeconds)}${secure ? '; Secure' : ''}`;
+  if (typeof res.append === 'function') res.append('Set-Cookie', cookie);
+  else res.setHeader('Set-Cookie', cookie);
+}
+
+function setSessionCookie(res, token) {
+  appendAuthCookie(res, SESSION_COOKIE, token, Math.floor(SESSION_TTL_MS / 1000));
+}
+
+function setDeviceCookie(res, deviceToken) {
+  appendAuthCookie(res, DEVICE_COOKIE, deviceToken, DEVICE_COOKIE_TTL_SEC);
 }
 
 function clearSessionCookie(res) {
-  const secure = isSecureRequest(res);
-  const sameSite = secure ? 'None' : 'Lax';
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=0${secure ? '; Secure' : ''}`);
+  appendAuthCookie(res, SESSION_COOKIE, '', 0);
+}
+
+function pruneQrChallenges(now = Date.now()) {
+  for (const [id, entry] of qrLoginChallenges.entries()) {
+    if (!entry || entry.expiresAt <= now || entry.consumed) qrLoginChallenges.delete(id);
+  }
+  while (qrLoginChallenges.size >= QR_MAX_CHALLENGES) {
+    const oldestKey = qrLoginChallenges.keys().next().value;
+    if (!oldestKey) break;
+    qrLoginChallenges.delete(oldestKey);
+  }
+}
+
+function safeHashEqual(aHex, bHex) {
+  if (typeof aHex !== 'string' || typeof bHex !== 'string') return false;
+  const a = Buffer.from(aHex, 'hex');
+  const b = Buffer.from(bHex, 'hex');
+  return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 async function makePasswordHash(password, salt = crypto.randomBytes(16).toString('hex')) {
@@ -754,38 +990,40 @@ app.get('/api/my/push/devices', requireAuth, (req, res) => {
 
 app.post('/api/my/push/subscribe', requireAuth, asyncRoute(async (req, res) => {
   if (!getVapidConfig()) return res.status(503).json({ ok: false, error: 'Push notifications are not configured yet. Ask your Administrator to complete the FiberOps push setup.' });
-  const db = readDB();
-  const session = db.sessions.find(item => item.tokenHash === req.auth.session.tokenHash && item.userId === req.auth.user.id && Date.parse(item.expiresAt) > Date.now());
-  if (!session) return res.status(401).json({ ok: false, error: 'Please sign in again on this device before binding notifications.' });
-  let device;
-  try {
-    device = upsertPushSubscription(db, {
-      userId: req.auth.user.id,
-      sessionTokenHash: session.tokenHash,
-      subscription: req.body && req.body.subscription,
-      deviceName: req.body && req.body.deviceName,
-      now: new Date().toISOString()
-    });
-  } catch (error) {
-    return res.status(400).json({ ok: false, error: error.message });
-  }
-  db.revision += 1;
-  await writeDB(db);
-  res.json({ ok: true, device, state: publicState(db, req.auth.user), message: 'This device is now bound to your FiberOps account.' });
+  const { db, outcome } = await mutateDB(latest => {
+    const session = latest.sessions.find(item => item.tokenHash === req.auth.session.tokenHash && item.userId === req.auth.user.id && Date.parse(item.expiresAt) > Date.now());
+    if (!session) return { skipWrite: true, status: 401, error: 'Please sign in again on this device before binding notifications.' };
+    try {
+      const device = upsertPushSubscription(latest, {
+        userId: req.auth.user.id,
+        sessionTokenHash: session.tokenHash,
+        subscription: req.body && req.body.subscription,
+        deviceName: req.body && req.body.deviceName,
+        now: new Date().toISOString()
+      });
+      return { device };
+    } catch (error) {
+      return { skipWrite: true, status: 400, error: error.message };
+    }
+  }, { keys: ['pushSubscriptions'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  res.json({ ok: true, device: outcome.device, state: publicState(db, req.auth.user), message: 'This device is now bound to your FiberOps account.' });
 }));
 
 app.delete('/api/my/push/devices/:id', requireAuth, asyncRoute(async (req, res) => {
-  const db = readDB();
-  const removed = removePushDevice(db, req.auth.user.id, req.params.id);
-  if (!removed) return res.status(404).json({ ok: false, error: 'That device binding was not found on your account.' });
-  db.revision += 1;
-  await writeDB(db);
+  const { db, outcome } = await mutateDB(latest => {
+    const removed = removePushDevice(latest, req.auth.user.id, req.params.id);
+    if (!removed) return { skipWrite: true };
+    return { removed };
+  }, { keys: ['pushSubscriptions'] });
+  if (outcome.skipWrite) return res.status(404).json({ ok: false, error: 'That device binding was not found on your account.' });
   res.json({ ok: true, devices: listUserPushDevices(db, req.auth.user.id, req.auth.session.tokenHash) });
 }));
 
 app.post('/api/my/push/test', requireAuth, asyncRoute(async (req, res) => {
   const client = getWebPushClient();
   if (!client) return res.status(503).json({ ok: false, error: 'Push notifications are not configured yet.' });
+  await syncDBIfStale();
   const db = readDB();
   const records = (db.pushSubscriptions || []).filter(item => item.userId === req.auth.user.id && item.sessionTokenHash === req.auth.session.tokenHash);
   if (!records.length) return res.status(409).json({ ok: false, error: 'Bind this device before sending a test notification.' });
@@ -793,8 +1031,14 @@ app.post('/api/my/push/test', requireAuth, asyncRoute(async (req, res) => {
   const results = await Promise.allSettled(records.map(item => client.sendNotification({ endpoint: item.endpoint, keys: item.keys }, payload, { TTL: 60, urgency: 'normal', timeout: 8000 })));
   const successCount = results.filter(item => item.status === 'fulfilled').length;
   const expiredIds = records.filter((record, index) => results[index].status === 'rejected' && [404, 410].includes(Number(results[index].reason && results[index].reason.statusCode))).map(record => record.id);
-  if (expiredIds.length) db.pushSubscriptions = (db.pushSubscriptions || []).filter(item => !expiredIds.includes(item.id));
-  if (expiredIds.length) { db.revision += 1; await writeDB(db); }
+  if (expiredIds.length) {
+    const expiredSet = new Set(expiredIds);
+    await mutateDB(latest => {
+      const before = (latest.pushSubscriptions || []).length;
+      latest.pushSubscriptions = (latest.pushSubscriptions || []).filter(item => !expiredSet.has(item.id));
+      return latest.pushSubscriptions.length === before ? { skipWrite: true } : {};
+    }, { keys: ['pushSubscriptions'] }).catch(() => {});
+  }
   if (!successCount) return res.status(502).json({ ok: false, error: 'The push service did not accept the test notification. Check the device permission and binding.' });
   res.json({ ok: true, sent: successCount, message: 'Test notification sent.' });
 }));
@@ -854,60 +1098,798 @@ app.post('/api/setup', rateLimit(8, 15 * 60 * 1000), asyncRoute(async (req, res)
   }
 }));
 
+app.post('/api/auth/signup', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const initials = typeof body.initials === 'string' ? body.initials.trim().toUpperCase() : '';
+    const emp = typeof body.employeeId === 'string' ? body.employeeId.trim().toUpperCase() : '';
+    const location = typeof body.location === 'string' ? body.location.trim() : '';
+
+    if (name.length < 2 || name.length > 100) {
+      return res.status(400).json({ ok: false, error: 'Full Name must contain 2–100 characters.' });
+    }
+    if (!/^(?=.{1,4}$)[A-Z0-9]+(?:\.[A-Z0-9]+)*$/.test(initials)) {
+      return res.status(400).json({ ok: false, error: 'Initials must contain 1–4 letters or numbers, with optional dots (for example A.M).' });
+    }
+    if (!/^[A-Z0-9_-]{3,40}$/.test(emp)) {
+      return res.status(400).json({ ok: false, error: 'Employee ID must be 3–40 letters, numbers, _ or -.' });
+    }
+    if (!USER_LOCATIONS.has(location)) {
+      return res.status(400).json({ ok: false, error: 'Please select a valid office location.' });
+    }
+
+    const otp = crypto.randomBytes(12).toString('base64url');
+    const hashes = await makePasswordHash(otp);
+    const { db: latestDb, outcome } = await mutateDB(latest => {
+      if (isMaintenanceMode(latest)) {
+        return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
+      }
+      if (!latest.users.length) {
+        return { skipWrite: true, status: 409, error: 'Initial administrator setup has not been completed yet.' };
+      }
+      if (latest.users.some(u => u.employeeId.toLowerCase() === emp.toLowerCase())) {
+        return { skipWrite: true, status: 409, error: 'An account with this Employee ID already exists.' };
+      }
+      const user = {
+        id: 'usr-' + crypto.randomUUID(),
+        employeeId: emp,
+        name,
+        initials,
+        location,
+        role: 'User',
+        shift: 'General',
+        enabled: false,
+        pendingApproval: true,
+        mustChangePassword: true,
+        createdAt: new Date().toISOString(),
+        ...hashes
+      };
+      latest.users.push(user);
+      appendActivity(
+        latest,
+        { name: user.name, role: 'User' },
+        'User Signup Requested',
+        'Admin',
+        `${user.name} (${user.employeeId})`,
+        'New Application',
+        'Revoked (Pending Approval)',
+        '',
+        `Location: ${user.location}. Account created as User with login access revoked until an Admin restores access.`
+      );
+      return { user };
+    });
+    if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+    emitStateSync(latestDb);
+    return res.status(201).json({
+      ok: true,
+      user: publicUser(outcome.user),
+      otp,
+      message: 'Application submitted. Save your one-time password (OTP). Your account is created with login access revoked until an Admin approves and restores access.'
+    });
+  } catch (error) {
+    console.error('Signup error:', error);
+    return res.status(500).json({ ok: false, error: 'Unable to submit signup application.' });
+  }
+}));
+
 app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req, res) => {
   try {
+    await syncDBIfStale();
     let db = readDB();
     const { employeeId, password } = req.body || {};
-    const user = db.users.find(u => u.employeeId.toLowerCase() === String(employeeId || '').trim().toLowerCase() && u.enabled !== false);
-    const valid = user ? await verifyPassword(String(password || ''), user) : false;
-    if (!valid) return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+    const user = db.users.find(u => u.employeeId.toLowerCase() === String(employeeId || '').trim().toLowerCase());
+    if (!user) {
+      if (isMaintenanceMode(db)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+      return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+    }
+    const valid = await verifyPassword(String(password || ''), user);
+    if (!valid) {
+      if (isMaintenanceMode(db)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+      return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+    }
+    if (isMaintenanceMode(db) && user.role !== 'Admin') {
+      return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+    }
+    if (user.enabled === false) {
+      return res.status(403).json({
+        ok: false,
+        error: user.pendingApproval
+          ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
+          : 'Your login access has been revoked. Please contact an administrator.'
+      });
+    }
+    const existingDeviceToken = readDeviceCookie(req);
+    const existingDeviceHash = existingDeviceToken ? hashToken(existingDeviceToken) : '';
+    if (user.boundDeviceIdHash && !safeHashEqual(existingDeviceHash, user.boundDeviceIdHash)) {
+      const label = user.boundDeviceLabel || deviceLabelFromHash(user.boundDeviceIdHash);
+      return res.status(403).json({
+        ok: false,
+        error: `This account is bound to device ${label}. Use Scan QR to Login with your bound device, or ask an Admin to reset the device binding.`
+      });
+    }
     const oldSession = getSession(req, db);
     const token = crypto.randomBytes(32).toString('base64url');
     const tokenHash = hashToken(token);
-    let currentUser = null;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      db = readDB();
-      currentUser = db.users.find(u => u.id === user.id && u.enabled !== false);
-      if (!currentUser) return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+    const { db: latestDb, outcome } = await mutateDB(async latest => {
+      const currentUser = latest.users.find(u => u.id === user.id);
+      if (!currentUser) return { skipWrite: true, status: 401, error: 'Invalid employee ID or password.' };
       if (currentUser.passwordHash !== user.passwordHash && !await verifyPassword(String(password || ''), currentUser)) {
-        return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+        return { skipWrite: true, status: 401, error: 'Invalid employee ID or password.' };
       }
-      if (oldSession) unbindPushSession(db, oldSession.session.tokenHash);
-      db.sessions = db.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && (!oldSession || s.tokenHash !== oldSession.session.tokenHash));
-      prunePushSubscriptions(db, Date.now());
-      db.sessions.push({ tokenHash, userId: currentUser.id, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString() });
-      db.revision += 1;
-      try {
-        await writeDBKeys(db, ['sessions', 'pushSubscriptions']);
-        break;
-      } catch (error) {
-        if (error.code === 'REVISION_CONFLICT' && attempt === 0) continue;
-        throw error;
+      if (isMaintenanceMode(latest) && currentUser.role !== 'Admin') {
+        return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
       }
-    }
+      if (currentUser.enabled === false) {
+        return {
+          skipWrite: true,
+          status: 403,
+          error: currentUser.pendingApproval
+            ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
+            : 'Your login access has been revoked. Please contact an administrator.'
+        };
+      }
+      if (currentUser.boundDeviceIdHash && !safeHashEqual(existingDeviceHash, currentUser.boundDeviceIdHash)) {
+        const label = currentUser.boundDeviceLabel || deviceLabelFromHash(currentUser.boundDeviceIdHash);
+        return {
+          skipWrite: true,
+          status: 403,
+          error: `This account is bound to device ${label}. Use Scan QR to Login with your bound device, or ask an Admin to reset the device binding.`
+        };
+      }
+      if (oldSession) unbindPushSession(latest, oldSession.session.tokenHash);
+      latest.sessions = latest.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && (!oldSession || s.tokenHash !== oldSession.session.tokenHash));
+      prunePushSubscriptions(latest, Date.now());
+      latest.sessions.push({ tokenHash, userId: currentUser.id, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString() });
+      return { currentUser };
+    }, { keys: ['sessions', 'pushSubscriptions'] });
+    if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
     setSessionCookie(res, token);
-    return res.json({ ok: true, user: publicUser(currentUser), state: publicState(db, currentUser) });
+    return res.json({ ok: true, user: publicUser(outcome.currentUser), state: publicState(latestDb, outcome.currentUser) });
   } catch (error) {
     console.error('Login error:', error);
     return res.status(500).json({ ok: false, error: 'Unable to sign in.' });
   }
 }));
 
+// Microsoft Authenticator (RFC 6238 TOTP) enrollment & passwordless login.
+const MS_AUTH_ACCOUNT_NAME = 'FiberOPS';
+const MS_SETUP_TTL_MS = 10 * 60 * 1000;
+const MS_SETUP_MAX_TOKENS = 200;
+const msAuthSetupTokens = new Map();
+
+function pruneMsAuthSetupTokens(now = Date.now()) {
+  for (const [key, entry] of msAuthSetupTokens.entries()) {
+    if (!entry || entry.expiresAt <= now || entry.consumed) msAuthSetupTokens.delete(key);
+  }
+  while (msAuthSetupTokens.size >= MS_SETUP_MAX_TOKENS) {
+    const oldestKey = msAuthSetupTokens.keys().next().value;
+    if (!oldestKey) break;
+    msAuthSetupTokens.delete(oldestKey);
+  }
+}
+
+async function buildMsAuthSetupResponse(target, secret) {
+  const otpauthUrl = `otpauth://totp/${encodeURIComponent(MS_AUTH_ACCOUNT_NAME)}?secret=${secret}&issuer=${encodeURIComponent(MS_AUTH_ACCOUNT_NAME)}&algorithm=SHA1&digits=6&period=${TOTP_PERIOD_SEC}`;
+  const qrSvg = await QRCode.toString(otpauthUrl, { type: 'svg', margin: 1, width: 220, errorCorrectionLevel: 'M' });
+  return {
+    accountName: MS_AUTH_ACCOUNT_NAME,
+    issuer: MS_AUTH_ACCOUNT_NAME,
+    employeeId: target.employeeId,
+    userName: target.name,
+    secretKey: secret,
+    manualKey: secret,
+    otpauthUrl,
+    qrSvg
+  };
+}
+
+app.post('/api/auth/ms-auth/setup', requireAuth, asyncRoute(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const requestedUserId = req.body && typeof req.body.userId === 'string' ? req.body.userId.trim() : '';
+  const targetId = requestedUserId || req.auth.user.id;
+  if (targetId !== req.auth.user.id && req.auth.user.role !== 'Admin') {
+    return res.status(403).json({ ok: false, error: 'Only Admin can configure Microsoft Authenticator for another user.' });
+  }
+  const secret = base32Encode(crypto.randomBytes(20));
+  const encrypted = encryptTotpSecret(secret);
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    const target = latest.users.find(u => u.id === targetId);
+    if (!target) return { skipWrite: true, status: 404, error: 'User not found.' };
+    target.totpPendingSecretEnc = encrypted;
+    return { target, actor };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  const setupPayload = await buildMsAuthSetupResponse(outcome.target, secret);
+  return res.json({ ok: true, user: publicUser(outcome.target), ...setupPayload });
+}));
+
+// One-time Setup flow reachable directly from the Sign-In modal (verifies account ownership once,
+// creates Account Name "FiberOPS" + generates Secret Key + QR, then binds on 6-digit confirmation).
+app.post('/api/auth/ms-auth/setup-with-credentials', rateLimit(12, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  pruneMsAuthSetupTokens();
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  let userIdToSetup = '';
+  let existingSetupToken = typeof body.setupToken === 'string' ? body.setupToken.trim() : '';
+
+  await syncDBIfStale();
+  const dbSnapshot = readDB();
+
+  if (existingSetupToken) {
+    const tokenHash = hashToken(existingSetupToken);
+    const live = msAuthSetupTokens.get(tokenHash);
+    if (!live || live.consumed || live.expiresAt <= Date.now()) {
+      return res.status(410).json({ ok: false, error: 'Setup session expired. Please verify your Employee ID and Password again.' });
+    }
+    userIdToSetup = live.userId;
+  } else {
+    const employeeId = typeof body.employeeId === 'string' ? body.employeeId.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!employeeId || !password) {
+      return res.status(400).json({ ok: false, error: 'Enter your Employee ID and Password once to set up Microsoft Authenticator.' });
+    }
+    const candidate = dbSnapshot.users.find(u => u.employeeId.toLowerCase() === employeeId.toLowerCase());
+    if (!candidate) {
+      if (isMaintenanceMode(dbSnapshot)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+      return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+    }
+    const valid = await verifyPassword(password, candidate);
+    if (!valid) {
+      if (isMaintenanceMode(dbSnapshot)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+      return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+    }
+    if (isMaintenanceMode(dbSnapshot) && candidate.role !== 'Admin') {
+      return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+    }
+    if (candidate.enabled === false) {
+      return res.status(403).json({
+        ok: false,
+        error: candidate.pendingApproval
+          ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
+          : 'Your login access has been revoked. Please contact an administrator.'
+      });
+    }
+    userIdToSetup = candidate.id;
+  }
+
+  const secret = base32Encode(crypto.randomBytes(20));
+  const encrypted = encryptTotpSecret(secret);
+  const { outcome } = await mutateDB(latest => {
+    const target = latest.users.find(u => u.id === userIdToSetup);
+    if (!target || target.enabled === false) {
+      return { skipWrite: true, status: 403, error: 'This account is not enabled for setup.' };
+    }
+    if (isMaintenanceMode(latest) && target.role !== 'Admin') {
+      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
+    }
+    target.totpPendingSecretEnc = encrypted;
+    return { target };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+
+  let setupToken = existingSetupToken;
+  if (!setupToken) {
+    setupToken = crypto.randomBytes(24).toString('base64url');
+    msAuthSetupTokens.set(hashToken(setupToken), {
+      userId: outcome.target.id,
+      expiresAt: Date.now() + MS_SETUP_TTL_MS,
+      consumed: false
+    });
+  } else {
+    const live = msAuthSetupTokens.get(hashToken(setupToken));
+    if (live) live.expiresAt = Date.now() + MS_SETUP_TTL_MS;
+  }
+
+  const setupPayload = await buildMsAuthSetupResponse(outcome.target, secret);
+  return res.json({
+    ok: true,
+    setupToken,
+    expiresAt: new Date(Date.now() + MS_SETUP_TTL_MS).toISOString(),
+    ...setupPayload
+  });
+}));
+
+app.post('/api/auth/ms-auth/verify-with-credentials', rateLimit(15, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  pruneMsAuthSetupTokens();
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const setupToken = typeof body.setupToken === 'string' ? body.setupToken.trim() : '';
+  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
+  if (!setupToken) return res.status(400).json({ ok: false, error: 'Missing setup session token. Start Setup again.' });
+  if (!/^\d{6}$/.test(code)) return res.status(400).json({ ok: false, error: 'Enter the 6-digit code shown under FiberOPS in Microsoft Authenticator.' });
+
+  const tokenHash = hashToken(setupToken);
+  const live = msAuthSetupTokens.get(tokenHash);
+  if (!live || live.consumed || live.expiresAt <= Date.now()) {
+    return res.status(410).json({ ok: false, error: 'Setup session expired. Start Setup again.' });
+  }
+
+  const sessionToken = crypto.randomBytes(32).toString('base64url');
+  const sessionTokenHash = hashToken(sessionToken);
+  const { db, outcome } = await mutateDB(latest => {
+    const target = latest.users.find(u => u.id === live.userId);
+    if (!target || target.enabled === false) {
+      return { skipWrite: true, status: 403, error: 'This account is not enabled for sign-in.' };
+    }
+    if (isMaintenanceMode(latest) && target.role !== 'Admin') {
+      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
+    }
+    const pendingSecret = decryptTotpSecret(target.totpPendingSecretEnc || '');
+    if (!pendingSecret) {
+      return { skipWrite: true, status: 400, error: 'No pending setup key found. Generate a new Secret Key first.' };
+    }
+    const verified = verifyTotpCode(pendingSecret, code, -1);
+    if (!verified.valid) {
+      return { skipWrite: true, status: 400, error: 'That 6-digit code did not match. Check the time on your phone and try again.' };
+    }
+    const label = msAuthLabelFromSecret(pendingSecret);
+    target.totpSecretEnc = target.totpPendingSecretEnc;
+    delete target.totpPendingSecretEnc;
+    target.totpLastStep = verified.step;
+    target.msAuthBoundAt = new Date().toISOString();
+    target.boundDeviceLabel = label;
+    latest.sessions = latest.sessions.filter(s => Date.parse(s.expiresAt) > Date.now());
+    prunePushSubscriptions(latest, Date.now());
+    latest.sessions.push({
+      tokenHash: sessionTokenHash,
+      userId: target.id,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
+    });
+    appendActivity(
+      latest,
+      target,
+      'Microsoft Authenticator Connected',
+      'Security',
+      `${target.name} (${target.employeeId})`,
+      'Not connected',
+      label,
+      '',
+      'Account Name "FiberOPS" linked to Microsoft Authenticator from Setup flow.'
+    );
+    live.consumed = true;
+    msAuthSetupTokens.delete(tokenHash);
+    return { target, label };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  setSessionCookie(res, sessionToken);
+  emitStateSync(db);
+  return res.json({
+    ok: true,
+    user: publicUser(outcome.target),
+    state: publicState(db, outcome.target),
+    deviceLabel: outcome.label,
+    message: `FiberOPS connected to Microsoft Authenticator (${outcome.label})!`
+  });
+}));
+
+app.post('/api/auth/ms-auth/verify', requireAuth, asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
+  const requestedUserId = typeof body.userId === 'string' ? body.userId.trim() : '';
+  const targetId = requestedUserId || req.auth.user.id;
+  if (targetId !== req.auth.user.id && req.auth.user.role !== 'Admin') {
+    return res.status(403).json({ ok: false, error: 'Only Admin can verify Microsoft Authenticator for another user.' });
+  }
+  if (!/^\d{6}$/.test(code)) {
+    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code shown in Microsoft Authenticator.' });
+  }
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    const target = latest.users.find(u => u.id === targetId);
+    if (!target) return { skipWrite: true, status: 404, error: 'User not found.' };
+    const pendingSecret = decryptTotpSecret(target.totpPendingSecretEnc || '');
+    if (!pendingSecret) {
+      return { skipWrite: true, status: 400, error: 'No pending Microsoft Authenticator setup found. Generate a new QR code first.' };
+    }
+    const verified = verifyTotpCode(pendingSecret, code, -1);
+    if (!verified.valid) {
+      return { skipWrite: true, status: 400, error: 'That 6-digit code did not match. Check the time on your phone and try again.' };
+    }
+    const label = msAuthLabelFromSecret(pendingSecret);
+    target.totpSecretEnc = target.totpPendingSecretEnc;
+    delete target.totpPendingSecretEnc;
+    target.totpLastStep = verified.step;
+    target.msAuthBoundAt = new Date().toISOString();
+    target.boundDeviceLabel = label;
+    appendActivity(
+      latest,
+      actor,
+      'Microsoft Authenticator Connected',
+      'Security',
+      `${target.name} (${target.employeeId})`,
+      'Not connected',
+      label,
+      '',
+      'Account linked to Microsoft Authenticator for passwordless QR/code sign-in.'
+    );
+    return { target, actor, label };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitStateSync(db);
+  return res.json({
+    ok: true,
+    user: publicUser(outcome.target),
+    state: publicState(db, outcome.actor),
+    deviceLabel: outcome.label,
+    message: `Microsoft Authenticator connected (${outcome.label})!`
+  });
+}));
+
+app.post('/api/auth/ms-auth/disconnect', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    const prevLabel = actor.boundDeviceLabel || 'MS-AUTH';
+    delete actor.totpSecretEnc;
+    delete actor.totpPendingSecretEnc;
+    delete actor.totpLastStep;
+    delete actor.msAuthBoundAt;
+    if (!actor.boundDeviceIdHash) delete actor.boundDeviceLabel;
+    appendActivity(latest, actor, 'Microsoft Authenticator Disconnected', 'Security', `${actor.name} (${actor.employeeId})`, prevLabel, 'Unbound', '', 'User disconnected Microsoft Authenticator from profile.');
+    return { actor };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitStateSync(db);
+  return res.json({ ok: true, user: publicUser(outcome.actor), state: publicState(db, outcome.actor), message: 'Microsoft Authenticator disconnected.' });
+}));
+
+app.post('/api/auth/ms-auth/login', rateLimit(12, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
+  if (!/^\d{6}$/.test(code)) {
+    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code from Microsoft Authenticator.' });
+  }
+  await syncDBIfStale();
+  const dbSnapshot = readDB();
+  const matches = findUserByMsAuthCode(dbSnapshot.users, code);
+  if (matches.length === 0) {
+    if (isMaintenanceMode(dbSnapshot)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+    return res.status(401).json({ ok: false, error: 'Invalid or already-used Microsoft Authenticator code.' });
+  }
+  if (matches.length > 1) {
+    return res.status(409).json({ ok: false, error: 'Two accounts matched that 6-digit code. Please wait a few seconds for the next code.' });
+  }
+  const matched = matches[0];
+  if (isMaintenanceMode(dbSnapshot) && matched.user.role !== 'Admin') {
+    return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+  }
+  if (matched.user.enabled === false) {
+    return res.status(403).json({
+      ok: false,
+      error: matched.user.pendingApproval
+        ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
+        : 'Your login access has been revoked. Please contact an administrator.'
+    });
+  }
+  const sessionToken = crypto.randomBytes(32).toString('base64url');
+  const sessionTokenHash = hashToken(sessionToken);
+  const { db: latestDb, outcome } = await mutateDB(latest => {
+    const currentUser = latest.users.find(u => u.id === matched.user.id);
+    if (!currentUser || currentUser.enabled === false || !currentUser.totpSecretEnc) {
+      return { skipWrite: true, status: 403, error: 'This account is not enabled for Microsoft Authenticator login.' };
+    }
+    if (isMaintenanceMode(latest) && currentUser.role !== 'Admin') {
+      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
+    }
+    if (matched.step <= Number(currentUser.totpLastStep ?? -1)) {
+      return { skipWrite: true, status: 401, error: 'That 6-digit code was already used. Wait for the next code in Microsoft Authenticator.' };
+    }
+    currentUser.totpLastStep = matched.step;
+    latest.sessions = latest.sessions.filter(s => Date.parse(s.expiresAt) > Date.now());
+    prunePushSubscriptions(latest, Date.now());
+    latest.sessions.push({
+      tokenHash: sessionTokenHash,
+      userId: currentUser.id,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
+    });
+    return { currentUser };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  setSessionCookie(res, sessionToken);
+  emitStateSync(latestDb);
+  return res.json({ ok: true, user: publicUser(outcome.currentUser), state: publicState(latestDb, outcome.currentUser) });
+}));
+
+// QR Scan-to-Login powered by Microsoft Authenticator (no ID or password required).
+app.post('/api/auth/qr/create', rateLimit(20, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  pruneQrChallenges();
+  const qrToken = crypto.randomBytes(24).toString('base64url');
+  const pollSecret = crypto.randomBytes(24).toString('base64url');
+  const qrTokenHash = hashToken(qrToken);
+  const pollSecretHash = hashToken(pollSecret);
+  const expiresAt = Date.now() + QR_LOGIN_TTL_MS;
+  qrLoginChallenges.set(qrTokenHash, {
+    qrTokenHash,
+    pollSecretHash,
+    status: 'pending',
+    expiresAt,
+    consumed: false,
+    sessionToken: '',
+    userId: ''
+  });
+  const baseUrl = installBaseUrl(req);
+  const qrUrl = `${baseUrl}/qr-login?token=${encodeURIComponent(qrToken)}`;
+  const qrSvg = await QRCode.toString(qrUrl, { type: 'svg', margin: 1, width: 220, errorCorrectionLevel: 'M' });
+  const dbSnapshot = readDB();
+  const enrolledCount = (dbSnapshot.users || []).filter(u => u && u.totpSecretEnc && u.enabled !== false).length;
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({
+    ok: true,
+    qrToken,
+    pollSecret,
+    qrUrl,
+    qrSvg,
+    enrolledCount,
+    expiresAt: new Date(expiresAt).toISOString(),
+    maintenanceMode: isMaintenanceMode(dbSnapshot)
+  });
+}));
+
+app.get('/api/auth/qr/status', rateLimit(300, 5 * 60 * 1000), asyncRoute(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  pruneQrChallenges();
+  const qrToken = String(req.query && req.query.token || '').trim();
+  const pollSecret = String(req.get('x-qr-poll-secret') || '').trim();
+  if (!qrToken || !pollSecret) return res.status(400).json({ ok: false, error: 'Missing QR challenge credentials.' });
+  const entry = qrLoginChallenges.get(hashToken(qrToken));
+  if (!entry || entry.expiresAt <= Date.now()) {
+    return res.json({ ok: true, status: 'expired' });
+  }
+  if (!safeHashEqual(hashToken(pollSecret), entry.pollSecretHash)) {
+    return res.status(403).json({ ok: false, error: 'Invalid QR polling secret.' });
+  }
+  if (entry.status !== 'approved' || !entry.sessionToken || !entry.userId) {
+    return res.json({ ok: true, status: 'pending', expiresAt: new Date(entry.expiresAt).toISOString() });
+  }
+  await syncDBIfStale();
+  const db = readDB();
+  const user = db.users.find(u => u.id === entry.userId && u.enabled !== false);
+  const sessionToken = entry.sessionToken;
+  entry.consumed = true;
+  qrLoginChallenges.delete(entry.qrTokenHash);
+  if (!user) return res.status(403).json({ ok: false, error: 'This account is no longer active.' });
+  if (isMaintenanceMode(db) && user.role !== 'Admin') {
+    return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+  }
+  setSessionCookie(res, sessionToken);
+  return res.json({ ok: true, status: 'approved', user: publicUser(user), state: publicState(db, user) });
+}));
+
+// Instant passwordless QR scan-to-login: if the phone scanning the QR already carries a valid
+// bound HttpOnly fiberops_device_id cookie, approve the desktop login immediately with zero typing.
+app.post('/api/auth/qr/auto-approve', rateLimit(30, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  pruneQrChallenges();
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const qrToken = typeof body.token === 'string' ? body.token.trim() : '';
+  if (!qrToken) return res.status(400).json({ ok: false, error: 'Missing QR login token.' });
+  const entry = qrLoginChallenges.get(hashToken(qrToken));
+  if (!entry || entry.consumed || entry.expiresAt <= Date.now()) {
+    return res.status(410).json({ ok: false, error: 'This QR code has expired or was already used. Refresh the QR code on the login screen.' });
+  }
+  if (entry.status === 'approved') {
+    return res.status(409).json({ ok: false, error: 'This QR code has already been approved.' });
+  }
+  const deviceToken = readDeviceCookie(req);
+  if (!deviceToken) {
+    return res.json({ ok: true, approved: false, reason: 'device_not_recognized' });
+  }
+  const deviceHash = hashToken(deviceToken);
+  await syncDBIfStale();
+  const db = readDB();
+  const matches = db.users.filter(u => u && u.boundDeviceIdHash && safeHashEqual(deviceHash, u.boundDeviceIdHash));
+  if (matches.length !== 1) {
+    return res.json({ ok: true, approved: false, reason: 'device_not_recognized' });
+  }
+  const candidate = matches[0];
+  if (isMaintenanceMode(db) && candidate.role !== 'Admin') {
+    return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+  }
+  if (candidate.enabled === false) {
+    return res.status(403).json({
+      ok: false,
+      error: candidate.pendingApproval
+        ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
+        : 'Your login access has been revoked. Please contact an administrator.'
+    });
+  }
+  const sessionToken = crypto.randomBytes(32).toString('base64url');
+  const sessionTokenHash = hashToken(sessionToken);
+  const { db: latestDb, outcome } = await mutateDB(latest => {
+    const liveEntry = qrLoginChallenges.get(hashToken(qrToken));
+    if (!liveEntry || liveEntry.consumed || liveEntry.expiresAt <= Date.now() || liveEntry.status === 'approved') {
+      return { skipWrite: true, status: 410, error: 'This QR code has expired or was already used.' };
+    }
+    const currentUser = latest.users.find(u => u.id === candidate.id);
+    if (!currentUser || currentUser.enabled === false || !currentUser.boundDeviceIdHash || !safeHashEqual(deviceHash, currentUser.boundDeviceIdHash)) {
+      return { skipWrite: true, status: 403, error: 'This device is no longer bound to an active account.' };
+    }
+    if (isMaintenanceMode(latest) && currentUser.role !== 'Admin') {
+      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
+    }
+    latest.sessions = latest.sessions.filter(s => Date.parse(s.expiresAt) > Date.now());
+    prunePushSubscriptions(latest, Date.now());
+    latest.sessions.push({
+      tokenHash: sessionTokenHash,
+      userId: currentUser.id,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
+    });
+    liveEntry.status = 'approved';
+    liveEntry.userId = currentUser.id;
+    liveEntry.sessionToken = sessionToken;
+    return { currentUser };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitStateSync(latestDb);
+  return res.json({
+    ok: true,
+    approved: true,
+    user: publicUser(outcome.currentUser),
+    deviceLabel: outcome.currentUser.boundDeviceLabel || deviceLabelFromHash(deviceHash),
+    message: `Signed in as ${outcome.currentUser.name} just by scanning the QR!`
+  });
+}));
+
+app.post('/api/auth/qr/approve', rateLimit(15, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  pruneQrChallenges();
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const qrToken = typeof body.token === 'string' ? body.token.trim() : '';
+  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
+  if (!qrToken) return res.status(400).json({ ok: false, error: 'Missing QR login token.' });
+  const entry = qrLoginChallenges.get(hashToken(qrToken));
+  if (!entry || entry.consumed || entry.expiresAt <= Date.now()) {
+    return res.status(410).json({ ok: false, error: 'This QR code has expired or was already used. Refresh the QR code on the login screen.' });
+  }
+  if (entry.status === 'approved') {
+    return res.status(409).json({ ok: false, error: 'This QR code has already been approved.' });
+  }
+  if (!/^\d{6}$/.test(code)) {
+    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code from Microsoft Authenticator (no ID or password required).' });
+  }
+
+  await syncDBIfStale();
+  const db = readDB();
+  const matches = findUserByMsAuthCode(db.users, code);
+  if (matches.length === 0) {
+    if (isMaintenanceMode(db)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+    return res.status(401).json({ ok: false, error: 'Invalid or already-used Microsoft Authenticator code.' });
+  }
+  if (matches.length > 1) {
+    return res.status(409).json({ ok: false, error: 'Two accounts matched that 6-digit code. Please wait a few seconds for the next code.' });
+  }
+  const matched = matches[0];
+  if (isMaintenanceMode(db) && matched.user.role !== 'Admin') {
+    return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+  }
+  if (matched.user.enabled === false) {
+    return res.status(403).json({
+      ok: false,
+      error: matched.user.pendingApproval
+        ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
+        : 'Your login access has been revoked. Please contact an administrator.'
+    });
+  }
+
+  let deviceToken = readDeviceCookie(req);
+  let issuedNewDeviceCookie = false;
+  if (!deviceToken) {
+    deviceToken = crypto.randomBytes(24).toString('base64url');
+    issuedNewDeviceCookie = true;
+  }
+  const deviceHash = hashToken(deviceToken);
+  const deviceLabel = matched.user.boundDeviceLabel || deviceLabelFromHash(deviceHash);
+  const sessionToken = crypto.randomBytes(32).toString('base64url');
+  const sessionTokenHash = hashToken(sessionToken);
+
+  const { db: latestDb, outcome } = await mutateDB(async latest => {
+    const liveEntry = qrLoginChallenges.get(hashToken(qrToken));
+    if (!liveEntry || liveEntry.consumed || liveEntry.expiresAt <= Date.now() || liveEntry.status === 'approved') {
+      return { skipWrite: true, status: 410, error: 'This QR code has expired or was already used.' };
+    }
+    const currentUser = latest.users.find(u => u.id === matched.user.id);
+    if (!currentUser || currentUser.enabled === false || !currentUser.totpSecretEnc) {
+      return { skipWrite: true, status: 403, error: 'This account is not enabled for Microsoft Authenticator sign-in.' };
+    }
+    if (isMaintenanceMode(latest) && currentUser.role !== 'Admin') {
+      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
+    }
+    if (matched.step <= Number(currentUser.totpLastStep ?? -1)) {
+      return { skipWrite: true, status: 401, error: 'That 6-digit code was already used. Wait for the next code in Microsoft Authenticator.' };
+    }
+    currentUser.totpLastStep = matched.step;
+    if (!currentUser.boundDeviceIdHash) {
+      currentUser.boundDeviceIdHash = deviceHash;
+      currentUser.boundDeviceAt = new Date().toISOString();
+    }
+    latest.sessions = latest.sessions.filter(s => Date.parse(s.expiresAt) > Date.now());
+    prunePushSubscriptions(latest, Date.now());
+    latest.sessions.push({
+      tokenHash: sessionTokenHash,
+      userId: currentUser.id,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
+    });
+    liveEntry.status = 'approved';
+    liveEntry.userId = currentUser.id;
+    liveEntry.sessionToken = sessionToken;
+    return { currentUser };
+  });
+
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  if (issuedNewDeviceCookie) setDeviceCookie(res, deviceToken);
+  emitStateSync(latestDb);
+  return res.json({
+    ok: true,
+    user: publicUser(outcome.currentUser),
+    deviceBound: true,
+    deviceLabel: outcome.currentUser.boundDeviceLabel || deviceLabel,
+    message: `Approved via Microsoft Authenticator for ${outcome.currentUser.name}! Your desktop is signing in.`
+  });
+}));
+
+app.patch('/api/admin/maintenance', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const enabled = req.body && req.body.enabled;
+  if (typeof enabled !== 'boolean') {
+    return res.status(400).json({ ok: false, error: 'Maintenance mode enabled flag must be true or false.' });
+  }
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor || actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Administrator access is required.' };
+    const previous = isMaintenanceMode(latest);
+    if (!latest.settings || typeof latest.settings !== 'object' || Array.isArray(latest.settings)) latest.settings = {};
+    latest.settings.maintenanceMode = enabled;
+    latest.settings.maintenanceUpdatedAt = new Date().toISOString();
+    latest.settings.maintenanceUpdatedBy = actor.name;
+    if (previous !== enabled) {
+      appendActivity(
+        latest,
+        actor,
+        enabled ? 'Maintenance Mode Enabled' : 'Maintenance Mode Disabled',
+        'System',
+        'Workspace Login',
+        previous ? 'Maintenance ON' : 'Online',
+        enabled ? 'Maintenance ON' : 'Online',
+        '',
+        enabled ? 'Non-Admin logins return: 409 - Server maintenance is in the way.' : 'Normal login access restored for all active users.'
+      );
+      appendAdminAudit(latest, actor, enabled ? 'Maintenance Mode Enabled' : 'Maintenance Mode Disabled', enabled ? 'Blocked non-Admin login, QR approval, and signup with HTTP 409.' : 'Restored normal login access.');
+    }
+    return { actor, enabled };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitStateSync(db);
+  return res.json({
+    ok: true,
+    maintenanceMode: outcome.enabled,
+    state: publicState(db, outcome.actor),
+    message: outcome.enabled
+      ? 'Maintenance Mode enabled. Non-Admin logins now show: 409 - Server maintenance is in the way.'
+      : 'Maintenance Mode disabled. All active users can sign in again.'
+  });
+}));
+
 app.get('/api/auth/session', (req, res) => {
   const db = readDB();
-  if (!db.users.length) return res.json({ authenticated: false, setupRequired: true });
+  const maintenanceMode = isMaintenanceMode(db);
+  if (!db.users.length) return res.json({ authenticated: false, setupRequired: true, maintenanceMode });
   const auth = getSession(req, db);
-  if (!auth) return res.json({ authenticated: false, setupRequired: false });
-  res.json({ authenticated: true, user: publicUser(auth.user), state: publicState(db, auth.user) });
+  if (!auth) return res.json({ authenticated: false, setupRequired: false, maintenanceMode });
+  res.json({ authenticated: true, user: publicUser(auth.user), state: publicState(db, auth.user), maintenanceMode });
 });
 
 app.post('/api/auth/logout', requireAuth, asyncRoute(async (req, res) => {
-  const db = req.auth.db;
-  db.sessions = db.sessions.filter(s => s.tokenHash !== req.auth.session.tokenHash);
-  unbindPushSession(db, req.auth.session.tokenHash);
   for (const socket of io.sockets.sockets.values()) if (socket.data.sessionTokenHash === req.auth.session.tokenHash) socket.disconnect(true);
-  db.revision += 1;
-  await writeDBKeys(db, ['sessions', 'pushSubscriptions']);
+  await mutateDB(latest => {
+    latest.sessions = latest.sessions.filter(s => s.tokenHash !== req.auth.session.tokenHash);
+    unbindPushSession(latest, req.auth.session.tokenHash);
+    return {};
+  }, { keys: ['sessions', 'pushSubscriptions'] });
   clearSessionCookie(res);
   res.json({ ok: true });
 }));
@@ -917,24 +1899,25 @@ app.post('/api/auth/password', requireAuth, async (req, res) => {
     const { currentPassword, newPassword } = req.body || {};
     const passwordError = passwordValidationError(newPassword);
     if (passwordError) return res.status(400).json({ ok: false, error: `New ${passwordError[0].toLowerCase()}${passwordError.slice(1)}` });
-    let db = req.auth.db;
-    let user = findUserById(db, req.auth.user.id);
-    if (!user.mustChangePassword && !await verifyPassword(String(currentPassword || ''), user)) return res.status(400).json({ ok: false, error: 'Current password is incorrect.' });
+    const initialDb = req.auth.db;
+    const initialUser = findUserById(initialDb, req.auth.user.id);
+    if (!initialUser.mustChangePassword && !await verifyPassword(String(currentPassword || ''), initialUser)) return res.status(400).json({ ok: false, error: 'Current password is incorrect.' });
     const hashes = await makePasswordHash(newPassword);
-    db = readDB();
-    user = activeSessionUser(db, req.auth.session.tokenHash);
-    if (!user) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
-    if (!user.mustChangePassword && !await verifyPassword(String(currentPassword || ''), user)) return res.status(400).json({ ok: false, error: 'Current password is incorrect.' });
-    Object.assign(user, hashes);
-    user.mustChangePassword = false;
-    db.sessions = db.sessions.filter(s => s.userId !== user.id || s.tokenHash === req.auth.session.tokenHash);
-    const retainedPushSessions = new Set(db.sessions.map(session => session.tokenHash));
-    db.pushSubscriptions = (db.pushSubscriptions || []).filter(subscription => retainedPushSessions.has(subscription.sessionTokenHash));
-    disconnectUserSockets(user.id, req.auth.session.tokenHash);
-    db.revision += 1;
-    await writeDBKeys(db, ['users', 'sessions', 'pushSubscriptions']);
+    const { db, outcome } = await mutateDB(async latest => {
+      const user = activeSessionUser(latest, req.auth.session.tokenHash);
+      if (!user) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+      if (!user.mustChangePassword && !await verifyPassword(String(currentPassword || ''), user)) return { skipWrite: true, status: 400, error: 'Current password is incorrect.' };
+      Object.assign(user, hashes);
+      user.mustChangePassword = false;
+      latest.sessions = latest.sessions.filter(s => s.userId !== user.id || s.tokenHash === req.auth.session.tokenHash);
+      const retainedPushSessions = new Set(latest.sessions.map(session => session.tokenHash));
+      latest.pushSubscriptions = (latest.pushSubscriptions || []).filter(subscription => retainedPushSessions.has(subscription.sessionTokenHash));
+      return { user };
+    }, { keys: ['users', 'sessions', 'pushSubscriptions'] });
+    if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+    disconnectUserSockets(outcome.user.id, req.auth.session.tokenHash);
     emitStateSync(db);
-    res.json({ ok: true, user: publicUser(user), state: publicState(db, user) });
+    res.json({ ok: true, user: publicUser(outcome.user), state: publicState(db, outcome.user) });
   } catch (error) {
     console.error('Password update error:', error);
     res.status(500).json({ ok: false, error: 'Unable to update password.' });
@@ -944,17 +1927,21 @@ app.post('/api/auth/password', requireAuth, async (req, res) => {
 // Guidelines are stored in the same durable workspace as jobs and users.
 app.post('/api/my/guidelines/favorite', requireAuth, asyncRoute(async (req, res) => {
   const id = String(req.body && req.body.id || '').trim();
-  if (!id || !Array.isArray(req.auth.db.guidelines) || !req.auth.db.guidelines.some(item => item.id === id)) return res.status(404).json({ ok: false, error: 'Guideline not found.' });
-  const user = req.auth.db.users.find(item => item.id === req.auth.user.id);
-  if (!user) return res.status(401).json({ ok: false, error: 'User account not found.' });
-  const favorites = new Set(Array.isArray(user.favoriteGuidelineIds) ? user.favoriteGuidelineIds : []);
-  const added = !favorites.has(id);
-  if (added) favorites.add(id); else favorites.delete(id);
-  user.favoriteGuidelineIds = [...favorites].slice(0, 1000);
-  req.auth.db.revision += 1;
-  await writeDB(req.auth.db);
-  emitStateSync(req.auth.db);
-  res.json({ ok: true, added, state: publicState(req.auth.db, user) });
+  const { db, outcome } = await mutateDB(latest => {
+    if (!id || !Array.isArray(latest.guidelines) || !latest.guidelines.some(item => item.id === id)) {
+      return { skipWrite: true, status: 404, error: 'Guideline not found.' };
+    }
+    const user = latest.users.find(item => item.id === req.auth.user.id);
+    if (!user) return { skipWrite: true, status: 401, error: 'User account not found.' };
+    const favorites = new Set(Array.isArray(user.favoriteGuidelineIds) ? user.favoriteGuidelineIds : []);
+    const added = !favorites.has(id);
+    if (added) favorites.add(id); else favorites.delete(id);
+    user.favoriteGuidelineIds = [...favorites].slice(0, 1000);
+    return { added, user };
+  }, { keys: ['users'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitStateSync(db);
+  res.json({ ok: true, added: outcome.added, state: publicState(db, outcome.user) });
 }));
 
 // Each employee's Jobs & Tasks list layout is stored server-side so it follows them across browsers and devices.
@@ -970,17 +1957,18 @@ app.put('/api/me/preferences/jobs-list-columns', requireAuth, asyncRoute(async (
   if (!Array.isArray(visible) || visible.length < 2 || new Set(visible).size !== visible.length || visible.some(id => !allowed.has(id)) || !visible.includes('project') || !visible.includes('actions')) {
     return res.status(400).json({ ok: false, error: 'Project and Actions must remain visible; choose at least those two columns.' });
   }
-  const db = readDB();
-  const actor = activeSessionUser(db, req.auth.session.tokenHash);
-  if (!actor) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
-  if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) db.userPreferences = {};
-  const previous = db.userPreferences[actor.id] && typeof db.userPreferences[actor.id] === 'object' ? db.userPreferences[actor.id] : {};
-  const jobsListColumns = { version: 1, order: [...order], visible: [...visible], updatedAt: new Date().toISOString() };
-  db.userPreferences[actor.id] = { ...previous, jobsListColumns };
-  db.revision += 1;
-  await writeDB(db);
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    if (!latest.userPreferences || typeof latest.userPreferences !== 'object' || Array.isArray(latest.userPreferences)) latest.userPreferences = {};
+    const previous = latest.userPreferences[actor.id] && typeof latest.userPreferences[actor.id] === 'object' ? latest.userPreferences[actor.id] : {};
+    const jobsListColumns = { version: 1, order: [...order], visible: [...visible], updatedAt: new Date().toISOString() };
+    latest.userPreferences[actor.id] = { ...previous, jobsListColumns };
+    return { actor };
+  }, { keys: ['userPreferences'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
   emitStateSync(db);
-  res.json({ ok: true, preferences: db.userPreferences[actor.id], revision: db.revision });
+  res.json({ ok: true, preferences: db.userPreferences[outcome.actor.id], revision: db.revision });
 }));
 
 app.get('/api/guidelines', requireAuth, (req, res) => {
@@ -989,26 +1977,44 @@ app.get('/api/guidelines', requireAuth, (req, res) => {
 });
 app.post('/api/guidelines', requireAuth, requireRole('Admin','Moderator'), asyncRoute(async (req, res) => {
   let fields; try { fields = cleanGuideline(req.body || {}); } catch (error) { return res.status(400).json({ok:false,error:error.message}); }
-  const db = readDB(); const actor = activeSessionUser(db, req.auth.session.tokenHash);
-  if (!actor || !['Admin','Moderator'].includes(actor.role)) return res.status(403).json({ok:false,error:'Only Admin or Moderator can manage Guidelines.'});
-  const now = new Date().toISOString(); const item = { id:'gdl-'+crypto.randomUUID(), ...fields, createdAt:now, createdBy:actor.id };
-  db.guidelines = Array.isArray(db.guidelines) ? db.guidelines : []; db.guidelines.push(item); db.revision += 1;
-  appendActivity(db, actor, 'Guideline Added', item.market || item.county, item.template, '', 'Added'); await writeDB(db); emitStateSync(db);
-  res.json({ok:true,guideline:item,state:publicState(db,actor)});
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor || !['Admin','Moderator'].includes(actor.role)) return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can manage Guidelines.' };
+    const now = new Date().toISOString(); const item = { id:'gdl-'+crypto.randomUUID(), ...fields, createdAt:now, createdBy:actor.id };
+    latest.guidelines = Array.isArray(latest.guidelines) ? latest.guidelines : []; latest.guidelines.push(item);
+    appendActivity(latest, actor, 'Guideline Added', item.market || item.county, item.template, '', 'Added');
+    return { actor, item };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ok:false,error:outcome.error});
+  emitStateSync(db);
+  res.json({ok:true,guideline:outcome.item,state:publicState(db,outcome.actor)});
 }));
 app.patch('/api/guidelines/:id', requireAuth, requireRole('Admin','Moderator'), asyncRoute(async (req,res) => {
   let fields; try { fields = cleanGuideline(req.body || {}, true); } catch(error) { return res.status(400).json({ok:false,error:error.message}); }
-  const db=readDB(); const actor=activeSessionUser(db,req.auth.session.tokenHash);
-  if(!actor || !['Admin','Moderator'].includes(actor.role)) return res.status(403).json({ok:false,error:'Only Admin or Moderator can manage Guidelines.'});
-  const item=(db.guidelines||[]).find(x=>x.id===req.params.id); if(!item) return res.status(404).json({ok:false,error:'Guideline not found.'});
-  Object.assign(item,fields); item.updatedAt=new Date().toISOString(); item.updatedBy=actor.id; db.revision+=1;
-  appendActivity(db,actor,'Guideline Updated',item.market||item.county,item.template,'','Updated'); await writeDB(db); emitStateSync(db); res.json({ok:true,guideline:item,state:publicState(db,actor)});
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if(!actor || !['Admin','Moderator'].includes(actor.role)) return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can manage Guidelines.' };
+    const item=(latest.guidelines||[]).find(x=>x.id===req.params.id); if(!item) return { skipWrite: true, status: 404, error: 'Guideline not found.' };
+    Object.assign(item,fields); item.updatedAt=new Date().toISOString(); item.updatedBy=actor.id;
+    appendActivity(latest,actor,'Guideline Updated',item.market||item.county,item.template,'','Updated');
+    return { actor, item };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ok:false,error:outcome.error});
+  emitStateSync(db);
+  res.json({ok:true,guideline:outcome.item,state:publicState(db,outcome.actor)});
 }));
 app.delete('/api/guidelines/:id', requireAuth, requireRole('Admin','Moderator'), asyncRoute(async(req,res)=>{
-  const db=readDB(); const actor=activeSessionUser(db,req.auth.session.tokenHash);
-  if(!actor || !['Admin','Moderator'].includes(actor.role)) return res.status(403).json({ok:false,error:'Only Admin or Moderator can manage Guidelines.'});
-  const item=(db.guidelines||[]).find(x=>x.id===req.params.id); if(!item) return res.status(404).json({ok:false,error:'Guideline not found.'});
-  db.guidelines=db.guidelines.filter(x=>x.id!==item.id); db.revision+=1; appendActivity(db,actor,'Guideline Deleted',item.market||item.county,item.template,'Present','Deleted'); await writeDB(db); emitStateSync(db); res.json({ok:true,state:publicState(db,actor)});
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if(!actor || !['Admin','Moderator'].includes(actor.role)) return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can manage Guidelines.' };
+    const item=(latest.guidelines||[]).find(x=>x.id===req.params.id); if(!item) return { skipWrite: true, status: 404, error: 'Guideline not found.' };
+    latest.guidelines=latest.guidelines.filter(x=>x.id!==item.id);
+    appendActivity(latest,actor,'Guideline Deleted',item.market||item.county,item.template,'Present','Deleted');
+    return { actor };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ok:false,error:outcome.error});
+  emitStateSync(db);
+  res.json({ok:true,state:publicState(db,outcome.actor)});
 }));
 
 // Guidelines data tools are isolated from all other workspace collections.
@@ -1082,28 +2088,32 @@ app.post('/api/admin/guidelines/cleanup', requireAuth, requireRole('Admin'), asy
 app.post('/api/users', requireAuth, requireRole('Admin'), async (req, res) => {
   try {
     const db = req.auth.db;
-    const { name, employeeId, initials, role, shift } = req.body || {};
+    const { name, employeeId, initials, role, shift, location } = req.body || {};
     const emp = String(employeeId || '').trim().toUpperCase();
+    const cleanedLocation = location === undefined || location === null ? '' : String(location).trim();
     if (!safeString(name, 100) || name.trim().length < 2 || !/^[A-Z0-9_-]{3,40}$/.test(emp)) return res.status(400).json({ ok: false, error: 'Please provide a valid name and employee ID.' });
     if (!ROLES.has(role) || !SHIFTS.has(shift)) return res.status(400).json({ ok: false, error: 'Invalid role or shift.' });
+    if (cleanedLocation && !USER_LOCATIONS.has(cleanedLocation)) return res.status(400).json({ ok: false, error: 'Please select a valid office location.' });
     if (db.users.some(u => u.employeeId.toLowerCase() === emp.toLowerCase())) return res.status(409).json({ ok: false, error: 'Employee ID already exists.' });
     const temporaryPassword = crypto.randomBytes(12).toString('base64url');
     const hashes = await makePasswordHash(temporaryPassword);
-    const latestDB = readDB();
-    const actor = activeSessionUser(latestDB, req.auth.session.tokenHash);
-    if (!actor || actor.role !== 'Admin') return res.status(403).json({ ok: false, error: 'Administrator access is required.' });
-    if (latestDB.users.some(u => u.employeeId.toLowerCase() === emp.toLowerCase())) return res.status(409).json({ ok: false, error: 'Employee ID already exists.' });
-    const user = {
-      id: 'usr-' + crypto.randomUUID(), employeeId: emp, name: name.trim(), initials: String(initials || name.trim().split(/\s+/).map(v => v[0]).join('').slice(0, 3)).toUpperCase(),
-      role, shift, enabled: true, mustChangePassword: true, createdAt: new Date().toISOString(),
-      ...hashes
-    };
-    latestDB.users.push(user);
-    appendActivity(latestDB, actor, 'User Created', 'Admin', `${user.name} (${user.employeeId})`, '—', `${user.role} (${user.shift})`, '', 'Temporary password issued; change required at first sign-in.');
-    latestDB.revision += 1;
-    await writeDB(latestDB);
+    const { db: latestDB, outcome } = await mutateDB(latest => {
+      const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+      if (!actor || actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Administrator access is required.' };
+      if (latest.users.some(u => u.employeeId.toLowerCase() === emp.toLowerCase())) return { skipWrite: true, status: 409, error: 'Employee ID already exists.' };
+      const user = {
+        id: 'usr-' + crypto.randomUUID(), employeeId: emp, name: name.trim(), initials: String(initials || name.trim().split(/\s+/).map(v => v[0]).join('').slice(0, 3)).toUpperCase(),
+        ...(cleanedLocation ? { location: cleanedLocation } : {}),
+        role, shift, enabled: true, mustChangePassword: true, createdAt: new Date().toISOString(),
+        ...hashes
+      };
+      latest.users.push(user);
+      appendActivity(latest, actor, 'User Created', 'Admin', `${user.name} (${user.employeeId})`, '—', `${user.role} (${user.shift})`, '', `${cleanedLocation ? `Location: ${cleanedLocation}. ` : ''}Temporary password issued; change required at first sign-in.`);
+      return { actor, user };
+    });
+    if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
     emitStateSync(latestDB);
-    res.status(201).json({ ok: true, user: publicUser(user), temporaryPassword, state: publicState(latestDB, actor) });
+    res.status(201).json({ ok: true, user: publicUser(outcome.user), temporaryPassword, state: publicState(latestDB, outcome.actor) });
   } catch (error) {
     console.error('Create user error:', error);
     res.status(500).json({ ok: false, error: 'Unable to create user.' });
@@ -1111,144 +2121,183 @@ app.post('/api/users', requireAuth, requireRole('Admin'), async (req, res) => {
 });
 
 app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
-  const db = req.auth.db;
-  const target = findUserById(db, req.params.id);
-  if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
   const changes = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const allowedFields = new Set(['name', 'employeeId', 'initials', 'role', 'shift', 'avatar', 'enabled']);
+  const allowedFields = new Set(['name', 'employeeId', 'initials', 'location', 'role', 'shift', 'avatar', 'enabled', 'resetDevice']);
   if (Object.keys(changes).length === 0 || Object.keys(changes).some(key => !allowedFields.has(key))) {
     return res.status(400).json({ ok: false, error: 'Provide supported user details to update.' });
   }
 
-  const actor = activeSessionUser(db, req.auth.session.tokenHash);
-  if (!actor) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
-  const profileFields = ['name', 'employeeId', 'initials'];
-  if (profileFields.some(field => Object.hasOwn(changes, field)) && actor.role !== 'Admin') {
-    return res.status(403).json({ ok: false, error: 'Only Admin can edit employee name, employee ID or initials.' });
-  }
-  if (Object.hasOwn(changes, 'avatar') && target.id !== actor.id && actor.role !== 'Admin') {
-    return res.status(403).json({ ok: false, error: 'You can only change your own avatar.' });
-  }
-  if (Object.hasOwn(changes, 'role') && actor.role !== 'Admin') {
-    return res.status(403).json({ ok: false, error: 'Only Admin can change roles.' });
-  }
-  if (Object.hasOwn(changes, 'enabled') && actor.role !== 'Admin') return res.status(403).json({ ok: false, error: 'Only Admin can revoke or restore login access.' });
-  if (Object.hasOwn(changes, 'enabled') && target.id === actor.id) return res.status(400).json({ ok: false, error: 'You cannot revoke your own login access.' });
-  if (Object.hasOwn(changes, 'shift') && !['Admin', 'Moderator'].includes(actor.role)) {
-    return res.status(403).json({ ok: false, error: 'Only Admin or Moderator can assign shifts.' });
-  }
+  const { db, outcome } = await mutateDB(latest => {
+    const target = findUserById(latest, req.params.id);
+    if (!target) return { skipWrite: true, status: 404, error: 'User not found.' };
 
-  const before = {
-    name: target.name,
-    employeeId: target.employeeId,
-    initials: target.initials,
-    avatar: target.avatar || '',
-    role: target.role,
-    shift: target.shift,
-    enabled: target.enabled !== false
-  };
-  const next = { ...before };
-
-  // Validate all fields into a temporary object before mutating the live workspace.
-  if (Object.hasOwn(changes, 'name')) {
-    if (typeof changes.name !== 'string' || changes.name.trim().length < 2 || changes.name.trim().length > 100) {
-      return res.status(400).json({ ok: false, error: 'User name must contain 2–100 characters.' });
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const profileFields = ['name', 'employeeId', 'initials', 'location'];
+    if (profileFields.some(field => Object.hasOwn(changes, field)) && actor.role !== 'Admin') {
+      return { skipWrite: true, status: 403, error: 'Only Admin can edit employee name, employee ID, initials or location.' };
     }
-    next.name = changes.name.trim();
-  }
-  if (Object.hasOwn(changes, 'employeeId')) {
-    if (typeof changes.employeeId !== 'string') return res.status(400).json({ ok: false, error: 'Employee ID must be text.' });
-    next.employeeId = changes.employeeId.trim().toUpperCase();
-    if (!/^[A-Z0-9_-]{3,40}$/.test(next.employeeId)) return res.status(400).json({ ok: false, error: 'Employee ID must be 3–40 letters, numbers, _ or -.' });
-    if (db.users.some(user => user.id !== target.id && user.employeeId.toLowerCase() === next.employeeId.toLowerCase())) {
-      return res.status(409).json({ ok: false, error: 'Employee ID already exists.' });
+    if (Object.hasOwn(changes, 'resetDevice') && actor.role !== 'Admin') {
+      return { skipWrite: true, status: 403, error: 'Only Admin can reset a bound device.' };
     }
-  }
-  if (Object.hasOwn(changes, 'initials')) {
-    if (typeof changes.initials !== 'string') return res.status(400).json({ ok: false, error: 'Initials must be text.' });
-    next.initials = changes.initials.trim().toUpperCase();
-    if (!/^(?=.{1,4}$)[A-Z0-9]+(?:\.[A-Z0-9]+)*$/.test(next.initials)) return res.status(400).json({ ok: false, error: 'Initials must contain 1–4 letters or numbers, with optional dots (for example A.M).' });
-  }
-  if (Object.hasOwn(changes, 'avatar')) {
-    const allowedAvatars = new Set([...Array.from({ length: 10 }, (_, index) => `male-${index + 1}`), ...Array.from({ length: 10 }, (_, index) => `female-${index + 1}`), '']);
-    if (typeof changes.avatar !== 'string' || !allowedAvatars.has(changes.avatar)) return res.status(400).json({ ok: false, error: 'Choose one of the available profile avatars.' });
-    next.avatar = changes.avatar;
-  }
-  if (Object.hasOwn(changes, 'role')) {
-    if (!ROLES.has(changes.role)) return res.status(400).json({ ok: false, error: 'Invalid account role.' });
-    if (target.id === actor.id && changes.role !== target.role) return res.status(400).json({ ok: false, error: 'You cannot change your own role.' });
-    if (target.role === 'Admin' && changes.role !== 'Admin' && db.users.filter(user => user.role === 'Admin' && user.enabled !== false).length <= 1) {
-      return res.status(400).json({ ok: false, error: 'At least one active Admin account must remain.' });
+    if (Object.hasOwn(changes, 'avatar') && target.id !== actor.id && actor.role !== 'Admin') {
+      return { skipWrite: true, status: 403, error: 'You can only change your own avatar.' };
     }
-    next.role = changes.role;
-  }
-  if (Object.hasOwn(changes, 'enabled')) {
-    if (typeof changes.enabled !== 'boolean') return res.status(400).json({ ok: false, error: 'Login access state must be true or false.' });
-    if (target.role === 'Admin' && changes.enabled === false && db.users.filter(user => user.role === 'Admin' && user.enabled !== false).length <= 1) return res.status(400).json({ ok: false, error: 'At least one active Admin account must remain.' });
-    next.enabled = changes.enabled;
-  }
-  if (Object.hasOwn(changes, 'shift')) {
-    if (!SHIFTS.has(changes.shift)) return res.status(400).json({ ok: false, error: 'Invalid shift.' });
-    next.shift = changes.shift;
-  }
+    if (Object.hasOwn(changes, 'role') && actor.role !== 'Admin') {
+      return { skipWrite: true, status: 403, error: 'Only Admin can change roles.' };
+    }
+    if (Object.hasOwn(changes, 'enabled') && actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Only Admin can revoke or restore login access.' };
+    if (Object.hasOwn(changes, 'enabled') && target.id === actor.id) return { skipWrite: true, status: 400, error: 'You cannot revoke your own login access.' };
+    if (Object.hasOwn(changes, 'shift') && !['Admin', 'Moderator'].includes(actor.role)) {
+      return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can assign shifts.' };
+    }
 
-  const profileChanged = profileFields.filter(field => before[field] !== next[field]);
-  const avatarChanged = before.avatar !== next.avatar;
-  const roleChanged = before.role !== next.role;
-  const shiftChanged = before.shift !== next.shift;
-  const enabledChanged = before.enabled !== next.enabled;
-  const changed = profileChanged.length > 0 || avatarChanged || roleChanged || shiftChanged || enabledChanged;
-  if (!changed) return res.json({ ok: true, user: publicUser(target), state: publicState(db, actor) });
+    const before = {
+      name: target.name,
+      employeeId: target.employeeId,
+      initials: target.initials,
+      location: target.location || '',
+      avatar: target.avatar || '',
+      role: target.role,
+      shift: target.shift,
+      enabled: target.enabled !== false
+    };
+    const next = { ...before };
 
-  Object.assign(target, next);
-  if (profileChanged.length) {
-    const labels = { name: 'Name', employeeId: 'Employee ID', initials: 'Initials' };
-    appendActivity(
-      db, actor, 'User Details Updated', 'Admin', `${target.name} (${target.employeeId})`,
-      profileChanged.map(field => `${labels[field]}: ${before[field]}`).join('; '),
-      profileChanged.map(field => `${labels[field]}: ${next[field]}`).join('; '),
-      '', 'Employee profile updated without removing or recreating the account. Historical attendance and task ownership remain linked to the same user ID.'
-    );
-  }
-  if (avatarChanged) appendActivity(db, actor, 'Profile Avatar Updated', 'Users', target.name, before.avatar || 'Initials', next.avatar || 'Initials');
-  if (roleChanged) appendActivity(db, actor, 'User Role Updated', 'Admin', target.name, before.role, target.role);
-  if (shiftChanged) appendActivity(db, actor, 'Shift Assigned', 'Shifts', target.name, before.shift, target.shift);
-  if (enabledChanged) {
-    if (!next.enabled) { db.sessions = db.sessions.filter(session => session.userId !== target.id); unbindPushUser(db, target.id); }
-    appendActivity(db, actor, next.enabled ? 'Login Access Restored' : 'Login Access Revoked', 'Admin', target.name, before.enabled ? 'Enabled' : 'Revoked', next.enabled ? 'Enabled' : 'Revoked', '', next.enabled ? 'User may sign in again.' : 'All active sessions were revoked and connected sockets disconnected.');
-  }
+    if (Object.hasOwn(changes, 'name')) {
+      if (typeof changes.name !== 'string' || changes.name.trim().length < 2 || changes.name.trim().length > 100) {
+        return { skipWrite: true, status: 400, error: 'User name must contain 2–100 characters.' };
+      }
+      next.name = changes.name.trim();
+    }
+    if (Object.hasOwn(changes, 'employeeId')) {
+      if (typeof changes.employeeId !== 'string') return { skipWrite: true, status: 400, error: 'Employee ID must be text.' };
+      next.employeeId = changes.employeeId.trim().toUpperCase();
+      if (!/^[A-Z0-9_-]{3,40}$/.test(next.employeeId)) return { skipWrite: true, status: 400, error: 'Employee ID must be 3–40 letters, numbers, _ or -.' };
+      if (latest.users.some(user => user.id !== target.id && user.employeeId.toLowerCase() === next.employeeId.toLowerCase())) {
+        return { skipWrite: true, status: 409, error: 'Employee ID already exists.' };
+      }
+    }
+    if (Object.hasOwn(changes, 'initials')) {
+      if (typeof changes.initials !== 'string') return { skipWrite: true, status: 400, error: 'Initials must be text.' };
+      next.initials = changes.initials.trim().toUpperCase();
+      if (!/^(?=.{1,4}$)[A-Z0-9]+(?:\.[A-Z0-9]+)*$/.test(next.initials)) return { skipWrite: true, status: 400, error: 'Initials must contain 1–4 letters or numbers, with optional dots (for example A.M).' };
+    }
+    if (Object.hasOwn(changes, 'location')) {
+      if (typeof changes.location !== 'string') return { skipWrite: true, status: 400, error: 'Location must be text.' };
+      const cleanedLocation = changes.location.trim();
+      if (cleanedLocation && !USER_LOCATIONS.has(cleanedLocation)) return { skipWrite: true, status: 400, error: 'Please select a valid office location.' };
+      next.location = cleanedLocation;
+    }
+    if (Object.hasOwn(changes, 'avatar')) {
+      const allowedAvatars = new Set([...Array.from({ length: 10 }, (_, index) => `male-${index + 1}`), ...Array.from({ length: 10 }, (_, index) => `female-${index + 1}`), '']);
+      if (typeof changes.avatar !== 'string' || !allowedAvatars.has(changes.avatar)) return { skipWrite: true, status: 400, error: 'Choose one of the available profile avatars.' };
+      next.avatar = changes.avatar;
+    }
+    if (Object.hasOwn(changes, 'role')) {
+      if (!ROLES.has(changes.role)) return { skipWrite: true, status: 400, error: 'Invalid account role.' };
+      if (target.id === actor.id && changes.role !== target.role) return { skipWrite: true, status: 400, error: 'You cannot change your own role.' };
+      if (target.role === 'Admin' && changes.role !== 'Admin' && latest.users.filter(user => user.role === 'Admin' && user.enabled !== false).length <= 1) {
+        return { skipWrite: true, status: 400, error: 'At least one active Admin account must remain.' };
+      }
+      next.role = changes.role;
+    }
+    if (Object.hasOwn(changes, 'enabled')) {
+      if (typeof changes.enabled !== 'boolean') return { skipWrite: true, status: 400, error: 'Login access state must be true or false.' };
+      if (target.role === 'Admin' && changes.enabled === false && latest.users.filter(user => user.role === 'Admin' && user.enabled !== false).length <= 1) return { skipWrite: true, status: 400, error: 'At least one active Admin account must remain.' };
+      next.enabled = changes.enabled;
+    }
+    if (Object.hasOwn(changes, 'shift')) {
+      if (!SHIFTS.has(changes.shift)) return { skipWrite: true, status: 400, error: 'Invalid shift.' };
+      next.shift = changes.shift;
+    }
 
-  db.revision += 1;
-  await writeDB(db);
-  if (roleChanged || (enabledChanged && !next.enabled)) disconnectUserSockets(target.id);
+    const deviceReset = changes.resetDevice === true && Boolean(target.boundDeviceIdHash || target.totpSecretEnc || target.totpPendingSecretEnc);
+    const profileChanged = profileFields.filter(field => before[field] !== next[field]);
+    const avatarChanged = before.avatar !== next.avatar;
+    const roleChanged = before.role !== next.role;
+    const shiftChanged = before.shift !== next.shift;
+    const enabledChanged = before.enabled !== next.enabled;
+    const changed = profileChanged.length > 0 || avatarChanged || roleChanged || shiftChanged || enabledChanged || deviceReset;
+    if (!changed) return { skipWrite: true, status: 200, target, actor };
+
+    const wasPendingApproval = Boolean(target.pendingApproval);
+    const previousDeviceLabel = target.boundDeviceLabel || deviceLabelFromHash(target.boundDeviceIdHash);
+    Object.assign(target, next);
+    if (enabledChanged && next.enabled && target.pendingApproval) {
+      delete target.pendingApproval;
+    }
+    if (deviceReset) {
+      delete target.boundDeviceIdHash;
+      delete target.boundDeviceLabel;
+      delete target.boundDeviceAt;
+      delete target.totpSecretEnc;
+      delete target.totpPendingSecretEnc;
+      delete target.totpLastStep;
+      delete target.msAuthBoundAt;
+      appendActivity(latest, actor, 'Bound Device Reset', 'Security', `${target.name} (${target.employeeId})`, previousDeviceLabel || 'Bound', 'Unbound', '', 'Employee device and Microsoft Authenticator binding cleared. They can reconnect a new device.');
+    }
+    if (profileChanged.length) {
+      const labels = { name: 'Name', employeeId: 'Employee ID', initials: 'Initials', location: 'Location' };
+      appendActivity(
+        latest, actor, 'User Details Updated', 'Admin', `${target.name} (${target.employeeId})`,
+        profileChanged.map(field => `${labels[field]}: ${before[field] || 'Unset'}`).join('; '),
+        profileChanged.map(field => `${labels[field]}: ${next[field] || 'Unset'}`).join('; '),
+        '', 'Employee profile updated without removing or recreating the account. Historical attendance and task ownership remain linked to the same user ID.'
+      );
+    }
+    if (avatarChanged) appendActivity(latest, actor, 'Profile Avatar Updated', 'Users', target.name, before.avatar || 'Initials', next.avatar || 'Initials');
+    if (roleChanged) appendActivity(latest, actor, 'User Role Updated', 'Admin', target.name, before.role, target.role);
+    if (shiftChanged) appendActivity(latest, actor, 'Shift Assigned', 'Shifts', target.name, before.shift, target.shift);
+    if (enabledChanged) {
+      if (!next.enabled) { latest.sessions = latest.sessions.filter(session => session.userId !== target.id); unbindPushUser(latest, target.id); }
+      appendActivity(
+        latest,
+        actor,
+        next.enabled ? (wasPendingApproval ? 'Signup Approved & Login Restored' : 'Login Access Restored') : 'Login Access Revoked',
+        'Admin',
+        target.name,
+        before.enabled ? 'Enabled' : (wasPendingApproval ? 'Pending Approval' : 'Revoked'),
+        next.enabled ? 'Enabled' : 'Revoked',
+        '',
+        next.enabled ? 'User may sign in now.' : 'All active sessions were revoked and connected sockets disconnected.'
+      );
+    }
+    return { target, actor, next, roleChanged, enabledChanged };
+  });
+  if (outcome.skipWrite) {
+    if (outcome.status === 200) return res.json({ ok: true, user: publicUser(outcome.target), state: publicState(db, outcome.actor) });
+    return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  }
+  if (outcome.roleChanged || (outcome.enabledChanged && !outcome.next.enabled)) disconnectUserSockets(outcome.target.id);
   emitStateSync(db);
-  res.json({ ok: true, user: publicUser(target), state: publicState(db, actor) });
+  res.json({ ok: true, user: publicUser(outcome.target), state: publicState(db, outcome.actor) });
 }));
 
 app.post('/api/users/:id/reset-password', requireAuth, requireRole('Admin'), async (req, res) => {
   try {
-    let db = req.auth.db;
-    let target = findUserById(db, req.params.id);
+    let target = findUserById(req.auth.db, req.params.id);
     if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
     if (target.id === req.auth.user.id) return res.status(400).json({ ok: false, error: 'Use Change Password to update your own password.' });
     const temporaryPassword = crypto.randomBytes(12).toString('base64url');
     const hashes = await makePasswordHash(temporaryPassword);
-    db = readDB();
-    const actor = activeSessionUser(db, req.auth.session.tokenHash);
-    if (!actor || actor.role !== 'Admin') return res.status(403).json({ ok: false, error: 'Administrator access is required.' });
-    target = findUserById(db, req.params.id);
-    if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
-    if (target.id === actor.id) return res.status(400).json({ ok: false, error: 'Use Change Password to update your own password.' });
-    Object.assign(target, hashes);
-    target.mustChangePassword = true;
-    appendActivity(db, actor, 'Password Reset', 'Admin', `${target.name} (${target.employeeId})`, 'Existing Password', 'Temporary Password Issued', '', 'Must be changed at next sign-in.');
-    db.sessions = db.sessions.filter(s => s.userId !== target.id);
-    unbindPushUser(db, target.id);
-    disconnectUserSockets(target.id);
-    db.revision += 1;
-    await writeDB(db);
+    const { db, outcome } = await mutateDB(latest => {
+      const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+      if (!actor || actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Administrator access is required.' };
+      const currentTarget = findUserById(latest, req.params.id);
+      if (!currentTarget) return { skipWrite: true, status: 404, error: 'User not found.' };
+      if (currentTarget.id === actor.id) return { skipWrite: true, status: 400, error: 'Use Change Password to update your own password.' };
+      Object.assign(currentTarget, hashes);
+      currentTarget.mustChangePassword = true;
+      appendActivity(latest, actor, 'Password Reset', 'Admin', `${currentTarget.name} (${currentTarget.employeeId})`, 'Existing Password', 'Temporary Password Issued', '', 'Must be changed at next sign-in.');
+      latest.sessions = latest.sessions.filter(s => s.userId !== currentTarget.id);
+      unbindPushUser(latest, currentTarget.id);
+      return { actor, target: currentTarget };
+    });
+    if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+    disconnectUserSockets(outcome.target.id);
     emitStateSync(db);
-    res.json({ ok: true, temporaryPassword, user: publicUser(target), state: publicState(db, actor) });
+    res.json({ ok: true, temporaryPassword, user: publicUser(outcome.target), state: publicState(db, outcome.actor) });
   } catch (error) {
     console.error('Reset password error:', error);
     res.status(500).json({ ok: false, error: 'Unable to reset password.' });
@@ -1256,71 +2305,73 @@ app.post('/api/users/:id/reset-password', requireAuth, requireRole('Admin'), asy
 });
 
 app.delete('/api/users/:id', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
-  const db = req.auth.db;
-  const target = findUserById(db, req.params.id);
-  if (!target) return res.status(404).json({ ok: false, error: 'User not found.' });
-  if (target.id === req.auth.user.id) return res.status(400).json({ ok: false, error: 'You cannot delete your own account.' });
-  if (target.role === 'Admin' && db.users.filter(u => u.role === 'Admin' && u.enabled !== false).length <= 1) return res.status(400).json({ ok: false, error: 'At least one active Admin account must remain.' });
-  if (db.attendanceLogs.some(a => a.userId === target.id && !a.punchOut)) return res.status(409).json({ ok: false, error: 'This user has an open attendance session. Punch out first.' });
-  for (const job of db.jobs) {
-    for (const task of job.tasks) {
-      if (task.assignedTo === target.id) {
-        db.activityLogs.unshift({
-          id: 'act-' + crypto.randomUUID(), timestamp: new Date().toISOString(),
-          userName: req.auth.user.name, userRole: req.auth.user.role, action: 'Task Unassigned',
-          projectNumber: job.projectNumber, taskName: task.name, oldStatus: target.name,
-          newStatus: 'Unassigned', filePath: task.filePath || '', note: 'Account removed; task returned to the unassigned queue.'
-        });
-        task.assignedTo = '';
-        task.updatedBy = req.auth.user.name;
-        task.updatedAt = new Date().toISOString();
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor || actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Administrator access is required.' };
+    const target = findUserById(latest, req.params.id);
+    if (!target) return { skipWrite: true, status: 404, error: 'User not found.' };
+    if (target.id === actor.id) return { skipWrite: true, status: 400, error: 'You cannot delete your own account.' };
+    if (target.role === 'Admin' && latest.users.filter(u => u.role === 'Admin' && u.enabled !== false).length <= 1) return { skipWrite: true, status: 400, error: 'At least one active Admin account must remain.' };
+    if (latest.attendanceLogs.some(a => a.userId === target.id && !a.punchOut)) return { skipWrite: true, status: 409, error: 'This user has an open attendance session. Punch out first.' };
+    for (const job of latest.jobs) {
+      for (const task of job.tasks) {
+        if (task.assignedTo === target.id) {
+          latest.activityLogs.unshift({
+            id: 'act-' + crypto.randomUUID(), timestamp: new Date().toISOString(),
+            userName: actor.name, userRole: actor.role, action: 'Task Unassigned',
+            projectNumber: job.projectNumber, taskName: task.name, oldStatus: target.name,
+            newStatus: 'Unassigned', filePath: task.filePath || '', note: 'Account removed; task returned to the unassigned queue.'
+          });
+          task.assignedTo = '';
+          task.updatedBy = actor.name;
+          task.updatedAt = new Date().toISOString();
+        }
       }
     }
-  }
-  appendActivity(db, req.auth.user, 'User Removed', 'Admin', `${target.name} (${target.employeeId})`, target.role, 'Removed', '', 'Account removed; historical activity retained.');
-  db.users = db.users.filter(u => u.id !== target.id);
-  if (db.userPreferences && typeof db.userPreferences === 'object' && !Array.isArray(db.userPreferences)) delete db.userPreferences[target.id];
-  db.assignmentNotifications = (db.assignmentNotifications || []).filter(item => item.userId !== target.id);
-  db.notifications = (db.notifications || []).filter(item => item.userId !== target.id);
-  db.sessions = db.sessions.filter(s => s.userId !== target.id);
-  unbindPushUser(db, target.id);
-  disconnectUserSockets(target.id);
-  db.revision += 1;
-  await writeDB(db);
+    appendActivity(latest, actor, 'User Removed', 'Admin', `${target.name} (${target.employeeId})`, target.role, 'Removed', '', 'Account removed; historical activity retained.');
+    latest.users = latest.users.filter(u => u.id !== target.id);
+    if (latest.userPreferences && typeof latest.userPreferences === 'object' && !Array.isArray(latest.userPreferences)) delete latest.userPreferences[target.id];
+    latest.assignmentNotifications = (latest.assignmentNotifications || []).filter(item => item.userId !== target.id);
+    latest.notifications = (latest.notifications || []).filter(item => item.userId !== target.id);
+    latest.sessions = latest.sessions.filter(s => s.userId !== target.id);
+    unbindPushUser(latest, target.id);
+    return { target, actor };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  disconnectUserSockets(outcome.target.id);
   emitStateSync(db);
-  res.json({ ok: true, state: publicState(db, req.auth.user) });
+  res.json({ ok: true, state: publicState(db, outcome.actor) });
 }));
 
 app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
-  const db = req.auth.db;
-  const jobIndex = db.jobs.findIndex(job => job.id === req.params.id);
-  if (jobIndex < 0) return res.status(404).json({ ok: false, error: 'Job not found.' });
-
-  const job = db.jobs[jobIndex];
   const confirmation = typeof req.body?.confirmation === 'string' ? req.body.confirmation.trim() : '';
-  if (confirmation !== job.projectNumber) {
-    return res.status(400).json({ ok: false, error: 'Type the exact project number to confirm permanent deletion.' });
-  }
-
-  const removedPendingNotifications = (db.assignmentNotifications || []).filter(item => item.jobId === job.id && !item.acknowledgedAt);
-  // Keep the audit trail even though the job and its task records are permanently removed.
-  appendActivity(
-    db,
-    req.auth.user,
-    'Job Deleted',
-    job.projectNumber,
-    'All Job Tasks',
-    job.status,
-    'Permanently Deleted',
-    job.outputFilePath || job.inputDataPath || '',
-    `Permanently deleted by ${req.auth.user.name}; ${Array.isArray(job.tasks) ? job.tasks.length : 0} task records removed. Historical activity retained.`
-  );
-  db.jobs.splice(jobIndex, 1);
-  db.assignmentNotifications = (db.assignmentNotifications || []).filter(item => item.jobId !== job.id);
-  db.revision += 1;
-
+  let result;
   try {
-    await writeDB(db);
+    result = await mutateDB(latest => {
+      const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+      if (!actor || actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Administrator access is required.' };
+      const jobIndex = latest.jobs.findIndex(job => job.id === req.params.id);
+      if (jobIndex < 0) return { skipWrite: true, status: 404, error: 'Job not found.' };
+      const job = latest.jobs[jobIndex];
+      if (confirmation !== job.projectNumber) {
+        return { skipWrite: true, status: 400, error: 'Type the exact project number to confirm permanent deletion.' };
+      }
+      const removedPendingNotifications = (latest.assignmentNotifications || []).filter(item => item.jobId === job.id && !item.acknowledgedAt);
+      appendActivity(
+        latest,
+        actor,
+        'Job Deleted',
+        job.projectNumber,
+        'All Job Tasks',
+        job.status,
+        'Permanently Deleted',
+        job.outputFilePath || job.inputDataPath || '',
+        `Permanently deleted by ${actor.name}; ${Array.isArray(job.tasks) ? job.tasks.length : 0} task records removed. Historical activity retained.`
+      );
+      latest.jobs.splice(jobIndex, 1);
+      latest.assignmentNotifications = (latest.assignmentNotifications || []).filter(item => item.jobId !== job.id);
+      return { job, actor, removedPendingNotifications };
+    });
   } catch (error) {
     const conflict = error.code === 'REVISION_CONFLICT';
     return res.status(conflict ? 409 : 503).json({
@@ -1329,30 +2380,37 @@ app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async 
       ...(conflict ? { state: publicState(readDB(), req.auth.user) } : {})
     });
   }
-
-  const next = publicState(db, req.auth.user);
+  const { db, outcome } = result;
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  const next = publicState(db, outcome.actor);
   emitStateSync(db);
-  for (const notification of removedPendingNotifications) {
+  for (const notification of outcome.removedPendingNotifications) {
     for (const socket of io.sockets.sockets.values()) {
       if (socket.data.user && socket.data.user.id === notification.userId) socket.emit('assignment:notifications:acknowledged', [notification.id]);
     }
   }
-  res.json({ ok: true, deletedJobId: job.id, deletedProjectNumber: job.projectNumber, state: next });
+  res.json({ ok: true, deletedJobId: outcome.job.id, deletedProjectNumber: outcome.job.projectNumber, state: next });
 }));
 
 app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'), asyncRoute(async (req, res) => {
-  const db = req.auth.db;
-  const job = db.jobs.find(j => j.id === req.params.id);
-  if (!job) return res.status(404).json({ ok: false, error: 'Job not found.' });
   if (typeof req.body.archived !== 'boolean') return res.status(400).json({ ok: false, error: 'Archived must be true or false.' });
-  const wasArchived = Boolean(job.archivedAt);
   const willArchive = req.body.archived;
-  if (wasArchived === willArchive) return res.json({ ok: true, state: publicState(db, req.auth.user) });
-  job.archivedAt = willArchive ? new Date().toISOString() : null;
-  appendActivity(db, req.auth.user, willArchive ? 'Job Archived' : 'Job Restored', job.projectNumber, 'Job', wasArchived ? 'Archived' : 'Active', willArchive ? 'Archived' : 'Active');
-  db.revision += 1;
-  await writeDB(db);
-  const next = publicState(db, req.auth.user);
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor || !['Admin', 'Moderator'].includes(actor.role)) return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can archive jobs.' };
+    const job = latest.jobs.find(j => j.id === req.params.id);
+    if (!job) return { skipWrite: true, status: 404, error: 'Job not found.' };
+    const wasArchived = Boolean(job.archivedAt);
+    if (wasArchived === willArchive) return { skipWrite: true, status: 200, actor };
+    job.archivedAt = willArchive ? new Date().toISOString() : null;
+    appendActivity(latest, actor, willArchive ? 'Job Archived' : 'Job Restored', job.projectNumber, 'Job', wasArchived ? 'Archived' : 'Active', willArchive ? 'Archived' : 'Active');
+    return { actor };
+  });
+  if (outcome.skipWrite) {
+    if (outcome.status === 200) return res.json({ ok: true, state: publicState(db, outcome.actor) });
+    return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  }
+  const next = publicState(db, outcome.actor);
   emitStateSync(db);
   res.json({ ok: true, state: next });
 }));
@@ -1375,38 +2433,39 @@ function hasJobMissedOtp(db, job) {
 }
 
 app.patch('/api/jobs/:id/otp-remark', requireAuth, requireRole('Admin', 'Moderator'), asyncRoute(async (req, res) => {
-  const db = req.auth.db;
-  const job = db.jobs.find(j => j.id === req.params.id);
-  if (!job) return res.status(404).json({ ok: false, error: 'Job not found.' });
   const rawRemark = req.body && req.body.remark !== undefined ? req.body.remark : '';
   if (typeof rawRemark !== 'string' || !safeString(rawRemark, 1000)) {
     return res.status(400).json({ ok: false, error: 'OTP miss remark must be text of 1000 characters or fewer.' });
   }
   const remark = rawRemark.trim();
-  const previousRemark = String(job.otpMissRemark || '').trim();
-  if (remark && !hasJobMissedOtp(db, job) && !previousRemark) {
-    return res.status(400).json({ ok: false, error: 'This job has not missed its commitment (OTP) date.' });
-  }
-  if (remark === previousRemark) return res.json({ ok: true, state: publicState(db, req.auth.user) });
-
-  job.otpMissRemark = remark;
-  job.otpMissRemarkBy = remark ? req.auth.user.name : '';
-  job.otpMissRemarkAt = remark ? new Date().toISOString() : '';
-
-  appendActivity(
-    db,
-    req.auth.user,
-    'OTP Miss Remark Updated',
-    job.projectNumber,
-    'Job Level',
-    previousRemark ? 'Remark set' : 'No remark',
-    remark ? 'Remark saved' : 'Remark cleared',
-    '',
-    remark || 'OTP miss remark cleared.'
-  );
-  db.revision += 1;
+  let result;
   try {
-    await writeDB(db);
+    result = await mutateDB(latest => {
+      const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+      if (!actor || !['Admin', 'Moderator'].includes(actor.role)) return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can update OTP miss remarks.' };
+      const job = latest.jobs.find(j => j.id === req.params.id);
+      if (!job) return { skipWrite: true, status: 404, error: 'Job not found.' };
+      const previousRemark = String(job.otpMissRemark || '').trim();
+      if (remark && !hasJobMissedOtp(latest, job) && !previousRemark) {
+        return { skipWrite: true, status: 400, error: 'This job has not missed its commitment (OTP) date.' };
+      }
+      if (remark === previousRemark) return { skipWrite: true, status: 200, actor };
+      job.otpMissRemark = remark;
+      job.otpMissRemarkBy = remark ? actor.name : '';
+      job.otpMissRemarkAt = remark ? new Date().toISOString() : '';
+      appendActivity(
+        latest,
+        actor,
+        'OTP Miss Remark Updated',
+        job.projectNumber,
+        'Job Level',
+        previousRemark ? 'Remark set' : 'No remark',
+        remark ? 'Remark saved' : 'Remark cleared',
+        '',
+        remark || 'OTP miss remark cleared.'
+      );
+      return { actor };
+    });
   } catch (error) {
     const conflict = error.code === 'REVISION_CONFLICT';
     return res.status(conflict ? 409 : 503).json({
@@ -1415,7 +2474,12 @@ app.patch('/api/jobs/:id/otp-remark', requireAuth, requireRole('Admin', 'Moderat
       ...(conflict ? { state: publicState(readDB(), req.auth.user) } : {})
     });
   }
-  const next = publicState(db, req.auth.user);
+  const { db, outcome } = result;
+  if (outcome.skipWrite) {
+    if (outcome.status === 200) return res.json({ ok: true, state: publicState(db, outcome.actor) });
+    return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  }
+  const next = publicState(db, outcome.actor);
   emitStateSync(db);
   res.json({ ok: true, state: next });
 }));
@@ -1621,9 +2685,6 @@ app.post('/api/admin/cleanup', requireAuth, requireRole('Admin'), asyncRoute(asy
 }));
 
 app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Moderator'), asyncRoute(async (req, res) => {
-  const db = readDB();
-  const record = db.attendanceLogs.find(item => item.id === req.params.id);
-  if (!record) return res.status(404).json({ ok: false, error: 'Attendance record not found.' });
   const body = req.body || {};
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
   if (reason.length < 8 || reason.length > 1000) return res.status(400).json({ ok: false, error: 'Enter an attendance correction reason (8–1000 characters).' });
@@ -1634,20 +2695,26 @@ app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Mode
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(`${date}T00:00:00Z`)) || !SHIFTS.has(shift) || typeof punchIn !== 'string' || !Number.isFinite(Date.parse(punchIn)) || (punchOut && (typeof punchOut !== 'string' || !Number.isFinite(Date.parse(punchOut)) || Date.parse(punchOut) < Date.parse(punchIn)))) {
     return res.status(400).json({ ok: false, error: 'Provide a valid date, shift and punch-in/punch-out time range.' });
   }
-  const previous = { date: record.date, shift: record.shift, punchIn: record.punchIn, punchOut: record.punchOut || null };
-  const worked = punchOut ? Math.max(0, (Date.parse(punchOut) - Date.parse(punchIn)) / 3600000) : 0;
-  const scheduled = ({ Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 })[shift];
-  Object.assign(record, {
-    date, shift, punchIn, punchOut,
-    workedHours: Number(worked.toFixed(2)),
-    scheduledHours: scheduled,
-    overtimeHours: Number(Math.max(0, worked - scheduled).toFixed(2))
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor || !['Admin', 'Moderator'].includes(actor.role)) return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can correct attendance.' };
+    const record = latest.attendanceLogs.find(item => item.id === req.params.id);
+    if (!record) return { skipWrite: true, status: 404, error: 'Attendance record not found.' };
+    const previous = { date: record.date, shift: record.shift, punchIn: record.punchIn, punchOut: record.punchOut || null };
+    const worked = punchOut ? Math.max(0, (Date.parse(punchOut) - Date.parse(punchIn)) / 3600000) : 0;
+    const scheduled = ({ Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 })[shift];
+    Object.assign(record, {
+      date, shift, punchIn, punchOut,
+      workedHours: Number(worked.toFixed(2)),
+      scheduledHours: scheduled,
+      overtimeHours: Number(Math.max(0, worked - scheduled).toFixed(2))
+    });
+    appendActivity(latest, actor, 'Attendance Corrected', 'Attendance', `${record.userName} (${record.date})`, JSON.stringify(previous), JSON.stringify({ date, shift, punchIn, punchOut }), '', reason);
+    return { actor };
   });
-  appendActivity(db, req.auth.user, 'Attendance Corrected', 'Attendance', `${record.userName} (${record.date})`, JSON.stringify(previous), JSON.stringify({ date, shift, punchIn, punchOut }), '', reason);
-  db.revision += 1;
-  await writeDB(db);
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
   emitStateSync(db);
-  res.json({ ok: true, state: publicState(db, req.auth.user), message: 'Attendance correction saved and recorded in Activity Log.' });
+  res.json({ ok: true, state: publicState(db, outcome.actor), message: 'Attendance correction saved and recorded in Activity Log.' });
 }));
 
 app.get('/api/export.xlsx', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
@@ -1662,106 +2729,117 @@ app.get('/api/export.xlsx', requireAuth, requireRole('Admin'), asyncRoute(async 
 }));
 
 app.get('/api/my/assignment-notifications', requireAuth, asyncRoute(async (req, res) => {
-  const db = req.auth.db;
-  const created = backfillExistingAssignments(db, req.auth.user.id);
-  if (created.length) {
-    db.revision += 1;
-    await writeDB(db);
-    emitStateSync(db);
-  }
+  const { db, written } = await mutateDB(latest => {
+    const created = backfillExistingAssignments(latest, req.auth.user.id);
+    if (!created.length) return { skipWrite: true };
+    return { created };
+  }, { keys: ['assignmentNotifications'] });
+  if (written) emitStateSync(db);
   res.json({ ok: true, notifications: pendingAssignmentNotifications(db, req.auth.user.id) });
 }));
 
 app.post('/api/my/assignment-notifications/ack', requireAuth, asyncRoute(async (req, res) => {
-  const db = req.auth.db;
   const ids = req.body && Array.isArray(req.body.ids) ? req.body.ids : [];
   if (ids.length > 500) return res.status(400).json({ ok: false, error: 'Too many notification IDs were submitted.' });
-  const pendingBefore = pendingAssignmentNotifications(db, req.auth.user.id);
-  const acknowledgedIds = ids.length ? pendingBefore.filter(item => ids.includes(item.id)).map(item => item.id) : pendingBefore.map(item => item.id);
-  const acknowledged = acknowledgeAssignmentNotifications(db, req.auth.user.id, ids);
-  if (acknowledged) {
-    db.revision += 1;
-    await writeDB(db);
+  const { db, outcome, written } = await mutateDB(latest => {
+    const pendingBefore = pendingAssignmentNotifications(latest, req.auth.user.id);
+    const acknowledgedIds = ids.length ? pendingBefore.filter(item => ids.includes(item.id)).map(item => item.id) : pendingBefore.map(item => item.id);
+    const acknowledged = acknowledgeAssignmentNotifications(latest, req.auth.user.id, ids);
+    if (!acknowledged) return { skipWrite: true, acknowledged: 0, acknowledgedIds: [] };
+    return { acknowledged, acknowledgedIds };
+  }, { keys: ['assignmentNotifications'] });
+  if (written) {
     emitStateSync(db);
-    emitToUserSockets(req.auth.user.id, 'assignment:notifications:acknowledged', acknowledgedIds, db);
+    emitToUserSockets(req.auth.user.id, 'assignment:notifications:acknowledged', outcome.acknowledgedIds, db);
   }
-  res.json({ ok: true, acknowledged, revision: db.revision, notifications: pendingAssignmentNotifications(db, req.auth.user.id) });
+  res.json({ ok: true, acknowledged: outcome.acknowledged, revision: db.revision, notifications: pendingAssignmentNotifications(db, req.auth.user.id) });
 }));
 
 app.post('/api/my/notifications/ack', requireAuth, asyncRoute(async (req, res) => {
-  const db = req.auth.db;
   const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.filter(id => typeof id === 'string').slice(0, 500) : [];
   if (!ids.length) return res.status(400).json({ ok: false, error: 'Select at least one smart reminder to acknowledge.' });
-  const acknowledged = acknowledgeSmartNotifications(db, req.auth.user.id, ids, new Date().toISOString(), req.auth.user.name);
-  if (acknowledged) {
-    db.revision += 1;
-    await writeDB(db);
-    emitStateSync(db);
-  }
-  res.json({ ok: true, acknowledged, state: publicState(db, req.auth.user) });
+  const { db, outcome, written } = await mutateDB(latest => {
+    const acknowledged = acknowledgeSmartNotifications(latest, req.auth.user.id, ids, new Date().toISOString(), req.auth.user.name);
+    if (!acknowledged) return { skipWrite: true, acknowledged: 0 };
+    return { acknowledged };
+  }, { keys: ['notifications'] });
+  if (written) emitStateSync(db);
+  res.json({ ok: true, acknowledged: outcome.acknowledged, state: publicState(db, req.auth.user) });
 }));
 
 app.post('/api/my/shift-reminders/snooze', requireAuth, asyncRoute(async (req, res) => {
-  const db = readDB();
   const attendanceId = String(req.body && req.body.attendanceId || '').slice(0, 100);
   if (!attendanceId) return res.status(400).json({ ok: false, error: 'An attendance record is required to snooze this shift reminder.' });
-  const openAttendance = (db.attendanceLogs || []).find(item => item && item.id === attendanceId && item.userId === req.auth.user.id && !item.punchOut);
-  if (!openAttendance || openAttendance.overtimeStartedAt) return res.status(409).json({ ok: false, error: 'This shift reminder is no longer active.' });
-  const now = new Date();
-  const timeZone = process.env.APP_TIME_ZONE || 'Asia/Kolkata';
-  const window = require('./shift-reminders').shiftWindow(openAttendance.date, openAttendance.shift || req.auth.user.shift, timeZone);
-  if (!window || now < window.end) return res.status(409).json({ ok: false, error: 'The scheduled shift-end reminder is not active yet.' });
-  const eventKey = `shift-punch-out:${openAttendance.id}:${window.end.toISOString()}`;
-  const until = new Date(now.getTime() + 5 * 60 * 1000).toISOString();
-  if (!Array.isArray(db.shiftReminderSnoozes)) db.shiftReminderSnoozes = [];
-  let marker = db.shiftReminderSnoozes.find(entry => entry && entry.userId === req.auth.user.id && entry.eventKey === eventKey);
-  if (!marker) {
-    marker = { userId: req.auth.user.id, attendanceId, eventKey, category: 'punch-out', shift: openAttendance.shift || req.auth.user.shift, shiftDate: openAttendance.date, createdAt: now.toISOString() };
-    db.shiftReminderSnoozes.push(marker);
-  }
-  marker.snoozeUntil = until;
-  marker.updatedAt = now.toISOString();
-  const item = (db.notifications || []).find(entry => entry && entry.type === 'shift-reminder' && entry.userId === req.auth.user.id && entry.eventKey === eventKey && !entry.resolvedAt);
-  if (item) {
-    item.snoozeUntil = until;
-    if (!Array.isArray(item.history)) item.history = [];
-    item.history.push({ action: 'snoozed', at: now.toISOString(), actor: req.auth.user.name, note: 'Employee snoozed the Punch Out reminder for five minutes.' });
-    if (item.history.length > 50) item.history = item.history.slice(-50);
-  }
-  db.revision += 1;
-  await writeDB(db);
+  const { db, outcome } = await mutateDB(latest => {
+    const openAttendance = (latest.attendanceLogs || []).find(item => item && item.id === attendanceId && item.userId === req.auth.user.id && !item.punchOut);
+    if (!openAttendance || openAttendance.overtimeStartedAt) return { skipWrite: true, status: 409, error: 'This shift reminder is no longer active.' };
+    const now = new Date();
+    const timeZone = process.env.APP_TIME_ZONE || 'Asia/Kolkata';
+    const window = require('./shift-reminders').shiftWindow(openAttendance.date, openAttendance.shift || req.auth.user.shift, timeZone);
+    if (!window || now < window.end) return { skipWrite: true, status: 409, error: 'The scheduled shift-end reminder is not active yet.' };
+    const eventKey = `shift-punch-out:${openAttendance.id}:${window.end.toISOString()}`;
+    const until = new Date(now.getTime() + 5 * 60 * 1000).toISOString();
+    if (!Array.isArray(latest.shiftReminderSnoozes)) latest.shiftReminderSnoozes = [];
+    let marker = latest.shiftReminderSnoozes.find(entry => entry && entry.userId === req.auth.user.id && entry.eventKey === eventKey);
+    if (!marker) {
+      marker = { userId: req.auth.user.id, attendanceId, eventKey, category: 'punch-out', shift: openAttendance.shift || req.auth.user.shift, shiftDate: openAttendance.date, createdAt: now.toISOString() };
+      latest.shiftReminderSnoozes.push(marker);
+    }
+    marker.snoozeUntil = until;
+    marker.updatedAt = now.toISOString();
+    const item = (latest.notifications || []).find(entry => entry && entry.type === 'shift-reminder' && entry.userId === req.auth.user.id && entry.eventKey === eventKey && !entry.resolvedAt);
+    if (item) {
+      item.snoozeUntil = until;
+      if (!Array.isArray(item.history)) item.history = [];
+      item.history.push({ action: 'snoozed', at: now.toISOString(), actor: req.auth.user.name, note: 'Employee snoozed the Punch Out reminder for five minutes.' });
+      if (item.history.length > 50) item.history = item.history.slice(-50);
+    }
+    return { until };
+  }, { keys: ['shiftReminderSnoozes', 'notifications'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
   emitStateSync(db);
-  res.json({ ok: true, snoozed: true, snoozeUntil: until, state: publicState(db, req.auth.user) });
+  res.json({ ok: true, snoozed: true, snoozeUntil: outcome.until, state: publicState(db, req.auth.user) });
 }));
 
 app.post('/api/my/notifications/read', requireAuth, asyncRoute(async (req, res) => {
-  const db = req.auth.db;
   const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.slice(0, 500) : [];
   const markAll = req.body && req.body.all === true;
   const requested = new Set(ids);
-  const now = new Date().toISOString();
-  let changed = 0;
-  for (const item of db.notifications || []) {
-    if (item.userId === req.auth.user.id && !item.readAt && (markAll || requested.has(item.id))) {
-      item.readAt = now;
-      changed += 1;
+  const { db, outcome, written } = await mutateDB(latest => {
+    const now = new Date().toISOString();
+    let changed = 0;
+    for (const item of latest.notifications || []) {
+      if (item.userId === req.auth.user.id && !item.readAt && (markAll || requested.has(item.id))) {
+        item.readAt = now;
+        changed += 1;
+      }
     }
-  }
-  if (changed) {
-    db.revision += 1;
-    await writeDB(db);
-    emitStateSync(db);
-  }
-  res.json({ ok: true, changed, state: publicState(db, req.auth.user) });
+    if (!changed) return { skipWrite: true, changed: 0 };
+    return { changed };
+  }, { keys: ['notifications'] });
+  if (written) emitStateSync(db);
+  res.json({ ok: true, changed: outcome.changed, state: publicState(db, req.auth.user) });
 }));
 
-app.get('/api/state', requireAuth, (req, res) => res.json({ ok: true, state: publicState(req.auth.db, req.auth.user) }));
+app.get('/api/state', requireAuth, asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  const actor = activeSessionUser(db, req.auth.session.tokenHash);
+  if (!actor) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
+  res.json({ ok: true, state: publicState(db, actor) });
+}));
 
 app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
   try {
-    const db = req.auth.db;
-    const { state, baseRevision } = req.body || {};
-    if (Number(baseRevision) !== Number(db.revision)) return res.status(409).json({ ok: false, error: 'Another user has updated the workspace. Latest data has been loaded.', state: publicState(db, req.auth.user) });
+    await runSerializedDB(async () => {
+      await syncDBIfStale();
+      const db = readDB();
+      const actor = activeSessionUser(db, req.auth.session.tokenHash);
+      if (!actor) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
+      req.auth.db = db;
+      req.auth.user = actor;
+      const { state, baseRevision } = req.body || {};
+      if (Number(baseRevision) !== Number(db.revision)) return res.status(409).json({ ok: false, error: 'Another user has updated the workspace. Latest data has been loaded.', state: publicState(db, req.auth.user) });
     let effectiveState = state;
     // Ordinary employees see only their own attendance. Merge the other employees'
     // records from the authoritative server state so routine task updates do not
@@ -1870,6 +2948,7 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
       emitToUserSockets(revoked.userId, 'assignment:notifications:acknowledged', [revoked.id], db);
     }
     res.json({ ok: true, state: next });
+    });
   } catch (error) {
     console.error('State update error:', error);
     const conflict = error.code === 'REVISION_CONFLICT';
@@ -1911,13 +2990,13 @@ io.on('connection', socket => {
       if (!Number.isFinite(knownRevision) || knownRevision < Number(db.revision || 0)) {
         socket.emit('state:sync', publicState(db, activeUser));
       }
-      const created = backfillExistingAssignments(db, socket.data.user.id);
-      if (created.length) {
-        db.revision += 1;
-        await writeDB(db);
-        emitStateSync(db);
-      }
-      socket.emit('assignment:notifications', pendingAssignmentNotifications(db, socket.data.user.id));
+      const { db: latestDb, written } = await mutateDB(latest => {
+        const created = backfillExistingAssignments(latest, socket.data.user.id);
+        if (!created.length) return { skipWrite: true };
+        return { created };
+      }, { keys: ['assignmentNotifications'] });
+      if (written) emitStateSync(latestDb);
+      socket.emit('assignment:notifications', pendingAssignmentNotifications(latestDb, socket.data.user.id));
     } catch (error) {
       console.error('Assignment notification delivery error:', error.message);
       socket.disconnect(true);
@@ -1970,19 +3049,22 @@ async function runSmartNotificationCycle() {
   if (smartNotificationCycleRunning || !storage) return;
   smartNotificationCycleRunning = true;
   try {
-    const db = readDB();
-    const now = new Date();
-    const timeZone = process.env.APP_TIME_ZONE || 'Asia/Kolkata';
-    const result = processSmartNotifications(db, { now, timeZone });
-    const shiftResult = processShiftPushReminders(db, { now, timeZone });
-    if (result.changed || shiftResult.changed) {
-      db.revision += 1;
-      await writeDB(db);
+    const { db, outcome, written } = await mutateDB(latest => {
+      const now = new Date();
+      const timeZone = process.env.APP_TIME_ZONE || 'Asia/Kolkata';
+      const result = processSmartNotifications(latest, { now, timeZone });
+      const shiftResult = processShiftPushReminders(latest, { now, timeZone });
+      if (!result.changed && !shiftResult.changed) return { skipWrite: true, result, shiftResult };
+      return { result, shiftResult };
+    }, { keys: ['notifications', 'shiftReminderSnoozes'] });
+    if (written) {
       emitNotificationsSync(db);
-      console.log(`Notifications: ${result.created + shiftResult.created} created, ${result.updated} escalated/updated.`);
+      console.log(`Notifications: ${outcome.result.created + outcome.shiftResult.created} created, ${outcome.result.updated} escalated/updated.`);
     }
   } catch (error) {
-    console.error('Smart notification cycle failed:', error.message);
+    if (error && error.code !== 'REVISION_CONFLICT') {
+      console.error('Smart notification cycle failed:', error.message);
+    }
   } finally {
     smartNotificationCycleRunning = false;
   }
@@ -2032,22 +3114,25 @@ async function runPushDeliveryCycle() {
       }
     }
     if (outcomes.length || expiredSubscriptionIds.size) {
-      const latest = readDB();
-      if (expiredSubscriptionIds.size) latest.pushSubscriptions = (latest.pushSubscriptions || []).filter(item => !expiredSubscriptionIds.has(item.id));
-      const notificationById = new Map((latest.notifications || []).map(item => [item.id, item]));
-      for (const outcome of outcomes) {
-        const notification = notificationById.get(outcome.notificationId);
-        if (!notification) continue;
-        if (!notification.pushDelivery || typeof notification.pushDelivery !== 'object') notification.pushDelivery = { deliveredTo: [], attempts: {} };
-        if (!Array.isArray(notification.pushDelivery.deliveredTo)) notification.pushDelivery.deliveredTo = [];
-        if (!notification.pushDelivery.attempts || typeof notification.pushDelivery.attempts !== 'object') notification.pushDelivery.attempts = {};
-        if (outcome.success && !notification.pushDelivery.deliveredTo.includes(outcome.subscriptionId)) notification.pushDelivery.deliveredTo.push(outcome.subscriptionId);
-        notification.pushDelivery.attempts[outcome.subscriptionId] = { count: outcome.count, lastAt: outcome.at, status: outcome.success ? 'sent' : 'retryable', statusCode: outcome.statusCode || 0 };
-      }
-      await writeDB(latest);
+      await mutateDB(latest => {
+        if (expiredSubscriptionIds.size) latest.pushSubscriptions = (latest.pushSubscriptions || []).filter(item => !expiredSubscriptionIds.has(item.id));
+        const notificationById = new Map((latest.notifications || []).map(item => [item.id, item]));
+        for (const outcome of outcomes) {
+          const notification = notificationById.get(outcome.notificationId);
+          if (!notification) continue;
+          if (!notification.pushDelivery || typeof notification.pushDelivery !== 'object') notification.pushDelivery = { deliveredTo: [], attempts: {} };
+          if (!Array.isArray(notification.pushDelivery.deliveredTo)) notification.pushDelivery.deliveredTo = [];
+          if (!notification.pushDelivery.attempts || typeof notification.pushDelivery.attempts !== 'object') notification.pushDelivery.attempts = {};
+          if (outcome.success && !notification.pushDelivery.deliveredTo.includes(outcome.subscriptionId)) notification.pushDelivery.deliveredTo.push(outcome.subscriptionId);
+          notification.pushDelivery.attempts[outcome.subscriptionId] = { count: outcome.count, lastAt: outcome.at, status: outcome.success ? 'sent' : 'retryable', statusCode: outcome.statusCode || 0 };
+        }
+        return {};
+      }, { keys: ['notifications', 'pushSubscriptions'] });
     }
   } catch (error) {
-    console.error('Push delivery cycle failed:', error.message);
+    if (error && error.code !== 'REVISION_CONFLICT') {
+      console.error('Push delivery cycle failed:', error.message);
+    }
   } finally {
     pushDeliveryCycleRunning = false;
   }

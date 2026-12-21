@@ -26,6 +26,7 @@ function emptyDB() {
     personalTasks: [],
     guidelines: [],
     sessions: [],
+    settings: { maintenanceMode: false },
     createdAt: now,
     updatedAt: now
   };
@@ -37,6 +38,8 @@ function normalizeDB(value) {
     if (!Array.isArray(db[key])) db[key] = [];
   }
   if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) db.userPreferences = {};
+  if (!db.settings || typeof db.settings !== 'object' || Array.isArray(db.settings)) db.settings = { maintenanceMode: false };
+  db.settings.maintenanceMode = Boolean(db.settings.maintenanceMode);
   db.revision = Number.isFinite(Number(db.revision)) ? Number(db.revision) : 0;
   db.schemaVersion = 2;
   return db;
@@ -126,6 +129,12 @@ class FileStorage {
 
   async patchKeys(db, _keys) {
     return this.write(db);
+  }
+
+  async refreshFromDatabase() {}
+
+  async syncIfStale() {
+    return false;
   }
 
   async health() {
@@ -226,6 +235,19 @@ class PostgresStorage {
     }
   }
 
+  async syncIfStale() {
+    if (!this.pool) return false;
+    const result = await this.pool.query('SELECT revision FROM fiberops_state WHERE id = 1');
+    if (!result.rowCount) return false;
+    const remoteRevision = Number(result.rows[0].revision);
+    const localRevision = this.state ? Number(this.state.revision) : NaN;
+    if (remoteRevision !== localRevision) {
+      await this.refreshFromDatabase();
+      return true;
+    }
+    return false;
+  }
+
   async write(db) {
     db.updatedAt = new Date().toISOString();
     const expectedRevision = Number(db.revision) - 1;
@@ -249,7 +271,10 @@ class PostgresStorage {
           conflict.code = 'REVISION_CONFLICT';
           throw conflict;
         }
-        this.state = db;
+        // If another caller mutated the shared object while this write was
+        // queued, restore the committed snapshot so local revision never drifts
+        // from the stored Neon row.
+        this.state = Number(db.revision) === Number(targetRevision) ? db : normalizeDB(JSON.parse(serialized));
       } catch (error) {
         if (error.code !== 'REVISION_CONFLICT') {
           try { await this.refreshFromDatabase(); } catch (refreshError) {
@@ -316,7 +341,11 @@ class PostgresStorage {
           conflict.code = 'REVISION_CONFLICT';
           throw conflict;
         }
-        this.state = db;
+        if (Number(db.revision) !== Number(targetRevision)) {
+          await this.refreshFromDatabase();
+        } else {
+          this.state = db;
+        }
       } catch (error) {
         if (error.code !== 'REVISION_CONFLICT') {
           try { await this.refreshFromDatabase(); } catch (refreshError) {

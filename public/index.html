@@ -2469,6 +2469,26 @@
       color: var(--orbis-ink) !important;
       font: 500 13.5px/1.3 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
     }
+    .fiber-aurora-input-wrap select {
+      width: 100%;
+      min-width: 0;
+      min-height: 46px;
+      border: 0 !important;
+      outline: 0 !important;
+      box-shadow: none !important;
+      background: transparent !important;
+      color: var(--orbis-ink) !important;
+      font: 500 13.5px/1.3 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+      cursor: pointer;
+    }
+    .fiber-aurora-input-wrap select option {
+      background: #ffffff;
+      color: #0f172a;
+    }
+    html[data-theme="dark"] .fiber-aurora-input-wrap select option {
+      background: #0f172a;
+      color: #f8fafc;
+    }
     .fiber-aurora-input-wrap input::placeholder { color: var(--orbis-input-placeholder); }
     .fiber-aurora-eye {
       display: grid;
@@ -2833,6 +2853,223 @@
         min-height: 30px !important;
       }
     }
+    .fiber-signup-card {
+      position: relative;
+      z-index: 2;
+      width: min(100%, 520px);
+      padding: 32px 30px;
+      border-radius: 26px;
+      border: 1px solid var(--orbis-card-border, rgba(148, 163, 184, .24));
+      background: var(--orbis-card-bg, rgba(255, 255, 255, .94));
+      box-shadow: var(--orbis-card-shadow, 0 28px 65px -24px rgba(15, 23, 42, .34));
+      animation: fiber-orbis-card-in .55s cubic-bezier(.16, 1, .3, 1) both;
+    }
+    .fiber-signup-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .fiber-signup-logo {
+      width: 44px;
+      height: 44px;
+      flex: 0 0 44px;
+      padding: 6px;
+      border-radius: 14px;
+      background: var(--orbis-surface-soft);
+      border: 1px solid var(--orbis-surface-soft-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .fiber-signup-logo img { width: 100%; height: 100%; object-fit: contain; }
+    .fiber-signup-grid {
+      display: grid;
+      grid-template-columns: 1fr 120px;
+      gap: 12px;
+    }
+    .fiber-signup-notice {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 11px 13px;
+      border-radius: 12px;
+      border: 1px solid var(--orbis-surface-soft-border);
+      background: var(--orbis-surface-soft);
+      color: var(--orbis-muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .fiber-signup-notice svg { flex: 0 0 auto; margin-top: 2px; color: var(--orbis-accent); }
+    .fiber-otp-box {
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: 1px dashed var(--orbis-accent);
+      background: var(--orbis-surface-soft);
+      color: var(--orbis-ink);
+      font: 700 18px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      letter-spacing: .04em;
+      text-align: center;
+      word-break: break-all;
+      user-select: all;
+    }
+    .fiber-signup-summary {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px 14px;
+      padding: 14px;
+      border-radius: 14px;
+      border: 1px solid var(--orbis-divider);
+      background: var(--orbis-input-bg);
+      font-size: 12px;
+    }
+    .fiber-signup-summary span {
+      display: block;
+      color: var(--orbis-muted);
+      font-size: 11px;
+      margin-bottom: 2px;
+    }
+    .fiber-signup-summary strong {
+      color: var(--orbis-ink);
+      font-weight: 700;
+      word-break: break-word;
+    }
+    .fiber-signup-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .fiber-signup-secondary-btn {
+      min-height: 44px;
+      padding: 0 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border-radius: 12px;
+      border: 1px solid var(--orbis-input-border);
+      background: var(--orbis-input-bg);
+      color: var(--orbis-ink);
+      font: 600 12.5px 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+      cursor: pointer;
+      transition: border-color .2s ease, background .2s ease;
+    }
+    .fiber-signup-secondary-btn:hover {
+      border-color: var(--orbis-accent);
+      background: var(--orbis-surface-soft);
+    }
+    .fiber-signup-status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: rgba(245, 158, 11, .16);
+      color: #b45309;
+      border: 1px solid rgba(245, 158, 11, .34);
+    }
+    html[data-theme="dark"] .fiber-signup-status-pill {
+      background: rgba(245, 158, 11, .18);
+      color: #fcd34d;
+      border-color: rgba(245, 158, 11, .38);
+    }
+    @media (max-width: 520px) {
+      .fiber-signup-card { padding: 24px 20px; border-radius: 22px; }
+      .fiber-signup-grid,
+      .fiber-signup-actions,
+      .fiber-signup-summary { grid-template-columns: 1fr; }
+    }
+    .fiber-qr-login-btn {
+      width: 100%;
+      min-height: 44px;
+      margin-top: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border-radius: 13px;
+      border: 1px solid var(--orbis-input-border);
+      background: var(--orbis-input-bg);
+      color: var(--orbis-ink);
+      font: 700 13px 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+      cursor: pointer;
+      transition: border-color .2s ease, background .2s ease, transform .15s ease;
+    }
+    .fiber-qr-login-btn:hover {
+      border-color: var(--orbis-accent);
+      background: var(--orbis-surface-soft);
+    }
+    .fiber-qr-frame {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: #ffffff !important;
+      padding: 14px;
+      border-radius: 16px;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+      margin: 0 auto;
+    }
+    .fiber-qr-frame svg {
+      display: block;
+      width: 210px;
+      height: 210px;
+    }
+    .fiber-maintenance-banner {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      background: rgba(245, 158, 11, 0.14);
+      color: #92400e;
+      font-size: 12px;
+      line-height: 1.45;
+      font-weight: 600;
+    }
+    .fiber-maintenance-banner svg {
+      flex-shrink: 0;
+      margin-top: 2px;
+      color: #d97706;
+    }
+    html[data-theme="dark"] .fiber-maintenance-banner {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(251, 191, 36, 0.42);
+      color: #fde68a;
+    }
+    html[data-theme="dark"] .fiber-maintenance-banner svg {
+      color: #fbbf24;
+    }
+    .fiber-maintenance-card {
+      border: 1px solid #e2e8f0;
+      background: #ffffff;
+      border-radius: 14px;
+      padding: 16px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .fiber-maintenance-card.is-active {
+      border-color: rgba(245, 158, 11, 0.55);
+      background: #fffbeb;
+    }
+    html[data-theme="dark"] .fiber-maintenance-card {
+      background: #0f172a;
+      border-color: #334155;
+    }
+    html[data-theme="dark"] .fiber-maintenance-card.is-active {
+      background: rgba(120, 53, 15, 0.24);
+      border-color: rgba(251, 191, 36, 0.45);
+    }
+    #app .fiber-admin-user-table tbody td[data-label="Location"] select {
+      width: 100%;
+      max-width: 100%;
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -2847,6 +3084,6 @@
   <script src="/output-path.js?v=2.4.6.0" defer></script>
   <script src="/calendar-utils.js?v=2.4.6.0" defer></script>
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
-  <script src="/app.js?v=2.4.6.11" defer></script>
+  <script src="/app.js?v=2.4.6.15" defer></script>
 </body>
 </html>
