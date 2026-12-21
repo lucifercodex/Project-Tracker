@@ -469,6 +469,13 @@
         marketFilterCity: 'All',
         marketTrendGranularity: 'monthly',
         guidelineGroupBy: 'none',
+        adminSubTab: 'users',
+        adminUserSearch: '',
+        adminRoleFilter: 'All',
+        adminLocationFilter: 'All',
+        adminAccessFilter: 'all',
+        selectedAdminUserIds: [],
+        tableDensity: getTableDensity(),
         mobileNavOpen: false
       };
     }
@@ -646,6 +653,13 @@
         marketFilterCity: viewSource.marketFilterCity || 'All',
         marketTrendGranularity: viewSource.marketTrendGranularity === 'weekly' ? 'weekly' : 'monthly',
         guidelineGroupBy: ['none','city','county','state'].includes(viewSource.guidelineGroupBy) ? viewSource.guidelineGroupBy : 'none',
+        adminSubTab: ['users','backups','audit'].includes(viewSource.adminSubTab) ? viewSource.adminSubTab : 'users',
+        adminUserSearch: typeof viewSource.adminUserSearch === 'string' ? viewSource.adminUserSearch : '',
+        adminRoleFilter: viewSource.adminRoleFilter || 'All',
+        adminLocationFilter: viewSource.adminLocationFilter || 'All',
+        adminAccessFilter: ['all','pending','revoked','active'].includes(viewSource.adminAccessFilter) ? viewSource.adminAccessFilter : 'all',
+        selectedAdminUserIds: Array.isArray(viewSource.selectedAdminUserIds) ? viewSource.selectedAdminUserIds : [],
+        tableDensity: getTableDensity(),
         mobileNavOpen: false
       };
       setMaintenanceMeta(serverState);
@@ -683,6 +697,7 @@
         marketFilterCity: state.marketFilterCity || 'All',
         marketTrendGranularity: state.marketTrendGranularity === 'weekly' ? 'weekly' : 'monthly',
         guidelineGroupBy: ['none','city','county','state'].includes(state.guidelineGroupBy) ? state.guidelineGroupBy : 'none',
+        adminSubTab: ['users','backups','audit'].includes(state.adminSubTab) ? state.adminSubTab : 'users',
         // While a refresh is restoring a saved position, keep the original value
         // until the browser has applied it; otherwise the first render would store 0.
         scrollY: pendingViewScrollRestore !== null
@@ -722,6 +737,7 @@
       state.marketFilterCity = typeof saved.marketFilterCity === 'string' ? saved.marketFilterCity : 'All';
       state.marketTrendGranularity = saved.marketTrendGranularity === 'weekly' ? 'weekly' : 'monthly';
       state.guidelineGroupBy = ['none','city','county','state'].includes(saved.guidelineGroupBy) ? saved.guidelineGroupBy : 'none';
+      state.adminSubTab = currentSessionUser.role === 'Admin' && ['users','backups','audit'].includes(saved.adminSubTab) ? saved.adminSubTab : 'users';
       pendingViewScrollRestore = Number.isFinite(Number(saved.scrollY)) ? Math.max(0, Number(saved.scrollY)) : 0;
       return true;
     }
@@ -910,11 +926,11 @@
       const rev = Number(state.revision || 0);
       const u = getCurrentUser();
       const base = `${rev}:${u ? u.id : ''}:${u ? u.avatar || '' : ''}`;
-      if (tabId === 'jobs') return `${base}:${canCreateJob}:${state.jobViewMode}:${state.jobListDisplayMode}:${state.selectedJobId || ''}:${state.jobSearchQuery}:${state.jobStatusFilter}:${state.jobAssigneeFilter}:${state.jobPriorityFilter}:${state.jobDueFilter}:${state.jobTaskCategoryFilter}:${state.showArchivedJobs}:${state.showArchivedTasks}:${state.searchQuery}:${state.statusFilter}:${state.categoryFilter}:${state.taskAssigneeFilter}:${state.taskPriorityFilter}:${state.taskDueFilter}:${JSON.stringify(state.jobListColumnPreferences || null)}`;
+      if (tabId === 'jobs') return `${base}:${canCreateJob}:${state.jobViewMode}:${state.jobListDisplayMode}:${state.selectedJobId || ''}:${state.jobSearchQuery}:${state.jobStatusFilter}:${state.jobAssigneeFilter}:${state.jobPriorityFilter}:${state.jobDueFilter}:${state.jobTaskCategoryFilter}:${state.showArchivedJobs}:${state.showArchivedTasks}:${state.searchQuery}:${state.statusFilter}:${state.categoryFilter}:${state.taskAssigneeFilter}:${state.taskPriorityFilter}:${state.taskDueFilter}:${JSON.stringify(state.jobListColumnPreferences || null)}:${getTableDensity()}`;
       if (tabId === 'todo') return `${base}:${state.todoFilter}:${state.todoSearchQuery}`;
       if (tabId === 'calendar') return `${base}:${state.calendarMonthKey}`;
       if (tabId === 'guidelines') return `${base}:${state.guidelineGroupBy}`;
-      if (tabId === 'admin') return `${base}:${canManageUsers}:${canManageShifts}`;
+      if (tabId === 'admin') return `${base}:${canManageUsers}:${canManageShifts}:${state.adminSubTab}:${state.adminUserSearch}:${state.adminRoleFilter}:${state.adminLocationFilter}:${state.adminAccessFilter}:${(state.selectedAdminUserIds || []).join(',')}:${getTableDensity()}`;
       return base;
     }
 
@@ -3774,7 +3790,26 @@
       updateChartTheme(selected);
       if (animate) window.setTimeout(() => document.documentElement.classList.remove('fiber-theme-transition'), 650);
     }
+    function getTableDensity() {
+      try {
+        return localStorage.getItem('fiberops-table-density') === 'compact' ? 'compact' : 'comfortable';
+      } catch (_) {
+        return 'comfortable';
+      }
+    }
+    function applyTableDensity(density = getTableDensity()) {
+      const selected = density === 'compact' ? 'compact' : 'comfortable';
+      document.documentElement.dataset.density = selected;
+      if (typeof state === 'object' && state) state.tableDensity = selected;
+      try { localStorage.setItem('fiberops-table-density', selected); } catch (_) {}
+      document.querySelectorAll('[data-set-density]').forEach(button => {
+        const active = button.dataset.setDensity === selected;
+        button.classList.toggle('is-active', active);
+        button.setAttribute('aria-pressed', String(active));
+      });
+    }
     applyTheme(getTheme(), false);
+    applyTableDensity(getTableDensity());
 
     function openSelfPasswordModal() {
       openModal(`<div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
@@ -4236,6 +4271,7 @@
           existingMain.innerHTML = mainMarkup;
         }
         if (window.lucide) lucide.createIcons({ nodes: [existingMain] });
+        applyTableDensity(getTableDensity());
         bindEvents();
         if (cacheableTab) {
           tabPanelCache.set(activeTab, { key: nextCacheKey, nodes: Array.from(existingMain.childNodes) });
@@ -4362,6 +4398,7 @@
       lastRenderedTab = state.activeTab;
 
       applyTheme(getTheme(), false);
+      applyTableDensity(getTableDensity());
       if (window.lucide) lucide.createIcons();
       bindEvents();
       const mountedMain = document.getElementById('fiber-main-content');
@@ -5092,6 +5129,7 @@ function openGuidelineForm(id = null) {
               <select id="job-list-priority-filter" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"><option value="All">All Job Priorities</option>${['Critical','High','Medium','Low','Normal'].map(value=>`<option value="${value}" ${state.jobPriorityFilter===value?'selected':''}>${value}</option>`).join('')}</select>
               <select id="job-list-due-filter" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"><option value="All">All Due Dates</option>${['Overdue','Today','Upcoming','No deadline'].map(value=>`<option value="${value}" ${state.jobDueFilter===value?'selected':''}>${value}</option>`).join('')}</select>
               <select id="job-list-category-filter" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"><option value="All">All Task Categories</option>${[...new Set((state.jobs||[]).flatMap(job=>(job.tasks||[]).map(task=>task.category)).filter(Boolean))].sort().map(value=>`<option value="${esc(value)}" ${state.jobTaskCategoryFilter===value?'selected':''}>${esc(value)}</option>`).join('')}</select>
+              ${listDisplayMode === 'list' ? `<div class="fiber-density-switch ml-auto inline-flex items-center rounded-lg border border-slate-200 p-0.5 text-[11px] font-semibold" role="group" aria-label="Table row density"><button type="button" data-set-density="comfortable" aria-pressed="${getTableDensity() === 'comfortable' ? 'true' : 'false'}" class="px-2.5 py-1 rounded-md ${getTableDensity() === 'comfortable' ? 'is-active' : ''}">Comfortable</button><button type="button" data-set-density="compact" aria-pressed="${getTableDensity() === 'compact' ? 'true' : 'false'}" class="px-2.5 py-1 rounded-md ${getTableDensity() === 'compact' ? 'is-active' : ''}">Compact</button></div>` : ''}
             </div>
 
             ${(() => {
@@ -5129,8 +5167,8 @@ function openGuidelineForm(id = null) {
               }
               const preferences = getJobListColumnPreferences();
               const visibleColumns = preferences.order.filter(id => preferences.visible.includes(id));
-              return `<div class="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-xs">
-                <table id="jobs-list-table" data-no-column-tools="true" class="w-full min-w-[980px] text-left text-xs">
+              return `<div class="bg-white rounded-xl border border-slate-200 max-h-[68vh] overflow-auto custom-scroll shadow-xs">
+                <table id="jobs-list-table" data-no-column-tools="true" class="fiber-sticky-table w-full min-w-[980px] text-left text-xs">
                   <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr>${visibleColumns.map(id => { const column = JOB_LIST_COLUMN_DEFS.find(item => item.id === id); return `<th data-job-column="${id}" class="px-4 py-3 whitespace-nowrap">${esc(column.label)}</th>`; }).join('')}</tr></thead>
                   <tbody class="divide-y divide-slate-100">
                     ${filteredJobs.length === 0 ? `<tr><td colspan="${visibleColumns.length}" class="px-4 py-8 text-center text-slate-500">No jobs match your filter.</td></tr>` : ''}
@@ -6110,8 +6148,8 @@ function openGuidelineForm(id = null) {
               <i data-lucide="download" class="w-3.5 h-3.5"></i> Export Activity CSV
             </button>
           </div>
-          <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-            <table class="w-full text-left text-xs">
+          <div class="bg-white rounded-xl border border-slate-200 max-h-[70vh] overflow-auto custom-scroll">
+            <table class="fiber-sticky-table w-full text-left text-xs">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
                 <tr>
                   <th class="px-4 py-3">Time</th>
@@ -6175,8 +6213,8 @@ function openGuidelineForm(id = null) {
             `).join('')}
           </div>
 
-          <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-            <table class="w-full text-left text-xs">
+          <div class="bg-white rounded-xl border border-slate-200 max-h-[70vh] overflow-auto custom-scroll">
+            <table class="fiber-sticky-table w-full text-left text-xs">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
                 <tr>
                   <th class="px-4 py-3">Date</th>
@@ -6688,196 +6726,424 @@ function openGuidelineForm(id = null) {
         </section>`;
     }
 
+    function buildAdminUserWorkloadMap() {
+      const map = new Map();
+      const today = isoDaysOffset(0);
+      for (const job of (state.jobs || [])) {
+        for (const task of (job.tasks || [])) {
+          if (!task.assignedTo || task.status === 'Completed' || task.archivedAt) continue;
+          let entry = map.get(task.assignedTo);
+          if (!entry) {
+            entry = { activeTasks: 0, overdueTasks: 0 };
+            map.set(task.assignedTo, entry);
+          }
+          entry.activeTasks += 1;
+          const due = task.dueDate || job.dueDate || '';
+          if (job.status !== 'Delivered' && /^\d{4}-\d{2}-\d{2}$/.test(due) && due < today) {
+            entry.overdueTasks += 1;
+          }
+        }
+      }
+      return map;
+    }
+
+    function openCreateUserModal() {
+      openModal(`
+        <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-5 sm:p-6 max-h-[92vh] overflow-y-auto">
+          <div class="flex items-start justify-between gap-3 mb-4">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0"><i data-lucide="user-plus" class="w-5 h-5"></i></div>
+              <div class="min-w-0">
+                <h3 class="text-base font-bold text-slate-900">Add New User</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Provision an employee account with a one-time temporary password.</p>
+              </div>
+            </div>
+            <button type="button" id="close-create-user-modal" aria-label="Close modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <form id="create-user-form" class="space-y-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">User Name *</label>
+              <input name="name" required minlength="2" maxlength="100" placeholder="e.g. Kiran Rao" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Employee ID *</label>
+                <input name="employeeId" required minlength="3" maxlength="40" placeholder="e.g. EMP-106" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Initials *</label>
+                <input name="initials" required maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" placeholder="e.g. KR or A.M" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm uppercase" />
+              </div>
+            </div>
+            <div class="rounded-lg border border-blue-100 bg-blue-50 p-3 text-[11px] text-blue-800">FiberOps generates a unique temporary password for this employee. Share it privately; the employee must replace it at first sign-in.</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
+                <select name="role" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                  <option value="User">User</option>
+                  <option value="Moderator">Moderator</option>
+                  <option value="Admin">Admin</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Location</label>
+                <select name="location" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                  ${locationOptionsMarkup('', 'Select location')}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Assigned Shift</label>
+              <select name="shift" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                ${Object.keys(SHIFTS).map(st => `<option value="${st}">${SHIFTS[st].name}</option>`).join('')}
+              </select>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2">
+              <button type="button" id="cancel-create-user" class="px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm">Add User Account</button>
+            </div>
+          </form>
+        </div>
+      `);
+      document.getElementById('close-create-user-modal')?.addEventListener('click', closeModal);
+      document.getElementById('cancel-create-user')?.addEventListener('click', closeModal);
+      const createUserForm = document.getElementById('create-user-form');
+      if (createUserForm) {
+        createUserForm.onsubmit = async e => {
+          e.preventDefault();
+          const submitBtn = createUserForm.querySelector('button[type="submit"]');
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Creating…';
+          }
+          const fd = new FormData(e.target);
+          const payload = {
+            name: String(fd.get('name')).trim(),
+            employeeId: String(fd.get('employeeId')).trim().toUpperCase(),
+            initials: String(fd.get('initials')).trim().toUpperCase(),
+            location: String(fd.get('location') || '').trim(),
+            role: fd.get('role'),
+            shift: fd.get('shift')
+          };
+          try {
+            const data = await apiRequest('/api/users', { method: 'POST', body: JSON.stringify(payload) });
+            applyServerState(data.state, true);
+            openModal(`
+              <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
+                <h3 class="text-lg font-bold text-slate-900 mb-2">Account Created</h3>
+                <p class="text-sm text-slate-600 mb-4">Share this one-time password privately with <strong>${esc(data.user.name)}</strong>. It will not be shown again.</p>
+                <div class="rounded-lg bg-slate-100 p-3 font-mono text-sm break-all select-all">${esc(data.temporaryPassword)}</div>
+                <div class="flex justify-end gap-2 mt-4"><button id="copy-temp-password" class="px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold">Copy Password</button><button id="close-temp-password" class="px-3 py-2 bg-blue-600 text-white rounded-lg text-xs font-semibold">Done</button></div>
+              </div>`);
+            document.getElementById('copy-temp-password').onclick = () => copyText(data.temporaryPassword);
+            document.getElementById('close-temp-password').onclick = () => { closeModal(); render(); };
+            showToast(`Created account for ${data.user.name}`);
+          } catch (error) {
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = 'Add User Account';
+            }
+            showToast(error.message, 'error');
+          }
+        };
+      }
+    }
+
     function renderAdminTab(canManageUsers, canManageShifts) {
       const currentU = getCurrentUser();
+      const allUsers = usersSortedByName();
+      const pendingCount = allUsers.filter(u => u.enabled === false && u.pendingApproval).length;
+      const revokedCount = allUsers.filter(u => u.enabled === false && !u.pendingApproval).length;
+      const activeCount = allUsers.filter(u => u.enabled !== false).length;
+      const activeSubTab = canManageUsers && ['users', 'backups', 'audit'].includes(state.adminSubTab) ? state.adminSubTab : 'users';
+      const searchVal = String(state.adminUserSearch || '').trim();
+      const searchNeedle = searchVal.toLowerCase();
+      const roleFilter = state.adminRoleFilter || 'All';
+      const locationFilter = state.adminLocationFilter || 'All';
+      const accessFilter = canManageUsers ? (state.adminAccessFilter || 'all') : 'all';
+      const density = getTableDensity();
+      const workloadMap = buildAdminUserWorkloadMap();
+
+      const filteredUsers = allUsers.filter(usr => {
+        if (searchNeedle) {
+          const haystack = `${usr.name || ''} ${usr.employeeId || ''} ${usr.initials || ''} ${usr.location || ''}`.toLowerCase();
+          if (!haystack.includes(searchNeedle)) return false;
+        }
+        if (roleFilter !== 'All' && usr.role !== roleFilter) return false;
+        if (locationFilter === 'Unassigned') {
+          if (String(usr.location || '').trim()) return false;
+        } else if (locationFilter !== 'All' && usr.location !== locationFilter) {
+          return false;
+        }
+        if (accessFilter === 'pending' && !(usr.enabled === false && usr.pendingApproval)) return false;
+        if (accessFilter === 'revoked' && !(usr.enabled === false && !usr.pendingApproval)) return false;
+        if (accessFilter === 'active' && usr.enabled === false) return false;
+        return true;
+      });
+
+      const validUserIds = new Set(allUsers.map(u => u.id));
+      state.selectedAdminUserIds = (state.selectedAdminUserIds || []).filter(id => validUserIds.has(id));
+      const selectedSet = new Set(state.selectedAdminUserIds);
+      const selectedFilteredCount = filteredUsers.filter(u => selectedSet.has(u.id)).length;
+      const allFilteredSelected = filteredUsers.length > 0 && selectedFilteredCount === filteredUsers.length;
+      const hasActiveFilters = Boolean(searchNeedle || roleFilter !== 'All' || locationFilter !== 'All' || accessFilter !== 'all');
+
       return `
         <div class="space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-lg font-bold text-slate-900">${canManageUsers ? 'Admin Panel — User Management & Shifts' : 'Moderator — Shift Assignments'}</h2>
-              <p class="text-xs text-slate-500">${canManageUsers ? 'Create user accounts, manage roles, assign shifts, or remove inactive accounts.' : 'Assign Morning, General, Evening, or Night shifts to team members.'}</p>
+              <p class="text-xs text-slate-500">${canManageUsers ? 'Create user accounts, manage roles, balance team workload, assign shifts, or manage workspace backups.' : 'Assign Morning, General, Evening, or Night shifts to team members.'}</p>
             </div>
-            <div class="flex items-center gap-2 text-xs">
-              ${(() => { const pendingCount = state.users.filter(u => u.enabled === false && u.pendingApproval).length; return pendingCount ? `<span class="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 font-bold text-amber-800 dark:text-amber-200">Pending Approval: ${pendingCount}</span>` : ''; })()}
-              <span class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700">Total Users: ${state.users.length}</span>
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              ${pendingCount ? `<button type="button" data-admin-access-filter="pending" class="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 font-bold text-amber-800 dark:text-amber-200 tabular-nums hover:bg-amber-100 transition">Pending Approval: ${pendingCount}</button>` : ''}
+              <span class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700 tabular-nums">Total Users: ${allUsers.length}</span>
+              <div class="fiber-density-switch inline-flex items-center rounded-lg border border-slate-200 p-0.5 text-[11px] font-semibold" role="group" aria-label="Table row density">
+                <button type="button" data-set-density="comfortable" aria-pressed="${density === 'comfortable' ? 'true' : 'false'}" class="px-2.5 py-1 rounded-md ${density === 'comfortable' ? 'is-active' : ''}">Comfortable</button>
+                <button type="button" data-set-density="compact" aria-pressed="${density === 'compact' ? 'true' : 'false'}" class="px-2.5 py-1 rounded-md ${density === 'compact' ? 'is-active' : ''}">Compact</button>
+              </div>
+              ${canManageUsers ? `<button type="button" id="open-add-user-modal" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"><i data-lucide="user-plus" class="w-4 h-4"></i><span>Add New User</span></button>` : ''}
             </div>
           </div>
 
           ${canManageUsers ? `
-            <div class="fiber-maintenance-card ${state.maintenanceMode ? 'is-active' : ''} shadow-xs">
-              <div class="space-y-1 min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <i data-lucide="${state.maintenanceMode ? 'alert-triangle' : 'shield-check'}" class="w-4 h-4 ${state.maintenanceMode ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}"></i>
-                  <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Maintenance Mode</h3>
-                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${state.maintenanceMode ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-800/60 dark:text-amber-100' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}">${state.maintenanceMode ? 'MAINTENANCE ON' : 'ONLINE'}</span>
-                </div>
-                <p class="text-xs text-slate-600 dark:text-slate-300">${state.maintenanceMode ? 'All non-Admin users are signed out and shown the full <strong>409 - Server maintenance is in the way.</strong> error page.' : 'Workspace sign-in is open to all active users. Enabling Maintenance Mode immediately signs out non-Admin users and shows the 409 Maintenance Error Page.'}</p>
-                ${state.maintenanceUpdatedAt ? `<p class="text-[11px] text-slate-500 dark:text-slate-400">Last updated by ${esc(state.maintenanceUpdatedBy || 'Admin')} · ${formatDT(state.maintenanceUpdatedAt)}</p>` : ''}
-              </div>
-              <button type="button" id="toggle-maintenance-btn" class="px-4 py-2 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-2 transition ${state.maintenanceMode ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-500 hover:bg-amber-600 text-slate-950'}">
-                <i data-lucide="${state.maintenanceMode ? 'power' : 'wrench'}" class="w-3.5 h-3.5"></i>
-                <span>${state.maintenanceMode ? 'Disable Maintenance Mode' : 'Enable Maintenance Mode'}</span>
+            <div class="fiber-admin-subtabs inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1" role="tablist" aria-label="Admin sections">
+              <button type="button" role="tab" aria-selected="${activeSubTab === 'users'}" data-admin-subtab="users" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition ${activeSubTab === 'users' ? 'is-active' : ''}">
+                <i data-lucide="users" class="w-3.5 h-3.5"></i><span>Users</span><span class="opacity-75 tabular-nums">(${allUsers.length})</span>
+              </button>
+              <button type="button" role="tab" aria-selected="${activeSubTab === 'backups'}" data-admin-subtab="backups" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition ${activeSubTab === 'backups' ? 'is-active' : ''}">
+                <i data-lucide="hard-drive-download" class="w-3.5 h-3.5"></i><span>Backups</span>
+              </button>
+              <button type="button" role="tab" aria-selected="${activeSubTab === 'audit'}" data-admin-subtab="audit" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition ${activeSubTab === 'audit' ? 'is-active' : ''}">
+                <i data-lucide="scroll-text" class="w-3.5 h-3.5"></i><span>Audit Logs</span><span class="opacity-75 tabular-nums">(${(state.adminAuditLogs || []).length})</span>
               </button>
             </div>
           ` : ''}
 
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <section class="${activeSubTab === 'users' ? 'space-y-4' : 'hidden space-y-4'}" aria-label="Users and shift assignments">
             ${canManageUsers ? `
-              <div class="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-5 h-fit shadow-xs">
-                <div class="flex items-center gap-2 mb-3">
-                  <i data-lucide="user-plus" class="w-4 h-4 text-blue-600"></i>
-                  <h3 class="text-sm font-bold text-slate-900">Add New User</h3>
+              <div class="fiber-maintenance-card ${state.maintenanceMode ? 'is-active' : ''} shadow-xs">
+                <div class="space-y-1 min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <i data-lucide="${state.maintenanceMode ? 'alert-triangle' : 'shield-check'}" class="w-4 h-4 ${state.maintenanceMode ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}"></i>
+                    <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Maintenance Mode</h3>
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${state.maintenanceMode ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-800/60 dark:text-amber-100' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}">${state.maintenanceMode ? 'MAINTENANCE ON' : 'ONLINE'}</span>
+                  </div>
+                  <p class="text-xs text-slate-600 dark:text-slate-300">${state.maintenanceMode ? 'All non-Admin users are signed out and shown the full <strong>409 - Server maintenance is in the way.</strong> error page.' : 'Workspace sign-in is open to all active users. Enabling Maintenance Mode immediately signs out non-Admin users and shows the 409 Maintenance Error Page.'}</p>
+                  ${state.maintenanceUpdatedAt ? `<p class="text-[11px] text-slate-500 dark:text-slate-400">Last updated by ${esc(state.maintenanceUpdatedBy || 'Admin')} · ${formatDT(state.maintenanceUpdatedAt)}</p>` : ''}
                 </div>
-                <form id="create-user-form" class="space-y-3">
-                  <div>
-                    <label class="block text-xs font-semibold text-slate-600 mb-1">User Name *</label>
-                    <input name="name" required placeholder="e.g. Kiran Rao" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-                  </div>
-                  <div class="grid grid-cols-2 gap-2">
-                    <div>
-                      <label class="block text-xs font-semibold text-slate-600 mb-1">Employee ID *</label>
-                      <input name="employeeId" required placeholder="e.g. EMP-106" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase" />
-                    </div>
-                    <div>
-                      <label class="block text-xs font-semibold text-slate-600 mb-1">Initials *</label>
-                      <input name="initials" required maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" placeholder="e.g. KR or A.M" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm uppercase" />
-                    </div>
-                  </div>
-                  <div class="rounded-lg border border-blue-100 bg-blue-50 p-3 text-[11px] text-blue-800">FiberOps generates a unique temporary password for this employee. Share it privately; the employee must replace it at first sign-in.</div>
-                  <div>
-                    <label class="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
-                    <select name="role" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                      <option value="User">User</option>
-                      <option value="Moderator">Moderator</option>
-                      <option value="Admin">Admin</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-xs font-semibold text-slate-600 mb-1">Location</label>
-                    <select name="location" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                      ${locationOptionsMarkup('', 'Select location')}
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-xs font-semibold text-slate-600 mb-1">Assigned Shift</label>
-                    <select name="shift" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                      ${Object.keys(SHIFTS).map(st => `<option value="${st}">${SHIFTS[st].name}</option>`).join('')}
-                    </select>
-                  </div>
-                  <button type="submit" class="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold">Add User Account</button>
-                </form>
+                <button type="button" id="toggle-maintenance-btn" class="px-4 py-2 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-2 transition ${state.maintenanceMode ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-500 hover:bg-amber-600 text-slate-950'}">
+                  <i data-lucide="${state.maintenanceMode ? 'power' : 'wrench'}" class="w-3.5 h-3.5"></i>
+                  <span>${state.maintenanceMode ? 'Disable Maintenance Mode' : 'Enable Maintenance Mode'}</span>
+                </button>
               </div>
             ` : ''}
 
-            <div class="fiber-admin-user-directory ${canManageUsers ? 'lg:col-span-8' : 'lg:col-span-12'} bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-xs">
-              <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-                <h3 class="text-sm font-bold text-slate-900">User Directory & Shift Assignments</h3>
-              </div>
-              <table class="fiber-admin-user-table w-full text-left text-xs">
-                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
-                  <tr>
-                    <th class="px-4 py-3">User Name</th>
-                    <th class="px-4 py-3">Employee ID</th>
-                    <th class="px-4 py-3">Initials</th>
-                    <th class="px-4 py-3">Location</th>
-                    <th class="px-4 py-3">Account Role</th>
-                    <th class="px-4 py-3">Shift</th>
-                    ${canManageUsers ? '<th class="px-4 py-3">Device</th>' : ''}
-                    ${canManageUsers ? '<th class="px-4 py-3">Login Access</th>' : ''}
-                    ${canManageUsers ? '<th class="px-4 py-3 text-right">Actions</th>' : ''}
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                  ${usersSortedByName().map(usr => `
-                    <tr class="hover:bg-slate-50">
-                      <td data-label="User Name" class="px-4 py-3 font-semibold text-slate-900"><span class="inline-flex items-center gap-2">${avatarMarkup(usr, 'w-8 h-8')}<span>${esc(usr.name)} ${usr.id === currentU.id ? '<span class="text-[10px] text-blue-600 font-bold">(You)</span>' : ''}</span></span></td>
-                      <td data-label="Employee ID" class="px-4 py-3 font-mono text-slate-700 font-semibold">${esc(usr.employeeId)}</td>
-                      <td data-label="Initials" class="px-4 py-3"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-bold">${esc(usr.initials)}</span></td>
-                      <td data-label="Location" class="px-4 py-3">
-                        <select data-assign-location="${usr.id}" ${!canManageUsers ? 'disabled' : ''} class="px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white">
-                          ${locationOptionsMarkup(usr.location || '', 'Select location')}
-                        </select>
-                      </td>
-                      <td data-label="Account Role" class="px-4 py-3">
-                        ${canManageUsers ? `
-                          <select data-change-role="${usr.id}" ${usr.id === currentU.id ? 'disabled' : ''} class="px-2 py-1 border border-slate-300 rounded-md text-xs bg-white font-semibold">
-                            <option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option>
-                            <option value="Moderator" ${usr.role === 'Moderator' ? 'selected' : ''}>Moderator</option>
-                            <option value="Admin" ${usr.role === 'Admin' ? 'selected' : ''}>Admin</option>
-                          </select>
-                        ` : `<span class="font-semibold">${esc(usr.role)}</span>`}
-                      </td>
-                      <td data-label="Shift" class="px-4 py-3">
-                        <select data-assign-shift="${usr.id}" ${!canManageShifts ? 'disabled' : ''} class="px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white">
-                          ${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}
-                        </select>
-                      </td>
-                      ${canManageUsers ? `<td data-label="Device" class="px-4 py-3 whitespace-nowrap">${usr.msAuthEnabled ? `<span class="px-2 py-1 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200 font-mono" title="Connected to Microsoft Authenticator">MS AUTH · ${esc(usr.boundDeviceLabel || 'LINKED')}</span>` : (usr.deviceBound ? `<span class="px-2 py-1 rounded-md text-[10px] font-bold bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200 font-mono" title="Bound device">BOUND · ${esc(usr.boundDeviceLabel || 'LINKED')}</span>` : '<span class="px-2 py-1 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">UNBOUND</span>')}</td>` : ''}
-                      ${canManageUsers ? `<td data-label="Login Access" class="px-4 py-3"><span class="px-2 py-1 rounded-md text-[10px] font-bold ${usr.enabled === false ? (usr.pendingApproval ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700') : 'bg-emerald-100 text-emerald-700'}">${usr.enabled === false ? (usr.pendingApproval ? 'PENDING APPROVAL' : 'REVOKED') : 'ACTIVE'}</span></td>` : ''}
-                      ${canManageUsers ? `
-                        <td data-label="Actions" class="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                          <button data-edit-user="${usr.id}" class="px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold">Edit</button>
-                          <button data-msauth-setup="${usr.id}" class="px-2.5 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold">${usr.msAuthEnabled ? 'Relink MS Auth' : 'MS Auth QR'}</button>
-                          ${usr.id !== currentU.id ? `<button data-toggle-login="${usr.id}" class="px-2.5 py-1 rounded-md ${usr.enabled === false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'} border text-xs font-semibold">${usr.enabled === false ? (usr.pendingApproval ? 'Approve & Restore' : 'Restore Login') : 'Revoke Login'}</button>` : ''}
-                          ${usr.deviceBound ? `<button data-reset-device="${usr.id}" class="px-2.5 py-1 rounded-md bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-xs font-semibold">Reset Device</button>` : ''}
-                          <button data-reset-pw="${usr.id}" ${usr.id === currentU.id ? 'disabled title="Use Change Password for your own account"' : ''} class="px-2.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold">Reset PW</button>
-                          ${usr.id !== currentU.id ? `
-                            <button data-delete-user="${usr.id}" class="px-2.5 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold">Remove</button>
-                          ` : ''}
-                        </td>
-                      ` : ''}
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-          ${canManageUsers ? `
-            <section class="fiber-data-panel fiber-admin-data-panel rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
-              <div><h3 class="fiber-admin-title text-base font-bold">Admin Data Management</h3><p class="fiber-admin-description text-xs mt-1">Separate, typed backups keep Project Data and User Data independent. Only Admins can download, restore or clean these records.</p></div>
-              <div class="fiber-full-backup-toolbar" aria-label="Full workspace backup actions">
-                <div class="fiber-full-backup-copy"><span class="fiber-full-backup-kicker">Complete workspace</span><strong>Full Backup &amp; Recovery</strong><span>Download or restore the entire FiberOps workspace, including project and user records.</span></div>
-                <div class="fiber-full-backup-actions">
-                  <button id="admin-download-backup" type="button" class="fiber-full-action fiber-full-action-primary"><i data-lucide="download" class="w-4 h-4"></i><span>Download Full Backup</span></button>
-                  <button id="admin-download-safety-backup" type="button" class="fiber-full-action fiber-full-action-secondary"><i data-lucide="shield-check" class="w-4 h-4"></i><span>Download Safety Copy</span></button>
-                  <button id="admin-restore-trigger" type="button" class="fiber-full-action fiber-full-action-secondary"><i data-lucide="upload" class="w-4 h-4"></i><span>Restore Full Workspace</span></button>
-                  <input id="admin-restore-file" type="file" accept="application/json,.json" class="hidden" />
+            <div class="fiber-admin-user-directory lg:col-span-12 bg-white rounded-xl border border-slate-200 shadow-xs">
+              <div class="px-4 sm:px-5 py-3.5 border-b border-slate-200 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h3 class="text-sm font-bold text-slate-900">User Directory &amp; Shift Assignments</h3>
+                  <span class="text-[11px] text-slate-500 tabular-nums">Showing <strong>${filteredUsers.length}</strong> of <strong>${allUsers.length}</strong> user${allUsers.length === 1 ? '' : 's'}</span>
                 </div>
-              </div>
-              <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                <section class="fiber-admin-typed-card fiber-admin-project-card rounded-xl p-4 space-y-3">
-                  <div><h4 class="fiber-admin-card-title text-sm font-bold">Project Data</h4><p class="fiber-admin-card-description text-xs mt-1">Jobs, 48 task sets, assignments, output paths, forecast plans and project activity history. Cleaning removes jobs and forecasts but retains the live append-only audit history.</p></div>
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <button id="download-project-data" type="button" class="px-3 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Download</button>
-                    <button id="restore-project-data" type="button" class="px-3 py-2.5 rounded-lg border border-amber-400 dark:border-amber-700 text-amber-950 dark:text-amber-200 text-xs font-bold hover:bg-amber-100 dark:hover:bg-amber-900/40"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button>
-                    <input id="restore-project-data-file" type="file" accept="application/json,.json" class="hidden" />
-                    <button id="cleanup-project-data" type="button" class="px-3 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean</button>
+
+                <div class="flex flex-wrap items-center gap-2">
+                  <div class="relative flex-1 min-w-[210px] max-w-sm">
+                    <i data-lucide="search" class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                    <input id="admin-user-search" type="search" autocomplete="off" spellcheck="false" value="${esc(state.adminUserSearch || '')}" placeholder="Search name, Employee ID, or initials…" class="w-full pl-8 pr-8 py-1.5 border border-slate-300 rounded-lg text-xs" />
+                    ${searchVal ? `<button type="button" id="admin-user-search-clear" aria-label="Clear search" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>` : ''}
                   </div>
-                </section>
-                <section class="fiber-admin-typed-card fiber-admin-user-card rounded-xl p-4 space-y-3">
-                  <div><h4 class="fiber-admin-card-title text-sm font-bold">User Data</h4><p class="fiber-admin-card-description text-xs mt-1">Current employee accounts, password hashes and salts, roles, shifts and attendance history. Session tokens are never included. Restore keeps the current signed-in Admin session and clears assignments for users absent from the backup.</p></div>
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <button id="download-user-data" type="button" class="px-3 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Download</button>
-                    <button id="restore-user-data" type="button" class="px-3 py-2.5 rounded-lg border border-sky-400 dark:border-sky-700 text-sky-950 dark:text-sky-200 text-xs font-bold hover:bg-sky-100 dark:hover:bg-sky-900/40"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button>
-                    <input id="restore-user-data-file" type="file" accept="application/json,.json" class="hidden" />
-                    <button id="cleanup-user-data" type="button" class="px-3 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean</button>
+                  <select id="admin-role-filter" aria-label="Filter by role" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+                    <option value="All" ${roleFilter === 'All' ? 'selected' : ''}>All Roles</option>
+                    <option value="Admin" ${roleFilter === 'Admin' ? 'selected' : ''}>Admin</option>
+                    <option value="Moderator" ${roleFilter === 'Moderator' ? 'selected' : ''}>Moderator</option>
+                    <option value="User" ${roleFilter === 'User' ? 'selected' : ''}>User</option>
+                  </select>
+                  <select id="admin-location-filter" aria-label="Filter by location" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+                    <option value="All" ${locationFilter === 'All' ? 'selected' : ''}>All Locations</option>
+                    ${OFFICE_LOCATIONS.map(loc => `<option value="${esc(loc)}" ${locationFilter === loc ? 'selected' : ''}>${esc(loc)}</option>`).join('')}
+                    <option value="Unassigned" ${locationFilter === 'Unassigned' ? 'selected' : ''}>Unassigned</option>
+                  </select>
+                  ${hasActiveFilters ? `<button type="button" id="admin-reset-filters" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50">Reset filters</button>` : ''}
+                </div>
+
+                ${canManageUsers ? `
+                  <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick user access filters">
+                    <button type="button" data-admin-access-filter="all" class="fiber-quick-pill ${accessFilter === 'all' ? 'is-active' : ''}">All <span class="tabular-nums opacity-75">(${allUsers.length})</span></button>
+                    <button type="button" data-admin-access-filter="pending" class="fiber-quick-pill ${accessFilter === 'pending' ? 'is-active is-amber' : ''}">Pending Approvals <span class="tabular-nums opacity-75">(${pendingCount})</span></button>
+                    <button type="button" data-admin-access-filter="revoked" class="fiber-quick-pill ${accessFilter === 'revoked' ? 'is-active is-rose' : ''}">Revoked <span class="tabular-nums opacity-75">(${revokedCount})</span></button>
+                    <button type="button" data-admin-access-filter="active" class="fiber-quick-pill ${accessFilter === 'active' ? 'is-active is-emerald' : ''}">Active <span class="tabular-nums opacity-75">(${activeCount})</span></button>
                   </div>
-                </section>
+                ` : ''}
+
+                ${state.selectedAdminUserIds.length ? `
+                  <div id="admin-bulk-bar" class="fiber-bulk-toolbar flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs">
+                    <div class="flex items-center gap-2 font-semibold text-blue-900 dark:text-blue-200">
+                      <span class="px-2 py-0.5 rounded-md bg-blue-600 text-white font-bold tabular-nums">${state.selectedAdminUserIds.length}</span>
+                      <span>selected</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      ${canManageShifts ? `
+                        <select id="admin-bulk-shift" aria-label="Bulk assign shift" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+                          <option value="">Assign Shift…</option>
+                          ${Object.entries(SHIFTS).map(([key, info]) => `<option value="${key}">${info.name}</option>`).join('')}
+                        </select>
+                      ` : ''}
+                      ${canManageUsers ? `
+                        <select id="admin-bulk-location" aria-label="Bulk assign location" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+                          <option value="__unchanged__">Assign Location…</option>
+                          ${locationOptionsMarkup('', '')}
+                          <option value="">Clear location</option>
+                        </select>
+                      ` : ''}
+                      <button type="button" id="admin-bulk-apply" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold">Apply</button>
+                      <button type="button" id="admin-bulk-clear" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold">Clear</button>
+                    </div>
+                  </div>
+                ` : ''}
               </div>
-              <p class="fiber-admin-footnote text-[11px]">Project and User backups are separate. Each section Restore accepts its matching typed backup or the corresponding section from a full-workspace/safety backup. Full Workspace Restore replaces all workspace records. Every restore and clean operation creates an automatic private safety copy before changing data. Treat User Data backup files as confidential because they contain password hashes and salts.</p>
-            </section>
-            <section class="fiber-admin-maintenance rounded-2xl border border-amber-200 bg-amber-50/60 p-5 sm:p-6 space-y-4">
-              <div><h3 class="text-base font-bold text-slate-900">Activity Log Maintenance</h3><p class="text-xs text-slate-600 mt-1">Remove all activity records or retain records from a selected date onward. A protected Admin audit entry and a full safety copy are created before cleanup.</p></div>
-              <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                <div class="rounded-xl border border-rose-200 bg-white p-4 space-y-2"><div class="text-xs font-bold text-rose-700 uppercase tracking-wide">Clear All Activity Logs</div><p class="text-xs text-slate-600">Remove every Activity Log record. The separate protected Admin audit trail remains.</p><button id="admin-clear-all-activity" type="button" class="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Clear All Activity Logs</button></div>
-                <div class="rounded-xl border border-amber-200 bg-white p-4 space-y-2"><div class="text-xs font-bold text-amber-800 uppercase tracking-wide">Clear Logs Older Than</div><p class="text-xs text-slate-600">Remove records dated before the selected date. Records on or after that date are retained.</p><div class="flex flex-wrap gap-2"><input id="admin-activity-before-date" type="date" class="min-w-[160px] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"><button id="admin-clear-old-activity" type="button" class="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">Clear Older Logs</button></div></div>
+
+              <div class="max-h-[68vh] overflow-auto custom-scroll rounded-b-xl">
+                <table class="fiber-admin-user-table fiber-sticky-table w-full text-left text-xs" data-no-column-tools="true">
+                  <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
+                    <tr>
+                      <th data-no-sort="true" class="w-10 px-3 py-3 text-center">
+                        <input id="admin-select-all-users" type="checkbox" aria-label="Select all visible users" ${allFilteredSelected ? 'checked' : ''} class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer" />
+                      </th>
+                      <th class="px-4 py-3">User Name</th>
+                      <th class="px-4 py-3">Employee ID</th>
+                      <th class="px-4 py-3">Initials</th>
+                      <th class="px-4 py-3">Location</th>
+                      <th class="px-4 py-3">Account Role</th>
+                      <th class="px-4 py-3">Shift</th>
+                      <th class="px-4 py-3">Active Tasks</th>
+                      ${canManageUsers ? '<th class="px-4 py-3">Device</th>' : ''}
+                      ${canManageUsers ? '<th class="px-4 py-3">Login Access</th>' : ''}
+                      ${canManageUsers ? '<th data-no-sort="true" class="px-4 py-3 text-right">Actions</th>' : ''}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${filteredUsers.length === 0 ? `
+                      <tr>
+                        <td colspan="${canManageUsers ? 11 : 8}" class="px-4 py-10 text-center text-slate-500">
+                          No users match the current search or filters.
+                        </td>
+                      </tr>
+                    ` : filteredUsers.map(usr => {
+                      const workload = workloadMap.get(usr.id) || { activeTasks: 0, overdueTasks: 0 };
+                      const isSelected = selectedSet.has(usr.id);
+                      return `
+                        <tr class="hover:bg-slate-50 ${isSelected ? 'bg-blue-50/50 dark:bg-blue-950/25' : ''}">
+                          <td data-label="Select" class="px-3 py-3 text-center">
+                            <input type="checkbox" data-select-admin-user="${usr.id}" aria-label="Select ${esc(usr.name)}" ${isSelected ? 'checked' : ''} class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer" />
+                          </td>
+                          <td data-label="User Name" class="px-4 py-3 font-semibold text-slate-900"><span class="inline-flex items-center gap-2">${avatarMarkup(usr, 'w-8 h-8')}<span>${esc(usr.name)} ${usr.id === currentU.id ? '<span class="text-[10px] text-blue-600 font-bold">(You)</span>' : ''}</span></span></td>
+                          <td data-label="Employee ID" class="px-4 py-3 font-mono text-slate-700 font-semibold">${esc(usr.employeeId)}</td>
+                          <td data-label="Initials" class="px-4 py-3"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-bold">${esc(usr.initials)}</span></td>
+                          <td data-label="Location" class="px-4 py-3">
+                            <select data-assign-location="${usr.id}" ${!canManageUsers ? 'disabled' : ''} class="px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white">
+                              ${locationOptionsMarkup(usr.location || '', 'Select location')}
+                            </select>
+                          </td>
+                          <td data-label="Account Role" class="px-4 py-3">
+                            ${canManageUsers ? `
+                              <select data-change-role="${usr.id}" ${usr.id === currentU.id ? 'disabled' : ''} class="px-2 py-1 border border-slate-300 rounded-md text-xs bg-white font-semibold">
+                                <option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option>
+                                <option value="Moderator" ${usr.role === 'Moderator' ? 'selected' : ''}>Moderator</option>
+                                <option value="Admin" ${usr.role === 'Admin' ? 'selected' : ''}>Admin</option>
+                              </select>
+                            ` : `<span class="font-semibold">${esc(usr.role)}</span>`}
+                          </td>
+                          <td data-label="Shift" class="px-4 py-3">
+                            <select data-assign-shift="${usr.id}" ${!canManageShifts ? 'disabled' : ''} class="px-2.5 py-1 border border-slate-300 rounded-md text-xs bg-white">
+                              ${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}
+                            </select>
+                          </td>
+                          <td data-label="Active Tasks" class="px-4 py-3 whitespace-nowrap tabular-nums">
+                            ${workload.activeTasks > 0 ? `
+                              <div class="inline-flex items-center gap-1.5">
+                                <span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold">${workload.activeTasks} active</span>
+                                ${workload.overdueTasks > 0 ? `<span class="text-[11px] font-semibold text-rose-600">${workload.overdueTasks} overdue</span>` : ''}
+                              </div>
+                            ` : '<span class="text-slate-400">0 active</span>'}
+                          </td>
+                          ${canManageUsers ? `<td data-label="Device" class="px-4 py-3 whitespace-nowrap">${usr.msAuthEnabled ? `<span class="px-2 py-1 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200 font-mono" title="Connected to Microsoft Authenticator">MS AUTH · ${esc(usr.boundDeviceLabel || 'LINKED')}</span>` : (usr.deviceBound ? `<span class="px-2 py-1 rounded-md text-[10px] font-bold bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200 font-mono" title="Bound device">BOUND · ${esc(usr.boundDeviceLabel || 'LINKED')}</span>` : '<span class="px-2 py-1 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">UNBOUND</span>')}</td>` : ''}
+                          ${canManageUsers ? `<td data-label="Login Access" class="px-4 py-3"><span class="px-2 py-1 rounded-md text-[10px] font-bold ${usr.enabled === false ? (usr.pendingApproval ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700') : 'bg-emerald-100 text-emerald-700'}">${usr.enabled === false ? (usr.pendingApproval ? 'PENDING APPROVAL' : 'REVOKED') : 'ACTIVE'}</span></td>` : ''}
+                          ${canManageUsers ? `
+                            <td data-label="Actions" class="px-4 py-3 text-right whitespace-nowrap">
+                              <div class="relative inline-flex items-center justify-end gap-1.5">
+                                <button type="button" data-edit-user="${usr.id}" class="px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold">Edit</button>
+                                <button type="button" data-admin-menu-toggle="${usr.id}" aria-haspopup="menu" aria-expanded="false" aria-label="More actions for ${esc(usr.name)}" class="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center justify-center"><i data-lucide="more-horizontal" class="w-4 h-4"></i></button>
+                                <div data-admin-menu="${usr.id}" role="menu" class="fiber-row-actions-menu hidden">
+                                  <button type="button" role="menuitem" data-msauth-setup="${usr.id}" class="fiber-row-menu-item"><i data-lucide="qr-code" class="w-3.5 h-3.5 text-emerald-600"></i><span>${usr.msAuthEnabled ? 'Relink MS Auth' : 'MS Auth QR'}</span></button>
+                                  ${usr.id !== currentU.id ? `<button type="button" role="menuitem" data-toggle-login="${usr.id}" class="fiber-row-menu-item"><i data-lucide="${usr.enabled === false ? 'user-check' : 'user-x'}" class="w-3.5 h-3.5 ${usr.enabled === false ? 'text-emerald-600' : 'text-amber-600'}"></i><span>${usr.enabled === false ? (usr.pendingApproval ? 'Approve & Restore' : 'Restore Login') : 'Revoke Login'}</span></button>` : ''}
+                                  ${usr.deviceBound ? `<button type="button" role="menuitem" data-reset-device="${usr.id}" class="fiber-row-menu-item"><i data-lucide="smartphone" class="w-3.5 h-3.5 text-sky-600"></i><span>Reset Device</span></button>` : ''}
+                                  <button type="button" role="menuitem" data-reset-pw="${usr.id}" ${usr.id === currentU.id ? 'disabled title="Use Change Password for your own account"' : ''} class="fiber-row-menu-item"><i data-lucide="key-round" class="w-3.5 h-3.5 text-amber-600"></i><span>Reset PW</span></button>
+                                  ${usr.id !== currentU.id ? `<div class="fiber-row-menu-divider"></div><button type="button" role="menuitem" data-delete-user="${usr.id}" class="fiber-row-menu-item is-danger"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i><span>Remove User</span></button>` : ''}
+                                </div>
+                              </div>
+                            </td>
+                          ` : ''}
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
               </div>
-              <p class="text-[11px] text-slate-600">Current Activity Log records: <strong>${(state.activityLogs || []).length}</strong></p>
+            </div>
+          </section>
+
+          ${canManageUsers ? `
+            <section class="${activeSubTab === 'backups' ? 'space-y-5' : 'hidden space-y-5'}" aria-label="Workspace backups and data recovery">
+              <section class="fiber-data-panel fiber-admin-data-panel rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+                <div><h3 class="fiber-admin-title text-base font-bold">Admin Data Management</h3><p class="fiber-admin-description text-xs mt-1">Separate, typed backups keep Project Data and User Data independent. Only Admins can download, restore or clean these records.</p></div>
+                <div class="fiber-full-backup-toolbar" aria-label="Full workspace backup actions">
+                  <div class="fiber-full-backup-copy"><span class="fiber-full-backup-kicker">Complete workspace</span><strong>Full Backup &amp; Recovery</strong><span>Download or restore the entire FiberOps workspace, including project and user records.</span></div>
+                  <div class="fiber-full-backup-actions">
+                    <button id="admin-download-backup" type="button" class="fiber-full-action fiber-full-action-primary"><i data-lucide="download" class="w-4 h-4"></i><span>Download Full Backup</span></button>
+                    <button id="admin-download-safety-backup" type="button" class="fiber-full-action fiber-full-action-secondary"><i data-lucide="shield-check" class="w-4 h-4"></i><span>Download Safety Copy</span></button>
+                    <button id="admin-restore-trigger" type="button" class="fiber-full-action fiber-full-action-secondary"><i data-lucide="upload" class="w-4 h-4"></i><span>Restore Full Workspace</span></button>
+                    <input id="admin-restore-file" type="file" accept="application/json,.json" class="hidden" />
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  <section class="fiber-admin-typed-card fiber-admin-project-card rounded-xl p-4 space-y-3">
+                    <div><h4 class="fiber-admin-card-title text-sm font-bold">Project Data</h4><p class="fiber-admin-card-description text-xs mt-1">Jobs, 48 task sets, assignments, output paths, forecast plans and project activity history. Cleaning removes jobs and forecasts but retains the live append-only audit history.</p></div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button id="download-project-data" type="button" class="px-3 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Download</button>
+                      <button id="restore-project-data" type="button" class="px-3 py-2.5 rounded-lg border border-amber-400 dark:border-amber-700 text-amber-950 dark:text-amber-200 text-xs font-bold hover:bg-amber-100 dark:hover:bg-amber-900/40"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button>
+                      <input id="restore-project-data-file" type="file" accept="application/json,.json" class="hidden" />
+                      <button id="cleanup-project-data" type="button" class="px-3 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean</button>
+                    </div>
+                  </section>
+                  <section class="fiber-admin-typed-card fiber-admin-user-card rounded-xl p-4 space-y-3">
+                    <div><h4 class="fiber-admin-card-title text-sm font-bold">User Data</h4><p class="fiber-admin-card-description text-xs mt-1">Current employee accounts, password hashes and salts, roles, shifts and attendance history. Session tokens are never included. Restore keeps the current signed-in Admin session and clears assignments for users absent from the backup.</p></div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button id="download-user-data" type="button" class="px-3 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Download</button>
+                      <button id="restore-user-data" type="button" class="px-3 py-2.5 rounded-lg border border-sky-400 dark:border-sky-700 text-sky-950 dark:text-sky-200 text-xs font-bold hover:bg-sky-100 dark:hover:bg-sky-900/40"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button>
+                      <input id="restore-user-data-file" type="file" accept="application/json,.json" class="hidden" />
+                      <button id="cleanup-user-data" type="button" class="px-3 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean</button>
+                    </div>
+                  </section>
+                </div>
+                <p class="fiber-admin-footnote text-[11px]">Project and User backups are separate. Each section Restore accepts its matching typed backup or the corresponding section from a full-workspace/safety backup. Full Workspace Restore replaces all workspace records. Every restore and clean operation creates an automatic private safety copy before changing data. Treat User Data backup files as confidential because they contain password hashes and salts.</p>
+              </section>
             </section>
-            <section class="fiber-admin-audit rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-3">
-              <div><h3 class="text-base font-bold text-slate-900">Protected Admin Audit Trail</h3><p class="text-xs text-slate-500 mt-1">Separate from the employee Activity Log. Activity Log cleanup does not erase these administrative records.</p></div>
-              <div class="overflow-x-auto"><table class="fiber-admin-audit-table w-full text-left text-xs"><thead class="bg-slate-50 text-slate-500 uppercase"><tr><th class="px-3 py-2">Date</th><th class="px-3 py-2">Administrator</th><th class="px-3 py-2">Action</th><th class="px-3 py-2">Details</th></tr></thead><tbody class="divide-y divide-slate-100">${(state.adminAuditLogs || []).slice(0,100).map(entry => `<tr><td class="px-3 py-2 whitespace-nowrap text-slate-500">${formatDT(entry.timestamp)}</td><td class="px-3 py-2 font-semibold text-slate-700">${esc(entry.adminName || 'Admin')}</td><td class="px-3 py-2 font-semibold text-slate-800">${esc(entry.action || '')}</td><td class="px-3 py-2 text-slate-600">${esc(entry.details || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="px-3 py-5 text-center text-slate-400">No protected Admin actions recorded yet.</td></tr>'}</tbody></table></div>
-            </section>` : ''}
+
+            <section class="${activeSubTab === 'audit' ? 'space-y-5' : 'hidden space-y-5'}" aria-label="Activity maintenance and protected audit logs">
+              <section class="fiber-admin-maintenance rounded-2xl border border-amber-200 bg-amber-50/60 p-5 sm:p-6 space-y-4">
+                <div><h3 class="text-base font-bold text-slate-900">Activity Log Maintenance</h3><p class="text-xs text-slate-600 mt-1">Remove all activity records or retain records from a selected date onward. A protected Admin audit entry and a full safety copy are created before cleanup.</p></div>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  <div class="rounded-xl border border-rose-200 bg-white p-4 space-y-2"><div class="text-xs font-bold text-rose-700 uppercase tracking-wide">Clear All Activity Logs</div><p class="text-xs text-slate-600">Remove every Activity Log record. The separate protected Admin audit trail remains.</p><button id="admin-clear-all-activity" type="button" class="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Clear All Activity Logs</button></div>
+                  <div class="rounded-xl border border-amber-200 bg-white p-4 space-y-2"><div class="text-xs font-bold text-amber-800 uppercase tracking-wide">Clear Logs Older Than</div><p class="text-xs text-slate-600">Remove records dated before the selected date. Records on or after that date are retained.</p><div class="flex flex-wrap gap-2"><input id="admin-activity-before-date" type="date" class="min-w-[160px] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"><button id="admin-clear-old-activity" type="button" class="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">Clear Older Logs</button></div></div>
+                </div>
+                <p class="text-[11px] text-slate-600">Current Activity Log records: <strong class="tabular-nums">${(state.activityLogs || []).length}</strong></p>
+              </section>
+              <section class="fiber-admin-audit rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-3">
+                <div><h3 class="text-base font-bold text-slate-900">Protected Admin Audit Trail</h3><p class="text-xs text-slate-500 mt-1">Separate from the employee Activity Log. Activity Log cleanup does not erase these administrative records.</p></div>
+                <div class="max-h-[58vh] overflow-auto custom-scroll rounded-lg border border-slate-100"><table class="fiber-admin-audit-table fiber-sticky-table w-full text-left text-xs" data-no-column-tools="true"><thead class="bg-slate-50 text-slate-500 uppercase"><tr><th class="px-3 py-2">Date</th><th class="px-3 py-2">Administrator</th><th class="px-3 py-2">Action</th><th class="px-3 py-2">Details</th></tr></thead><tbody class="divide-y divide-slate-100">${(state.adminAuditLogs || []).slice(0,100).map(entry => `<tr><td class="px-3 py-2 whitespace-nowrap text-slate-500">${formatDT(entry.timestamp)}</td><td class="px-3 py-2 font-semibold text-slate-700">${esc(entry.adminName || 'Admin')}</td><td class="px-3 py-2 font-semibold text-slate-800">${esc(entry.action || '')}</td><td class="px-3 py-2 text-slate-600">${esc(entry.details || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="px-3 py-5 text-center text-slate-400">No protected Admin actions recorded yet.</td></tr>'}</tbody></table></div>
+              </section>
+            </section>
+          ` : ''}
         </div>
       `;
     }
@@ -6888,6 +7154,7 @@ function openGuidelineForm(id = null) {
         table.dataset.fiberTableReady = 'true';
         const headers = [...table.querySelectorAll('thead th')];
         headers.forEach((header, columnIndex) => {
+          if (header.dataset.noSort === 'true') return;
           header.classList.add('fiber-sortable-header');
           header.setAttribute('tabindex', '0');
           header.setAttribute('aria-label', `${header.textContent.trim()}. Activate to sort.`);
@@ -7693,32 +7960,136 @@ function openGuidelineForm(id = null) {
         };
       });
 
-      const createUserForm = document.getElementById('create-user-form');
-      if (createUserForm) {
-        createUserForm.onsubmit = async e => {
-          e.preventDefault();
-          const fd = new FormData(e.target);
-          const payload = {
-            name: String(fd.get('name')).trim(), employeeId: String(fd.get('employeeId')).trim().toUpperCase(),
-            initials: String(fd.get('initials')).trim().toUpperCase(), location: String(fd.get('location') || '').trim(),
-            role: fd.get('role'), shift: fd.get('shift')
-          };
-          try {
-            const data = await apiRequest('/api/users', { method: 'POST', body: JSON.stringify(payload) });
-            applyServerState(data.state, true);
-            openModal(`
-              <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
-                <h3 class="text-lg font-bold text-slate-900 mb-2">Account Created</h3>
-                <p class="text-sm text-slate-600 mb-4">Share this one-time password privately with <strong>${esc(data.user.name)}</strong>. It will not be shown again.</p>
-                <div class="rounded-lg bg-slate-100 p-3 font-mono text-sm break-all select-all">${esc(data.temporaryPassword)}</div>
-                <div class="flex justify-end gap-2 mt-4"><button id="copy-temp-password" class="px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold">Copy Password</button><button id="close-temp-password" class="px-3 py-2 bg-blue-600 text-white rounded-lg text-xs font-semibold">Done</button></div>
-              </div>`);
-            document.getElementById('copy-temp-password').onclick = () => copyText(data.temporaryPassword);
-            document.getElementById('close-temp-password').onclick = () => { closeModal(); render(); };
-            showToast(`Created account for ${data.user.name}`);
-          } catch (error) { showToast(error.message, 'error'); }
+      document.getElementById('open-add-user-modal')?.addEventListener('click', openCreateUserModal);
+
+      document.querySelectorAll('[data-set-density]').forEach(button => {
+        button.onclick = () => {
+          applyTableDensity(button.dataset.setDensity);
+          render();
+        };
+      });
+
+      document.querySelectorAll('[data-admin-subtab]').forEach(button => {
+        button.onclick = () => {
+          state.adminSubTab = button.dataset.adminSubtab;
+          persistViewState();
+          render();
+        };
+      });
+
+      const adminSearchInput = document.getElementById('admin-user-search');
+      if (adminSearchInput) {
+        adminSearchInput.oninput = event => {
+          state.adminUserSearch = event.target.value;
+          renderKeepingInputFocus('admin-user-search', event.currentTarget);
         };
       }
+      document.getElementById('admin-user-search-clear')?.addEventListener('click', () => {
+        state.adminUserSearch = '';
+        render();
+      });
+      document.getElementById('admin-role-filter')?.addEventListener('change', event => {
+        state.adminRoleFilter = event.target.value;
+        render();
+      });
+      document.getElementById('admin-location-filter')?.addEventListener('change', event => {
+        state.adminLocationFilter = event.target.value;
+        render();
+      });
+      document.getElementById('admin-reset-filters')?.addEventListener('click', () => {
+        state.adminUserSearch = '';
+        state.adminRoleFilter = 'All';
+        state.adminLocationFilter = 'All';
+        state.adminAccessFilter = 'all';
+        render();
+      });
+      document.querySelectorAll('[data-admin-access-filter]').forEach(button => {
+        button.onclick = () => {
+          const next = button.dataset.adminAccessFilter;
+          state.adminAccessFilter = state.adminAccessFilter === next && next !== 'all' ? 'all' : next;
+          state.adminSubTab = 'users';
+          render();
+        };
+      });
+
+      const closeAllAdminMenus = () => {
+        document.querySelectorAll('[data-admin-menu]').forEach(menu => menu.classList.add('hidden'));
+        document.querySelectorAll('[data-admin-menu-toggle]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+      };
+      document.querySelectorAll('[data-admin-menu-toggle]').forEach(button => {
+        button.onclick = event => {
+          event.stopPropagation();
+          const menuId = button.dataset.adminMenuToggle;
+          const menu = document.querySelector(`[data-admin-menu="${CSS.escape(menuId)}"]`);
+          const wasHidden = menu ? menu.classList.contains('hidden') : true;
+          closeAllAdminMenus();
+          if (menu && wasHidden) {
+            menu.classList.remove('hidden');
+            const rect = button.getBoundingClientRect();
+            const menuHeight = menu.offsetHeight || 190;
+            const menuWidth = menu.offsetWidth || 184;
+            const openUp = rect.bottom + menuHeight + 8 > window.innerHeight && rect.top > menuHeight + 8;
+            menu.style.position = 'fixed';
+            menu.style.top = `${Math.round(openUp ? Math.max(8, rect.top - menuHeight - 4) : Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 4))}px`;
+            menu.style.left = `${Math.round(Math.min(window.innerWidth - menuWidth - 8, Math.max(8, rect.right - menuWidth)))}px`;
+            menu.style.right = 'auto';
+            button.setAttribute('aria-expanded', 'true');
+          }
+        };
+      });
+
+      document.getElementById('admin-select-all-users')?.addEventListener('change', event => {
+        const visibleIds = [...document.querySelectorAll('[data-select-admin-user]')].map(cb => cb.dataset.selectAdminUser);
+        const selected = new Set(state.selectedAdminUserIds || []);
+        if (event.target.checked) visibleIds.forEach(id => selected.add(id));
+        else visibleIds.forEach(id => selected.delete(id));
+        state.selectedAdminUserIds = [...selected];
+        render();
+      });
+      document.querySelectorAll('[data-select-admin-user]').forEach(checkbox => {
+        checkbox.onchange = () => {
+          const id = checkbox.dataset.selectAdminUser;
+          const selected = new Set(state.selectedAdminUserIds || []);
+          if (checkbox.checked) selected.add(id);
+          else selected.delete(id);
+          state.selectedAdminUserIds = [...selected];
+          render();
+        };
+      });
+      document.getElementById('admin-bulk-clear')?.addEventListener('click', () => {
+        state.selectedAdminUserIds = [];
+        render();
+      });
+      document.getElementById('admin-bulk-apply')?.addEventListener('click', async () => {
+        const userIds = [...(state.selectedAdminUserIds || [])];
+        if (!userIds.length) return showToast('Select at least one user first.', 'warn');
+        const shiftEl = document.getElementById('admin-bulk-shift');
+        const locationEl = document.getElementById('admin-bulk-location');
+        const payload = { userIds };
+        if (shiftEl && shiftEl.value) payload.shift = shiftEl.value;
+        if (locationEl && locationEl.value !== '__unchanged__') payload.location = locationEl.value;
+        if (!Object.hasOwn(payload, 'shift') && !Object.hasOwn(payload, 'location')) {
+          return showToast('Choose a Shift or Location to apply.', 'warn');
+        }
+        const applyBtn = document.getElementById('admin-bulk-apply');
+        if (applyBtn) {
+          applyBtn.disabled = true;
+          applyBtn.textContent = 'Applying…';
+        }
+        try {
+          const data = await apiRequest('/api/users/bulk', { method: 'PATCH', body: JSON.stringify(payload) });
+          applyServerState(data.state, true);
+          state.selectedAdminUserIds = [];
+          render();
+          showToast(data.message || 'Bulk assignments applied.', 'success');
+        } catch (error) {
+          if (applyBtn) {
+            applyBtn.disabled = false;
+            applyBtn.textContent = 'Apply';
+          }
+          showToast(error.message || 'Bulk assignment failed.', 'error');
+        }
+      });
 
       document.querySelectorAll('[data-change-role]').forEach(sel => {
         sel.onchange = async e => {
@@ -7842,11 +8213,22 @@ function openGuidelineForm(id = null) {
     }, true);
 
     document.addEventListener('click', event => {
-      const target = event.target instanceof Element ? event.target.closest('#add-custom-task-btn') : null;
-      if (!target) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target && !target.closest('[data-admin-menu]') && !target.closest('[data-admin-menu-toggle]')) {
+        document.querySelectorAll('[data-admin-menu]').forEach(menu => menu.classList.add('hidden'));
+        document.querySelectorAll('[data-admin-menu-toggle]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+      }
+      const addTaskBtn = target ? target.closest('#add-custom-task-btn') : null;
+      if (!addTaskBtn) return;
       event.preventDefault();
       openCreateTaskModal();
     }, true);
+
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      document.querySelectorAll('[data-admin-menu]').forEach(menu => menu.classList.add('hidden'));
+      document.querySelectorAll('[data-admin-menu-toggle]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+    });
 
     window.addEventListener('pagehide', persistViewState);
     initializeApp();

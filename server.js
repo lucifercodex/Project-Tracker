@@ -2190,6 +2190,122 @@ app.post('/api/users', requireAuth, requireRole('Admin'), async (req, res) => {
   }
 });
 
+app.patch('/api/users/bulk', requireAuth, asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const allowedKeys = new Set(['userIds', 'shift', 'location']);
+  if (Object.keys(body).some(key => !allowedKeys.has(key))) {
+    return res.status(400).json({ ok: false, error: 'Only userIds, shift, and location are supported for bulk assignment.' });
+  }
+  const hasShift = Object.hasOwn(body, 'shift');
+  const hasLocation = Object.hasOwn(body, 'location');
+  if (!hasShift && !hasLocation) {
+    return res.status(400).json({ ok: false, error: 'Select a shift or location to apply.' });
+  }
+  const uniqueIds = Array.isArray(body.userIds)
+    ? [...new Set(body.userIds.map(id => String(id || '').trim()).filter(Boolean))]
+    : [];
+  if (!uniqueIds.length || uniqueIds.length > 500) {
+    return res.status(400).json({ ok: false, error: 'Select between 1 and 500 users to update.' });
+  }
+  if (hasShift && (typeof body.shift !== 'string' || !SHIFTS.has(body.shift))) {
+    return res.status(400).json({ ok: false, error: 'Invalid shift selected.' });
+  }
+  let cleanedLocation = '';
+  if (hasLocation) {
+    if (typeof body.location !== 'string') {
+      return res.status(400).json({ ok: false, error: 'Location must be text.' });
+    }
+    cleanedLocation = body.location.trim();
+    if (cleanedLocation && !USER_LOCATIONS.has(cleanedLocation)) {
+      return res.status(400).json({ ok: false, error: 'Please select a valid office location.' });
+    }
+  }
+
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    if (hasLocation && actor.role !== 'Admin') {
+      return { skipWrite: true, status: 403, error: 'Only Admin can assign employee locations.' };
+    }
+    if (hasShift && !['Admin', 'Moderator'].includes(actor.role)) {
+      return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can assign shifts.' };
+    }
+
+    const targets = uniqueIds.map(id => findUserById(latest, id)).filter(Boolean);
+    if (targets.length !== uniqueIds.length) {
+      return { skipWrite: true, status: 404, error: 'One or more selected users were not found.' };
+    }
+
+    const updatedUsers = [];
+    for (const target of targets) {
+      let rowChanged = false;
+      if (hasShift && target.shift !== body.shift) {
+        target.shift = body.shift;
+        rowChanged = true;
+      }
+      if (hasLocation && (target.location || '') !== cleanedLocation) {
+        target.location = cleanedLocation;
+        rowChanged = true;
+      }
+      if (rowChanged) updatedUsers.push(target);
+    }
+
+    if (!updatedUsers.length) {
+      return { skipWrite: true, status: 200, updatedCount: 0, actor };
+    }
+
+    const previewNames = updatedUsers.slice(0, 4).map(u => u.name).join(', ')
+      + (updatedUsers.length > 4 ? ` +${updatedUsers.length - 4} more` : '');
+    const summaryParts = [];
+    if (hasShift) summaryParts.push(`Shift: ${body.shift}`);
+    if (hasLocation) summaryParts.push(`Location: ${cleanedLocation || 'Unset'}`);
+    const actionTitle = hasShift && hasLocation
+      ? 'Bulk Shift & Location Assigned'
+      : hasShift
+        ? 'Bulk Shift Assigned'
+        : 'Bulk Location Assigned';
+
+    appendActivity(
+      latest,
+      actor,
+      actionTitle,
+      hasShift && !hasLocation ? 'Shifts' : 'Admin',
+      `${updatedUsers.length} user${updatedUsers.length === 1 ? '' : 's'}`,
+      previewNames,
+      summaryParts.join(' · '),
+      '',
+      `Bulk update applied to: ${updatedUsers.map(u => `${u.name} (${u.employeeId})`).join(', ')}`
+    );
+    if (actor.role === 'Admin') {
+      appendAdminAudit(
+        latest,
+        actor,
+        actionTitle,
+        `${updatedUsers.length} account(s) updated (${summaryParts.join(', ')}): ${previewNames}.`
+      );
+    }
+    return { actor, updatedCount: updatedUsers.length };
+  });
+
+  if (outcome.skipWrite) {
+    if (outcome.error) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+    return res.json({
+      ok: true,
+      updatedCount: 0,
+      state: publicState(db, outcome.actor),
+      message: 'Selected users already match those assignments.'
+    });
+  }
+
+  emitStateSync(db);
+  return res.json({
+    ok: true,
+    updatedCount: outcome.updatedCount,
+    state: publicState(db, outcome.actor),
+    message: `Updated ${outcome.updatedCount} user${outcome.updatedCount === 1 ? '' : 's'}.`
+  });
+}));
+
 app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
   const changes = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
   const allowedFields = new Set(['name', 'employeeId', 'initials', 'location', 'role', 'shift', 'avatar', 'enabled', 'resetDevice']);
