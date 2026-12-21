@@ -475,14 +475,17 @@
         adminLocationFilter: 'All',
         adminAccessFilter: 'all',
         selectedAdminUserIds: [],
-        tableDensity: getTableDensity(),
+        tableDensity: getTableDensity(null),
+        sidebarCollapsed: false,
         mobileNavOpen: false
       };
     }
 
-    let state = createInitialState();
-    let socket = null;
     let currentSessionUser = null;
+    let socket = null;
+    let workspacePrefPending = 0;
+    let workspacePrefQueue = Promise.resolve();
+    let state = createInitialState();
     let serverMaintenanceMode = false;
     let serverMaintenanceMeta = { updatedAt: '', updatedBy: '' };
     const MAINTENANCE_ERROR_TEXT = '409 - Server maintenance is in the way.';
@@ -620,25 +623,45 @@
     }
 
     function applyServerState(serverState, preserveView = true) {
-      // Server state contains business records only. Always restore the client-side view
-      // defaults after login/setup so every employee lands on the Dashboard.
+      // Server state contains business records and per-user durable UI preferences.
+      // Fresh logins always land on the Dashboard while restoring that account's saved
+      // sidebar state and Jobs & Tasks layout preferences.
       const viewSource = preserveView ? state : createInitialState();
+      const prefs = serverState && serverState.viewPreferences && typeof serverState.viewPreferences === 'object'
+        ? serverState.viewPreferences
+        : {};
+      const userId = currentSessionUser ? currentSessionUser.id : null;
+      const acceptServerPrefs = !preserveView || workspacePrefPending === 0;
+      const resolvedSidebarCollapsed = acceptServerPrefs && typeof prefs.sidebarCollapsed === 'boolean'
+        ? prefs.sidebarCollapsed
+        : (preserveView ? Boolean(viewSource.sidebarCollapsed) : getStoredSidebarCollapsed(userId));
+      const resolvedJobListDisplayMode = acceptServerPrefs && (prefs.jobListDisplayMode === 'card' || prefs.jobListDisplayMode === 'list')
+        ? prefs.jobListDisplayMode
+        : (viewSource.jobListDisplayMode === 'card' ? 'card' : 'list');
+      const resolvedTableDensity = acceptServerPrefs && (prefs.tableDensity === 'compact' || prefs.tableDensity === 'comfortable')
+        ? prefs.tableDensity
+        : (preserveView && (viewSource.tableDensity === 'compact' || viewSource.tableDensity === 'comfortable')
+          ? viewSource.tableDensity
+          : getTableDensity(userId));
+      const resolvedTodoFilter = acceptServerPrefs && ['active', 'completed', 'all'].includes(prefs.todoFilter)
+        ? prefs.todoFilter
+        : (['active', 'completed', 'all'].includes(viewSource.todoFilter) ? viewSource.todoFilter : 'active');
       const view = {
         activeTab: viewSource.activeTab || 'dashboard',
-        todoFilter: viewSource.todoFilter || 'active',
+        todoFilter: resolvedTodoFilter,
         todoSearchQuery: viewSource.todoSearchQuery || '',
         selectedJobId: viewSource.selectedJobId || null,
         selectedTaskIds: Array.isArray(viewSource.selectedTaskIds) ? viewSource.selectedTaskIds : [],
         showArchivedTasks: Boolean(viewSource.showArchivedTasks),
         jobViewMode: viewSource.jobViewMode || 'list',
-        jobListDisplayMode: viewSource.jobListDisplayMode || 'list',
+        jobListDisplayMode: resolvedJobListDisplayMode,
         jobSearchQuery: viewSource.jobSearchQuery || '',
         jobStatusFilter: viewSource.jobStatusFilter || 'All',
         jobAssigneeFilter: viewSource.jobAssigneeFilter || 'All',
         jobPriorityFilter: viewSource.jobPriorityFilter || 'All',
         jobDueFilter: viewSource.jobDueFilter || 'All',
         jobTaskCategoryFilter: viewSource.jobTaskCategoryFilter || 'All',
-        jobListColumnPreferences: serverState.viewPreferences && serverState.viewPreferences.jobsListColumns ? serverState.viewPreferences.jobsListColumns : (viewSource.jobListColumnPreferences || null),
+        jobListColumnPreferences: prefs.jobsListColumns ? prefs.jobsListColumns : (viewSource.jobListColumnPreferences || null),
         dashboardMode: viewSource.dashboardMode || 'job',
         calendarMonthKey: validMonthKey(viewSource.calendarMonthKey) ? viewSource.calendarMonthKey : currentMonthKey(),
         searchQuery: viewSource.searchQuery || '',
@@ -659,11 +682,16 @@
         adminLocationFilter: viewSource.adminLocationFilter || 'All',
         adminAccessFilter: ['all','pending','revoked','active'].includes(viewSource.adminAccessFilter) ? viewSource.adminAccessFilter : 'all',
         selectedAdminUserIds: Array.isArray(viewSource.selectedAdminUserIds) ? viewSource.selectedAdminUserIds : [],
-        tableDensity: getTableDensity(),
+        tableDensity: resolvedTableDensity,
+        sidebarCollapsed: resolvedSidebarCollapsed,
         mobileNavOpen: false
       };
       setMaintenanceMeta(serverState);
-      state = { ...serverState, users: usersSortedByName(Array.isArray(serverState.users) ? serverState.users : []), notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], personalTasks: Array.isArray(serverState.personalTasks) ? serverState.personalTasks : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: currentSessionUser ? currentSessionUser.id : null };
+      state = { ...serverState, users: usersSortedByName(Array.isArray(serverState.users) ? serverState.users : []), notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], personalTasks: Array.isArray(serverState.personalTasks) ? serverState.personalTasks : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: userId };
+      if (userId) {
+        setStoredSidebarCollapsed(resolvedSidebarCollapsed, userId);
+        applyTableDensity(resolvedTableDensity, { userId });
+      }
     }
 
     const VIEW_STATE_STORAGE_PREFIX = 'fiberops-view-state:v1:';
@@ -698,6 +726,8 @@
         marketTrendGranularity: state.marketTrendGranularity === 'weekly' ? 'weekly' : 'monthly',
         guidelineGroupBy: ['none','city','county','state'].includes(state.guidelineGroupBy) ? state.guidelineGroupBy : 'none',
         adminSubTab: ['users','backups','audit'].includes(state.adminSubTab) ? state.adminSubTab : 'users',
+        sidebarCollapsed: Boolean(state.sidebarCollapsed),
+        tableDensity: state.tableDensity === 'compact' ? 'compact' : 'comfortable',
         // While a refresh is restoring a saved position, keep the original value
         // until the browser has applied it; otherwise the first render would store 0.
         scrollY: pendingViewScrollRestore !== null
@@ -714,13 +744,22 @@
       try { saved = JSON.parse(localStorage.getItem(viewStateStorageKey(currentSessionUser.id)) || 'null'); }
       catch (_) { return false; }
       if (!saved || saved.version !== 1) return false;
+      const prefs = state.viewPreferences && typeof state.viewPreferences === 'object' ? state.viewPreferences : {};
       const canOpenAdmin = ['Admin', 'Moderator'].includes(currentSessionUser.role);
       const safeTab = VALID_VIEW_TABS.has(saved.activeTab) && (saved.activeTab !== 'admin' || canOpenAdmin)
         ? saved.activeTab : 'dashboard';
       state.activeTab = safeTab;
       state.selectedJobId = saved.selectedJobId && state.jobs.some(job => job.id === saved.selectedJobId) ? saved.selectedJobId : null;
       state.jobViewMode = state.selectedJobId && saved.jobViewMode === 'detail' ? 'detail' : 'list';
-      state.jobListDisplayMode = ['list', 'card'].includes(saved.jobListDisplayMode) ? saved.jobListDisplayMode : 'list';
+      if (prefs.jobListDisplayMode !== 'card' && prefs.jobListDisplayMode !== 'list') {
+        state.jobListDisplayMode = ['list', 'card'].includes(saved.jobListDisplayMode) ? saved.jobListDisplayMode : 'list';
+      }
+      if (typeof prefs.sidebarCollapsed !== 'boolean' && typeof saved.sidebarCollapsed === 'boolean') {
+        state.sidebarCollapsed = saved.sidebarCollapsed;
+      }
+      if (prefs.tableDensity !== 'compact' && prefs.tableDensity !== 'comfortable' && (saved.tableDensity === 'compact' || saved.tableDensity === 'comfortable')) {
+        applyTableDensity(saved.tableDensity);
+      }
       state.jobSearchQuery = typeof saved.jobSearchQuery === 'string' ? saved.jobSearchQuery.slice(0, 250) : '';
       state.jobStatusFilter = JOB_STATUSES.includes(saved.jobStatusFilter) || saved.jobStatusFilter === 'All' ? saved.jobStatusFilter : 'All';
       state.showArchivedJobs = Boolean(saved.showArchivedJobs);
@@ -731,7 +770,9 @@
       state.searchQuery = typeof saved.searchQuery === 'string' ? saved.searchQuery.slice(0, 250) : '';
       state.statusFilter = TASK_STATUSES.includes(saved.statusFilter) || saved.statusFilter === 'All' ? saved.statusFilter : 'All';
       state.categoryFilter = TASK_TEMPLATE.some(item => item.category === saved.categoryFilter) || saved.categoryFilter === 'All' ? saved.categoryFilter : 'All';
-      state.todoFilter = ['active', 'completed', 'all'].includes(saved.todoFilter) ? saved.todoFilter : 'active';
+      if (!['active', 'completed', 'all'].includes(prefs.todoFilter)) {
+        state.todoFilter = ['active', 'completed', 'all'].includes(saved.todoFilter) ? saved.todoFilter : 'active';
+      }
       state.todoSearchQuery = typeof saved.todoSearchQuery === 'string' ? saved.todoSearchQuery.slice(0, 250) : '';
       state.marketFilterState = typeof saved.marketFilterState === 'string' ? saved.marketFilterState : 'All';
       state.marketFilterCity = typeof saved.marketFilterCity === 'string' ? saved.marketFilterCity : 'All';
@@ -837,6 +878,7 @@
       }
       const todoBadge = document.querySelector('[data-header-todo-count]');
       if (todoBadge && todoBadge.textContent !== String(todoCount)) todoBadge.textContent = String(todoCount);
+      applySidebarCollapsed(Boolean(state.sidebarCollapsed), { persistLocal: false });
       const progressBar = document.querySelector('.fiber-global-progress');
       if (progressBar) progressBar.classList.toggle('is-active', savesPending > 0);
     }
@@ -3790,23 +3832,105 @@
       updateChartTheme(selected);
       if (animate) window.setTimeout(() => document.documentElement.classList.remove('fiber-theme-transition'), 650);
     }
-    function getTableDensity() {
+    function resolvePreferenceUserId(explicitUserId) {
+      if (explicitUserId) return explicitUserId;
+      return (currentSessionUser && currentSessionUser.id) || (state && state.currentUserId) || null;
+    }
+    function sidebarStorageKey(userId) {
+      return userId ? `fiberops-sidebar-collapsed:${String(userId)}` : 'fiberops-sidebar-collapsed';
+    }
+    function getStoredSidebarCollapsed(userId) {
+      const targetUserId = userId === undefined ? resolvePreferenceUserId() : userId;
       try {
+        if (targetUserId) {
+          const perUser = localStorage.getItem(sidebarStorageKey(targetUserId));
+          if (perUser === '1' || perUser === '0') return perUser === '1';
+        }
+        return false;
+      } catch (_) {
+        return false;
+      }
+    }
+    function setStoredSidebarCollapsed(collapsed, userId) {
+      const targetUserId = userId === undefined ? resolvePreferenceUserId() : userId;
+      const flag = collapsed ? '1' : '0';
+      try {
+        if (targetUserId) localStorage.setItem(sidebarStorageKey(targetUserId), flag);
+        else localStorage.setItem('fiberops-sidebar-collapsed', flag);
+      } catch (_) {}
+    }
+    function applySidebarCollapsed(collapsed, options = {}) {
+      const selected = Boolean(collapsed);
+      if (typeof state === 'object' && state) state.sidebarCollapsed = selected;
+      const appShell = document.getElementById('app');
+      if (appShell && !appShell.classList.contains('fiber-public-page')) {
+        appShell.classList.toggle('fiber-sidebar-collapsed', selected);
+      }
+      if (options.persistLocal !== false) setStoredSidebarCollapsed(selected);
+      const button = document.getElementById('sidebar-collapse-toggle');
+      if (button) {
+        const nextTitle = selected ? 'Expand sidebar' : 'Collapse sidebar';
+        if (button.title !== nextTitle) button.title = nextTitle;
+        button.setAttribute('aria-label', nextTitle);
+        button.setAttribute('aria-expanded', String(!selected));
+        const expectedIcon = selected ? 'panel-left-open' : 'panel-left-close';
+        if (button.dataset.sidebarIcon !== expectedIcon) {
+          button.dataset.sidebarIcon = expectedIcon;
+          button.innerHTML = `<i data-lucide="${expectedIcon}" class="w-4 h-4"></i>`;
+          if (window.lucide) lucide.createIcons({ nodes: [button] });
+        }
+      }
+    }
+    function densityStorageKey(userId) {
+      return userId ? `fiberops-table-density:${String(userId)}` : 'fiberops-table-density';
+    }
+    function getTableDensity(userId) {
+      const targetUserId = userId === undefined ? resolvePreferenceUserId() : userId;
+      try {
+        if (targetUserId) {
+          const perUser = localStorage.getItem(densityStorageKey(targetUserId));
+          if (perUser === 'compact' || perUser === 'comfortable') return perUser;
+        }
         return localStorage.getItem('fiberops-table-density') === 'compact' ? 'compact' : 'comfortable';
       } catch (_) {
         return 'comfortable';
       }
     }
-    function applyTableDensity(density = getTableDensity()) {
+    function applyTableDensity(density = getTableDensity(), options = {}) {
       const selected = density === 'compact' ? 'compact' : 'comfortable';
+      const userId = resolvePreferenceUserId(options.userId);
       document.documentElement.dataset.density = selected;
       if (typeof state === 'object' && state) state.tableDensity = selected;
-      try { localStorage.setItem('fiberops-table-density', selected); } catch (_) {}
+      try {
+        if (userId) localStorage.setItem(densityStorageKey(userId), selected);
+        localStorage.setItem('fiberops-table-density', selected);
+      } catch (_) {}
       document.querySelectorAll('[data-set-density]').forEach(button => {
         const active = button.dataset.setDensity === selected;
         button.classList.toggle('is-active', active);
         button.setAttribute('aria-pressed', String(active));
       });
+    }
+    function saveWorkspacePreferences(patch = {}) {
+      if (!currentSessionUser || !patch || typeof patch !== 'object') return Promise.resolve(false);
+      state.viewPreferences = { ...(state.viewPreferences || {}), ...patch };
+      workspacePrefPending += 1;
+      workspacePrefQueue = workspacePrefQueue.then(async () => {
+        try {
+          const result = await apiRequest('/api/me/preferences/workspace', {
+            method: 'PUT',
+            body: JSON.stringify(patch)
+          });
+          if (result && result.preferences) state.viewPreferences = result.preferences;
+          if (result && result.revision) state.revision = Math.max(Number(state.revision || 0), Number(result.revision || 0));
+          return true;
+        } catch (_) {
+          return false;
+        } finally {
+          workspacePrefPending = Math.max(0, workspacePrefPending - 1);
+        }
+      });
+      return workspacePrefQueue;
     }
     applyTheme(getTheme(), false);
     applyTableDensity(getTableDensity());
@@ -4186,6 +4310,7 @@
     }
 
     function render(options = {}) {
+      closeFloatingAdminMenu();
       const preserveDashboardCharts = Boolean(options.preserveCharts && state.activeTab === 'dashboard' && chartInstances.length);
       if (!preserveDashboardCharts) destroyCharts();
       const u = getCurrentUser();
@@ -4204,7 +4329,7 @@
 
       const app = document.getElementById('app');
       app.classList.remove('fiber-public-page');
-      const sidebarCollapsed = localStorage.getItem('fiberops-sidebar-collapsed') === '1';
+      const sidebarCollapsed = Boolean(state.sidebarCollapsed);
       app.classList.toggle('fiber-sidebar-collapsed', sidebarCollapsed);
       app.classList.remove('fiber-mobile-open');
       const todoCount = getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
@@ -4257,6 +4382,12 @@
           ${activeTab === 'admin' ? renderAdminTab(canManageUsers, canManageShifts) : ''}
         `;
 
+        const prevAdminScroller = activeTab === 'admin' && !switchingTab
+          ? existingMain.querySelector('.fiber-admin-table-scroll')
+          : null;
+        const savedAdminScrollTop = prevAdminScroller ? prevAdminScroller.scrollTop : 0;
+        const savedWindowScrollY = activeTab === 'admin' && !switchingTab ? window.scrollY : 0;
+
         if (preserveDashboardCharts) {
           const nextMain = document.createElement('div');
           nextMain.innerHTML = mainMarkup;
@@ -4273,6 +4404,11 @@
         if (window.lucide) lucide.createIcons({ nodes: [existingMain] });
         applyTableDensity(getTableDensity());
         bindEvents();
+        if (prevAdminScroller) {
+          const nextAdminScroller = existingMain.querySelector('.fiber-admin-table-scroll');
+          if (nextAdminScroller) nextAdminScroller.scrollTop = savedAdminScrollTop;
+          if (savedWindowScrollY) window.scrollTo({ top: savedWindowScrollY, behavior: 'auto' });
+        }
         if (cacheableTab) {
           tabPanelCache.set(activeTab, { key: nextCacheKey, nodes: Array.from(existingMain.childNodes) });
         }
@@ -4356,7 +4492,7 @@
         <aside class="fiber-sidebar" aria-label="Primary navigation">
           <div class="fiber-sidebar-topline">
             <span class="fiber-sidebar-caption">NAVIGATION</span>
-            <button type="button" id="sidebar-collapse-toggle" class="fiber-sidebar-collapse" title="Collapse sidebar" aria-label="Collapse sidebar"><i data-lucide="panel-left-close" class="w-4 h-4"></i></button>
+            <button type="button" id="sidebar-collapse-toggle" data-sidebar-icon="${sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'}" class="fiber-sidebar-collapse" title="${sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}" aria-label="${sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}" aria-expanded="${sidebarCollapsed ? 'false' : 'true'}"><i data-lucide="${sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'}" class="w-4 h-4"></i></button>
           </div>
           <nav class="fiber-app-nav custom-scroll" aria-label="Main navigation">
             ${navGroups.map(group => `
@@ -6849,6 +6985,36 @@ function openGuidelineForm(id = null) {
       }
     }
 
+    function renderAdminBulkBarMarkup(canManageUsers, canManageShifts) {
+      const count = (state.selectedAdminUserIds || []).length;
+      if (!count) return '';
+      return `
+        <div id="admin-bulk-bar" class="fiber-bulk-toolbar flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs">
+          <div class="flex items-center gap-2 font-semibold text-blue-900 dark:text-blue-200">
+            <span class="px-2 py-0.5 rounded-md bg-blue-600 text-white font-bold tabular-nums">${count}</span>
+            <span>selected</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            ${canManageShifts ? `
+              <select id="admin-bulk-shift" aria-label="Bulk assign shift" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+                <option value="">Assign Shift…</option>
+                ${Object.entries(SHIFTS).map(([key, info]) => `<option value="${key}">${info.name}</option>`).join('')}
+              </select>
+            ` : ''}
+            ${canManageUsers ? `
+              <select id="admin-bulk-location" aria-label="Bulk assign location" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+                <option value="__unchanged__">Assign Location…</option>
+                ${locationOptionsMarkup('', '')}
+                <option value="">Clear location</option>
+              </select>
+            ` : ''}
+            <button type="button" id="admin-bulk-apply" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold">Apply</button>
+            <button type="button" id="admin-bulk-clear" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold">Clear</button>
+          </div>
+        </div>
+      `;
+    }
+
     function renderAdminTab(canManageUsers, canManageShifts) {
       const currentU = getCurrentUser();
       const allUsers = usersSortedByName();
@@ -6975,34 +7141,12 @@ function openGuidelineForm(id = null) {
                   </div>
                 ` : ''}
 
-                ${state.selectedAdminUserIds.length ? `
-                  <div id="admin-bulk-bar" class="fiber-bulk-toolbar flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs">
-                    <div class="flex items-center gap-2 font-semibold text-blue-900 dark:text-blue-200">
-                      <span class="px-2 py-0.5 rounded-md bg-blue-600 text-white font-bold tabular-nums">${state.selectedAdminUserIds.length}</span>
-                      <span>selected</span>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-2">
-                      ${canManageShifts ? `
-                        <select id="admin-bulk-shift" aria-label="Bulk assign shift" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
-                          <option value="">Assign Shift…</option>
-                          ${Object.entries(SHIFTS).map(([key, info]) => `<option value="${key}">${info.name}</option>`).join('')}
-                        </select>
-                      ` : ''}
-                      ${canManageUsers ? `
-                        <select id="admin-bulk-location" aria-label="Bulk assign location" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
-                          <option value="__unchanged__">Assign Location…</option>
-                          ${locationOptionsMarkup('', '')}
-                          <option value="">Clear location</option>
-                        </select>
-                      ` : ''}
-                      <button type="button" id="admin-bulk-apply" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold">Apply</button>
-                      <button type="button" id="admin-bulk-clear" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold">Clear</button>
-                    </div>
-                  </div>
-                ` : ''}
+                <div id="admin-bulk-bar-slot">
+                  ${renderAdminBulkBarMarkup(canManageUsers, canManageShifts)}
+                </div>
               </div>
 
-              <div class="max-h-[68vh] overflow-auto custom-scroll rounded-b-xl">
+              <div class="fiber-admin-table-scroll max-h-[68vh] overflow-auto custom-scroll rounded-b-xl">
                 <table class="fiber-admin-user-table fiber-sticky-table w-full text-left text-xs" data-no-column-tools="true">
                   <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
                     <tr>
@@ -7073,13 +7217,6 @@ function openGuidelineForm(id = null) {
                               <div class="relative inline-flex items-center justify-end gap-1.5">
                                 <button type="button" data-edit-user="${usr.id}" class="px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold">Edit</button>
                                 <button type="button" data-admin-menu-toggle="${usr.id}" aria-haspopup="menu" aria-expanded="false" aria-label="More actions for ${esc(usr.name)}" class="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center justify-center"><i data-lucide="more-horizontal" class="w-4 h-4"></i></button>
-                                <div data-admin-menu="${usr.id}" role="menu" class="fiber-row-actions-menu hidden">
-                                  <button type="button" role="menuitem" data-msauth-setup="${usr.id}" class="fiber-row-menu-item"><i data-lucide="qr-code" class="w-3.5 h-3.5 text-emerald-600"></i><span>${usr.msAuthEnabled ? 'Relink MS Auth' : 'MS Auth QR'}</span></button>
-                                  ${usr.id !== currentU.id ? `<button type="button" role="menuitem" data-toggle-login="${usr.id}" class="fiber-row-menu-item"><i data-lucide="${usr.enabled === false ? 'user-check' : 'user-x'}" class="w-3.5 h-3.5 ${usr.enabled === false ? 'text-emerald-600' : 'text-amber-600'}"></i><span>${usr.enabled === false ? (usr.pendingApproval ? 'Approve & Restore' : 'Restore Login') : 'Revoke Login'}</span></button>` : ''}
-                                  ${usr.deviceBound ? `<button type="button" role="menuitem" data-reset-device="${usr.id}" class="fiber-row-menu-item"><i data-lucide="smartphone" class="w-3.5 h-3.5 text-sky-600"></i><span>Reset Device</span></button>` : ''}
-                                  <button type="button" role="menuitem" data-reset-pw="${usr.id}" ${usr.id === currentU.id ? 'disabled title="Use Change Password for your own account"' : ''} class="fiber-row-menu-item"><i data-lucide="key-round" class="w-3.5 h-3.5 text-amber-600"></i><span>Reset PW</span></button>
-                                  ${usr.id !== currentU.id ? `<div class="fiber-row-menu-divider"></div><button type="button" role="menuitem" data-delete-user="${usr.id}" class="fiber-row-menu-item is-danger"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i><span>Remove User</span></button>` : ''}
-                                </div>
                               </div>
                             </td>
                           ` : ''}
@@ -7211,15 +7348,10 @@ function openGuidelineForm(id = null) {
       bindShellOnce('fiber-sidebar-backdrop', closeMobileNavigation);
       bindShellOnce('sidebar-collapse-toggle', () => {
         if (!appShell) return;
-        const collapsed = appShell.classList.toggle('fiber-sidebar-collapsed');
-        localStorage.setItem('fiberops-sidebar-collapsed', collapsed ? '1' : '0');
-        const button = document.getElementById('sidebar-collapse-toggle');
-        if (button) {
-          button.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
-          button.setAttribute('aria-label', button.title);
-          button.innerHTML = `<i data-lucide="${collapsed ? 'panel-left-open' : 'panel-left-close'}" class="w-4 h-4"></i>`;
-          if (window.lucide) lucide.createIcons({ nodes: [button] });
-        }
+        const nextCollapsed = !Boolean(state.sidebarCollapsed);
+        applySidebarCollapsed(nextCollapsed);
+        persistViewState();
+        saveWorkspacePreferences({ sidebarCollapsed: nextCollapsed });
       });
       bindShellOnce('global-search-btn', openGlobalSearch);
       bindShellOnce('notification-center-btn', openNotificationCenter);
@@ -7430,6 +7562,7 @@ function openGuidelineForm(id = null) {
           state.jobListDisplayMode = nextMode;
           persistViewState();
           render();
+          saveWorkspacePreferences({ jobListDisplayMode: nextMode });
         };
       });
       const toggleArchived = document.getElementById('toggle-archived-jobs');
@@ -7474,7 +7607,14 @@ function openGuidelineForm(id = null) {
         };
       });
       document.querySelectorAll('[data-todo-filter]').forEach(button => {
-        button.onclick = () => { state.todoFilter = button.dataset.todoFilter; render(); };
+        button.onclick = () => {
+          const nextFilter = ['active', 'completed', 'all'].includes(button.dataset.todoFilter) ? button.dataset.todoFilter : 'active';
+          if (state.todoFilter === nextFilter) return;
+          state.todoFilter = nextFilter;
+          persistViewState();
+          render();
+          saveWorkspacePreferences({ todoFilter: nextFilter });
+        };
       });
       const addPersonal = document.getElementById('add-personal-todo');
       if (addPersonal) addPersonal.onclick = () => openPersonalTaskModal();
@@ -7904,68 +8044,18 @@ function openGuidelineForm(id = null) {
       }
 
       document.querySelectorAll('[data-edit-user]').forEach(button => {
-        button.onclick = () => {
-          const usr = state.users.find(user => user.id === button.dataset.editUser);
-          if (!usr) return;
-          const currentUser = getCurrentUser();
-          const selfEdit = usr.id === currentUser.id;
-          openModal(`
-            <div class="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-6 sm:p-7 max-h-[90vh] overflow-y-auto">
-              <div class="flex items-start justify-between gap-3 mb-5">
-                <div><div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mb-3"><i data-lucide="user-round-pen" class="w-5 h-5"></i></div><h3 class="text-lg font-bold text-slate-900">Edit Employee Details</h3><p class="text-xs text-slate-500 mt-1">Update this account without removing it or losing its history.</p></div>
-                <button type="button" id="cancel-edit-user-top" class="p-2 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
-              </div>
-              <form id="edit-user-form" class="space-y-4">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label class="block sm:col-span-2"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Full Name *</span><input name="name" required minlength="2" maxlength="100" value="${esc(usr.name)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" /></label>
-                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Employee ID *</span><input name="employeeId" required minlength="3" maxlength="40" value="${esc(usr.employeeId)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase" /></label>
-                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Initials *</span><input name="initials" required minlength="1" maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" value="${esc(usr.initials)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm uppercase" /></label>
-                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Location</span><select name="location" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${locationOptionsMarkup(usr.location || '', 'Select location')}</select></label>
-                  <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Account Role</span><select name="role" ${selfEdit ? 'disabled' : ''} class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white"><option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option><option value="Moderator" ${usr.role === 'Moderator' ? 'selected' : ''}>Moderator</option><option value="Admin" ${usr.role === 'Admin' ? 'selected' : ''}>Admin</option></select>${selfEdit ? '<span class="text-[10px] text-slate-400">You cannot change your own role.</span>' : ''}</label>
-                  <label class="block sm:col-span-2"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Assigned Shift</span><select name="shift" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}</select></label>
-                </div>
-                <div class="rounded-xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs text-blue-800 flex gap-2"><i data-lucide="shield-check" class="w-4 h-4 shrink-0 mt-0.5"></i><span>The account ID stays unchanged. Existing task assignments, attendance, passwords and historical activity remain linked to this account.</span></div>
-                <div class="flex justify-end gap-2 pt-2"><button type="button" id="cancel-edit-user" class="px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-700">Cancel</button><button type="submit" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold">Save Changes</button></div>
-              </form>
-            </div>`);
-          const form = document.getElementById('edit-user-form');
-          document.getElementById('cancel-edit-user').onclick = closeModal;
-          document.getElementById('cancel-edit-user-top').onclick = closeModal;
-          form.onsubmit = async event => {
-            event.preventDefault();
-            const fd = new FormData(form);
-            const payload = {
-              name: String(fd.get('name') || '').trim(),
-              employeeId: String(fd.get('employeeId') || '').trim().toUpperCase(),
-              initials: String(fd.get('initials') || '').trim().toUpperCase(),
-              location: String(fd.get('location') || '').trim(),
-              role: String(fd.get('role') || usr.role),
-              shift: String(fd.get('shift') || usr.shift)
-            };
-            const submit = form.querySelector('button[type="submit"]');
-            submit.disabled = true;
-            submit.textContent = 'Saving…';
-            try {
-              const data = await apiRequest(`/api/users/${encodeURIComponent(usr.id)}`, { method: 'PATCH', body: JSON.stringify(payload) });
-              applyServerState(data.state, true);
-              closeModal();
-              render();
-              showToast(`Updated ${data.user.name}'s details. Existing history was retained.`, 'success');
-            } catch (error) {
-              submit.disabled = false;
-              submit.textContent = 'Save Changes';
-              showToast(error.message, 'error');
-            }
-          };
-        };
+        button.onclick = () => openEditUserModal(button.dataset.editUser);
       });
 
       document.getElementById('open-add-user-modal')?.addEventListener('click', openCreateUserModal);
 
       document.querySelectorAll('[data-set-density]').forEach(button => {
         button.onclick = () => {
-          applyTableDensity(button.dataset.setDensity);
+          const nextDensity = button.dataset.setDensity === 'compact' ? 'compact' : 'comfortable';
+          applyTableDensity(nextDensity);
+          persistViewState();
           render();
+          saveWorkspacePreferences({ tableDensity: nextDensity });
         };
       });
 
@@ -8012,39 +8102,90 @@ function openGuidelineForm(id = null) {
         };
       });
 
-      const closeAllAdminMenus = () => {
-        document.querySelectorAll('[data-admin-menu]').forEach(menu => menu.classList.add('hidden'));
-        document.querySelectorAll('[data-admin-menu-toggle]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
-      };
-      document.querySelectorAll('[data-admin-menu-toggle]').forEach(button => {
-        button.onclick = event => {
-          event.stopPropagation();
-          const menuId = button.dataset.adminMenuToggle;
-          const menu = document.querySelector(`[data-admin-menu="${CSS.escape(menuId)}"]`);
-          const wasHidden = menu ? menu.classList.contains('hidden') : true;
-          closeAllAdminMenus();
-          if (menu && wasHidden) {
-            menu.classList.remove('hidden');
-            const rect = button.getBoundingClientRect();
-            const menuHeight = menu.offsetHeight || 190;
-            const menuWidth = menu.offsetWidth || 184;
-            const openUp = rect.bottom + menuHeight + 8 > window.innerHeight && rect.top > menuHeight + 8;
-            menu.style.position = 'fixed';
-            menu.style.top = `${Math.round(openUp ? Math.max(8, rect.top - menuHeight - 4) : Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 4))}px`;
-            menu.style.left = `${Math.round(Math.min(window.innerWidth - menuWidth - 8, Math.max(8, rect.right - menuWidth)))}px`;
-            menu.style.right = 'auto';
-            button.setAttribute('aria-expanded', 'true');
-          }
-        };
-      });
+      // Row action menu toggling & actions are handled resiliently via document-level
+      // portal delegation below so table transforms and scroll wrappers never clip them.
 
+      const bindAdminBulkBar = () => {
+        document.getElementById('admin-bulk-clear')?.addEventListener('click', () => {
+          state.selectedAdminUserIds = [];
+          syncAdminSelectionUI();
+        });
+        document.getElementById('admin-bulk-apply')?.addEventListener('click', async () => {
+          const userIds = [...(state.selectedAdminUserIds || [])];
+          if (!userIds.length) return showToast('Select at least one user first.', 'warn');
+          const shiftEl = document.getElementById('admin-bulk-shift');
+          const locationEl = document.getElementById('admin-bulk-location');
+          const payload = { userIds };
+          if (shiftEl && shiftEl.value) payload.shift = shiftEl.value;
+          if (locationEl && locationEl.value !== '__unchanged__') payload.location = locationEl.value;
+          if (!Object.hasOwn(payload, 'shift') && !Object.hasOwn(payload, 'location')) {
+            return showToast('Choose a Shift or Location to apply.', 'warn');
+          }
+          const applyBtn = document.getElementById('admin-bulk-apply');
+          if (applyBtn) {
+            applyBtn.disabled = true;
+            applyBtn.textContent = 'Applying…';
+          }
+          try {
+            const data = await apiRequest('/api/users/bulk', { method: 'PATCH', body: JSON.stringify(payload) });
+            applyServerState(data.state, true);
+            state.selectedAdminUserIds = [];
+            render();
+            showToast(data.message || 'Bulk assignments applied.', 'success');
+          } catch (error) {
+            if (applyBtn) {
+              applyBtn.disabled = false;
+              applyBtn.textContent = 'Apply';
+            }
+            showToast(error.message || 'Bulk assignment failed.', 'error');
+          }
+        });
+      };
+
+      const syncAdminSelectionUI = () => {
+        const u = getCurrentUser();
+        const canUsers = Boolean(u && u.role === 'Admin');
+        const canShifts = Boolean(u && (u.role === 'Admin' || u.role === 'Moderator'));
+        const selectedSet = new Set(state.selectedAdminUserIds || []);
+        const rowCheckboxes = [...document.querySelectorAll('[data-select-admin-user]')];
+        let checkedVisible = 0;
+        rowCheckboxes.forEach(cb => {
+          const isChecked = selectedSet.has(cb.dataset.selectAdminUser);
+          cb.checked = isChecked;
+          if (isChecked) checkedVisible += 1;
+          const row = cb.closest('tr');
+          if (row) {
+            row.classList.toggle('bg-blue-50/50', isChecked);
+            row.classList.toggle('dark:bg-blue-950/25', isChecked);
+          }
+        });
+        const selectAll = document.getElementById('admin-select-all-users');
+        if (selectAll) {
+          selectAll.checked = rowCheckboxes.length > 0 && checkedVisible === rowCheckboxes.length;
+        }
+        const slot = document.getElementById('admin-bulk-bar-slot');
+        if (slot) {
+          const winY = window.scrollY;
+          const scroller = document.querySelector('.fiber-admin-table-scroll');
+          const tableY = scroller ? scroller.scrollTop : 0;
+          const beforeH = slot.offsetHeight;
+          slot.innerHTML = renderAdminBulkBarMarkup(canUsers, canShifts);
+          bindAdminBulkBar();
+          const deltaH = slot.offsetHeight - beforeH;
+          if (scroller && scroller.scrollTop !== tableY) scroller.scrollTop = tableY;
+          if (deltaH !== 0 && winY > 0) window.scrollTo({ top: Math.max(0, winY + deltaH), behavior: 'auto' });
+          else if (window.scrollY !== winY) window.scrollTo({ top: winY, behavior: 'auto' });
+        }
+      };
+
+      bindAdminBulkBar();
       document.getElementById('admin-select-all-users')?.addEventListener('change', event => {
         const visibleIds = [...document.querySelectorAll('[data-select-admin-user]')].map(cb => cb.dataset.selectAdminUser);
         const selected = new Set(state.selectedAdminUserIds || []);
         if (event.target.checked) visibleIds.forEach(id => selected.add(id));
         else visibleIds.forEach(id => selected.delete(id));
         state.selectedAdminUserIds = [...selected];
-        render();
+        syncAdminSelectionUI();
       });
       document.querySelectorAll('[data-select-admin-user]').forEach(checkbox => {
         checkbox.onchange = () => {
@@ -8053,42 +8194,8 @@ function openGuidelineForm(id = null) {
           if (checkbox.checked) selected.add(id);
           else selected.delete(id);
           state.selectedAdminUserIds = [...selected];
-          render();
+          syncAdminSelectionUI();
         };
-      });
-      document.getElementById('admin-bulk-clear')?.addEventListener('click', () => {
-        state.selectedAdminUserIds = [];
-        render();
-      });
-      document.getElementById('admin-bulk-apply')?.addEventListener('click', async () => {
-        const userIds = [...(state.selectedAdminUserIds || [])];
-        if (!userIds.length) return showToast('Select at least one user first.', 'warn');
-        const shiftEl = document.getElementById('admin-bulk-shift');
-        const locationEl = document.getElementById('admin-bulk-location');
-        const payload = { userIds };
-        if (shiftEl && shiftEl.value) payload.shift = shiftEl.value;
-        if (locationEl && locationEl.value !== '__unchanged__') payload.location = locationEl.value;
-        if (!Object.hasOwn(payload, 'shift') && !Object.hasOwn(payload, 'location')) {
-          return showToast('Choose a Shift or Location to apply.', 'warn');
-        }
-        const applyBtn = document.getElementById('admin-bulk-apply');
-        if (applyBtn) {
-          applyBtn.disabled = true;
-          applyBtn.textContent = 'Applying…';
-        }
-        try {
-          const data = await apiRequest('/api/users/bulk', { method: 'PATCH', body: JSON.stringify(payload) });
-          applyServerState(data.state, true);
-          state.selectedAdminUserIds = [];
-          render();
-          showToast(data.message || 'Bulk assignments applied.', 'success');
-        } catch (error) {
-          if (applyBtn) {
-            applyBtn.disabled = false;
-            applyBtn.textContent = 'Apply';
-          }
-          showToast(error.message || 'Bulk assignment failed.', 'error');
-        }
       });
 
       document.querySelectorAll('[data-change-role]').forEach(sel => {
@@ -8212,11 +8319,198 @@ function openGuidelineForm(id = null) {
       openCreateJobModal();
     }, true);
 
+    let activeFloatingAdminAnchor = null;
+
+    function closeFloatingAdminMenu() {
+      const portal = document.getElementById('fiber-floating-menu-root');
+      if (portal) portal.remove();
+      document.querySelectorAll('[data-admin-menu-toggle]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+      activeFloatingAdminAnchor = null;
+    }
+
+    async function handleAdminResetPassword(usr) {
+      if (!usr) return;
+      try {
+        const data = await apiRequest(`/api/users/${encodeURIComponent(usr.id)}/reset-password`, { method: 'POST', body: '{}' });
+        applyServerState(data.state, true);
+        openModal(`
+          <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6"><h3 class="text-lg font-bold mb-2">Temporary Password Reset</h3><p class="text-sm text-slate-600 mb-4">Share this one-time password privately with <strong>${esc(usr.name)}</strong>. Their other sessions have been signed out.</p><div class="rounded-lg bg-slate-100 p-3 font-mono text-sm break-all select-all">${esc(data.temporaryPassword)}</div><div class="flex justify-end gap-2 mt-4"><button id="copy-reset-password" class="px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold">Copy Password</button><button id="close-reset-password" class="px-3 py-2 bg-blue-600 text-white rounded-lg text-xs font-semibold">Done</button></div></div>`);
+        document.getElementById('copy-reset-password').onclick = () => copyText(data.temporaryPassword);
+        document.getElementById('close-reset-password').onclick = () => { closeModal(); render(); };
+      } catch (error) { showToast(error.message, 'error'); }
+    }
+
+    function handleAdminDeleteUser(usr) {
+      if (!usr) return;
+      openModal(`
+        <div class="bg-white rounded-xl shadow-xl max-w-sm w-full p-6"><h3 class="text-base font-bold text-slate-900 mb-1">Remove User Account?</h3><p class="text-xs text-slate-600 mb-4">Remove <strong>${esc(usr.name)}</strong> (${esc(usr.employeeId)})? Historical activity remains recorded. The user must have no active punch session.</p><div class="flex justify-end gap-2"><button id="cancel-del-usr" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-medium">Cancel</button><button id="confirm-del-usr" class="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-xs font-semibold">Remove User</button></div></div>`);
+      document.getElementById('cancel-del-usr').onclick = closeModal;
+      document.getElementById('confirm-del-usr').onclick = async () => {
+        try {
+          const data = await apiRequest(`/api/users/${encodeURIComponent(usr.id)}`, { method: 'DELETE' });
+          applyServerState(data.state, true);
+          closeModal(); render(); showToast(`Removed ${usr.name}.`);
+        } catch (error) { showToast(error.message, 'error'); }
+      };
+    }
+
+    async function handleAdminResetDevice(usr) {
+      if (!usr) return;
+      if (!confirm(`Reset bound device & Microsoft Authenticator (${usr.boundDeviceLabel || 'linked phone'}) for ${usr.name}? They will need to reconnect a new phone.`)) return;
+      try {
+        const data = await apiRequest(`/api/users/${encodeURIComponent(usr.id)}`, { method: 'PATCH', body: JSON.stringify({ resetDevice: true }) });
+        applyServerState(data.state, true);
+        render();
+        showToast(`Reset bound device & Microsoft Authenticator for ${usr.name}.`);
+      } catch (error) { showToast(error.message, 'error'); }
+    }
+
+    async function handleAdminToggleLogin(usr) {
+      if (!usr) return;
+      const enabled = usr.enabled === false;
+      const promptText = enabled
+        ? (usr.pendingApproval ? `Approve signup and restore login access for ${usr.name}?` : `Restore login access for ${usr.name}?`)
+        : `Revoke login access for ${usr.name}? This immediately signs them out on all devices.`;
+      if (!confirm(promptText)) return;
+      try {
+        const data = await apiRequest(`/api/users/${encodeURIComponent(usr.id)}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
+        applyServerState(data.state, true);
+        render();
+        showToast(enabled ? (usr.pendingApproval ? `Approved and restored login for ${usr.name}.` : `Login restored for ${usr.name}.`) : `Login revoked for ${usr.name}; all sessions terminated.`);
+      } catch (error) { showToast(error.message, 'error'); }
+    }
+
+    function openFloatingAdminMenu(anchorButton, userId) {
+      const existing = document.getElementById('fiber-floating-menu-root');
+      const wasSameAnchor = existing && existing.dataset.userId === userId;
+      closeFloatingAdminMenu();
+      if (wasSameAnchor) return;
+
+      const usr = state.users.find(u => u.id === userId);
+      const currentU = getCurrentUser();
+      if (!usr || !currentU || currentU.role !== 'Admin') return;
+
+      const menu = document.createElement('div');
+      menu.id = 'fiber-floating-menu-root';
+      menu.dataset.userId = usr.id;
+      menu.setAttribute('role', 'menu');
+      menu.className = 'fiber-row-actions-menu';
+      menu.style.visibility = 'hidden';
+      menu.innerHTML = `
+        <button type="button" role="menuitem" data-admin-portal-action="msauth" class="fiber-row-menu-item"><i data-lucide="qr-code" class="w-3.5 h-3.5 text-emerald-600"></i><span>${usr.msAuthEnabled ? 'Relink MS Auth' : 'MS Auth QR'}</span></button>
+        ${usr.id !== currentU.id ? `<button type="button" role="menuitem" data-admin-portal-action="toggle-login" class="fiber-row-menu-item"><i data-lucide="${usr.enabled === false ? 'user-check' : 'user-x'}" class="w-3.5 h-3.5 ${usr.enabled === false ? 'text-emerald-600' : 'text-amber-600'}"></i><span>${usr.enabled === false ? (usr.pendingApproval ? 'Approve & Restore' : 'Restore Login') : 'Revoke Login'}</span></button>` : ''}
+        ${usr.deviceBound ? `<button type="button" role="menuitem" data-admin-portal-action="reset-device" class="fiber-row-menu-item"><i data-lucide="smartphone" class="w-3.5 h-3.5 text-sky-600"></i><span>Reset Device</span></button>` : ''}
+        <button type="button" role="menuitem" data-admin-portal-action="reset-pw" ${usr.id === currentU.id ? 'disabled title="Use Change Password for your own account"' : ''} class="fiber-row-menu-item"><i data-lucide="key-round" class="w-3.5 h-3.5 text-amber-600"></i><span>Reset PW</span></button>
+        ${usr.id !== currentU.id ? `<div class="fiber-row-menu-divider"></div><button type="button" role="menuitem" data-admin-portal-action="delete" class="fiber-row-menu-item is-danger"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i><span>Remove User</span></button>` : ''}
+      `;
+      document.body.appendChild(menu);
+      if (window.lucide) lucide.createIcons({ nodes: [menu] });
+
+      const rect = anchorButton.getBoundingClientRect();
+      const menuRect = menu.getBoundingClientRect();
+      const menuHeight = menuRect.height || 185;
+      const menuWidth = menuRect.width || 190;
+      const openUp = rect.bottom + menuHeight + 8 > window.innerHeight && rect.top > menuHeight + 8;
+      const top = openUp
+        ? Math.max(8, rect.top - menuHeight - 4)
+        : Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 4);
+      const left = Math.min(window.innerWidth - menuWidth - 8, Math.max(8, rect.right - menuWidth));
+      menu.style.position = 'fixed';
+      menu.style.top = `${Math.round(top)}px`;
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.right = 'auto';
+      menu.style.visibility = 'visible';
+
+      anchorButton.setAttribute('aria-expanded', 'true');
+      activeFloatingAdminAnchor = anchorButton;
+
+      menu.addEventListener('click', event => {
+        const item = event.target instanceof Element ? event.target.closest('[data-admin-portal-action]') : null;
+        if (!item || item.disabled) return;
+        const action = item.dataset.adminPortalAction;
+        closeFloatingAdminMenu();
+        if (action === 'msauth') openMsAuthSetupModal(usr.id, usr.name);
+        else if (action === 'toggle-login') handleAdminToggleLogin(usr);
+        else if (action === 'reset-device') handleAdminResetDevice(usr);
+        else if (action === 'reset-pw') handleAdminResetPassword(usr);
+        else if (action === 'delete') handleAdminDeleteUser(usr);
+      });
+    }
+
+    function openEditUserModal(userId) {
+      const usr = state.users.find(user => user.id === userId);
+      if (!usr) return;
+      const currentUser = getCurrentUser();
+      const selfEdit = usr.id === currentUser.id;
+      openModal(`
+        <div class="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-6 sm:p-7 max-h-[90vh] overflow-y-auto">
+          <div class="flex items-start justify-between gap-3 mb-5">
+            <div><div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mb-3"><i data-lucide="user-round-pen" class="w-5 h-5"></i></div><h3 class="text-lg font-bold text-slate-900">Edit Employee Details</h3><p class="text-xs text-slate-500 mt-1">Update this account without removing it or losing its history.</p></div>
+            <button type="button" id="cancel-edit-user-top" class="p-2 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <form id="edit-user-form" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="block sm:col-span-2"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Full Name *</span><input name="name" required minlength="2" maxlength="100" value="${esc(usr.name)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" /></label>
+              <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Employee ID *</span><input name="employeeId" required minlength="3" maxlength="40" value="${esc(usr.employeeId)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase" /></label>
+              <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Initials *</span><input name="initials" required minlength="1" maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" value="${esc(usr.initials)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm uppercase" /></label>
+              <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Location</span><select name="location" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${locationOptionsMarkup(usr.location || '', 'Select location')}</select></label>
+              <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Account Role</span><select name="role" ${selfEdit ? 'disabled' : ''} class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white"><option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option><option value="Moderator" ${usr.role === 'Moderator' ? 'selected' : ''}>Moderator</option><option value="Admin" ${usr.role === 'Admin' ? 'selected' : ''}>Admin</option></select>${selfEdit ? '<span class="text-[10px] text-slate-400">You cannot change your own role.</span>' : ''}</label>
+              <label class="block sm:col-span-2"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Assigned Shift</span><select name="shift" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}</select></label>
+            </div>
+            <div class="rounded-xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs text-blue-800 flex gap-2"><i data-lucide="shield-check" class="w-4 h-4 shrink-0 mt-0.5"></i><span>The account ID stays unchanged. Existing task assignments, attendance, passwords and historical activity remain linked to this account.</span></div>
+            <div class="flex justify-end gap-2 pt-2"><button type="button" id="cancel-edit-user" class="px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-700">Cancel</button><button type="submit" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold">Save Changes</button></div>
+          </form>
+        </div>`);
+      const form = document.getElementById('edit-user-form');
+      document.getElementById('cancel-edit-user').onclick = closeModal;
+      document.getElementById('cancel-edit-user-top').onclick = closeModal;
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const fd = new FormData(form);
+        const payload = {
+          name: String(fd.get('name') || '').trim(),
+          employeeId: String(fd.get('employeeId') || '').trim().toUpperCase(),
+          initials: String(fd.get('initials') || '').trim().toUpperCase(),
+          location: String(fd.get('location') || '').trim(),
+          role: String(fd.get('role') || usr.role),
+          shift: String(fd.get('shift') || usr.shift)
+        };
+        const submit = form.querySelector('button[type="submit"]');
+        submit.disabled = true;
+        submit.textContent = 'Saving…';
+        try {
+          const data = await apiRequest(`/api/users/${encodeURIComponent(usr.id)}`, { method: 'PATCH', body: JSON.stringify(payload) });
+          applyServerState(data.state, true);
+          closeModal();
+          render();
+          showToast(`Updated ${data.user.name}'s details. Existing history was retained.`, 'success');
+        } catch (error) {
+          submit.disabled = false;
+          submit.textContent = 'Save Changes';
+          showToast(error.message, 'error');
+        }
+      };
+    }
+
     document.addEventListener('click', event => {
       const target = event.target instanceof Element ? event.target : null;
-      if (target && !target.closest('[data-admin-menu]') && !target.closest('[data-admin-menu-toggle]')) {
-        document.querySelectorAll('[data-admin-menu]').forEach(menu => menu.classList.add('hidden'));
-        document.querySelectorAll('[data-admin-menu-toggle]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+      const editUserBtn = target ? target.closest('[data-edit-user]') : null;
+      if (editUserBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeFloatingAdminMenu();
+        openEditUserModal(editUserBtn.dataset.editUser);
+        return;
+      }
+      const menuToggle = target ? target.closest('[data-admin-menu-toggle]') : null;
+      if (menuToggle) {
+        event.preventDefault();
+        event.stopPropagation();
+        openFloatingAdminMenu(menuToggle, menuToggle.dataset.adminMenuToggle);
+        return;
+      }
+      if (target && !target.closest('#fiber-floating-menu-root')) {
+        closeFloatingAdminMenu();
       }
       const addTaskBtn = target ? target.closest('#add-custom-task-btn') : null;
       if (!addTaskBtn) return;
@@ -8225,10 +8519,17 @@ function openGuidelineForm(id = null) {
     }, true);
 
     document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape') return;
-      document.querySelectorAll('[data-admin-menu]').forEach(menu => menu.classList.add('hidden'));
-      document.querySelectorAll('[data-admin-menu-toggle]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+      if (event.key === 'Escape') closeFloatingAdminMenu();
     });
+
+    window.addEventListener('scroll', event => {
+      if (!activeFloatingAdminAnchor) return;
+      if (event.target === document || event.target === window || (event.target instanceof Node && event.target.contains(activeFloatingAdminAnchor))) {
+        closeFloatingAdminMenu();
+      }
+    }, true);
+
+    window.addEventListener('resize', closeFloatingAdminMenu);
 
     window.addEventListener('pagehide', persistViewState);
     initializeApp();

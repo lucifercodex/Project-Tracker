@@ -1364,38 +1364,42 @@
       width: 252px;
       display: flex;
       flex-direction: column;
-      padding: 18px 12px 14px;
+      padding: 11px 10px 10px;
       background: var(--horizon-sidebar);
       border-right: 1px solid var(--horizon-border);
       overflow: hidden;
       z-index: 20;
       transition: width .22s ease, transform .24s cubic-bezier(.2,.8,.2,1),background .2s ease,border-color .2s ease;
     }
-    #app .fiber-sidebar-topline { display: flex; align-items: center; justify-content: space-between; min-height: 27px; padding: 0 8px; margin-bottom: 13px; }
+    #app .fiber-sidebar-topline { display: flex; align-items: center; justify-content: space-between; min-height: 24px; padding: 0 7px; margin-bottom: 7px; }
     #app .fiber-sidebar-caption { color: #9aa7b9; font-size: 9px; letter-spacing: .15em; font-weight: 800; }
-    #app .fiber-sidebar-collapse { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 8px; color: #8b99ad; background: transparent; }
+    #app .fiber-sidebar-collapse { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 7px; color: #8b99ad; background: transparent; transition: color .16s ease, background .16s ease, border-color .16s ease, transform .2s ease; }
     #app .fiber-sidebar-collapse:hover { color: #245db3; background: #f0f5fc; border-color: #e2ebf7; }
-    #app .fiber-app-nav { width: 100%; max-width: none; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 17px; padding: 0 1px 12px; border: 0; border-radius: 0; background: transparent; overflow-x: hidden; overflow-y: auto; }
-    #app .fiber-nav-group { display: flex; flex-direction: column; gap: 6px; }
-    #app .fiber-sidebar-section-label { margin: 0 9px 3px; color: #9aa7b9; font-size: 9px; font-weight: 800; line-height: 1.5; letter-spacing: .14em; text-transform: uppercase; }
-    #app .fiber-nav-group-items { display: grid; gap: 3px; }
-    #app .fiber-sidebar-link { width: 100%; min-height: 42px; display: flex; align-items: center; gap: 11px; padding: 0 10px; border: 1px solid transparent; border-radius: 10px; color: #65758c; background: transparent; text-align: left; font-size: 11px; font-weight: 650; transition: color .16s ease,background .16s ease,border-color .16s ease,transform .16s ease; }
+    #app .fiber-app-nav { width: 100%; max-width: none; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 9px; padding: 0 2px 6px; border: 0; border-radius: 0; background: transparent; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.38) transparent; }
+    #app .fiber-app-nav::-webkit-scrollbar { width: 4px; }
+    #app .fiber-app-nav::-webkit-scrollbar-track { background: transparent; }
+    #app .fiber-app-nav::-webkit-scrollbar-thumb { background: rgba(148,163,184,.38); border-radius: 999px; }
+    #app .fiber-app-nav::-webkit-scrollbar-thumb:hover { background: rgba(100,116,139,.55); }
+    #app .fiber-nav-group { display: flex; flex-direction: column; gap: 2px; }
+    #app .fiber-sidebar-section-label { margin: 0 8px 1px; color: #9aa7b9; font-size: 9px; font-weight: 800; line-height: 1.3; letter-spacing: .14em; text-transform: uppercase; }
+    #app .fiber-nav-group-items { display: grid; gap: 2px; }
+    #app .fiber-sidebar-link { width: 100%; min-height: 33px; display: flex; align-items: center; gap: 10px; padding: 0 9px; border: 1px solid transparent; border-radius: 9px; color: #65758c; background: transparent; text-align: left; font-size: 11px; font-weight: 650; transition: color .16s ease,background .16s ease,border-color .16s ease,transform .16s ease; }
     #app .fiber-sidebar-link:hover { color: #285fae; background: #f5f8fd; border-color: #eaf0f8; transform: translateX(2px); }
     #app .fiber-sidebar-link.is-active { color: #1e5bb6; background: linear-gradient(100deg,#eaf2ff,#f2f7ff); border-color: #dce9fb; box-shadow: inset 3px 0 0 #3478e5; }
-    #app .fiber-sidebar-link-icon { width: 24px; min-width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; color: #8998ac; }
+    #app .fiber-sidebar-link-icon { width: 22px; min-width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; color: #8998ac; }
     #app .fiber-sidebar-link.is-active .fiber-sidebar-link-icon { color: #3478e5; }
     #app .fiber-sidebar-link-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #app .fiber-sidebar-count { margin-left: auto; min-width: 19px; height: 19px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; color: #49617e; background: #e9eef5; font-size: 9px; font-weight: 800; }
+    #app .fiber-sidebar-count { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; color: #49617e; background: #e9eef5; font-size: 9px; font-weight: 800; }
     #app .fiber-sidebar-link.is-active .fiber-sidebar-count { color: #1d5dbb; background: #d7e8ff; }
-    #app .fiber-sidebar-footer { margin-top: auto; padding-top: 12px; border-top: 1px solid #edf1f6; }
-    #app .fiber-sidebar-footer-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin-top: 7px; }
-    #app .fiber-sidebar-tool { min-width: 0; height: 34px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #e3eaf3; border-radius: 9px; color: #78899f; background: #fff; }
+    #app .fiber-sidebar-footer { margin-top: auto; padding-top: 8px; border-top: 1px solid #edf1f6; }
+    #app .fiber-sidebar-footer-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin-top: 6px; }
+    #app .fiber-sidebar-tool { min-width: 0; height: 30px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #e3eaf3; border-radius: 8px; color: #78899f; background: #fff; }
     #app .fiber-sidebar-tool:hover { color: #245db3; background: #f4f8fe; border-color: #cddcf0; }
     #app .fiber-sidebar-tool span { display: none; }
     #app .fiber-sidebar-tool.fiber-signout-control:hover { color: #d43c59; background: #fff5f6; border-color: #f2ccd3; }
-    #app .fiber-sidebar-profile { width: 100%; min-height: 54px; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: 1px solid transparent; border-radius: 11px; background: transparent; text-align: left; }
+    #app .fiber-sidebar-profile { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 9px; padding: 5px 8px; border: 1px solid transparent; border-radius: 10px; background: transparent; text-align: left; }
     #app .fiber-sidebar-profile:hover, #app .fiber-sidebar-profile.is-active { border-color: #e2eaf5; background: #f7f9fc; }
-    #app .fiber-sidebar-profile-text { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
+    #app .fiber-sidebar-profile-text { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
     #app .fiber-sidebar-profile-text strong { overflow: hidden; color: #40516a; font-size: 10px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
     #app .fiber-sidebar-profile-text small { color: #94a2b6; font-size: 9px; }
     #app .fiber-sidebar-profile-chevron { color: #9aa8bb; }
@@ -1446,19 +1450,18 @@
     #app button:focus-visible, #app a:focus-visible, #modal-root button:focus-visible, #modal-root input:focus-visible { outline: 3px solid rgba(52,120,229,.28); outline-offset: 2px; }
 
     /* Compact desktop sidebar mode. */
-    #app.fiber-sidebar-collapsed { grid-template-columns: 78px minmax(0,1fr); }
-    #app.fiber-sidebar-collapsed > .fiber-sidebar { width: 78px; padding-left: 9px; padding-right: 9px; }
+    #app.fiber-sidebar-collapsed { grid-template-columns: 74px minmax(0,1fr); }
+    #app.fiber-sidebar-collapsed > .fiber-sidebar { width: 74px; padding-left: 8px; padding-right: 8px; }
     #app.fiber-sidebar-collapsed .fiber-sidebar-topline { justify-content: center; padding: 0; }
     #app.fiber-sidebar-collapsed .fiber-sidebar-caption,
     #app.fiber-sidebar-collapsed .fiber-sidebar-section-label,
     #app.fiber-sidebar-collapsed .fiber-sidebar-link-text,
     #app.fiber-sidebar-collapsed .fiber-sidebar-profile-text,
     #app.fiber-sidebar-collapsed .fiber-sidebar-profile-chevron { display: none; }
-    #app.fiber-sidebar-collapsed .fiber-sidebar-collapse { transform: rotate(180deg); }
-    #app.fiber-sidebar-collapsed .fiber-sidebar-link { justify-content: center; gap: 0; padding: 0; }
-    #app.fiber-sidebar-collapsed .fiber-sidebar-link-icon { width: 34px; height: 34px; }
-    #app.fiber-sidebar-collapsed .fiber-sidebar-count { position: absolute; margin: -24px 0 0 28px; min-width: 15px; height: 15px; font-size: 8px; }
-    #app.fiber-sidebar-collapsed .fiber-sidebar-profile { justify-content: center; padding: 6px 0; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-link { justify-content: center; gap: 0; padding: 0; position: relative; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-link-icon { width: 32px; height: 32px; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-count { position: absolute; margin: -20px 0 0 26px; min-width: 15px; height: 15px; font-size: 8px; }
+    #app.fiber-sidebar-collapsed .fiber-sidebar-profile { justify-content: center; padding: 5px 0; }
     #app.fiber-sidebar-collapsed .fiber-sidebar-footer-actions { grid-template-columns: 1fr; }
 
     /* Dark theme uses separate surfaces rather than a simple color inversion. */
@@ -1484,6 +1487,9 @@
     html[data-theme="dark"] #app .fiber-header-divider { background: #2a3b53; }
     html[data-theme="dark"] #app .fiber-notification-count { border-color: #142238; }
     html[data-theme="dark"] #app > .fiber-sidebar { background: #101d30; border-right-color: #26374f; }
+    html[data-theme="dark"] #app .fiber-app-nav { scrollbar-color: rgba(110,132,165,.34) transparent; }
+    html[data-theme="dark"] #app .fiber-app-nav::-webkit-scrollbar-thumb { background: rgba(110,132,165,.34); }
+    html[data-theme="dark"] #app .fiber-app-nav::-webkit-scrollbar-thumb:hover { background: rgba(140,166,204,.55); }
     html[data-theme="dark"] #app .fiber-sidebar-caption,
     html[data-theme="dark"] #app .fiber-sidebar-section-label { color: #71849f; }
     html[data-theme="dark"] #app .fiber-sidebar-collapse { color: #8ea2bc; }
@@ -3730,10 +3736,8 @@
       border-color: rgba(52, 211, 153, 0.5);
     }
     .fiber-row-actions-menu {
-      position: absolute;
-      right: 0;
-      top: calc(100% + 4px);
-      z-index: 45;
+      position: fixed;
+      z-index: 115;
       min-width: 184px;
       padding: 5px;
       border-radius: 12px;
@@ -3779,10 +3783,6 @@
       background: var(--fo-line);
     }
     @media (max-width: 760px) {
-      .fiber-row-actions-menu {
-        left: 0;
-        right: auto;
-      }
       #app .fiber-admin-user-directory > div.max-h-\[68vh\] {
         max-height: none !important;
         overflow: visible !important;
@@ -3802,6 +3802,6 @@
   <script src="/output-path.js?v=2.4.6.0" defer></script>
   <script src="/calendar-utils.js?v=2.4.6.0" defer></script>
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
-  <script src="/app.js?v=2.4.6.24" defer></script>
+  <script src="/app.js?v=2.4.6.27" defer></script>
 </body>
 </html>

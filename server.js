@@ -2041,6 +2041,54 @@ app.put('/api/me/preferences/jobs-list-columns', requireAuth, asyncRoute(async (
   res.json({ ok: true, preferences: db.userPreferences[outcome.actor.id], revision: db.revision });
 }));
 
+app.put('/api/me/preferences/workspace', requireAuth, asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const patch = {};
+  if ('sidebarCollapsed' in body) {
+    if (typeof body.sidebarCollapsed !== 'boolean') {
+      return res.status(400).json({ ok: false, error: 'sidebarCollapsed must be true or false.' });
+    }
+    patch.sidebarCollapsed = body.sidebarCollapsed;
+  }
+  if ('jobListDisplayMode' in body) {
+    if (body.jobListDisplayMode !== 'list' && body.jobListDisplayMode !== 'card') {
+      return res.status(400).json({ ok: false, error: 'jobListDisplayMode must be list or card.' });
+    }
+    patch.jobListDisplayMode = body.jobListDisplayMode;
+  }
+  if ('tableDensity' in body) {
+    if (body.tableDensity !== 'comfortable' && body.tableDensity !== 'compact') {
+      return res.status(400).json({ ok: false, error: 'tableDensity must be comfortable or compact.' });
+    }
+    patch.tableDensity = body.tableDensity;
+  }
+  if ('todoFilter' in body) {
+    if (!['active', 'completed', 'all'].includes(body.todoFilter)) {
+      return res.status(400).json({ ok: false, error: 'todoFilter must be active, completed, or all.' });
+    }
+    patch.todoFilter = body.todoFilter;
+  }
+  if (!Object.keys(patch).length) {
+    return res.status(400).json({ ok: false, error: 'No valid workspace preferences provided.' });
+  }
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    if (!latest.userPreferences || typeof latest.userPreferences !== 'object' || Array.isArray(latest.userPreferences)) latest.userPreferences = {};
+    const previous = latest.userPreferences[actor.id] && typeof latest.userPreferences[actor.id] === 'object' ? latest.userPreferences[actor.id] : {};
+    latest.userPreferences[actor.id] = { ...previous, ...patch, updatedAt: new Date().toISOString() };
+    return { actor };
+  }, { keys: ['userPreferences'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  for (const sock of io.sockets.sockets.values()) {
+    const sockUser = getActiveSocketUser(sock, db);
+    if (sockUser && sockUser.id === outcome.actor.id) {
+      sock.emit('state:sync', publicState(db, outcome.actor));
+    }
+  }
+  res.json({ ok: true, preferences: db.userPreferences[outcome.actor.id], revision: db.revision });
+}));
+
 app.get('/api/guidelines', requireAuth, (req, res) => {
   const db = req.auth.db;
   res.json({ ok: true, guidelines: Array.isArray(db.guidelines) ? db.guidelines : [] });
