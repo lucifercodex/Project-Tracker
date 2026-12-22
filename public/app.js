@@ -981,6 +981,29 @@
       socket.on('maintenance:logout', payload => {
         forceMaintenanceLogout({ ...(payload || {}), reason: 'forced' });
       });
+      socket.on('auth:force-logout', payload => {
+        stopQrLoginTimers();
+        if (shiftReminderInterval) { clearInterval(shiftReminderInterval); shiftReminderInterval = null; }
+        shiftReminderModalOpen = false;
+        activeShiftReminderType = '';
+        activeShiftReminderKey = '';
+        if (assignmentPopupTimer) { clearTimeout(assignmentPopupTimer); assignmentPopupTimer = null; }
+        assignmentNotificationQueue = [];
+        try { closeModal(); } catch (_) {}
+        closeFiberQuickLinks();
+        stopDashboardGreetingCycle();
+        const message = payload?.message || 'Your session was signed out by an administrator.';
+        triggerDustSwitch(() => {
+          currentSessionUser = null;
+          state.currentUserId = null;
+          if (socket) {
+            try { socket.disconnect(); } catch (_) {}
+            socket = null;
+          }
+          renderLoginPage();
+        }, { exitSelector: '#app', enterSelector: '#fiber-orbis-card', label: getRandomLogoutMessage(currentSessionUser) })
+          .then(() => showToast(message, 'info'));
+      });
       socket.on('connect_error', err => {
         if (err && err.message === 'maintenance_mode') {
           forceMaintenanceLogout({ error: MAINTENANCE_ERROR_TEXT, reason: 'forced' });
@@ -1390,12 +1413,14 @@
           if (toolbar) toolbar.classList.add('hidden');
           showToast('Task selection cleared.', 'info');
         } else {
+          closeFiberQuickLinks();
           const app = document.getElementById('app');
           if (app?.classList.contains('fiber-mobile-open')) { app.classList.remove('fiber-mobile-open'); document.getElementById('mobile-nav-toggle')?.setAttribute('aria-expanded', 'false'); }
         }
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && currentSessionUser) { event.preventDefault(); openGlobalSearch(); return; }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && currentSessionUser) { event.preventDefault(); closeFiberQuickLinks(); openGlobalSearch(); return; }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'q' && currentSessionUser) { event.preventDefault(); toggleFiberQuickLinks(); return; }
       if (!currentSessionUser || inEditable || event.ctrlKey || event.metaKey || event.altKey) return;
       const modalOpen = Boolean(document.getElementById('modal-root') && !document.getElementById('modal-root').classList.contains('hidden'));
       if (modalOpen) return;
@@ -3001,12 +3026,20 @@
           fill.style.width = '100%';
           if (label) label.textContent = 'Workspace ready';
           buttonLabel.textContent = 'Welcome';
-          setAuthenticated(data);
-          render();
+          const welcomeMsg = getRandomLoginMessage(data.user);
+          await triggerDustSwitch(() => {
+            setAuthenticated(data);
+            render();
+          }, {
+            exitSelector: '#fiber-orbis-card',
+            enterSelector: '#app',
+            originEl: button,
+            label: welcomeMsg
+          });
           promptInstallOrRebindOnPhone();
           const pushNotificationId = new URLSearchParams(location.search).get('notificationId');
           if (pushNotificationId) { history.replaceState({}, '', location.pathname); setTimeout(openNotificationCenter, 450); }
-          showToast(`Welcome, ${data.user.name}`);
+          showToast(welcomeMsg);
         } catch (error) {
           clearInterval(progressTimer);
           panel.classList.add('hidden');
@@ -3293,11 +3326,14 @@
             });
             closed = true;
             stopQrLoginTimers();
-            setAuthenticated(result);
             closeModal();
-            render();
+            const welcomeMsg = getRandomLoginMessage(result.user);
+            await triggerDustSwitch(() => {
+              setAuthenticated(result);
+              render();
+            }, { exitSelector: '#fiber-orbis-card', enterSelector: '#app', label: welcomeMsg });
             promptInstallOrRebindOnPhone();
-            showToast(result.message || 'FiberOPS connected to Microsoft Authenticator!');
+            showToast(result.message || welcomeMsg);
           } catch (error) {
             btn.disabled = false;
             btn.textContent = 'Verify, Bind & Sign In';
@@ -3427,11 +3463,14 @@
               if (resp.ok && result.status === 'approved' && result.user && result.state) {
                 closed = true;
                 stopQrLoginTimers();
-                setAuthenticated(result);
                 closeModal();
-                render();
+                const welcomeMsg = getRandomLoginMessage(result.user);
+                await triggerDustSwitch(() => {
+                  setAuthenticated(result);
+                  render();
+                }, { exitSelector: '#fiber-orbis-card', enterSelector: '#app', label: welcomeMsg });
                 promptInstallOrRebindOnPhone();
-                showToast(`Signed in via Microsoft Authenticator as ${result.user.name}`);
+                showToast(welcomeMsg);
               }
             } catch (_) { /* Retry on next poll cycle while QR remains valid. */ }
           }, 1000);
@@ -3872,28 +3911,45 @@
       const textColor = isDark ? '#b7c6da' : '#64748b';
       const gridColor = isDark ? 'rgba(148,163,184,.16)' : 'rgba(100,116,139,.12)';
       Chart.defaults.color = textColor;
+      const liveCharts = [];
       for (const chart of chartInstances || []) {
-        if (chart.options && chart.options.scales) {
-          for (const axis of Object.values(chart.options.scales)) {
-            axis.ticks = { ...(axis.ticks || {}), color: textColor };
-            axis.grid = { ...(axis.grid || {}), color: gridColor };
-            axis.border = { ...(axis.border || {}), color: gridColor };
-            if (axis.title) axis.title.color = textColor;
+        if (!chart || !chart.canvas || !chart.canvas.isConnected || !chart.ctx) {
+          try { if (chart && typeof chart.destroy === 'function') chart.destroy(); } catch (_) {}
+          continue;
+        }
+        try {
+          const chartType = chart.config && chart.config.type;
+          const isRadial = chartType === 'doughnut' || chartType === 'pie';
+          if (!isRadial && chart.options && chart.options.scales) {
+            for (const axis of Object.values(chart.options.scales)) {
+              if (!axis || typeof axis !== 'object') continue;
+              if (!axis.ticks || typeof axis.ticks !== 'object') axis.ticks = {};
+              axis.ticks.color = textColor;
+              if (!axis.grid || typeof axis.grid !== 'object') axis.grid = {};
+              axis.grid.color = gridColor;
+              if (!axis.border || typeof axis.border !== 'object') axis.border = {};
+              axis.border.color = gridColor;
+              if (axis.title && typeof axis.title === 'object') axis.title.color = textColor;
+            }
           }
+          if (chart.options && chart.options.plugins && chart.options.plugins.legend) {
+            if (!chart.options.plugins.legend.labels || typeof chart.options.plugins.legend.labels !== 'object') {
+              chart.options.plugins.legend.labels = {};
+            }
+            chart.options.plugins.legend.labels.color = textColor;
+          }
+          if (chart.options && chart.options.plugins && chart.options.plugins.tooltip) {
+            chart.options.plugins.tooltip.backgroundColor = isDark ? '#09111f' : '#0f172a';
+            chart.options.plugins.tooltip.borderColor = isDark ? '#334155' : 'rgba(15,23,42,.08)';
+            chart.options.plugins.tooltip.borderWidth = 1;
+          }
+          chart.update('none');
+          liveCharts.push(chart);
+        } catch (_) {
+          try { chart.destroy(); } catch (__) {}
         }
-        if (chart.options && chart.options.plugins && chart.options.plugins.legend) {
-          chart.options.plugins.legend.labels = { ...(chart.options.plugins.legend.labels || {}), color: textColor };
-        }
-        if (chart.options && chart.options.plugins && chart.options.plugins.tooltip) {
-          chart.options.plugins.tooltip = {
-            ...chart.options.plugins.tooltip,
-            backgroundColor: isDark ? '#09111f' : '#0f172a',
-            borderColor: isDark ? '#334155' : 'rgba(15,23,42,.08)',
-            borderWidth: 1
-          };
-        }
-        chart.update('none');
       }
+      chartInstances = liveCharts;
     }
 
     function applyTheme(theme, animate = true) {
@@ -4530,12 +4586,23 @@
         if (preserveDashboardCharts) {
           const nextMain = document.createElement('div');
           nextMain.innerHTML = mainMarkup;
+          const activeCharts = [];
           for (const chart of chartInstances) {
-            const currentPanel = chart.canvas && chart.canvas.closest('.fiber-chart-panel');
-            const nextCanvas = chart.canvas && nextMain.querySelector(`#${chart.canvas.id}`);
+            if (!chart || !chart.canvas || !chart.canvas.id || !chart.ctx) {
+              try { if (chart && typeof chart.destroy === 'function') chart.destroy(); } catch (_) {}
+              continue;
+            }
+            const currentPanel = chart.canvas.closest('.fiber-chart-panel');
+            const nextCanvas = nextMain.querySelector(`#${chart.canvas.id}`);
             const nextPanel = nextCanvas && nextCanvas.closest('.fiber-chart-panel');
-            if (currentPanel && nextPanel) nextPanel.replaceWith(currentPanel);
+            if (currentPanel && nextPanel) {
+              nextPanel.replaceWith(currentPanel);
+              activeCharts.push(chart);
+            } else {
+              try { chart.destroy(); } catch (_) {}
+            }
           }
+          chartInstances = activeCharts;
           existingMain.replaceChildren(...Array.from(nextMain.childNodes));
         } else {
           existingMain.innerHTML = mainMarkup;
@@ -4605,7 +4672,11 @@
           <div class="fiber-topbar-inner w-full px-4 sm:px-6 xl:px-7 flex items-center justify-between gap-3">
             <div class="fiber-brand-group flex items-center gap-3 min-w-0">
               <button type="button" id="mobile-nav-toggle" class="fiber-mobile-nav-toggle" aria-label="Open navigation" aria-expanded="false" title="Open navigation"><i data-lucide="menu" class="w-5 h-5"></i></button>
-              <div class="fiber-brand-mark"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" /></div>
+              <button type="button" id="fiber-brand-quicklinks-btn" class="fiber-brand-mark" aria-haspopup="menu" aria-expanded="false" aria-controls="fiber-quicklinks-menu" title="FiberOps Quick Links (Alt+Q)">
+                <span class="fiber-brand-orbit" aria-hidden="true"></span>
+                <img src="/assets/fiberops-logo.png" alt="FiberOps Quick Links" />
+              </button>
+              <div id="fiber-quicklinks-menu" class="fiber-quicklinks-popover hidden" role="menu" aria-label="FiberOps Quick Links"></div>
               <div class="min-w-0">
                 <div class="flex items-center gap-2"><h1 class="fiber-brand-title truncate">FiberOps</h1><span class="fiber-brand-version">WORKSPACE</span></div>
                 <p class="fiber-brand-status"><span id="sync-status-dot" class="fiber-sync-dot ${savesPending > 0 ? 'is-pending' : connectionState === 'connected' ? 'is-connected' : connectionState === 'degraded' ? 'is-degraded' : 'is-pending'}"></span><span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : connectionState === 'degraded' ? 'Sync issue' : 'Reconnecting…'}</span><span class="fiber-brand-separator">·</span><span id="header-job-count">${state.jobs.length} jobs</span></p>
@@ -6140,8 +6211,16 @@ function openGuidelineForm(id = null) {
       }
 
       const selectedMode = modes.find(mode => mode.id === state.dashboardMode);
+      const currentUser = getCurrentUser();
+      const greetingPanelHtml = renderDashboardGreetingPanel(currentUser, {
+        totalJobs,
+        deliveredJobs,
+        completionPct,
+        doubtTasks
+      });
       return `
         <div class="fiber-monitoring space-y-5 sm:space-y-6 min-w-0">
+          ${greetingPanelHtml}
           <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
             <div><div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-500"></span><span class="text-[10px] font-bold uppercase tracking-[.16em] text-emerald-700">Live analytics</span></div><h2 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-950 mt-1">Monitoring & Performance</h2><p class="text-xs sm:text-sm text-slate-500 mt-1">Operational overview across jobs, delivery, task execution and employee activity.</p></div>
             <button id="export-dashboard-csv" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-sm"><i data-lucide="download" class="w-4 h-4"></i> Export ${selectedMode.label} CSV</button>
@@ -6166,24 +6245,30 @@ function openGuidelineForm(id = null) {
     function initDashboardCharts({ animate = true } = {}) {
       if (!window.Chart) {
         document.querySelectorAll('.fiber-chart-panel').forEach(panel => {
+          if (panel.querySelector('.fiber-chart-cdn-note')) return;
           const note = document.createElement('p');
-          note.className = 'text-xs text-amber-700 mt-2';
+          note.className = 'fiber-chart-cdn-note text-xs text-amber-700 mt-2';
           note.textContent = 'Charts could not load. Check access to the Chart.js CDN and refresh this page.';
           panel.appendChild(note);
         });
         return;
       }
+      const isDark = getTheme() === 'dark';
       Chart.defaults.font.family = "Inter, system-ui, -apple-system, sans-serif";
-      Chart.defaults.color = getTheme() === 'dark' ? '#b7c6da' : '#64748b';
-      Chart.defaults.plugins.legend.labels.usePointStyle = true;
+      Chart.defaults.color = isDark ? '#b7c6da' : '#64748b';
+      if (Chart.defaults.plugins && Chart.defaults.plugins.legend && Chart.defaults.plugins.legend.labels) {
+        Chart.defaults.plugins.legend.labels.usePointStyle = true;
+      }
       // Chart entrances animate when Monitoring is first opened or the report
       // mode changes. Live socket refreshes reuse the mounted charts and update
       // them with update('none'), so animation never restarts on background sync.
       const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const animateCharts = Boolean(animate && !reduceMotion);
       const palette = { blue: '#3b82f6', green: '#10b981', amber: '#f59e0b', violet: '#8b5cf6', rose: '#f43f5e', slate: '#94a3b8', cyan: '#06b6d4', indigo: '#6366f1' };
-      const themeGridColor = getTheme() === 'dark' ? 'rgba(148,163,184,.16)' : 'rgba(100,116,139,.12)';
-      const themeTextColor = getTheme() === 'dark' ? '#b7c6da' : '#64748b';
+      const themeGridColor = isDark ? 'rgba(148,163,184,.16)' : 'rgba(100,116,139,.12)';
+      const themeTextColor = isDark ? '#b7c6da' : '#64748b';
+      const tooltipBg = isDark ? '#09111f' : '#0f172a';
+      const tooltipBorder = isDark ? '#334155' : 'rgba(15,23,42,.08)';
       const common = {
         responsive: true,
         maintainAspectRatio: false,
@@ -6204,41 +6289,108 @@ function openGuidelineForm(id = null) {
         },
         interaction: { mode: 'index', intersect: false },
         scales: { x: { ticks: { color: themeTextColor, maxRotation: 0, autoSkip: true }, grid: { color: themeGridColor } }, y: { ticks: { color: themeTextColor, autoSkip: true }, grid: { color: themeGridColor } } },
-        plugins: { legend: { position: 'bottom', labels: { boxWidth: 9, boxHeight: 9, padding: 16, font: { size: 10, weight: '600' } } }, tooltip: { backgroundColor: getTheme() === 'dark' ? '#09111f' : '#0f172a', borderColor: getTheme() === 'dark' ? '#334155' : 'rgba(15,23,42,.08)', borderWidth: 1, padding: 11, cornerRadius: 9, titleFont: { weight: '700' }, bodyFont: { size: 11 }, animation: { duration: 0 } } }
+        plugins: { legend: { position: 'bottom', labels: { color: themeTextColor, boxWidth: 9, boxHeight: 9, padding: 16, font: { size: 10, weight: '600' } } }, tooltip: { backgroundColor: tooltipBg, borderColor: tooltipBorder, borderWidth: 1, padding: 11, cornerRadius: 9, titleFont: { weight: '700' }, bodyFont: { size: 11 }, animation: { duration: 0 } } }
       };
       const mount = (id, type, data, options = {}) => {
         const canvas = document.getElementById(id);
-        if (!canvas) return;
+        if (!canvas || !canvas.parentElement) return;
         const { allowZeroData = false, ...chartLibOptions } = options;
+        const previous = typeof Chart.getChart === 'function' ? Chart.getChart(canvas) : null;
         const hasValues = (data.labels || []).length > 0 && (
           allowZeroData
             ? (data.datasets || []).length > 0
             : (data.datasets || []).some(dataset => (dataset.data || []).some(value => Number(value) > 0))
         );
+        const existingNotes = canvas.parentElement.querySelectorAll('.fiber-chart-empty-note');
+        existingNotes.forEach(node => node.remove());
         if (!hasValues) {
+          if (previous) {
+            try { previous.destroy(); } catch (_) {}
+            chartInstances = chartInstances.filter(item => item !== previous);
+          }
           const note = document.createElement('div');
-          note.className = 'absolute inset-0 flex items-center justify-center text-center text-xs text-slate-400 px-5';
+          note.className = 'fiber-chart-empty-note absolute inset-0 flex items-center justify-center text-center text-xs text-slate-400 px-5';
           note.textContent = 'Not enough recorded data to draw this chart yet.';
           canvas.parentElement.appendChild(note);
           return;
         }
-        const mergedOptions = { ...common, ...chartLibOptions };
+        const isRadial = type === 'doughnut' || type === 'pie';
+        const mergedOptions = {
+          ...common,
+          ...chartLibOptions,
+          scales: isRadial ? (chartLibOptions.scales || {}) : (chartLibOptions.scales || common.scales)
+        };
+        const mergedLegend = {
+          ...common.plugins.legend,
+          ...(chartLibOptions.plugins && chartLibOptions.plugins.legend ? chartLibOptions.plugins.legend : {}),
+          labels: {
+            ...common.plugins.legend.labels,
+            ...(chartLibOptions.plugins && chartLibOptions.plugins.legend && chartLibOptions.plugins.legend.labels ? chartLibOptions.plugins.legend.labels : {})
+          }
+        };
+        const mergedTooltip = {
+          ...common.plugins.tooltip,
+          ...(chartLibOptions.plugins && chartLibOptions.plugins.tooltip ? chartLibOptions.plugins.tooltip : {})
+        };
         // Horizontal bar charts use their row axis for hit testing. The default
         // index/x interaction can select a neighboring project at the same x position.
         if (chartLibOptions.indexAxis === 'y' && !chartLibOptions.interaction) mergedOptions.interaction = { mode: 'nearest', intersect: true, axis: 'xy' };
-        const chartConfig = { type, data, options: { ...mergedOptions, plugins: { ...common.plugins, ...(chartLibOptions.plugins || {}) } } };
+        const chartConfig = {
+          type,
+          data,
+          options: {
+            ...mergedOptions,
+            plugins: {
+              ...common.plugins,
+              ...(chartLibOptions.plugins || {}),
+              legend: mergedLegend,
+              tooltip: mergedTooltip
+            }
+          }
+        };
         // Reuse an existing chart on live socket refreshes; replacing datasets and
         // updating without animation avoids blank frames and repeated canvas setup.
-        const previous = typeof Chart.getChart === 'function' ? Chart.getChart(canvas) : null;
-        if (previous) {
-          previous.data = data;
-          previous.options = chartConfig.options;
-          previous.update('none');
-          if (!chartInstances.includes(previous)) chartInstances.push(previous);
-          return;
+        if (previous && previous.canvas === canvas && previous.ctx && canvas.isConnected && previous.config && previous.config.type === type) {
+          try {
+            previous.data = data;
+            if (!isRadial && previous.options && previous.options.scales) {
+              for (const axis of Object.values(previous.options.scales)) {
+                if (!axis || typeof axis !== 'object') continue;
+                if (!axis.ticks || typeof axis.ticks !== 'object') axis.ticks = {};
+                axis.ticks.color = themeTextColor;
+                if (!axis.grid || typeof axis.grid !== 'object') axis.grid = {};
+                axis.grid.color = themeGridColor;
+              }
+            }
+            if (previous.options && previous.options.plugins && previous.options.plugins.legend && previous.options.plugins.legend.labels) {
+              previous.options.plugins.legend.labels.color = themeTextColor;
+            }
+            if (previous.options && previous.options.plugins && previous.options.plugins.tooltip) {
+              previous.options.plugins.tooltip.backgroundColor = tooltipBg;
+              previous.options.plugins.tooltip.borderColor = tooltipBorder;
+              previous.options.plugins.tooltip.borderWidth = 1;
+            }
+            previous.options.animation = false;
+            previous.update('none');
+            if (!chartInstances.includes(previous)) chartInstances.push(previous);
+            return;
+          } catch (_) {
+            try { previous.destroy(); } catch (__) {}
+            chartInstances = chartInstances.filter(item => item !== previous);
+          }
+        } else if (previous) {
+          try { previous.destroy(); } catch (_) {}
+          chartInstances = chartInstances.filter(item => item !== previous);
         }
-        const chart = new Chart(canvas, chartConfig);
-        chartInstances.push(chart);
+        try {
+          const chart = new Chart(canvas, chartConfig);
+          chartInstances.push(chart);
+        } catch (_) {
+          const note = document.createElement('div');
+          note.className = 'fiber-chart-empty-note absolute inset-0 flex items-center justify-center text-center text-xs text-slate-400 px-5';
+          note.textContent = 'Chart could not be rendered. Try refreshing this view.';
+          canvas.parentElement.appendChild(note);
+        }
       };
       const doughnutOptions = { cutout: '68%', radius: '94%', hoverOffset: 0, spacing: 2, animation: animateCharts ? { animateRotate: true, animateScale: true, duration: 1050, easing: 'easeOutQuart' } : false, plugins: { legend: { position: 'bottom' } } };
       const today = isoDaysOffset(0);
@@ -6562,6 +6714,16 @@ function openGuidelineForm(id = null) {
       `;
     }
 
+    let shiftPresenceFilter = 'all';
+    let shiftPresenceGlobalListenersBound = false;
+
+    function formatDurationHM(hoursValue) {
+      const totalMinutes = Math.max(0, Math.floor((Number(hoursValue) || 0) * 60));
+      const hours = Math.floor(totalMinutes / 60);
+      const mins = totalMinutes % 60;
+      return `${hours}h ${String(mins).padStart(2, '0')}m`;
+    }
+
     function formatShiftElapsed(startIso) {
       const startMs = Date.parse(startIso || '');
       if (!Number.isFinite(startMs)) return 'Active';
@@ -6569,6 +6731,264 @@ function openGuidelineForm(id = null) {
       const hours = Math.floor(totalMinutes / 60);
       const mins = totalMinutes % 60;
       return `${hours}h ${String(mins).padStart(2, '0')}m`;
+    }
+
+    function getShiftScheduledHours(entry) {
+      const saved = Number(entry?.scheduledHours);
+      if (Number.isFinite(saved) && saved > 0) return saved;
+      return (SHIFTS[entry?.shift] || SHIFTS.General).hours;
+    }
+
+    function getOpenAttendanceMeta(entry, nowMs = Date.now()) {
+      const startMs = Date.parse(entry?.punchIn || '');
+      const scheduledHours = getShiftScheduledHours(entry);
+      const elapsedHours = Number.isFinite(startMs) ? Math.max(0, (nowMs - startMs) / 3600000) : 0;
+      const overtimeHours = Math.max(0, elapsedHours - scheduledHours);
+      const isOverdue = Number.isFinite(startMs) && elapsedHours > scheduledHours;
+      const isCriticalOverdue = isOverdue && overtimeHours >= 2;
+      return {
+        scheduledHours,
+        elapsedHours,
+        overtimeHours,
+        isOverdue,
+        isCriticalOverdue,
+        elapsedLabel: Number.isFinite(startMs) ? formatDurationHM(elapsedHours) : 'Active',
+        overtimeLabel: formatDurationHM(overtimeHours)
+      };
+    }
+
+    function getClockedInEntries(nowMs = Date.now()) {
+      const openByUserId = new Map();
+      (state.attendanceLogs || []).forEach(entry => {
+        if (!entry || entry.punchOut || !entry.userId) return;
+        const prev = openByUserId.get(entry.userId);
+        if (!prev || String(entry.punchIn || '') > String(prev.punchIn || '')) openByUserId.set(entry.userId, entry);
+      });
+      return [...openByUserId.values()]
+        .map(entry => ({ entry, meta: getOpenAttendanceMeta(entry, nowMs) }))
+        .sort((a, b) => {
+          if (a.meta.isOverdue !== b.meta.isOverdue) return a.meta.isOverdue ? -1 : 1;
+          if (a.meta.isOverdue && b.meta.isOverdue) return b.meta.overtimeHours - a.meta.overtimeHours;
+          return String(b.entry.punchIn || '').localeCompare(String(a.entry.punchIn || ''));
+        });
+    }
+
+    function closeShiftPresenceMenus() {
+      const mainMenu = document.getElementById('presence-more-actions-menu');
+      if (mainMenu) mainMenu.classList.add('hidden');
+      const mainBtn = document.getElementById('presence-more-actions-btn');
+      if (mainBtn) mainBtn.setAttribute('aria-expanded', 'false');
+      document.querySelectorAll('[data-member-actions-menu]').forEach(el => el.classList.add('hidden'));
+      document.querySelectorAll('[data-member-actions-toggle]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+    }
+
+    async function copyTextWithFeedback(text, successMsg = 'Copied to clipboard.') {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          showToast(successMsg, 'success');
+          return;
+        }
+      } catch (_) {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast(successMsg, 'success');
+      } catch (_) {
+        showToast('Could not copy automatically. Please try again.', 'error');
+      }
+    }
+
+    function openForcePunchOutModal(recordId, options = {}) {
+      closeShiftPresenceMenus();
+      const u = getCurrentUser();
+      const isAdmin = u?.role === 'Admin';
+      const record = (state.attendanceLogs || []).find(item => item && item.id === recordId);
+      if (!record || record.punchOut) return showToast('This shift session is no longer active.', 'info');
+      const meta = getOpenAttendanceMeta(record);
+      const isSelf = record.userId === u?.id;
+      const defaultLogout = Boolean(options.defaultLogout && isAdmin && !isSelf);
+      const nowLocal = toLocalDateTimeValue(new Date().toISOString());
+      openModal(`
+        <div class="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 sm:p-6">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="text-lg font-bold text-slate-900">${defaultLogout ? 'Force Punch Out & Logout' : 'Force Punch Out Member'}</h3>
+              <p class="text-xs text-slate-500 mt-1">${esc(record.userName)} · ${esc(record.shift || 'General')} Shift · Punched in ${esc(formatDT(record.punchIn))}</p>
+            </div>
+            <button type="button" id="force-punchout-close" class="p-2 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close">×</button>
+          </div>
+          <div class="mt-4 rounded-xl border ${meta.isOverdue ? 'border-amber-200 bg-amber-50/60' : 'border-slate-200 bg-slate-50'} p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="text-slate-700 font-medium">Elapsed: <strong class="tabular-nums text-slate-900">${esc(meta.elapsedLabel)}</strong> / ${formatHours(meta.scheduledHours)} scheduled</span>
+            ${meta.isOverdue
+              ? `<span class="font-bold text-amber-700 tabular-nums">+${esc(meta.overtimeLabel)} over shift</span>`
+              : '<span class="text-emerald-700 font-semibold">Within shift hours</span>'}
+          </div>
+          <form id="force-punchout-form" class="space-y-3.5 mt-4">
+            <label class="block text-xs font-semibold text-slate-600">Punch-out time
+              <input name="punchOut" type="datetime-local" required value="${esc(nowLocal)}" max="${esc(nowLocal)}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white">
+            </label>
+            <label class="block text-xs font-semibold text-slate-600">Reason (optional, saved in Activity Log)
+              <textarea name="reason" maxlength="1000" rows="2" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white" placeholder="e.g. Forgot to punch out after shift ended">${meta.isOverdue ? 'Over-punched-in shift closed by supervisor.' : ''}</textarea>
+            </label>
+            ${isAdmin && !isSelf ? `
+              <label class="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/80 p-3 cursor-pointer">
+                <input type="checkbox" name="logoutSession" ${defaultLogout ? 'checked' : ''} class="mt-0.5 rounded border-rose-300 text-rose-600 focus:ring-rose-500">
+                <span class="text-xs text-rose-800">
+                  <strong class="block font-bold">Also force logout active session</strong>
+                  Signs ${esc(record.userName)} out of all connected devices immediately.
+                </span>
+              </label>
+            ` : ''}
+            ${isAdmin && isSelf ? `<p class="text-[11px] text-slate-500">Your own Admin login session cannot be force-logged out here.</p>` : ''}
+            <div class="flex justify-end gap-2 pt-1">
+              <button type="button" id="force-punchout-cancel" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button type="submit" id="force-punchout-submit" class="px-4 py-2 rounded-lg ${defaultLogout ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'} text-white text-xs font-semibold whitespace-nowrap">${defaultLogout ? 'Force Punch Out & Logout' : 'Confirm Force Punch Out'}</button>
+            </div>
+          </form>
+        </div>
+      `);
+      const close = () => closeModal();
+      document.getElementById('force-punchout-close').onclick = close;
+      document.getElementById('force-punchout-cancel').onclick = close;
+      const formEl = document.getElementById('force-punchout-form');
+      const logoutCheckbox = formEl.querySelector('input[name="logoutSession"]');
+      const submitBtn = document.getElementById('force-punchout-submit');
+      if (logoutCheckbox && submitBtn) {
+        logoutCheckbox.addEventListener('change', () => {
+          const checked = logoutCheckbox.checked;
+          submitBtn.textContent = checked ? 'Force Punch Out & Logout' : 'Confirm Force Punch Out';
+          submitBtn.className = `px-4 py-2 rounded-lg ${checked ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'} text-white text-xs font-semibold whitespace-nowrap`;
+        });
+      }
+      formEl.onsubmit = async event => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        const punchOutRaw = String(form.get('punchOut') || '');
+        const punchOutDate = new Date(punchOutRaw);
+        if (!Number.isFinite(punchOutDate.getTime())) return showToast('Enter a valid punch-out time.', 'error');
+        if (punchOutDate.getTime() < Date.parse(record.punchIn)) return showToast('Punch-out time cannot be earlier than punch-in.', 'error');
+        const logoutSession = Boolean(logoutCheckbox && logoutCheckbox.checked);
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Processing…';
+        try {
+          const result = await apiRequest(`/api/attendance/${encodeURIComponent(recordId)}/force-punch-out`, {
+            method: 'POST',
+            body: JSON.stringify({
+              punchOut: punchOutDate.toISOString(),
+              reason: String(form.get('reason') || '').trim(),
+              logoutSession
+            })
+          });
+          applyServerState(result.state, true);
+          closeModal();
+          render();
+          showToast(result.message || 'Member force punched out.', 'success');
+        } catch (error) {
+          showToast(error.message || 'Force punch-out failed.', 'error');
+          submitBtn.disabled = false;
+          submitBtn.textContent = logoutSession ? 'Force Punch Out & Logout' : 'Confirm Force Punch Out';
+        }
+      };
+    }
+
+    function openForcePunchOutOverdueModal(options = {}) {
+      closeShiftPresenceMenus();
+      const u = getCurrentUser();
+      const isAdmin = u?.role === 'Admin';
+      const overdue = getClockedInEntries().filter(item => item.meta.isOverdue);
+      if (!overdue.length) return showToast('No over-punched-in members found right now.', 'info');
+      const defaultLogout = Boolean(options.defaultLogout && isAdmin);
+      const includesSelf = overdue.some(item => item.entry.userId === u?.id);
+      openModal(`
+        <div class="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 sm:p-6">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="text-lg font-bold text-slate-900">${defaultLogout ? 'Force Punch Out & Logout Overdue' : 'Force Punch Out Overdue Members'}</h3>
+              <p class="text-xs text-slate-500 mt-1">${overdue.length} active member${overdue.length === 1 ? ' has' : 's have'} exceeded their scheduled shift hours.</p>
+            </div>
+            <button type="button" id="force-overdue-close" class="p-2 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close">×</button>
+          </div>
+          <div class="mt-4 max-h-52 overflow-auto custom-scroll rounded-xl border border-slate-200 divide-y divide-slate-100">
+            ${overdue.map(({ entry, meta }) => {
+              const member = getUserById(entry.userId) || { name: entry.userName, initials: String(entry.userName || 'U').slice(0, 2).toUpperCase() };
+              return `<div class="px-3 py-2.5 flex items-center gap-3 text-xs">
+                ${avatarMarkup(member, 'w-7 h-7')}
+                <div class="min-w-0 flex-1">
+                  <p class="font-semibold text-slate-900 truncate">${esc(member.name || entry.userName)}${entry.userId === u?.id ? ' <span class="text-slate-400 font-normal">(You)</span>' : ''}</p>
+                  <p class="text-[11px] text-slate-500 truncate">${esc(entry.shift || 'General')} · Punched in ${esc(formatDT(entry.punchIn))}</p>
+                </div>
+                <div class="text-right tabular-nums shrink-0">
+                  <p class="font-bold text-slate-900">${esc(meta.elapsedLabel)}</p>
+                  <p class="text-[11px] font-semibold ${meta.isCriticalOverdue ? 'text-rose-600' : 'text-amber-700'}">+${esc(meta.overtimeLabel)} over</p>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>
+          <form id="force-overdue-form" class="space-y-3.5 mt-4">
+            <label class="block text-xs font-semibold text-slate-600">Reason (optional, saved in Activity Log)
+              <textarea name="reason" maxlength="1000" rows="2" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white">Bulk force punch-out for members past scheduled shift hours.</textarea>
+            </label>
+            ${isAdmin ? `
+              <label class="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/80 p-3 cursor-pointer">
+                <input type="checkbox" name="logoutSessions" ${defaultLogout ? 'checked' : ''} class="mt-0.5 rounded border-rose-300 text-rose-600 focus:ring-rose-500">
+                <span class="text-xs text-rose-800">
+                  <strong class="block font-bold">Also force logout their active login sessions</strong>
+                  Signs all listed members out of connected devices immediately.${includesSelf ? ' Your own Admin session will stay signed in.' : ''}
+                </span>
+              </label>
+            ` : ''}
+            <div class="flex justify-end gap-2 pt-1">
+              <button type="button" id="force-overdue-cancel" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button type="submit" id="force-overdue-submit" class="px-4 py-2 rounded-lg ${defaultLogout ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'} text-white text-xs font-semibold whitespace-nowrap">${defaultLogout ? `Force Out & Logout (${overdue.length})` : `Force Out Overdue (${overdue.length})`}</button>
+            </div>
+          </form>
+        </div>
+      `);
+      const close = () => closeModal();
+      document.getElementById('force-overdue-close').onclick = close;
+      document.getElementById('force-overdue-cancel').onclick = close;
+      const formEl = document.getElementById('force-overdue-form');
+      const logoutCheckbox = formEl.querySelector('input[name="logoutSessions"]');
+      const submitBtn = document.getElementById('force-overdue-submit');
+      if (logoutCheckbox && submitBtn) {
+        logoutCheckbox.addEventListener('change', () => {
+          const checked = logoutCheckbox.checked;
+          submitBtn.textContent = checked ? `Force Out & Logout (${overdue.length})` : `Force Out Overdue (${overdue.length})`;
+          submitBtn.className = `px-4 py-2 rounded-lg ${checked ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'} text-white text-xs font-semibold whitespace-nowrap`;
+        });
+      }
+      formEl.onsubmit = async event => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        const logoutSessions = Boolean(logoutCheckbox && logoutCheckbox.checked);
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Processing…';
+        try {
+          const result = await apiRequest('/api/attendance/force-punch-out-overdue', {
+            method: 'POST',
+            body: JSON.stringify({
+              reason: String(form.get('reason') || '').trim(),
+              logoutSessions
+            })
+          });
+          applyServerState(result.state, true);
+          closeModal();
+          render();
+          showToast(result.message || 'Overdue members force punched out.', 'success');
+        } catch (error) {
+          showToast(error.message || 'Bulk force punch-out failed.', 'error');
+          submitBtn.disabled = false;
+          submitBtn.textContent = logoutSessions ? `Force Out & Logout (${overdue.length})` : `Force Out Overdue (${overdue.length})`;
+        }
+      };
     }
 
     function renderShiftPresencePanel(u, canViewAll) {
@@ -6579,31 +6999,127 @@ function openGuidelineForm(id = null) {
         shiftRosterCounts[key] = (shiftRosterCounts[key] || 0) + 1;
       });
       if (canViewAll) {
-        const openByUserId = new Map();
-        (state.attendanceLogs || []).forEach(entry => {
-          if (!entry || entry.punchOut || !entry.userId) return;
-          const prev = openByUserId.get(entry.userId);
-          if (!prev || String(entry.punchIn || '') > String(prev.punchIn || '')) openByUserId.set(entry.userId, entry);
-        });
-        const clockedIn = [...openByUserId.values()].sort((a, b) => String(b.punchIn || '').localeCompare(String(a.punchIn || '')));
+        const isAdmin = u?.role === 'Admin';
+        const nowMs = Date.now();
+        const clockedInAll = getClockedInEntries(nowMs);
+        const overdueEntries = clockedInAll.filter(item => item.meta.isOverdue);
+        const activeFilter = shiftPresenceFilter;
+        const visibleEntries = activeFilter === 'overdue' ? overdueEntries : clockedInAll;
         return `
-          <section class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3" aria-label="Live Shift Presence">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 class="text-sm font-bold text-slate-900">Clocked In Now <span class="tabular-nums text-blue-600">(${clockedIn.length})</span></h3>
-                <p class="text-xs text-slate-500 mt-0.5">Live active shift sessions across the workspace · elapsed time shown in hours and minutes.</p>
+          <section class="relative bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3.5" aria-label="Live Shift Presence">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="text-sm font-bold text-slate-900">Clocked In Now <span class="tabular-nums text-blue-600">(${clockedInAll.length})</span></h3>
+                  ${overdueEntries.length ? `<span class="text-xs font-semibold text-amber-700 tabular-nums">· ${overdueEntries.length} over shift</span>` : ''}
+                </div>
+                <p class="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 tabular-nums">
+                  ${Object.entries(SHIFTS).map(([key, s]) => {
+                    const onShift = clockedInAll.filter(item => (item.entry.shift || 'General') === key).length;
+                    return `<span><strong class="text-slate-700 font-semibold">${esc(s.name)}</strong> ${onShift}/${shiftRosterCounts[key] || 0}</span>`;
+                  }).join('<span aria-hidden="true" class="text-slate-300">·</span>')}
+                </p>
               </div>
-              <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600 tabular-nums">
-                ${Object.entries(SHIFTS).map(([key, s]) => {
-                  const onShift = clockedIn.filter(entry => (entry.shift || 'General') === key).length;
-                  return `<span><strong class="text-slate-900">${esc(s.name)}</strong> ${onShift}/${shiftRosterCounts[key] || 0}</span>`;
-                }).join('<span aria-hidden="true" class="text-slate-300">·</span>')}
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <div class="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 border border-slate-200" role="group" aria-label="Filter active members">
+                  <button type="button" data-presence-filter="all" class="px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${activeFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">All <span class="tabular-nums">(${clockedInAll.length})</span></button>
+                  <button type="button" data-presence-filter="overdue" class="px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${activeFilter === 'overdue' ? 'bg-white text-amber-700 shadow-sm' : overdueEntries.length ? 'text-amber-700 hover:text-amber-800' : 'text-slate-500 hover:text-slate-800'}">Over Shift <span class="tabular-nums">(${overdueEntries.length})</span></button>
+                </div>
+                ${overdueEntries.length ? `
+                  <button type="button" id="force-punchout-overdue-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold whitespace-nowrap shrink-0">
+                    <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                    <span>Force Out Overdue (${overdueEntries.length})</span>
+                  </button>
+                ` : ''}
+                <div class="relative">
+                  <button type="button" id="presence-more-actions-btn" aria-haspopup="menu" aria-expanded="false" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0">
+                    <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>
+                    <span>Quick Actions</span>
+                    <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400"></i>
+                  </button>
+                  <div id="presence-more-actions-menu" role="menu" class="hidden absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-slate-200 bg-white shadow-xl p-1.5 z-30 text-xs">
+                    <button type="button" id="presence-action-force-out-overdue" role="menuitem" ${overdueEntries.length ? '' : 'disabled'} class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium ${overdueEntries.length ? 'text-amber-700 hover:bg-amber-50' : 'text-slate-400 cursor-not-allowed'}">
+                      <i data-lucide="clock-alert" class="w-3.5 h-3.5 shrink-0"></i>
+                      <span>Force punch out overdue (${overdueEntries.length})</span>
+                    </button>
+                    ${isAdmin ? `
+                      <button type="button" id="presence-action-force-logout-overdue" role="menuitem" ${overdueEntries.length ? '' : 'disabled'} class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium ${overdueEntries.length ? 'text-rose-700 hover:bg-rose-50' : 'text-slate-400 cursor-not-allowed'}">
+                        <i data-lucide="log-out" class="w-3.5 h-3.5 shrink-0"></i>
+                        <span>Force punch out &amp; logout overdue</span>
+                      </button>
+                    ` : ''}
+                    <div class="my-1 border-t border-slate-100"></div>
+                    <button type="button" id="presence-action-export-csv" role="menuitem" ${clockedInAll.length ? '' : 'disabled'} class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium ${clockedInAll.length ? 'text-slate-700 hover:bg-slate-50' : 'text-slate-400 cursor-not-allowed'}">
+                      <i data-lucide="download" class="w-3.5 h-3.5 shrink-0"></i>
+                      <span>Export active sessions CSV</span>
+                    </button>
+                    <button type="button" id="presence-action-copy-summary" role="menuitem" ${clockedInAll.length ? '' : 'disabled'} class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium ${clockedInAll.length ? 'text-slate-700 hover:bg-slate-50' : 'text-slate-400 cursor-not-allowed'}">
+                      <i data-lucide="copy" class="w-3.5 h-3.5 shrink-0"></i>
+                      <span>Copy active summary</span>
+                    </button>
+                    <button type="button" id="presence-action-refresh" role="menuitem" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-slate-700 hover:bg-slate-50">
+                      <i data-lucide="refresh-cw" class="w-3.5 h-3.5 shrink-0"></i>
+                      <span>Refresh elapsed times</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
-            ${clockedIn.length ? `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">${clockedIn.map(entry => {
+            ${visibleEntries.length ? `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">${visibleEntries.map(({ entry, meta }) => {
               const member = getUserById(entry.userId) || { name: entry.userName, initials: String(entry.userName || 'U').slice(0, 2).toUpperCase() };
-              return `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3 flex items-center gap-3 min-w-0">${avatarMarkup(member, 'w-9 h-9')}<div class="min-w-0 flex-1"><p class="text-xs font-bold text-slate-900 truncate">${esc(member.name || entry.userName)}</p><p class="text-[11px] text-slate-500 truncate">${esc(entry.shift || 'General')} · Since ${esc(formatDT(entry.punchIn).split(',').pop()?.trim() || '')}</p></div><span class="text-xs font-bold text-emerald-700 tabular-nums shrink-0">${esc(formatShiftElapsed(entry.punchIn))}</span></div>`;
-            }).join('')}</div>` : `<div class="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">No employees are currently punched in.</div>`}
+              const isSelf = entry.userId === u?.id;
+              const cardTone = meta.isCriticalOverdue
+                ? 'border-rose-300 bg-rose-50/80'
+                : meta.isOverdue
+                  ? 'border-amber-300 bg-amber-50/60'
+                  : 'border-slate-200 bg-slate-50';
+              const elapsedTone = meta.isCriticalOverdue
+                ? 'text-rose-700'
+                : meta.isOverdue
+                  ? 'text-amber-700'
+                  : 'text-emerald-700';
+              return `<div class="relative rounded-xl border ${cardTone} p-3 flex items-center gap-2.5 min-w-0">
+                ${avatarMarkup(member, 'w-9 h-9')}
+                <div class="min-w-0 flex-1">
+                  <p class="text-xs font-bold text-slate-900 truncate">${esc(member.name || entry.userName)}</p>
+                  <p class="text-[11px] text-slate-500 truncate">${esc(entry.shift || 'General')} · Since ${esc(formatDT(entry.punchIn).split(',').pop()?.trim() || '')}</p>
+                  ${meta.isOverdue ? `<p class="text-[10px] font-bold ${elapsedTone} tabular-nums mt-0.5">+${esc(meta.overtimeLabel)} over shift</p>` : ''}
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <div class="text-right tabular-nums">
+                    <span class="block text-xs font-bold ${elapsedTone}">${esc(meta.elapsedLabel)}</span>
+                    ${meta.isOverdue ? `<button type="button" data-force-punchout="${esc(entry.id)}" class="mt-0.5 text-[10px] font-bold text-rose-700 hover:text-rose-800 underline underline-offset-2 whitespace-nowrap">Force out</button>` : ''}
+                  </div>
+                  <div class="relative">
+                    <button type="button" data-member-actions-toggle="${esc(entry.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="Quick actions for ${esc(member.name || entry.userName)}" class="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-transparent hover:border-slate-200 hover:bg-white text-slate-500 hover:text-slate-800">
+                      <i data-lucide="more-vertical" class="w-3.5 h-3.5"></i>
+                    </button>
+                    <div data-member-actions-menu="${esc(entry.id)}" role="menu" class="hidden absolute right-0 top-full mt-1 w-52 rounded-xl border border-slate-200 bg-white shadow-xl p-1.5 z-30 text-xs">
+                      <button type="button" data-force-punchout="${esc(entry.id)}" role="menuitem" class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left font-medium text-amber-700 hover:bg-amber-50">
+                        <i data-lucide="clock-alert" class="w-3.5 h-3.5 shrink-0"></i>
+                        <span>Force punch out</span>
+                      </button>
+                      ${isAdmin && !isSelf ? `
+                        <button type="button" data-force-logout="${esc(entry.id)}" role="menuitem" class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left font-medium text-rose-700 hover:bg-rose-50">
+                          <i data-lucide="log-out" class="w-3.5 h-3.5 shrink-0"></i>
+                          <span>Force out &amp; logout</span>
+                        </button>
+                      ` : ''}
+                      <button type="button" data-correct-attendance="${esc(entry.id)}" role="menuitem" class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left font-medium text-slate-700 hover:bg-slate-50">
+                        <i data-lucide="pencil" class="w-3.5 h-3.5 shrink-0"></i>
+                        <span>Correct attendance</span>
+                      </button>
+                      <button type="button" data-presence-copy-member="${esc(entry.id)}" role="menuitem" class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left font-medium text-slate-700 hover:bg-slate-50">
+                        <i data-lucide="copy" class="w-3.5 h-3.5 shrink-0"></i>
+                        <span>Copy shift details</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>`;
+            }).join('')}</div>` : activeFilter === 'overdue'
+              ? `<div class="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">All clocked-in members are currently within their scheduled shift hours. <button type="button" data-presence-filter="all" class="font-semibold text-blue-600 hover:underline ml-1">Show all active (${clockedInAll.length})</button></div>`
+              : `<div class="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">No employees are currently punched in.</div>`}
           </section>
         `;
       }
@@ -7663,6 +8179,10 @@ function openGuidelineForm(id = null) {
       bindShellOnce('global-search-btn', openGlobalSearch);
       bindShellOnce('notification-center-btn', openNotificationCenter);
       bindShellOnce('fiber-install-center-btn', openPwaInstallCenter);
+      bindShellOnce('fiber-brand-quicklinks-btn', event => {
+        if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+        toggleFiberQuickLinks();
+      });
       document.getElementById('profile-push-manage')?.addEventListener('click', openPwaInstallCenter);
       document.getElementById('profile-msauth-setup')?.addEventListener('click', () => openMsAuthSetupModal());
       document.getElementById('profile-msauth-disconnect')?.addEventListener('click', async () => {
@@ -8147,6 +8667,8 @@ function openGuidelineForm(id = null) {
         else showToast('No current job or task is linked to this historical activity.', 'info');
       });
 
+      bindDashboardGreetingPanel();
+
       const expDash = document.getElementById('export-dashboard-csv');
       if (expDash) {
         expDash.onclick = () => {
@@ -8195,8 +8717,121 @@ function openGuidelineForm(id = null) {
       bindActivityFooterActions();
 
       document.querySelectorAll('[data-correct-attendance]').forEach(button => {
-        button.onclick = () => openAttendanceCorrectionModal(button.dataset.correctAttendance);
+        button.onclick = () => {
+          closeShiftPresenceMenus();
+          openAttendanceCorrectionModal(button.dataset.correctAttendance);
+        };
       });
+
+      document.querySelectorAll('[data-presence-filter]').forEach(button => {
+        button.onclick = () => {
+          shiftPresenceFilter = button.dataset.presenceFilter === 'overdue' ? 'overdue' : 'all';
+          render();
+        };
+      });
+
+      document.getElementById('force-punchout-overdue-btn')?.addEventListener('click', () => openForcePunchOutOverdueModal({ defaultLogout: false }));
+      document.getElementById('presence-action-force-out-overdue')?.addEventListener('click', () => openForcePunchOutOverdueModal({ defaultLogout: false }));
+      document.getElementById('presence-action-force-logout-overdue')?.addEventListener('click', () => openForcePunchOutOverdueModal({ defaultLogout: true }));
+
+      document.getElementById('presence-action-export-csv')?.addEventListener('click', () => {
+        closeShiftPresenceMenus();
+        const active = getClockedInEntries();
+        if (!active.length) return showToast('No active sessions to export.', 'info');
+        const rows = active.map(({ entry, meta }) => [
+          entry.date,
+          entry.userName,
+          entry.shift,
+          entry.punchIn,
+          meta.elapsedHours.toFixed(2),
+          meta.scheduledHours.toFixed(2),
+          meta.isOverdue ? meta.overtimeHours.toFixed(2) : '0.00',
+          meta.isOverdue ? 'Over Shift' : 'Active'
+        ]);
+        downloadCSV('active_shift_sessions.csv', ['Date', 'User', 'Shift', 'Punch In', 'Elapsed Hours', 'Scheduled Hours', 'Overtime Hours', 'Status'], rows);
+      });
+
+      document.getElementById('presence-action-copy-summary')?.addEventListener('click', () => {
+        closeShiftPresenceMenus();
+        const active = getClockedInEntries();
+        if (!active.length) return showToast('No active sessions to copy.', 'info');
+        const overdueCount = active.filter(item => item.meta.isOverdue).length;
+        const lines = [
+          `Clocked In Now (${active.length})${overdueCount ? ` · ${overdueCount} over shift` : ''}:`,
+          ...active.map(({ entry, meta }) => `- ${entry.userName} (${entry.shift || 'General'}) · ${meta.elapsedLabel}${meta.isOverdue ? ` (+${meta.overtimeLabel} over)` : ''}`)
+        ];
+        copyTextWithFeedback(lines.join('\n'), 'Active shift summary copied.');
+      });
+
+      document.getElementById('presence-action-refresh')?.addEventListener('click', () => {
+        closeShiftPresenceMenus();
+        render();
+        showToast('Shift presence elapsed times refreshed.', 'info');
+      });
+
+      const moreActionsBtn = document.getElementById('presence-more-actions-btn');
+      const moreActionsMenu = document.getElementById('presence-more-actions-menu');
+      if (moreActionsBtn && moreActionsMenu) {
+        moreActionsBtn.onclick = event => {
+          event.stopPropagation();
+          const willOpen = moreActionsMenu.classList.contains('hidden');
+          closeShiftPresenceMenus();
+          if (willOpen) {
+            moreActionsMenu.classList.remove('hidden');
+            moreActionsBtn.setAttribute('aria-expanded', 'true');
+            if (window.lucide) lucide.createIcons({ nodes: [moreActionsMenu] });
+          }
+        };
+      }
+
+      document.querySelectorAll('[data-member-actions-toggle]').forEach(button => {
+        button.onclick = event => {
+          event.stopPropagation();
+          const id = button.dataset.memberActionsToggle;
+          const menu = Array.from(document.querySelectorAll('[data-member-actions-menu]')).find(el => el.dataset.memberActionsMenu === id);
+          if (!menu) return;
+          const willOpen = menu.classList.contains('hidden');
+          closeShiftPresenceMenus();
+          if (willOpen) {
+            menu.classList.remove('hidden');
+            button.setAttribute('aria-expanded', 'true');
+            if (window.lucide) lucide.createIcons({ nodes: [menu] });
+          }
+        };
+      });
+
+      document.querySelectorAll('[data-force-punchout]').forEach(button => {
+        button.onclick = () => openForcePunchOutModal(button.dataset.forcePunchout, { defaultLogout: false });
+      });
+
+      document.querySelectorAll('[data-force-logout]').forEach(button => {
+        button.onclick = () => openForcePunchOutModal(button.dataset.forceLogout, { defaultLogout: true });
+      });
+
+      document.querySelectorAll('[data-presence-copy-member]').forEach(button => {
+        button.onclick = () => {
+          closeShiftPresenceMenus();
+          const entry = (state.attendanceLogs || []).find(item => item && item.id === button.dataset.presenceCopyMember);
+          if (!entry) return;
+          const meta = getOpenAttendanceMeta(entry);
+          copyTextWithFeedback(
+            `${entry.userName} · ${entry.shift || 'General'} Shift · Punched in ${formatDT(entry.punchIn)} · Elapsed ${meta.elapsedLabel}${meta.isOverdue ? ` (+${meta.overtimeLabel} over shift)` : ''}`,
+            'Member shift details copied.'
+          );
+        };
+      });
+
+      if (!shiftPresenceGlobalListenersBound) {
+        shiftPresenceGlobalListenersBound = true;
+        document.addEventListener('click', event => {
+          if (!event.target?.closest?.('#presence-more-actions-btn, #presence-more-actions-menu, [data-member-actions-toggle], [data-member-actions-menu]')) {
+            closeShiftPresenceMenus();
+          }
+        });
+        document.addEventListener('keydown', event => {
+          if (event.key === 'Escape') closeShiftPresenceMenus();
+        });
+      }
 
       const expOt = document.getElementById('export-ot-csv');
       if (expOt) {
@@ -8334,15 +8969,28 @@ function openGuidelineForm(id = null) {
 
       const signoutBtn = document.getElementById('signout-btn');
       if (signoutBtn) {
-        signoutBtn.onclick = async () => {
+        signoutBtn.onclick = async event => {
+          const clickPointer = getEventPointer(event, signoutBtn);
+          const farewellMsg = getRandomLogoutMessage(getCurrentUser());
+          closeFiberQuickLinks();
+          stopDashboardGreetingCycle();
+          signoutBtn.disabled = true;
           try { await apiRequest('/api/auth/logout', { method: 'POST' }); } catch (_) {}
-          currentSessionUser = null;
-          assignmentNotificationQueue = [];
-          clearTimeout(assignmentPopupTimer);
-          state.currentUserId = null;
-          if (socket) { socket.disconnect(); socket = null; }
-          renderLoginPage();
-          showToast('Signed out', 'info');
+          await triggerDustSwitch(() => {
+            currentSessionUser = null;
+            assignmentNotificationQueue = [];
+            clearTimeout(assignmentPopupTimer);
+            state.currentUserId = null;
+            if (socket) { socket.disconnect(); socket = null; }
+            renderLoginPage();
+          }, {
+            exitSelector: '#app',
+            enterSelector: '#fiber-orbis-card',
+            pointer: clickPointer,
+            originEl: signoutBtn,
+            label: farewellMsg
+          });
+          showToast(farewellMsg, 'info');
         };
       }
 
@@ -8870,4 +9518,640 @@ function openGuidelineForm(id = null) {
     window.addEventListener('resize', closeFloatingAdminMenu);
 
     window.addEventListener('pagehide', persistViewState);
+    // =========================================================================
+    // TURN-TO-DUST / REFORM-FROM-DUST TRANSITIONS & FIBEROPS QUICK LINKS
+    // =========================================================================
+    let isDustTransitionRunning = false;
+    let fiberQuickLinksListenerBound = false;
+    let lastPointerPosition = { x: 0, y: 0, hasValue: false, updatedAt: 0 };
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const recordPointer = event => {
+        if (!event || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
+        lastPointerPosition = { x: event.clientX, y: event.clientY, hasValue: true, updatedAt: Date.now() };
+      };
+      document.addEventListener('pointermove', recordPointer, { passive: true });
+      document.addEventListener('pointerdown', recordPointer, { passive: true });
+    }
+
+    function getEventPointer(event, fallbackEl) {
+      if (event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY) && (event.clientX > 0 || event.clientY > 0)) {
+        lastPointerPosition = { x: event.clientX, y: event.clientY, hasValue: true, updatedAt: Date.now() };
+        return { x: event.clientX, y: event.clientY };
+      }
+      if (lastPointerPosition.hasValue) return { x: lastPointerPosition.x, y: lastPointerPosition.y };
+      if (fallbackEl && typeof fallbackEl.getBoundingClientRect === 'function') {
+        const rect = fallbackEl.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }
+      return null;
+    }
+
+    function resolveDustOrigin(options, rect, width, height) {
+      let x = width * 0.5;
+      let y = height * 0.5;
+      if (options?.pointer && Number.isFinite(options.pointer.x) && Number.isFinite(options.pointer.y)) {
+        x = options.pointer.x;
+        y = options.pointer.y;
+      } else if (lastPointerPosition.hasValue) {
+        x = lastPointerPosition.x;
+        y = lastPointerPosition.y;
+      } else if (options?.originEl && typeof options.originEl.getBoundingClientRect === 'function') {
+        const r = options.originEl.getBoundingClientRect();
+        if (r.width > 0 || r.height > 0) {
+          x = r.left + r.width * 0.5;
+          y = r.top + r.height * 0.5;
+        }
+      } else if (rect && (rect.width > 0 || rect.height > 0)) {
+        x = rect.left + rect.width * 0.5;
+        y = rect.top + rect.height * 0.5;
+      }
+      return {
+        x: Math.max(24, Math.min(width - 24, Math.round(x))),
+        y: Math.max(24, Math.min(height - 24, Math.round(y)))
+      };
+    }
+
+    function closeFiberQuickLinks() {
+      const btn = document.getElementById('fiber-brand-quicklinks-btn');
+      const menu = document.getElementById('fiber-quicklinks-menu');
+      if (menu) menu.classList.add('hidden');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function renderFiberQuickLinksMarkup() {
+      const u = getCurrentUser();
+      if (!u) return '';
+      const canManage = u.role === 'Admin' || u.role === 'Moderator';
+      const isAdmin = u.role === 'Admin';
+      const todoPending = getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
+      const blockersCount = typeof getActiveJobBlockers === 'function' ? getActiveJobBlockers().length : 0;
+      const unreadCount = notificationCount();
+      const openPunch = getOpenPunch(u.id);
+      const isDark = getTheme() === 'dark';
+      const navLinks = [
+        { tab: 'dashboard', label: 'Dashboard', icon: 'layout-grid' },
+        { tab: 'jobs', label: 'Jobs & Tasks', icon: 'folder-kanban' },
+        { tab: 'todo', label: 'My To-Do', icon: 'list-checks', count: todoPending },
+        { tab: 'calendar', label: 'Calendar', icon: 'calendar-days' },
+        { tab: 'attendance', label: 'Shifts', icon: 'clock' },
+        { tab: 'guidelines', label: 'Guidelines', icon: 'book-open-check' }
+      ];
+      return `
+        <div class="fiber-ql-head">
+          <div class="fiber-ql-brand">
+            <span class="fiber-ql-logo" aria-hidden="true"><img src="/assets/fiberops-logo.png" alt="" /></span>
+            <div class="min-w-0">
+              <p class="text-xs font-extrabold leading-tight truncate">FiberOps Quick Links</p>
+              <p class="text-[10px] opacity-65 truncate">${esc(u.name)} · ${esc(u.role)}</p>
+            </div>
+          </div>
+          <span class="fiber-ql-kbd">Alt+Q</span>
+        </div>
+        <p class="fiber-ql-section-label">Navigate</p>
+        <div class="fiber-ql-grid">
+          ${navLinks.map(item => `
+            <button type="button" role="menuitem" data-ql-tab="${item.tab}" class="fiber-ql-item ${state.activeTab === item.tab ? 'is-active' : ''}">
+              <i data-lucide="${item.icon}" class="fiber-ql-item-icon"></i>
+              <span class="fiber-ql-item-label">${esc(item.label)}</span>
+              ${typeof item.count === 'number' && item.count > 0 ? `<span class="fiber-ql-count">${item.count}</span>` : ''}
+            </button>
+          `).join('')}
+        </div>
+        <p class="fiber-ql-section-label">Quick Actions</p>
+        <div class="fiber-ql-actions">
+          ${canManage ? `<button type="button" role="menuitem" data-ql-action="new-job" class="fiber-ql-action"><i data-lucide="plus-circle" class="w-4 h-4 text-blue-500"></i><span>Create New Job</span></button>` : ''}
+          <button type="button" role="menuitem" data-ql-action="blocker-queue" class="fiber-ql-action">
+            <i data-lucide="alert-circle" class="w-4 h-4 text-amber-500"></i>
+            <span>QC &amp; Doubt Queue</span>
+            ${blockersCount > 0 ? `<span class="fiber-ql-count ml-auto">${blockersCount}</span>` : ''}
+          </button>
+          <button type="button" role="menuitem" data-ql-action="search" class="fiber-ql-action"><i data-lucide="search" class="w-4 h-4 text-sky-500"></i><span>Global Search</span><span class="fiber-ql-kbd">Ctrl+K</span></button>
+          <button type="button" role="menuitem" data-ql-action="notifications" class="fiber-ql-action">
+            <i data-lucide="bell" class="w-4 h-4 text-violet-500"></i>
+            <span>Notification Centre</span>
+            ${unreadCount > 0 ? `<span class="fiber-ql-count ml-auto">${unreadCount}</span>` : ''}
+          </button>
+          <button type="button" role="menuitem" data-ql-action="punch" class="fiber-ql-action">
+            <i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4 ${openPunch ? 'text-rose-500' : 'text-emerald-500'}"></i>
+            <span>${openPunch ? 'Punch Out Shift' : 'Punch In Shift'}</span>
+          </button>
+          <button type="button" role="menuitem" data-ql-action="theme" class="fiber-ql-action">
+            <i data-lucide="${isDark ? 'sun' : 'moon'}" class="w-4 h-4 text-amber-500"></i>
+            <span>Switch to ${isDark ? 'Day' : 'Night'} Mode</span>
+          </button>
+          ${canManage ? `<button type="button" role="menuitem" data-ql-tab="admin" class="fiber-ql-action"><i data-lucide="shield-check" class="w-4 h-4 text-indigo-500"></i><span>${isAdmin ? 'Admin Panel' : 'Assign Shifts'}</span></button>` : ''}
+          <button type="button" role="menuitem" data-ql-tab="profile" class="fiber-ql-action"><i data-lucide="user-circle" class="w-4 h-4 text-slate-400"></i><span>My Profile</span></button>
+        </div>
+      `;
+    }
+
+    function toggleFiberQuickLinks(forceState) {
+      const btn = document.getElementById('fiber-brand-quicklinks-btn');
+      const menu = document.getElementById('fiber-quicklinks-menu');
+      if (!btn || !menu) return;
+      const isOpen = !menu.classList.contains('hidden');
+      const nextOpen = typeof forceState === 'boolean' ? forceState : !isOpen;
+      if (!nextOpen) {
+        closeFiberQuickLinks();
+        return;
+      }
+      menu.innerHTML = renderFiberQuickLinksMarkup();
+      menu.classList.remove('hidden');
+      btn.setAttribute('aria-expanded', 'true');
+      if (window.lucide) lucide.createIcons({ nodes: [menu] });
+      menu.querySelectorAll('[data-ql-tab]').forEach(el => {
+        el.onclick = () => {
+          const targetTab = el.dataset.qlTab;
+          closeFiberQuickLinks();
+          if (targetTab && state.activeTab !== targetTab) {
+            state.activeTab = targetTab;
+            persistViewState();
+            render({ fromTabSwitch: true });
+          }
+        };
+      });
+      menu.querySelectorAll('[data-ql-action]').forEach(el => {
+        el.onclick = () => {
+          const action = el.dataset.qlAction;
+          closeFiberQuickLinks();
+          if (action === 'new-job') openCreateJobModal();
+          else if (action === 'blocker-queue') openBlockerQueueModal();
+          else if (action === 'search') openGlobalSearch();
+          else if (action === 'notifications') openNotificationCenter();
+          else if (action === 'punch') togglePunch();
+          else if (action === 'theme') applyTheme(getTheme() === 'dark' ? 'light' : 'dark');
+        };
+      });
+      if (!fiberQuickLinksListenerBound) {
+        fiberQuickLinksListenerBound = true;
+        document.addEventListener('click', event => {
+          if (!event.target?.closest?.('#fiber-brand-quicklinks-btn, #fiber-quicklinks-menu')) {
+            closeFiberQuickLinks();
+          }
+        });
+      }
+    }
+
+    function createDustParticles(phase, originRect, originPoint, width, height) {
+      const isDark = getTheme() === 'dark';
+      const palette = isDark
+        ? ['#60a5fa', '#38bdf8', '#93c5fd', '#bae6fd', '#e2e8f0']
+        : ['#2563eb', '#0ea5e9', '#3b82f6', '#7dd3fc', '#94a3b8'];
+      const ox = originPoint ? originPoint.x : width * 0.5;
+      const oy = originPoint ? originPoint.y : height * 0.5;
+      const rx = originRect ? Math.max(0, originRect.left) : width * 0.1;
+      const ry = originRect ? Math.max(0, originRect.top) : height * 0.1;
+      const rw = originRect ? Math.max(220, Math.min(width - rx, originRect.width)) : width * 0.8;
+      const rh = originRect ? Math.max(180, Math.min(height - ry, originRect.height)) : height * 0.8;
+      const isCompact = width < 700;
+      const cols = isCompact ? 14 : 20;
+      const rows = isCompact ? 11 : 14;
+      const maxDist = Math.max(
+        260,
+        Math.hypot(Math.max(ox - rx, rx + rw - ox), Math.max(oy - ry, ry + rh - oy))
+      );
+      const particles = [];
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const homeX = rx + ((c + 0.15 + Math.random() * 0.7) / cols) * rw;
+          const homeY = ry + ((r + 0.15 + Math.random() * 0.7) / rows) * rh;
+          const dx = homeX - ox;
+          const dy = homeY - oy;
+          const dist = Math.hypot(dx, dy);
+          const normDist = Math.min(1, dist / maxDist);
+          const angle = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.34;
+          const spread = (phase === 'out' ? 110 : 145) + normDist * 190 + Math.random() * 110;
+          const swirlSign = (r + c) % 2 === 0 ? 1 : -1;
+          particles.push({
+            homeX,
+            homeY,
+            scatterX: homeX + Math.cos(angle) * spread,
+            scatterY: homeY + Math.sin(angle) * spread - (phase === 'out' ? 20 + Math.random() * 28 : 0),
+            size: 1.35 + Math.random() * 2.5,
+            delay: (phase === 'out' ? normDist * 0.34 : normDist * 0.32) + Math.random() * 0.08,
+            color: palette[(r + c + Math.floor(Math.random() * palette.length)) % palette.length],
+            swirl: swirlSign * (14 + Math.random() * 26) * (0.5 + normDist * 0.5),
+            glow: dist < maxDist * 0.28 || Math.random() > 0.86
+          });
+        }
+      }
+
+      // Extra silky spark halo directly centered at the mouse pointer
+      const sparkCount = isCompact ? 34 : 52;
+      for (let i = 0; i < sparkCount; i++) {
+        const angle = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+        const innerR = 4 + Math.random() * 26;
+        const outerR = 110 + Math.random() * 260;
+        particles.push({
+          homeX: ox + Math.cos(angle) * innerR,
+          homeY: oy + Math.sin(angle) * innerR,
+          scatterX: ox + Math.cos(angle) * outerR,
+          scatterY: oy + Math.sin(angle) * outerR - (phase === 'out' ? 18 : 0),
+          size: 1.8 + Math.random() * 2.9,
+          delay: Math.random() * 0.14,
+          color: palette[i % palette.length],
+          swirl: ((i % 2 === 0 ? 1 : -1) * (18 + Math.random() * 24)),
+          glow: true
+        });
+      }
+      return particles;
+    }
+
+    function playDustCanvas(canvas, phase, originRect, originPoint, durationMs) {
+      return new Promise(resolve => {
+        if (!canvas || typeof canvas.getContext !== 'function') { resolve(); return; }
+        const ctx = canvas.getContext('2d');
+        if (!ctx) { resolve(); return; }
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const width = Math.max(320, window.innerWidth || 1280);
+        const height = Math.max(240, window.innerHeight || 720);
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+        ctx.scale(dpr, dpr);
+
+        const ox = originPoint ? originPoint.x : width * 0.5;
+        const oy = originPoint ? originPoint.y : height * 0.5;
+        const maxRadius = Math.hypot(Math.max(ox, width - ox), Math.max(oy, height - oy));
+        const isDark = getTheme() === 'dark';
+        const particles = createDustParticles(phase, originRect, originPoint, width, height);
+        const start = performance.now();
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        const fallbackTimer = setTimeout(finish, durationMs + 140);
+
+        const frame = now => {
+          if (done) return;
+          const elapsed = Math.max(0, now - start);
+          const rawT = Math.min(1, elapsed / durationMs);
+          ctx.clearRect(0, 0, width, height);
+
+          // Soft expanding/contracting radial wave ring anchored right at the mouse pointer
+          if (typeof ctx.strokeStyle !== 'undefined' || typeof ctx.stroke === 'function') {
+            const waveEase = phase === 'out' ? 1 - Math.pow(1 - rawT, 3) : 1 - Math.pow(1 - rawT, 2.6);
+            const waveRadius = phase === 'out' ? Math.max(12, maxRadius * 0.85 * waveEase) : Math.max(12, maxRadius * 0.82 * (1 - waveEase));
+            const waveAlpha = Math.sin(rawT * Math.PI) * (isDark ? 0.24 : 0.20);
+            if (waveAlpha > 0.01 && typeof ctx.stroke === 'function') {
+              ctx.globalAlpha = waveAlpha;
+              ctx.strokeStyle = isDark ? '#60a5fa' : '#2563eb';
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.arc(ox, oy, waveRadius, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            const span = Math.max(0.25, 1 - p.delay);
+            const localT = Math.max(0, Math.min(1, (rawT - p.delay) / span));
+            if (localT <= 0 && phase === 'out') {
+              // Subtle pre-dissolve shimmer directly on home coordinates
+              const shimmer = Math.min(0.45, rawT * 2.2);
+              if (shimmer > 0.02) {
+                ctx.globalAlpha = shimmer;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.homeX, p.homeY, p.size * 0.72, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              continue;
+            }
+            if (phase === 'out') {
+              const ease = 1 - Math.pow(1 - localT, 3.4);
+              const curl = Math.sin(ease * Math.PI) * p.swirl;
+              const x = p.homeX + (p.scatterX - p.homeX) * ease + curl * 0.65;
+              const y = p.homeY + (p.scatterY - p.homeY) * ease + curl * 0.35;
+              const alpha = Math.max(0, Math.pow(1 - localT, 1.35) * Math.min(1, localT * 5) * 0.94);
+              if (alpha <= 0.01) continue;
+              const radius = p.size * (1 - ease * 0.38);
+              if (p.glow) {
+                ctx.globalAlpha = alpha * 0.24;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(x, y, radius * 2.25, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.globalAlpha = alpha;
+              ctx.fillStyle = p.color;
+              ctx.beginPath();
+              ctx.arc(x, y, radius, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              const ease = 1 - Math.pow(1 - localT, 3.8);
+              const curl = Math.sin((1 - ease) * Math.PI) * p.swirl;
+              const x = p.scatterX + (p.homeX - p.scatterX) * ease + curl * 0.6;
+              const y = p.scatterY + (p.homeY - p.scatterY) * ease + curl * 0.35;
+              const alpha = Math.max(0, Math.sin(localT * Math.PI) * 0.96);
+              if (alpha <= 0.01) continue;
+              const radius = p.size * (0.65 + ease * 0.42);
+              if (p.glow) {
+                ctx.globalAlpha = alpha * 0.22;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(x, y, radius * 2.15, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.globalAlpha = alpha;
+              ctx.fillStyle = p.color;
+              ctx.beginPath();
+              ctx.arc(x, y, radius, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.globalAlpha = 1;
+          if (rawT < 1) requestAnimationFrame(frame);
+          else { clearTimeout(fallbackTimer); finish(); }
+        };
+        requestAnimationFrame(frame);
+      });
+    }
+
+    async function triggerDustSwitch(renderNextFn, options = {}) {
+      const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (reducedMotion || isDustTransitionRunning || typeof document.createElement !== 'function') {
+        renderNextFn();
+        return;
+      }
+      isDustTransitionRunning = true;
+      const outDuration = 580;
+      const inDuration = 680;
+      const width = Math.max(320, window.innerWidth || 1280);
+      const height = Math.max(240, window.innerHeight || 720);
+      const exitEl = (options.exitSelector && document.querySelector(options.exitSelector)) || document.getElementById('app');
+      const exitRect = exitEl && typeof exitEl.getBoundingClientRect === 'function' ? exitEl.getBoundingClientRect() : null;
+      const originPoint = resolveDustOrigin(options, exitRect, width, height);
+      const crestX = Math.max(96, Math.min(width - 96, originPoint.x));
+      const crestY = Math.max(96, Math.min(height - 96, originPoint.y));
+
+      const applyOriginVars = (el, point) => {
+        if (!el || !el.style || typeof el.style.setProperty !== 'function') return;
+        el.style.setProperty('--dust-origin-x', `${point.x}px`);
+        el.style.setProperty('--dust-origin-y', `${point.y}px`);
+      };
+      const clearOriginVars = el => {
+        if (!el || !el.style || typeof el.style.removeProperty !== 'function') return;
+        el.style.removeProperty('--dust-origin-x');
+        el.style.removeProperty('--dust-origin-y');
+      };
+
+      const overlay = document.createElement('div');
+      overlay.className = 'fiber-dust-overlay';
+      overlay.setAttribute('aria-hidden', 'true');
+      applyOriginVars(overlay, originPoint);
+      if (overlay.style && typeof overlay.style.setProperty === 'function') {
+        overlay.style.setProperty('--dust-crest-x', `${crestX}px`);
+        overlay.style.setProperty('--dust-crest-y', `${crestY}px`);
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.className = 'fiber-dust-canvas';
+      overlay.appendChild(canvas);
+
+      const rippleOut = document.createElement('span');
+      rippleOut.className = 'fiber-dust-ripple';
+      overlay.appendChild(rippleOut);
+
+      const crest = document.createElement('div');
+      crest.className = 'fiber-dust-crest';
+      crest.innerHTML = `<div class="fiber-dust-crest-ring"><img src="/assets/fiberops-logo.png" alt="" /></div>${options.label ? `<span class="fiber-dust-crest-label">${esc(options.label)}</span>` : ''}`;
+      overlay.appendChild(crest);
+      document.body.appendChild(overlay);
+
+      let enterEl = null;
+      try {
+        if (exitEl) {
+          applyOriginVars(exitEl, originPoint);
+          exitEl.classList.add('fiber-dust-disintegrate');
+        }
+        await playDustCanvas(canvas, 'out', exitRect, originPoint, outDuration);
+        if (exitEl) {
+          exitEl.classList.remove('fiber-dust-disintegrate');
+          clearOriginVars(exitEl);
+        }
+
+        renderNextFn();
+
+        enterEl = (options.enterSelector && document.querySelector(options.enterSelector)) || document.getElementById('app');
+        const enterRect = enterEl && typeof enterEl.getBoundingClientRect === 'function' ? enterEl.getBoundingClientRect() : null;
+        if (enterEl) {
+          applyOriginVars(enterEl, originPoint);
+          enterEl.classList.remove('fiber-dust-disintegrate');
+          enterEl.classList.add('fiber-dust-reform');
+        }
+        const rippleIn = document.createElement('span');
+        rippleIn.className = 'fiber-dust-ripple is-reform';
+        overlay.appendChild(rippleIn);
+
+        await playDustCanvas(canvas, 'in', enterRect, originPoint, inDuration);
+        if (enterEl) {
+          enterEl.classList.remove('fiber-dust-reform');
+          clearOriginVars(enterEl);
+        }
+      } finally {
+        if (exitEl) { exitEl.classList.remove('fiber-dust-disintegrate'); clearOriginVars(exitEl); }
+        if (enterEl) { enterEl.classList.remove('fiber-dust-reform'); clearOriginVars(enterEl); }
+        overlay.remove();
+        isDustTransitionRunning = false;
+      }
+    }
+
+    // =========================================================================
+    // RANDOM WELCOME / FAREWELL MESSAGES & DASHBOARD GREETING PANEL
+    // =========================================================================
+    let lastLoginGreetingIndex = -1;
+    let lastLogoutGreetingIndex = -1;
+    let dashboardGreetingIndex = 0;
+    let dashboardGreetingTimer = null;
+    let dashboardGreetingCache = [];
+    const DASHBOARD_GREETING_INTERVAL_MS = 6500;
+
+    function getDaypartGreeting(date = new Date()) {
+      const hour = date.getHours();
+      if (hour < 12) return 'Good Morning';
+      if (hour < 17) return 'Good Afternoon';
+      return 'Good Evening';
+    }
+
+    function getFirstName(user) {
+      const raw = String(user?.name || '').trim();
+      if (!raw) return 'there';
+      return raw.split(/\s+/)[0];
+    }
+
+    function pickNonRepeatingIndex(length, lastIdx) {
+      if (length <= 1) return 0;
+      let idx = Math.floor(Math.random() * length);
+      if (idx === lastIdx) idx = (idx + 1 + Math.floor(Math.random() * (length - 1))) % length;
+      return idx;
+    }
+
+    function getRandomLoginMessage(user) {
+      const name = getFirstName(user);
+      const daypart = getDaypartGreeting();
+      const messages = [
+        `${daypart}, ${name}! Ready to roll?`,
+        `Let's get back to work, ${name}!`,
+        `Welcome back, ${name} — let's make it a great shift.`,
+        `Hey ${name}, good to see you online!`,
+        `Coffee ready, ${name}? Your workspace is set.`,
+        `Fresh start, ${name} — let's keep things moving.`,
+        `Back in action, ${name}! Let's knock out today.`,
+        `${daypart}, ${name}! Hope today's treating you well.`,
+        `All systems green, ${name}. Let's dive in!`,
+        `Hey ${name}, glad you're here — let's do this.`
+      ];
+      lastLoginGreetingIndex = pickNonRepeatingIndex(messages.length, lastLoginGreetingIndex);
+      return messages[lastLoginGreetingIndex];
+    }
+
+    function getRandomLogoutMessage(user) {
+      const name = getFirstName(user);
+      const messages = [
+        `See you soon, ${name}!`,
+        `Great work today, ${name} — catch you next shift.`,
+        `Signing off, ${name}. Enjoy your break!`,
+        `All wrapped up, ${name}. Take it easy!`,
+        `Until next time, ${name} — stay awesome.`,
+        `Nice hustle, ${name}! Rest up and see you soon.`,
+        `Have a great rest of your day, ${name}.`,
+        `Take care, ${name}! Your work is safely saved.`,
+        `Catch you later, ${name}!`
+      ];
+      lastLogoutGreetingIndex = pickNonRepeatingIndex(messages.length, lastLogoutGreetingIndex);
+      return messages[lastLogoutGreetingIndex];
+    }
+
+    function buildDashboardEngagementMessages(user, metrics = {}) {
+      const name = getFirstName(user);
+      const daypart = getDaypartGreeting();
+      const todoPending = typeof getMyTodoTasks === 'function'
+        ? getMyTodoTasks().filter(item => item.task.status !== 'Completed').length
+        : 0;
+      const openPunch = user && typeof getOpenPunch === 'function' ? getOpenPunch(user.id) : null;
+      const totalJobs = Number(metrics.totalJobs || 0);
+      const deliveredJobs = Number(metrics.deliveredJobs || 0);
+      const completionPct = Number(metrics.completionPct || 0);
+      const doubtTasks = Number(metrics.doubtTasks || 0);
+
+      const pool = [
+        { tag: daypart, text: `${daypart}, ${name}! Small steady steps turn big projects into wins.` },
+        { tag: 'Focus', text: `Let's get back to work, ${name} — clear one priority at a time.` },
+        { tag: 'Team Pulse', text: `${completionPct}% of all tasks are completed across ${totalJobs} active and archived jobs.` },
+        { tag: 'Check-In', text: openPunch ? `You're clocked in and rolling, ${name}. Remember to stretch and hydrate!` : `Not clocked in yet? Hit Punch In whenever your shift begins.` },
+        { tag: 'Momentum', text: deliveredJobs > 0 ? `${deliveredJobs} project${deliveredJobs === 1 ? ' is' : 's are'} already delivered. Awesome team effort!` : `Every task moved forward today gets the first delivery across the line.` },
+        { tag: 'My To-Do', text: todoPending > 0 ? `You have ${todoPending} pending task${todoPending === 1 ? '' : 's'} waiting in My To-Do.` : `Inbox zero vibes! You have no pending items in My To-Do right now.` },
+        { tag: 'Tip', text: `Pro tip: Press Alt+Q anytime for FiberOps Quick Links or Ctrl+K to jump straight to any job.` },
+        { tag: 'Good Vibes', text: `A clear update note saves a teammate ten minutes later. Thanks for keeping everyone in sync!` }
+      ];
+      if (doubtTasks > 0) {
+        pool.splice(2, 0, {
+          tag: 'Heads Up',
+          text: `${doubtTasks} open doubt or query item${doubtTasks === 1 ? '' : 's'} could use a quick look from the team.`
+        });
+      }
+      return pool;
+    }
+
+    function renderDashboardGreetingPanel(user, metrics = {}) {
+      if (!user) return '';
+      const name = getFirstName(user);
+      const daypart = getDaypartGreeting();
+      const dateStr = new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+      const messages = buildDashboardEngagementMessages(user, metrics);
+      dashboardGreetingCache = messages;
+      if (dashboardGreetingIndex >= messages.length) dashboardGreetingIndex = 0;
+      const current = messages[dashboardGreetingIndex] || messages[0];
+      const iconName = daypart === 'Good Morning' ? 'sunrise' : daypart === 'Good Afternoon' ? 'sun' : 'moon-star';
+      const todoPending = typeof getMyTodoTasks === 'function'
+        ? getMyTodoTasks().filter(item => item.task.status !== 'Completed').length
+        : 0;
+      const doubtTasks = Number(metrics.doubtTasks || 0);
+      return `
+        <section id="dashboard-greeting-panel" class="fiber-greeting-panel" aria-label="Welcome and live team messages">
+          <div class="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
+            <div class="flex items-start gap-3.5 min-w-0 flex-1">
+              <span class="fiber-greeting-icon" aria-hidden="true">
+                <i data-lucide="${iconName}" class="w-5 h-5"></i>
+              </span>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                  <span class="fiber-greeting-kicker">${esc(dateStr)}</span>
+                </div>
+                <h3 class="fiber-greeting-title mt-0.5">${esc(daypart)}, ${esc(name)}</h3>
+                <div class="fiber-greeting-stage" aria-live="polite">
+                  <span id="dash-greeting-tag" class="fiber-greeting-tag">${esc(current.tag)}</span>
+                  <p id="dash-greeting-text" class="fiber-greeting-msg truncate sm:whitespace-normal">${esc(current.text)}</p>
+                </div>
+              </div>
+            </div>
+            ${(todoPending > 0 || doubtTasks > 0) ? `
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                ${todoPending > 0 ? `<button type="button" id="dash-greeting-todo-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer"><i data-lucide="list-checks" class="w-3.5 h-3.5"></i><span>My To-Do (${todoPending})</span></button>` : ''}
+                ${doubtTasks > 0 ? `<button type="button" id="dash-greeting-doubt-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-700 dark:text-amber-300 text-xs font-semibold transition cursor-pointer"><i data-lucide="alert-circle" class="w-3.5 h-3.5"></i><span>${doubtTasks} Doubt${doubtTasks === 1 ? '' : 's'}</span></button>` : ''}
+              </div>
+            ` : ''}
+          </div>
+        </section>
+      `;
+    }
+
+    function stopDashboardGreetingCycle() {
+      if (dashboardGreetingTimer) {
+        clearInterval(dashboardGreetingTimer);
+        dashboardGreetingTimer = null;
+      }
+    }
+
+    function advanceDashboardGreeting(step = 1) {
+      const panel = document.getElementById('dashboard-greeting-panel');
+      if (!panel || state.activeTab !== 'dashboard') {
+        stopDashboardGreetingCycle();
+        return;
+      }
+      if (!dashboardGreetingCache.length) return;
+      dashboardGreetingIndex = (dashboardGreetingIndex + step + dashboardGreetingCache.length) % dashboardGreetingCache.length;
+      const item = dashboardGreetingCache[dashboardGreetingIndex];
+      const tagEl = document.getElementById('dash-greeting-tag');
+      const textEl = document.getElementById('dash-greeting-text');
+      if (tagEl) tagEl.textContent = item.tag;
+      if (textEl) {
+        textEl.classList.remove('is-entering');
+        void textEl.offsetWidth;
+        textEl.textContent = item.text;
+        textEl.classList.add('is-entering');
+      }
+    }
+
+    function startDashboardGreetingCycle() {
+      stopDashboardGreetingCycle();
+      const panel = document.getElementById('dashboard-greeting-panel');
+      if (!panel || state.activeTab !== 'dashboard') return;
+      const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (reducedMotion) return;
+      dashboardGreetingTimer = setInterval(() => advanceDashboardGreeting(1), DASHBOARD_GREETING_INTERVAL_MS);
+    }
+
+    function bindDashboardGreetingPanel() {
+      const panel = document.getElementById('dashboard-greeting-panel');
+      if (!panel) {
+        stopDashboardGreetingCycle();
+        return;
+      }
+      const todoBtn = document.getElementById('dash-greeting-todo-btn');
+      const doubtBtn = document.getElementById('dash-greeting-doubt-btn');
+      if (todoBtn) {
+        todoBtn.onclick = () => {
+          state.activeTab = 'todo';
+          persistViewState();
+          render({ fromTabSwitch: true });
+        };
+      }
+      if (doubtBtn) {
+        doubtBtn.onclick = () => openBlockerQueueModal();
+      }
+      startDashboardGreetingCycle();
+    }
+
     initializeApp();

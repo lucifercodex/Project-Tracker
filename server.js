@@ -55,6 +55,7 @@ const JOB_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed', 'Delivered']);
 const ROLES = new Set(['Admin', 'Moderator', 'User']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
+const SHIFT_SCHEDULED_HOURS = { Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 };
 const USER_LOCATIONS = new Set(['Berhampur', 'Bhubaneshwar', 'Balasore', 'Delhi']);
 
 
@@ -466,6 +467,8 @@ function requiredRolesForRequest(req) {
   if (/^\/api\/guidelines\/[^/]+$/.test(pathOnly) && (method === 'PATCH' || method === 'DELETE')) return ['Admin', 'Moderator'];
   if (/^\/api\/jobs\/[^/]+\/(archive|otp-remark)$/.test(pathOnly) && method === 'PATCH') return ['Admin', 'Moderator'];
   if (/^\/api\/attendance\/[^/]+\/correct$/.test(pathOnly) && method === 'PATCH') return ['Admin', 'Moderator'];
+  if (/^\/api\/attendance\/[^/]+\/force-punch-out$/.test(pathOnly) && method === 'POST') return ['Admin', 'Moderator'];
+  if (pathOnly === '/api/attendance/force-punch-out-overdue' && method === 'POST') return ['Admin', 'Moderator'];
   return null;
 }
 
@@ -586,9 +589,14 @@ function activeSessionUser(db, tokenHash) {
   return session ? db.users.find(u => u.id === session.userId && u.enabled !== false) || null : null;
 }
 
-function disconnectUserSockets(userId, exceptTokenHash = null) {
+function disconnectUserSockets(userId, exceptTokenHash = null, options = null) {
   for (const socket of io.sockets.sockets.values()) {
-    if (socket.data.user && socket.data.user.id === userId && socket.data.sessionTokenHash !== exceptTokenHash) socket.disconnect(true);
+    if (socket.data.user && socket.data.user.id === userId && socket.data.sessionTokenHash !== exceptTokenHash) {
+      if (options && options.emitEvent) {
+        try { socket.emit(options.emitEvent, options.payload || {}); } catch (_) {}
+      }
+      socket.disconnect(true);
+    }
   }
 }
 
@@ -2969,6 +2977,178 @@ app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Mode
   if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
   emitStateSync(db);
   res.json({ ok: true, state: publicState(db, outcome.actor), message: 'Attendance correction saved and recorded in Activity Log.' });
+}));
+
+function computeClosedAttendanceFields(record, punchOutIso) {
+  const punchInMs = Date.parse(record.punchIn);
+  const punchOutMs = Date.parse(punchOutIso);
+  const scheduled = Number.isFinite(Number(record.scheduledHours)) && Number(record.scheduledHours) > 0
+    ? Number(record.scheduledHours)
+    : (SHIFT_SCHEDULED_HOURS[record.shift] || SHIFT_SCHEDULED_HOURS.General);
+  const worked = Math.max(0, (punchOutMs - punchInMs) / 3600000);
+  const overtimeStartMs = record.overtimeStartedAt ? Date.parse(record.overtimeStartedAt) : NaN;
+  const overtime = Number.isFinite(overtimeStartMs)
+    ? Math.max(0, (punchOutMs - overtimeStartMs) / 3600000)
+    : Math.max(0, worked - scheduled);
+  return {
+    punchOut: punchOutIso,
+    workedHours: Number(worked.toFixed(2)),
+    scheduledHours: scheduled,
+    overtimeHours: Number(overtime.toFixed(2))
+  };
+}
+
+app.post('/api/attendance/force-punch-out-overdue', requireAuth, requireRole('Admin', 'Moderator'), asyncRoute(async (req, res) => {
+  const body = req.body || {};
+  const rawReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (rawReason.length > 1000) return res.status(400).json({ ok: false, error: 'Reason must be 1000 characters or fewer.' });
+  const reason = rawReason || 'Force punched out overdue shift session from Live Shift Presence.';
+  const logoutSessions = body.logoutSessions === true;
+  if (logoutSessions && req.auth.user.role !== 'Admin') {
+    return res.status(403).json({ ok: false, error: 'Only Admin can force logout active login sessions.' });
+  }
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor || !['Admin', 'Moderator'].includes(actor.role)) {
+      return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can force punch out active shifts.' };
+    }
+    if (logoutSessions && actor.role !== 'Admin') {
+      return { skipWrite: true, status: 403, error: 'Only Admin can force logout active login sessions.' };
+    }
+    const overdueRecords = (latest.attendanceLogs || []).filter(entry => {
+      if (!entry || entry.punchOut || !entry.userId) return false;
+      const punchInMs = Date.parse(entry.punchIn || '');
+      if (!Number.isFinite(punchInMs)) return false;
+      const scheduled = Number.isFinite(Number(entry.scheduledHours)) && Number(entry.scheduledHours) > 0
+        ? Number(entry.scheduledHours)
+        : (SHIFT_SCHEDULED_HOURS[entry.shift] || SHIFT_SCHEDULED_HOURS.General);
+      return ((nowMs - punchInMs) / 3600000) > scheduled;
+    });
+    if (!overdueRecords.length) {
+      return { skipWrite: true, status: 409, error: 'No over-punched-in members are currently active.' };
+    }
+    const disconnectUserIds = new Set();
+    let skippedSelf = false;
+    for (const record of overdueRecords) {
+      const previous = { punchIn: record.punchIn, punchOut: null, shift: record.shift };
+      const closed = computeClosedAttendanceFields(record, nowIso);
+      Object.assign(record, closed);
+      let didLogout = false;
+      if (logoutSessions) {
+        if (record.userId === actor.id) {
+          skippedSelf = true;
+        } else {
+          latest.sessions = latest.sessions.filter(session => session.userId !== record.userId);
+          unbindPushUser(latest, record.userId);
+          disconnectUserIds.add(record.userId);
+          didLogout = true;
+        }
+      }
+      appendActivity(
+        latest,
+        actor,
+        didLogout ? 'Force Punch Out & Logout' : 'Force Punch Out',
+        'Attendance',
+        `${record.userName} (${record.date})`,
+        JSON.stringify(previous),
+        JSON.stringify({ punchOut: closed.punchOut, workedHours: closed.workedHours, overtimeHours: closed.overtimeHours, loggedOut: didLogout }),
+        '',
+        reason
+      );
+    }
+    return { actor, closedCount: overdueRecords.length, disconnectUserIds: [...disconnectUserIds], skippedSelf };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  for (const targetUserId of outcome.disconnectUserIds) {
+    disconnectUserSockets(targetUserId, null, {
+      emitEvent: 'auth:force-logout',
+      payload: { message: 'Your overdue shift was force-closed and you were signed out by an administrator.' }
+    });
+  }
+  emitStateSync(db);
+  const parts = [`Force punched out ${outcome.closedCount} over-punched-in member${outcome.closedCount === 1 ? '' : 's'}.`];
+  if (outcome.disconnectUserIds.length) parts.push(`Signed out ${outcome.disconnectUserIds.length} active session${outcome.disconnectUserIds.length === 1 ? '' : 's'}.`);
+  if (outcome.skippedSelf) parts.push('Your own Admin login session was kept active.');
+  res.json({
+    ok: true,
+    count: outcome.closedCount,
+    loggedOutCount: outcome.disconnectUserIds.length,
+    skippedSelf: outcome.skippedSelf,
+    state: publicState(db, outcome.actor),
+    message: parts.join(' ')
+  });
+}));
+
+app.post('/api/attendance/:id/force-punch-out', requireAuth, requireRole('Admin', 'Moderator'), asyncRoute(async (req, res) => {
+  const body = req.body || {};
+  const rawReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (rawReason.length > 1000) return res.status(400).json({ ok: false, error: 'Reason must be 1000 characters or fewer.' });
+  const reason = rawReason || 'Force punched out from Live Shift Presence.';
+  const logoutSession = body.logoutSession === true;
+  if (logoutSession && req.auth.user.role !== 'Admin') {
+    return res.status(403).json({ ok: false, error: 'Only Admin can force logout an active login session.' });
+  }
+  const nowMs = Date.now();
+  const punchOutIso = typeof body.punchOut === 'string' && body.punchOut.trim() ? body.punchOut.trim() : new Date(nowMs).toISOString();
+  const punchOutMs = Date.parse(punchOutIso);
+  if (!Number.isFinite(punchOutMs) || punchOutMs > nowMs + 5 * 60 * 1000) {
+    return res.status(400).json({ ok: false, error: 'Provide a valid punch-out time up to the current time.' });
+  }
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor || !['Admin', 'Moderator'].includes(actor.role)) {
+      return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can force punch out active shifts.' };
+    }
+    if (logoutSession && actor.role !== 'Admin') {
+      return { skipWrite: true, status: 403, error: 'Only Admin can force logout an active login session.' };
+    }
+    const record = (latest.attendanceLogs || []).find(item => item && item.id === req.params.id);
+    if (!record) return { skipWrite: true, status: 404, error: 'Attendance record not found.' };
+    if (record.punchOut) return { skipWrite: true, status: 409, error: 'This shift session is already punched out.' };
+    if (punchOutMs < Date.parse(record.punchIn)) {
+      return { skipWrite: true, status: 400, error: 'Punch-out time cannot be earlier than punch-in.' };
+    }
+    if (logoutSession && record.userId === actor.id) {
+      return { skipWrite: true, status: 400, error: 'You cannot force logout your own active Admin session here. Use Sign Out instead.' };
+    }
+    const previous = { punchIn: record.punchIn, punchOut: null, shift: record.shift };
+    const closed = computeClosedAttendanceFields(record, new Date(punchOutMs).toISOString());
+    Object.assign(record, closed);
+    if (logoutSession) {
+      latest.sessions = latest.sessions.filter(session => session.userId !== record.userId);
+      unbindPushUser(latest, record.userId);
+    }
+    appendActivity(
+      latest,
+      actor,
+      logoutSession ? 'Force Punch Out & Logout' : 'Force Punch Out',
+      'Attendance',
+      `${record.userName} (${record.date})`,
+      JSON.stringify(previous),
+      JSON.stringify({ punchOut: closed.punchOut, workedHours: closed.workedHours, overtimeHours: closed.overtimeHours, loggedOut: logoutSession }),
+      '',
+      reason
+    );
+    return { actor, recordName: record.userName, disconnectUserId: logoutSession ? record.userId : null };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  if (outcome.disconnectUserId) {
+    disconnectUserSockets(outcome.disconnectUserId, null, {
+      emitEvent: 'auth:force-logout',
+      payload: { message: 'Your shift was force-closed and you were signed out by an administrator.' }
+    });
+  }
+  emitStateSync(db);
+  res.json({
+    ok: true,
+    loggedOut: Boolean(outcome.disconnectUserId),
+    state: publicState(db, outcome.actor),
+    message: outcome.disconnectUserId
+      ? `${outcome.recordName} was force punched out and signed out.`
+      : `${outcome.recordName} was force punched out.`
+  });
 }));
 
 app.get('/api/export.xlsx', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {

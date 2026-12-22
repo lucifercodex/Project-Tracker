@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <script src="https://cdn.tailwindcss.com/3.4.17" defer></script>
   <script src="/tailwind-config.js?v=2.4.6.29" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous" defer></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
   <script src="/socket.io/socket.io.js" defer></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
@@ -3229,6 +3229,452 @@
       color: transparent;
     }
 
+    /* Interactive animated FiberOps emblem + Quick Links popover */
+    #app .fiber-brand-group { position: relative; }
+    #app button.fiber-brand-mark {
+      cursor: pointer;
+      padding: 0;
+      border-width: 1px;
+      border-style: solid;
+      outline: none;
+    }
+    #app button.fiber-brand-mark:focus-visible {
+      outline: 3px solid rgba(59,130,246,.35);
+      outline-offset: 2px;
+    }
+    #app .fiber-brand-orbit {
+      position: absolute;
+      inset: -3px;
+      border-radius: 15px;
+      border: 1.5px dashed rgba(59, 130, 246, .35);
+      opacity: 0;
+      transform: rotate(0deg) scale(.92);
+      transition: opacity .22s ease, transform .3s ease;
+      pointer-events: none;
+    }
+    #app button.fiber-brand-mark:hover .fiber-brand-orbit,
+    #app button.fiber-brand-mark[aria-expanded="true"] .fiber-brand-orbit {
+      opacity: 1;
+      transform: rotate(18deg) scale(1);
+      animation: fiber-ql-orbit 8s linear infinite;
+    }
+    #app button.fiber-brand-mark[aria-expanded="true"] {
+      transform: scale(1.06);
+      border-color: #3b82f6;
+    }
+    @keyframes fiber-ql-orbit {
+      from { transform: rotate(0deg) scale(1); }
+      to { transform: rotate(360deg) scale(1); }
+    }
+    @keyframes fiber-ql-in {
+      from { opacity: 0; transform: translateY(-6px) scale(.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    #app .fiber-quicklinks-popover {
+      position: absolute;
+      top: calc(100% + 10px);
+      left: 0;
+      width: 332px;
+      max-width: calc(100vw - 24px);
+      z-index: 80;
+      border-radius: 16px;
+      border: 1px solid #d7e2f0;
+      background: rgba(255, 255, 255, .98);
+      color: #0f172a;
+      box-shadow: 0 22px 54px rgba(15, 23, 42, .16);
+      backdrop-filter: blur(18px) saturate(1.2);
+      -webkit-backdrop-filter: blur(18px) saturate(1.2);
+      padding: 12px;
+      transform-origin: top left;
+      animation: fiber-ql-in .18s cubic-bezier(.16, 1, .3, 1) both;
+    }
+    #app .fiber-quicklinks-popover.hidden { display: none !important; }
+    #app .fiber-ql-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 2px 4px 10px;
+      border-bottom: 1px solid #e9eef6;
+      margin-bottom: 10px;
+    }
+    #app .fiber-ql-brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    #app .fiber-ql-logo {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      padding: 2px;
+      background: linear-gradient(145deg, #eff6ff, #dbeafe);
+      border: 1px solid #bfdbfe;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+    }
+    #app .fiber-ql-logo img { width: 100%; height: 100%; object-fit: contain; animation: fiber-brand-float 3.4s ease-in-out infinite; }
+    #app .fiber-ql-section-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: #64748b;
+      padding: 0 4px 5px;
+    }
+    #app .fiber-ql-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px;
+      margin-bottom: 10px;
+    }
+    #app .fiber-ql-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: #f8fafc;
+      color: #1e293b;
+      font-size: 12px;
+      font-weight: 600;
+      text-align: left;
+      transition: background-color .14s ease, border-color .14s ease, color .14s ease, transform .14s ease;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    #app .fiber-ql-item:hover {
+      background: #eff6ff;
+      border-color: #bfdbfe;
+      color: #1d4ed8;
+      transform: translateY(-1px);
+    }
+    #app .fiber-ql-item.is-active {
+      background: #dbeafe;
+      border-color: #93c5fd;
+      color: #1e40af;
+    }
+    #app .fiber-ql-item-icon {
+      width: 15px;
+      height: 15px;
+      flex: 0 0 auto;
+      opacity: .85;
+    }
+    #app .fiber-ql-item-label {
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #app .fiber-ql-count {
+      font-size: 10px;
+      font-weight: 700;
+      color: #475569;
+      font-variant-numeric: tabular-nums;
+      flex: 0 0 auto;
+    }
+    #app .fiber-ql-actions {
+      display: grid;
+      gap: 3px;
+      padding-top: 8px;
+      border-top: 1px solid #e9eef6;
+    }
+    #app .fiber-ql-action {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: transparent;
+      color: #334155;
+      font-size: 12px;
+      font-weight: 600;
+      text-align: left;
+      transition: background-color .14s ease, color .14s ease;
+    }
+    #app .fiber-ql-action:hover {
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+    #app .fiber-ql-kbd {
+      margin-left: auto;
+      padding: 2px 5px;
+      border-radius: 5px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      color: #64748b;
+      font-size: 9px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    html[data-theme="dark"] #app .fiber-quicklinks-popover {
+      border-color: #293e5c;
+      background: rgba(13, 24, 41, .97);
+      color: #e2e8f0;
+      box-shadow: 0 24px 60px rgba(2, 8, 23, .55);
+    }
+    html[data-theme="dark"] #app .fiber-ql-head,
+    html[data-theme="dark"] #app .fiber-ql-actions { border-color: #1f324c; }
+    html[data-theme="dark"] #app .fiber-ql-logo { background: linear-gradient(145deg, #162b49, #1d395c); border-color: #2e4b70; }
+    html[data-theme="dark"] #app .fiber-ql-section-label { color: #8da4c2; }
+    html[data-theme="dark"] #app .fiber-ql-item { background: #14243b; color: #dbeafe; border-color: transparent; }
+    html[data-theme="dark"] #app .fiber-ql-item:hover { background: #1c3252; border-color: #365985; color: #93c5fd; }
+    html[data-theme="dark"] #app .fiber-ql-item.is-active { background: #1e3a5f; border-color: #3b82f6; color: #bfdbfe; }
+    html[data-theme="dark"] #app .fiber-ql-count { color: #93b0d4; }
+    html[data-theme="dark"] #app .fiber-ql-action { color: #cbd5e1; }
+    html[data-theme="dark"] #app .fiber-ql-action:hover { background: #1a2d47; color: #f8fafc; }
+    html[data-theme="dark"] #app .fiber-ql-kbd { background: #0f1d31; border-color: #293e5c; color: #94a3b8; }
+
+    /* Turn-to-dust & reform-from-dust login/logout transitions (pointer-origin radial wave) */
+    .fiber-dust-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 9998;
+      pointer-events: none;
+      overflow: hidden;
+      background: radial-gradient(circle at var(--dust-origin-x, 50%) var(--dust-origin-y, 50%), rgba(59, 130, 246, .08) 0%, rgba(248, 250, 252, .18) 55%, rgba(248, 250, 252, .28) 100%);
+      transition: opacity .32s cubic-bezier(.22, 1, .36, 1);
+    }
+    html[data-theme="dark"] .fiber-dust-overlay {
+      background: radial-gradient(circle at var(--dust-origin-x, 50%) var(--dust-origin-y, 50%), rgba(56, 189, 248, .10) 0%, rgba(7, 15, 29, .26) 55%, rgba(7, 15, 29, .42) 100%);
+    }
+    .fiber-dust-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      will-change: contents;
+    }
+    .fiber-dust-ripple {
+      position: absolute;
+      left: var(--dust-origin-x, 50%);
+      top: var(--dust-origin-y, 50%);
+      width: 120px;
+      height: 120px;
+      border-radius: 9999px;
+      transform: translate(-50%, -50%) scale(.2);
+      border: 1.5px solid rgba(59, 130, 246, .55);
+      box-shadow: 0 0 38px rgba(59, 130, 246, .28), inset 0 0 24px rgba(14, 165, 233, .18);
+      opacity: 0;
+      pointer-events: none;
+      will-change: transform, opacity;
+      animation: fiber-dust-ripple-out .72s cubic-bezier(.22, 1, .36, 1) forwards;
+    }
+    .fiber-dust-ripple.is-reform {
+      animation: fiber-dust-ripple-in .76s cubic-bezier(.22, 1, .36, 1) forwards;
+    }
+    html[data-theme="dark"] .fiber-dust-ripple {
+      border-color: rgba(96, 165, 250, .62);
+      box-shadow: 0 0 44px rgba(56, 189, 248, .32), inset 0 0 28px rgba(59, 130, 246, .22);
+    }
+    @keyframes fiber-dust-ripple-out {
+      0% { opacity: .88; transform: translate(-50%, -50%) scale(.15); }
+      55% { opacity: .38; transform: translate(-50%, -50%) scale(2.8); }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(5.4); }
+    }
+    @keyframes fiber-dust-ripple-in {
+      0% { opacity: 0; transform: translate(-50%, -50%) scale(4.8); }
+      40% { opacity: .55; transform: translate(-50%, -50%) scale(1.7); }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(.22); }
+    }
+    .fiber-dust-crest {
+      position: absolute;
+      left: var(--dust-crest-x, 50%);
+      top: var(--dust-crest-y, 50%);
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      will-change: transform, opacity, filter;
+      animation: fiber-dust-crest-pop .92s cubic-bezier(.22, 1, .36, 1) both;
+    }
+    .fiber-dust-crest-ring {
+      position: relative;
+      width: 64px;
+      height: 64px;
+      border-radius: 19px;
+      display: grid;
+      place-items: center;
+      background: rgba(255, 255, 255, .94);
+      border: 1px solid rgba(59, 130, 246, .35);
+      box-shadow: 0 18px 46px rgba(37, 99, 235, .26), 0 0 0 10px rgba(59, 130, 246, .08);
+    }
+    html[data-theme="dark"] .fiber-dust-crest-ring {
+      background: rgba(15, 28, 48, .92);
+      border-color: rgba(96, 165, 250, .45);
+      box-shadow: 0 20px 54px rgba(14, 165, 233, .30), 0 0 0 12px rgba(59, 130, 246, .10);
+    }
+    .fiber-dust-crest-ring::before {
+      content: '';
+      position: absolute;
+      inset: -7px;
+      border-radius: 24px;
+      border: 1.5px dashed rgba(59, 130, 246, .48);
+      animation: fiber-ql-orbit 4.5s linear infinite;
+    }
+    .fiber-dust-crest-ring img {
+      width: 42px;
+      height: 42px;
+      object-fit: contain;
+      animation: fiber-brand-float 1.8s ease-in-out infinite;
+    }
+    .fiber-dust-crest-label {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: .01em;
+      white-space: nowrap;
+      color: #0f172a;
+      background: rgba(255, 255, 255, .92);
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, .32);
+      box-shadow: 0 8px 24px rgba(15, 23, 42, .08);
+    }
+    html[data-theme="dark"] .fiber-dust-crest-label {
+      color: #e2e8f0;
+      background: rgba(15, 28, 48, .92);
+      border-color: rgba(100, 116, 139, .38);
+    }
+    @keyframes fiber-dust-crest-pop {
+      0% { opacity: 0; transform: translate(-50%, -50%) scale(.68); filter: blur(4px); }
+      30% { opacity: 1; transform: translate(-50%, -50%) scale(1.03); filter: blur(0); }
+      72% { opacity: 1; transform: translate(-50%, -50%) scale(1); filter: blur(0); }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(.90); filter: blur(5px); }
+    }
+    .fiber-dust-disintegrate {
+      transform-origin: var(--dust-origin-x, 50%) var(--dust-origin-y, 50%) !important;
+      animation: fiber-dust-out .58s cubic-bezier(.32, .04, .24, 1) forwards !important;
+      pointer-events: none !important;
+      will-change: transform, opacity, filter;
+    }
+    .fiber-dust-reform {
+      transform-origin: var(--dust-origin-x, 50%) var(--dust-origin-y, 50%) !important;
+      animation: fiber-dust-in .68s cubic-bezier(.22, 1, .36, 1) both !important;
+      will-change: transform, opacity, filter;
+    }
+    @keyframes fiber-dust-out {
+      0% { opacity: 1; transform: scale(1) translate3d(0, 0, 0); filter: blur(0); }
+      35% { opacity: .82; transform: scale(.994) translate3d(0, 0, 0); filter: blur(1.2px); }
+      72% { opacity: .30; transform: scale(.972) translate3d(0, -4px, 0); filter: blur(5px); }
+      100% { opacity: 0; transform: scale(.94) translate3d(0, -8px, 0); filter: blur(11px); }
+    }
+    @keyframes fiber-dust-in {
+      0% { opacity: 0; transform: scale(.955) translate3d(0, 8px, 0); filter: blur(10px); }
+      45% { opacity: .72; transform: scale(.996) translate3d(0, 2px, 0); filter: blur(2.4px); }
+      100% { opacity: 1; transform: scale(1) translate3d(0, 0, 0); filter: blur(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #app button.fiber-brand-mark:hover .fiber-brand-orbit,
+      #app button.fiber-brand-mark[aria-expanded="true"] .fiber-brand-orbit,
+      .fiber-dust-crest-ring::before,
+      .fiber-dust-crest-ring img,
+      .fiber-dust-ripple,
+      .fiber-dust-disintegrate,
+      .fiber-dust-reform,
+      .fiber-greeting-msg.is-entering { animation: none !important; }
+      .fiber-dust-overlay { display: none !important; }
+    }
+
+    /* Dashboard Greeting & Engaging Message Panel (Light & Dark mode parity) */
+    #app .fiber-greeting-panel {
+      position: relative;
+      overflow: hidden;
+      border-radius: 1.15rem;
+      border: 1px solid rgba(191, 219, 254, .95);
+      background: linear-gradient(125deg, #ffffff 0%, #eff6ff 58%, #f0f9ff 100%);
+      padding: 16px 18px 18px;
+      box-shadow: 0 10px 28px rgba(37, 99, 235, .07);
+    }
+    html[data-theme="dark"] #app .fiber-greeting-panel {
+      border-color: #274060;
+      background: linear-gradient(125deg, #0f1c31 0%, #132540 58%, #0f293c 100%);
+      box-shadow: 0 14px 34px rgba(2, 8, 23, .38);
+    }
+    #app .fiber-greeting-panel::before {
+      content: '';
+      position: absolute;
+      right: -46px;
+      top: -54px;
+      width: 170px;
+      height: 170px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, rgba(59, 130, 246, .16) 0%, rgba(14, 165, 233, .04) 55%, transparent 72%);
+      pointer-events: none;
+    }
+    html[data-theme="dark"] #app .fiber-greeting-panel::before {
+      background: radial-gradient(circle, rgba(56, 189, 248, .18) 0%, rgba(59, 130, 246, .06) 55%, transparent 72%);
+    }
+    #app .fiber-greeting-icon {
+      width: 42px;
+      height: 42px;
+      flex: 0 0 auto;
+      border-radius: 13px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+      color: #ffffff;
+      box-shadow: 0 8px 20px rgba(37, 99, 235, .24);
+    }
+    #app .fiber-greeting-kicker {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      color: #2563eb;
+    }
+    html[data-theme="dark"] #app .fiber-greeting-kicker { color: #7dd3fc; }
+    #app .fiber-greeting-title {
+      font-size: 1rem;
+      line-height: 1.25;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    html[data-theme="dark"] #app .fiber-greeting-title { color: #f8fafc; }
+    #app .fiber-greeting-stage {
+      min-height: 22px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    #app .fiber-greeting-msg {
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: #334155;
+      font-weight: 500;
+    }
+    html[data-theme="dark"] #app .fiber-greeting-msg { color: #cbd5e1; }
+    #app .fiber-greeting-msg.is-entering {
+      animation: fiber-greet-swap .42s cubic-bezier(.22, 1, .36, 1) both;
+    }
+    @keyframes fiber-greet-swap {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    #app .fiber-greeting-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex: 0 0 auto;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      background: rgba(37, 99, 235, .10);
+      color: #1d4ed8;
+    }
+    html[data-theme="dark"] #app .fiber-greeting-tag {
+      background: rgba(56, 189, 248, .16);
+      color: #bae6fd;
+    }
+
     /* Current Work page polish (Light & Dark mode parity) */
     #app .current-work-kicker { color: #2563eb; }
     #app .current-work-project-tag { color: #2563eb; }
@@ -3827,6 +4273,6 @@
   <script src="/output-path.js?v=2.4.6.0" defer></script>
   <script src="/calendar-utils.js?v=2.4.6.0" defer></script>
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
-  <script src="/app.js?v=2.4.6.29" defer></script>
+  <script src="/app.js?v=2.4.6.35" defer></script>
 </body>
 </html>
