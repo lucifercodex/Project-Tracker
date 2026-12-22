@@ -913,13 +913,6 @@
         const moreActive = ['current-work', 'calendar', 'forecast', 'attendance', 'guidelines', 'activity', 'admin', 'profile'].includes(state.activeTab);
         moreBtn.classList.toggle('is-active', moreActive || mobileMoreOpen);
       }
-      const profileLink = document.querySelector('.fiber-sidebar-profile');
-      if (profileLink && u) {
-        const avatarEl = profileLink.querySelector('.fiber-account-avatar');
-        if (avatarEl && avatarEl.textContent !== String(u.initials || '')) avatarEl.textContent = u.initials || '';
-        const nameEl = profileLink.querySelector('.fiber-sidebar-profile-text strong');
-        if (nameEl && nameEl.textContent !== String(u.name || '')) nameEl.textContent = u.name || '';
-      }
       const mobileMoreProfile = document.getElementById('fiber-mobile-more-profile');
       if (mobileMoreProfile && u) {
         const nameEl = mobileMoreProfile.querySelector('strong');
@@ -956,6 +949,7 @@
         updateSyncIndicator();
         if (currentSessionUser && !currentSessionUser.mustChangePassword) {
           void fetchChatMessages({ silent: true });
+          void fetchHelpPosts({ silent: true });
         }
       });
       socket.on('disconnect', () => { connectionState = 'connecting'; updateSyncIndicator(); });
@@ -964,6 +958,9 @@
       socket.on('chat:message', payload => handleIncomingChatMessage(payload));
       socket.on('chat:message:deleted', payload => handleDeletedChatMessage(payload));
       socket.on('chat:pruned', payload => handlePrunedChatMessages(payload));
+      socket.on('help:post:created', payload => handleHelpPostCreated(payload));
+      socket.on('help:post:updated', payload => handleHelpPostUpdated(payload));
+      socket.on('help:post:deleted', payload => handleHelpPostDeleted(payload));
       socket.on('notifications:sync', payload => {
         if (!payload || !Array.isArray(payload.notifications)) return;
         if (Number(payload.revision || 0) > Number(state.revision || 0)) state.revision = Number(payload.revision);
@@ -1448,9 +1445,15 @@
           const toolbar = document.getElementById('bulk-task-toolbar');
           if (toolbar) toolbar.classList.add('hidden');
           showToast('Task selection cleared.', 'info');
+        } else if (document.getElementById('fiber-header-search-slot')?.classList.contains('is-search-expanded')) {
+          event.preventDefault();
+          closeInlineHeaderSearch();
         } else if (document.querySelector('.fiber-chat-lightbox')) {
           event.preventDefault();
           document.querySelector('.fiber-chat-lightbox')?.remove();
+        } else if (typeof closeHelpDrawer === 'function' && helpState.open) {
+          event.preventDefault();
+          closeHelpDrawer();
         } else {
           closeFiberQuickLinks();
           if (chatState.widgetOpen) {
@@ -1462,7 +1465,7 @@
         }
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && currentSessionUser) { event.preventDefault(); closeFiberQuickLinks(); openGlobalSearch(); return; }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && currentSessionUser) { event.preventDefault(); closeFiberQuickLinks(); closeInlineHeaderSearch(); openGlobalSearch(); return; }
       if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'q' && currentSessionUser) { event.preventDefault(); toggleFiberQuickLinks(); return; }
       if (!currentSessionUser || inEditable || event.ctrlKey || event.metaKey || event.altKey) return;
       const modalOpen = Boolean(document.getElementById('modal-root') && !document.getElementById('modal-root').classList.contains('hidden'));
@@ -2393,6 +2396,8 @@
         const unreadText = !item.readAt ? '<span class="text-[10px] font-bold text-blue-600 uppercase tracking-wide">Unread</span>' : '';
         const relatedAction = shiftReminder
           ? `<button type="button" data-notification-shift="${esc(item.id)}" class="text-xs text-blue-700 font-semibold hover:underline">Open attendance reminder →</button>`
+          : item.helpPostId
+            ? `<button type="button" data-notification-help="${esc(item.id)}" data-help-post-id="${esc(item.helpPostId)}" class="text-xs text-blue-700 font-semibold hover:underline">Open Help post →</button>`
           : item.chatChannelId
             ? `<button type="button" data-notification-chat="${esc(item.id)}" data-chat-channel-id="${esc(item.chatChannelId)}" class="text-xs text-blue-700 font-semibold hover:underline">${item.chatChannelId === 'boardroom' ? 'Open BoardRoom →' : 'Open chat →'}</button>`
             : item.jobId ? `<button type="button" data-notification-open="${esc(item.id)}" data-job-id="${esc(item.jobId||'')}" data-task-name="${esc(item.taskName||'')}" class="text-xs text-blue-700 font-semibold hover:underline">Open related task →</button>` : '';
@@ -2406,6 +2411,12 @@
       document.querySelectorAll('[data-notification-ack]').forEach(button => button.onclick = async () => {
         const count = await acknowledgeNotification([button.dataset.notificationAck]);
         if (count) { openNotificationCenter(activeNotificationFilter); showToast('Reminder acknowledged. Its history has been saved.'); }
+      });
+      document.querySelectorAll('[data-notification-help]').forEach(button => button.onclick = async () => {
+        const postId = button.dataset.helpPostId || '';
+        await markNotificationsRead([button.dataset.notificationHelp]);
+        closeModal();
+        if (typeof openHelpDrawer === 'function') openHelpDrawer('community', { postId });
       });
       document.querySelectorAll('[data-notification-chat]').forEach(button => button.onclick = async () => {
         const channelId = button.dataset.chatChannelId || CHAT_BOARDROOM_ID;
@@ -2429,15 +2440,222 @@
         if (!shiftReminderModalOpen) showToast('Your current attendance does not need another reminder.', 'info');
       });
     }
+    let headerSearchActiveIndex = -1;
+    let headerSearchItems = [];
+    let headerSearchGlobalListenersBound = false;
+
+    function findGlobalSearchResults(rawQuery) {
+      const q = String(rawQuery || '').trim().toLowerCase();
+      if (!q) return [];
+      const found = [];
+      for (const job of state.jobs || []) {
+        const jobText = [job.projectNumber, job.cityName, job.state, job.hubId, job.clliCode].join(' ').toLowerCase();
+        if (jobText.includes(q)) {
+          found.push({ type: 'Job', label: job.projectNumber, detail: `${job.cityName}, ${job.state}`, jobId: job.id });
+        }
+        for (const task of job.tasks || []) {
+          if ([task.name, task.category, task.subgroup, task.note, task.dueDate].join(' ').toLowerCase().includes(q)) {
+            found.push({ type: 'Task', label: task.name, detail: `${job.projectNumber} · ${job.cityName}`, jobId: job.id, taskName: task.name });
+          }
+        }
+      }
+      for (const guideline of state.guidelines || []) {
+        if (Object.values(guideline).join(' ').toLowerCase().includes(q)) {
+          found.push({ type: 'Guideline', label: guideline.market || 'Guideline', detail: `${guideline.county || ''}, ${guideline.state || ''}`, guidelineId: guideline.id });
+        }
+      }
+      return found.slice(0, 60);
+    }
+
+    function navigateToGlobalSearchResult(item) {
+      if (!item) return;
+      closeInlineHeaderSearch({ clear: true });
+      if (item.guidelineId) { openGuidelineDetail(item.guidelineId); return; }
+      const job = (state.jobs || []).find(entry => entry.id === item.jobId);
+      if (job) {
+        state.activeTab = 'jobs';
+        state.jobViewMode = 'detail';
+        state.selectedJobId = job.id;
+        state.searchQuery = item.taskName || '';
+        state.statusFilter = 'All';
+        state.categoryFilter = 'All';
+        persistViewState();
+        render();
+      }
+    }
+
+    function renderInlineHeaderSearchResults() {
+      const input = document.getElementById('header-inline-search-input');
+      const dropdown = document.getElementById('header-inline-search-results');
+      const clearBtn = document.getElementById('header-inline-search-clear');
+      if (!input || !dropdown) return;
+      const raw = input.value || '';
+      const q = raw.trim();
+      if (clearBtn) clearBtn.classList.toggle('hidden', !q);
+      if (!q) {
+        headerSearchItems = [];
+        headerSearchActiveIndex = -1;
+        dropdown.innerHTML = `<div class="fiber-header-search-empty"><p class="text-xs font-semibold text-slate-600">Type a project #, task name, city or guideline</p><p class="text-[11px] text-slate-400 mt-1">Press <kbd>Ctrl+K</kbd> anytime for popup search · <kbd>Esc</kbd> to collapse</p></div>`;
+        return;
+      }
+      headerSearchItems = findGlobalSearchResults(q);
+      headerSearchActiveIndex = headerSearchItems.length ? 0 : -1;
+      if (!headerSearchItems.length) {
+        dropdown.innerHTML = `<div class="fiber-header-search-empty"><p class="text-xs font-semibold text-slate-600">No matching jobs, tasks or guidelines found.</p></div>`;
+        return;
+      }
+      dropdown.innerHTML = `<div class="fiber-header-search-summary"><span>${headerSearchItems.length}${headerSearchItems.length === 60 ? '+' : ''} match${headerSearchItems.length === 1 ? '' : 'es'}</span><span>↑↓ navigate · Enter open</span></div>`
+        + headerSearchItems.map((item, index) => `
+          <button type="button" data-inline-search-result="${index}" role="option" aria-selected="${index === headerSearchActiveIndex ? 'true' : 'false'}" class="fiber-header-search-item ${index === headerSearchActiveIndex ? 'is-active' : ''}">
+            <span class="fiber-header-search-badge is-${item.type.toLowerCase()}">${item.type === 'Task' ? 'TSK' : item.type === 'Job' ? 'JOB' : 'GUIDE'}</span>
+            <span class="min-w-0 flex-1 text-left">
+              <strong class="block text-xs font-bold text-slate-900 truncate">${esc(item.label)}</strong>
+              <span class="block text-[11px] text-slate-500 truncate">${esc(item.detail)} · ${item.type}</span>
+            </span>
+          </button>`).join('');
+      dropdown.querySelectorAll('[data-inline-search-result]').forEach(btn => {
+        btn.onclick = () => {
+          const item = headerSearchItems[Number(btn.dataset.inlineSearchResult)];
+          navigateToGlobalSearchResult(item);
+        };
+      });
+    }
+
+    function updateInlineHeaderSearchHighlight() {
+      const dropdown = document.getElementById('header-inline-search-results');
+      if (!dropdown) return;
+      const items = [...dropdown.querySelectorAll('[data-inline-search-result]')];
+      items.forEach((el, idx) => {
+        const active = idx === headerSearchActiveIndex;
+        el.classList.toggle('is-active', active);
+        el.setAttribute('aria-selected', String(active));
+        if (active) el.scrollIntoView({ block: 'nearest' });
+      });
+    }
+
+    function closeInlineHeaderSearch(options = {}) {
+      const topbar = document.querySelector('#app > .fiber-app-header > .fiber-topbar-inner');
+      const slot = document.getElementById('fiber-header-search-slot');
+      const trigger = document.getElementById('global-search-btn');
+      const box = document.getElementById('header-inline-search-box');
+      const input = document.getElementById('header-inline-search-input');
+      const dropdown = document.getElementById('header-inline-search-results');
+      topbar?.classList.remove('is-search-expanded');
+      slot?.classList.remove('is-search-expanded');
+      trigger?.classList.remove('hidden');
+      box?.classList.add('hidden');
+      box?.setAttribute('aria-expanded', 'false');
+      dropdown?.classList.add('hidden');
+      headerSearchActiveIndex = -1;
+      if (options.clear && input) {
+        input.value = '';
+        headerSearchItems = [];
+      }
+    }
+
+    function openInlineHeaderSearch() {
+      if (window.innerWidth <= 900) {
+        openGlobalSearch();
+        return;
+      }
+      const topbar = document.querySelector('#app > .fiber-app-header > .fiber-topbar-inner');
+      const slot = document.getElementById('fiber-header-search-slot');
+      const trigger = document.getElementById('global-search-btn');
+      const box = document.getElementById('header-inline-search-box');
+      const input = document.getElementById('header-inline-search-input');
+      const dropdown = document.getElementById('header-inline-search-results');
+      if (!slot || !box || !input || !dropdown) {
+        openGlobalSearch();
+        return;
+      }
+      closeFiberQuickLinks();
+      topbar?.classList.add('is-search-expanded');
+      slot.classList.add('is-search-expanded');
+      trigger?.classList.add('hidden');
+      box.classList.remove('hidden');
+      box.setAttribute('aria-expanded', 'true');
+      dropdown.classList.remove('hidden');
+      renderInlineHeaderSearchResults();
+      requestAnimationFrame(() => {
+        input.focus();
+        input.select?.();
+      });
+    }
+
+    function handleHeaderSearchTrigger() {
+      if (window.innerWidth > 900) openInlineHeaderSearch();
+      else openGlobalSearch();
+    }
+
+    function bindInlineHeaderSearchEvents() {
+      const input = document.getElementById('header-inline-search-input');
+      const clearBtn = document.getElementById('header-inline-search-clear');
+      const closeBtn = document.getElementById('header-inline-search-close');
+      if (input && !input.dataset.searchBound) {
+        input.dataset.searchBound = 'true';
+        input.addEventListener('input', renderInlineHeaderSearchResults);
+        input.addEventListener('keydown', event => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeInlineHeaderSearch();
+            document.getElementById('global-search-btn')?.focus();
+            return;
+          }
+          if (!headerSearchItems.length) return;
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            headerSearchActiveIndex = (headerSearchActiveIndex + 1) % headerSearchItems.length;
+            updateInlineHeaderSearchHighlight();
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            headerSearchActiveIndex = (headerSearchActiveIndex - 1 + headerSearchItems.length) % headerSearchItems.length;
+            updateInlineHeaderSearchHighlight();
+          } else if (event.key === 'Enter') {
+            const targetItem = headerSearchItems[headerSearchActiveIndex >= 0 ? headerSearchActiveIndex : 0];
+            if (targetItem) {
+              event.preventDefault();
+              navigateToGlobalSearchResult(targetItem);
+            }
+          }
+        });
+      }
+      if (clearBtn && !clearBtn.dataset.searchBound) {
+        clearBtn.dataset.searchBound = 'true';
+        clearBtn.addEventListener('click', () => {
+          if (input) {
+            input.value = '';
+            input.focus();
+          }
+          renderInlineHeaderSearchResults();
+        });
+      }
+      if (closeBtn && !closeBtn.dataset.searchBound) {
+        closeBtn.dataset.searchBound = 'true';
+        closeBtn.addEventListener('click', () => closeInlineHeaderSearch());
+      }
+      if (!headerSearchGlobalListenersBound) {
+        headerSearchGlobalListenersBound = true;
+        document.addEventListener('click', event => {
+          const slot = document.getElementById('fiber-header-search-slot');
+          if (!slot || !slot.classList.contains('is-search-expanded')) return;
+          if (!event.target?.closest?.('#fiber-header-search-slot')) {
+            closeInlineHeaderSearch();
+          }
+        });
+        window.addEventListener('resize', () => {
+          if (window.innerWidth <= 900) closeInlineHeaderSearch();
+        });
+      }
+    }
+
     function openGlobalSearch() {
+      closeInlineHeaderSearch();
       openModal(`<section class="w-full max-w-2xl max-h-[86vh] overflow-hidden bg-white rounded-2xl shadow-2xl border border-slate-200"><header class="p-4 border-b"><div class="flex items-center justify-between"><h3 class="font-bold text-slate-900">Search FiberOps</h3><button type="button" id="global-search-close" class="text-xl text-slate-400" aria-label="Close">×</button></div><input id="global-search-input" autofocus autocomplete="off" placeholder="Search project number, task, city or guideline…" class="mt-3 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm" /></header><div id="global-search-results" class="max-h-[65vh] overflow-y-auto p-3"><p class="text-xs text-slate-500 p-3">Start typing to search your workspace.</p></div><p class="px-4 py-2 border-t text-[10px] text-slate-400">Tip: press Ctrl+K to open search and Esc to close</p></section>`);
       const input=document.getElementById('global-search-input'); const results=document.getElementById('global-search-results'); document.getElementById('global-search-close').onclick=closeModal;
       const draw=()=>{const q=input.value.trim().toLowerCase(); if(!q){results.innerHTML='<p class="text-xs text-slate-500 p-3">Start typing to search your workspace.</p>';return;}
-        const found=[];
-        for(const job of state.jobs||[]){const jobText=[job.projectNumber,job.cityName,job.state,job.hubId,job.clliCode].join(' ').toLowerCase();if(jobText.includes(q))found.push({type:'Job',label:job.projectNumber,detail:`${job.cityName}, ${job.state}`,jobId:job.id});for(const task of job.tasks||[])if([task.name,task.category,task.subgroup,task.note,task.dueDate].join(' ').toLowerCase().includes(q))found.push({type:'Task',label:task.name,detail:`${job.projectNumber} · ${job.cityName}`,jobId:job.id,taskName:task.name});}
-        for(const guideline of state.guidelines||[])if(Object.values(guideline).join(' ').toLowerCase().includes(q))found.push({type:'Guideline',label:guideline.market||'Guideline',detail:`${guideline.county||''}, ${guideline.state||''}`,guidelineId:guideline.id});
-        const limited=found.slice(0,60);results.innerHTML=limited.length?limited.map((item,index)=>`<button type="button" data-global-result="${index}" class="w-full text-left p-3 rounded-xl hover:bg-blue-50 flex items-center gap-3"><span class="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-[10px] font-bold text-slate-600">${item.type==='Task'?'TSK':item.type==='Job'?'JOB':'GUIDE'}</span><span class="min-w-0"><strong class="block text-sm text-slate-900">${esc(item.label)}</strong><span class="block text-xs text-slate-500">${esc(item.detail)} · ${item.type}</span></span></button>`).join(''):'<p class="text-xs text-slate-500 p-6 text-center">No matching jobs, tasks or guidelines found.</p>';
-        results.querySelectorAll('[data-global-result]').forEach(button=>button.onclick=()=>{const item=limited[Number(button.dataset.globalResult)];closeModal();if(item.guidelineId){openGuidelineDetail(item.guidelineId);return;}const job=state.jobs.find(entry=>entry.id===item.jobId);if(job){state.activeTab='jobs';state.jobViewMode='detail';state.selectedJobId=job.id;state.searchQuery=item.taskName||'';state.statusFilter='All';state.categoryFilter='All';render();}});
+        const limited=findGlobalSearchResults(q);results.innerHTML=limited.length?limited.map((item,index)=>`<button type="button" data-global-result="${index}" class="w-full text-left p-3 rounded-xl hover:bg-blue-50 flex items-center gap-3"><span class="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-[10px] font-bold text-slate-600">${item.type==='Task'?'TSK':item.type==='Job'?'JOB':'GUIDE'}</span><span class="min-w-0"><strong class="block text-sm text-slate-900">${esc(item.label)}</strong><span class="block text-xs text-slate-500">${esc(item.detail)} · ${item.type}</span></span></button>`).join(''):'<p class="text-xs text-slate-500 p-6 text-center">No matching jobs, tasks or guidelines found.</p>';
+        results.querySelectorAll('[data-global-result]').forEach(button=>button.onclick=()=>{const item=limited[Number(button.dataset.globalResult)];closeModal();navigateToGlobalSearchResult(item);});
       };
       input.oninput=draw; input.focus();
     }
@@ -2473,6 +2691,10 @@
       document.getElementById('fiber-chat-fab')?.classList.add('hidden');
       document.getElementById('fiber-chat-widget')?.classList.add('hidden');
       document.getElementById('fiber-chat-incoming-peek')?.classList.add('hidden');
+      document.getElementById('fiber-chat-help-drawer-unused')?.classList.add('hidden');
+      closeInlineHeaderSearch?.({ clear: true });
+      document.getElementById('fiber-help-drawer')?.classList.add('hidden');
+      document.getElementById('fiber-help-backdrop')?.classList.add('hidden');
       return app;
     }
 
@@ -4850,12 +5072,20 @@
               </div>
             </div>
 
-            <div class="fiber-header-search-slot">
-              <button type="button" id="global-search-btn" title="Search FiberOps (Ctrl+K)" aria-label="Search FiberOps" class="fiber-header-control fiber-search-control"><i data-lucide="search" class="w-4 h-4"></i><span>Search</span><kbd>Ctrl K</kbd></button>
+            <div id="fiber-header-search-slot" class="fiber-header-search-slot">
+              <button type="button" id="global-search-btn" title="Search FiberOps (Click to expand · Ctrl+K for popup)" aria-label="Search FiberOps" class="fiber-header-control fiber-search-control"><i data-lucide="search" class="w-4 h-4"></i><span>Search</span><kbd>Ctrl K</kbd></button>
+              <div id="header-inline-search-box" class="fiber-header-inline-search hidden" role="combobox" aria-expanded="false" aria-owns="header-inline-search-results">
+                <i data-lucide="search" class="w-4 h-4 fiber-header-inline-search-icon"></i>
+                <input id="header-inline-search-input" type="search" autocomplete="off" spellcheck="false" placeholder="Search project #, task, city or guideline…" aria-label="Search workspace" />
+                <button type="button" id="header-inline-search-clear" class="fiber-header-inline-clear hidden" aria-label="Clear search" title="Clear"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+                <button type="button" id="header-inline-search-close" class="fiber-header-inline-esc" aria-label="Collapse search" title="Collapse (Esc)">Esc</button>
+              </div>
+              <div id="header-inline-search-results" class="fiber-header-search-dropdown hidden" role="listbox" aria-label="Workspace search results"></div>
             </div>
 
             <div class="fiber-header-actions flex items-center gap-2 min-w-0">
               <button type="button" id="fiber-install-center-btn" title="Install FiberOps & bind this device" class="fiber-header-icon-control" aria-label="Install FiberOps and manage devices"><i data-lucide="smartphone" class="w-4 h-4"></i></button>
+              <button type="button" id="help-drawer-btn" title="Help Guide & Community" class="fiber-header-icon-control relative" aria-label="Open Help Guide and Community"><i data-lucide="circle-help" class="w-4 h-4"></i><span id="help-open-badge" class="fiber-help-open-dot ${(helpState.posts || []).some(p => p && p.status === 'open') ? '' : 'hidden'}" aria-hidden="true"></span></button>
               <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="bell" class="w-4 h-4"></i>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
               ${canManageUsers ? `<button id="export-workspace-excel" class="fiber-header-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Excel</span></button>` : ''}
               <button id="punch-btn" data-punch-state="${openPunch ? 'in' : 'out'}" class="fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${openPunch ? 'Punch Out' : 'Punch In'}</span></button>
@@ -4889,11 +5119,6 @@
             `).join('')}
           </nav>
           <div class="fiber-sidebar-footer">
-            <button type="button" data-tab="${navProfile.id}" title="${navProfile.label}" aria-current="${state.activeTab === navProfile.id ? 'page' : 'false'}" class="fiber-sidebar-profile ${state.activeTab === navProfile.id ? 'is-active' : ''}">
-              <span class="fiber-account-avatar">${esc(u.initials)}</span>
-              <span class="fiber-sidebar-profile-text"><strong>${esc(u.name)}</strong><small>${navProfile.label}</small></span>
-              <i data-lucide="chevron-right" class="w-4 h-4 fiber-sidebar-profile-chevron"></i>
-            </button>
             <div class="fiber-sidebar-footer-actions" aria-label="Personal settings">
               <button id="theme-toggle-btn" title="Switch day/night mode" class="fiber-sidebar-tool" aria-label="Switch theme"></button>
               <button id="self-password-btn" title="Change your password" class="fiber-sidebar-tool" aria-label="Change password"><i data-lucide="key-round" class="w-4 h-4"></i></button>
@@ -8427,7 +8652,8 @@ function openGuidelineForm(id = null) {
         persistViewState();
         saveWorkspacePreferences({ sidebarCollapsed: nextCollapsed });
       });
-      bindShellOnce('global-search-btn', openGlobalSearch);
+      bindShellOnce('global-search-btn', handleHeaderSearchTrigger);
+      bindInlineHeaderSearchEvents();
       bindShellOnce('notification-center-btn', openNotificationCenter);
       bindShellOnce('fiber-install-center-btn', openPwaInstallCenter);
       bindShellOnce('fiber-brand-quicklinks-btn', event => {
@@ -9237,6 +9463,7 @@ function openGuidelineForm(id = null) {
         closeFiberQuickLinks();
         stopDashboardGreetingCycle();
         resetChatState();
+        resetHelpState();
         if (buttonEl) buttonEl.disabled = true;
         try { await apiRequest('/api/auth/logout', { method: 'POST' }); } catch (_) {}
         await triggerDustSwitch(() => {
@@ -9305,6 +9532,10 @@ function openGuidelineForm(id = null) {
       });
 
       document.getElementById('open-add-user-modal')?.addEventListener('click', openCreateUserModal);
+
+      const helpBtn = document.getElementById('help-drawer-btn');
+      if (helpBtn) helpBtn.onclick = () => toggleHelpDrawer();
+      ensureHelpDrawerMounted();
 
       document.querySelectorAll('[data-set-density]').forEach(button => {
         button.onclick = () => {
@@ -9847,7 +10078,10 @@ function openGuidelineForm(id = null) {
       const btn = document.getElementById('fiber-brand-quicklinks-btn');
       const menu = document.getElementById('fiber-quicklinks-menu');
       if (menu) menu.classList.add('hidden');
-      if (btn) btn.setAttribute('aria-expanded', 'false');
+      if (btn) {
+        btn.setAttribute('aria-expanded', 'false');
+        btn.closest('.fiber-brand-group')?.classList.remove('is-quicklinks-open');
+      }
     }
 
     function renderFiberQuickLinksMarkup() {
@@ -9928,9 +10162,11 @@ function openGuidelineForm(id = null) {
         closeFiberQuickLinks();
         return;
       }
+      closeInlineHeaderSearch?.();
       menu.innerHTML = renderFiberQuickLinksMarkup();
       menu.classList.remove('hidden');
       btn.setAttribute('aria-expanded', 'true');
+      btn.closest('.fiber-brand-group')?.classList.add('is-quicklinks-open');
       if (window.lucide) lucide.createIcons({ nodes: [menu] });
       menu.querySelectorAll('[data-ql-tab]').forEach(el => {
         el.onclick = () => {
@@ -11981,6 +12217,1076 @@ function openGuidelineForm(id = null) {
         const nextInput = document.getElementById(`chat-input-${focusSurface}`);
         if (nextInput) nextInput.focus({ preventScroll: true });
       }
+    }
+
+    const HELP_COMMUNITY_CATEGORIES = [
+      'Jobs & Tasks',
+      'Shifts & Punch',
+      'Calendar & Forecast',
+      'Messages',
+      'Account & Access',
+      'Bug Report',
+      'General'
+    ];
+
+    const HELP_ROLE_GUIDES = {
+      User: {
+        role: 'User',
+        tagline: 'Everyday task execution, shift attendance, communication, and progress tracking.',
+        highlights: [
+          'Punch In/Out from the top header & track shift hours',
+          'Update personal To-Do statuses, output file paths, and @mention teammates',
+          'Stay synced via BoardRoom DMs, priority alerts, and quick-reply toasts'
+        ],
+        chapters: [
+          {
+            id: 'user-shifts',
+            title: '01. Starting Your Shift & Attendance',
+            summary: 'Clock in at shift start and monitor breaks or overtime accurately.',
+            jumpTab: 'attendance',
+            jumpLabel: 'Open Shifts & Overtime',
+            steps: [
+              'Click Punch In in the top header bar whenever you start your shift.',
+              'Visit Shifts & Overtime to review live active clock-in timers, shift windows, and personal attendance history.',
+              'Remember to click Punch Out at the end of your shift so daily totals stay accurate.'
+            ]
+          },
+          {
+            id: 'user-todo',
+            title: '02. Working on My To-Do & Job Tasks',
+            summary: 'Move assigned tasks cleanly across production statuses and save output locations.',
+            jumpTab: 'todo',
+            jumpLabel: 'Open My To-Do',
+            steps: [
+              'Open My To-Do to see every task assigned to you across active projects.',
+              'Update task status directly in each row (Not Started, In Progress, QC Required, Have Doubt, Need Query Raise, or Completed).',
+              'Paste output folder paths cleanly and add task notes with @teammate mentions when clarification is needed.'
+            ]
+          },
+          {
+            id: 'user-jobs-calendar',
+            title: '03. Viewing Jobs, Delivery Calendar & Forecast',
+            summary: 'Check project details, due dates, and monthly team delivery schedules.',
+            jumpTab: 'jobs',
+            jumpLabel: 'Open Jobs & Tasks',
+            steps: [
+              'Use Jobs & Tasks (Card or List view) or Ctrl+K global search to jump straight to any project number.',
+              'Open Delivery Calendar to check committed delivery dates and historical delivery performance.',
+              'Use Guidelines under Resources to check client or project-specific SOPs anytime.'
+            ]
+          },
+          {
+            id: 'user-messages',
+            title: '04. BoardRoom Chat, @Mentions & Quick Reply',
+            summary: 'Collaborate in real time without switching away from your active work.',
+            jumpTab: 'messages',
+            jumpLabel: 'Open Messages',
+            steps: [
+              'Use the floating ChatBox icon or Messages page for BoardRoom announcements and 1-to-1 DMs.',
+              'Type @ for teammates (@Everyone in BoardRoom triggers priority push alerts), # for job references, or ! for direct task links.',
+              'Press Ctrl+V inside the message composer (or incoming quick-reply box) to attach screenshots inline.'
+            ]
+          },
+          {
+            id: 'user-profile',
+            title: '05. Profile, Shortcuts & Phone Navigation',
+            summary: 'Personalize your theme, upload a profile photo, and navigate fast on desktop or mobile.',
+            jumpTab: 'profile',
+            jumpLabel: 'Open My Profile',
+            steps: [
+              'Click your avatar in the top-right corner (or Profile inside Mobile More) to update your photo and view account details.',
+              'Use the bottom sidebar icons to switch Day/Night mode, change your password, or sign out safely.',
+              'Press Ctrl+K for Search, Alt+Q for Quick Links, or use the phone bottom tab bar when on mobile.'
+            ]
+          }
+        ]
+      },
+      Moderator: {
+        role: 'Moderator',
+        tagline: 'Production flow leadership, job setup, bulk task orchestration, shift oversight, and SOP authoring.',
+        highlights: [
+          'Create & edit jobs, assign tasks in bulk, and resolve team Doubt/Query blockers',
+          'Monitor employee workload, Market Intelligence KPIs, and monthly Forecast plans',
+          'Manage Guidelines library, shift attendance corrections, and Help Community solutions'
+        ],
+        chapters: [
+          {
+            id: 'mod-jobs',
+            title: '01. Creating Jobs & Clearing QC / Doubt Blockers',
+            summary: 'Launch new projects and triage blocked tasks before delivery deadlines slip.',
+            jumpTab: 'jobs',
+            jumpLabel: 'Open Jobs & Tasks',
+            steps: [
+              'Click New Job inside Jobs & Tasks to set project number, market/city/state, due date, and job priority.',
+              'Open the QC & Doubt Queue modal from Jobs & Tasks to see all blocked tasks across projects in one list.',
+              'Update job statuses across production stages through Completed and Delivered as milestones finish.'
+            ]
+          },
+          {
+            id: 'mod-bulk',
+            title: '02. Assigning Tasks, Bulk Actions & Reopening Work',
+            summary: 'Distribute workload across employees efficiently using multi-row bulk operations.',
+            jumpTab: 'jobs',
+            jumpLabel: 'Manage Task Assignments',
+            steps: [
+              'Inside any Job detail screen, check multiple tasks to reveal the Bulk Task Operations toolbar.',
+              'Reassign tasks, change statuses, resolve Doubt/Query items with a recorded resolution note, or reopen completed tasks when revisions arrive.',
+              'Assignee changes trigger immediate queue notifications to the selected teammate.'
+            ]
+          },
+          {
+            id: 'mod-monitoring',
+            title: '03. Current Work, Dashboard & Forecast Planning',
+            summary: 'Balance team capacity and keep monthly delivery commitments realistic.',
+            jumpTab: 'dashboard',
+            jumpLabel: 'Open Dashboard',
+            steps: [
+              'Use Dashboard Market Intelligence to inspect delivered vs. active vs. overdue counts grouped by market and state.',
+              'Check Current Work to review active workload per employee and rebalance bottlenecks.',
+              'Open Forecast & Planning to schedule planned work packages and track monthly completion targets.'
+            ]
+          },
+          {
+            id: 'mod-shifts-guidelines',
+            title: '04. Shift Presence, Force Punch-Out & Guidelines',
+            summary: 'Keep attendance logs accurate and publish clean documentation.',
+            jumpTab: 'attendance',
+            jumpLabel: 'Open Shifts & Overtime',
+            steps: [
+              'Review Clocked In Now inside Shifts & Overtime to close overdue or forgotten shifts via audited force punch-out or attendance corrections.',
+              'Use Assign Shifts in the Administration area to keep team schedules current.',
+              'Create, edit, or export SOP entries inside Guidelines so everyone follows the latest standards.'
+            ]
+          },
+          {
+            id: 'mod-community',
+            title: '05. Solving Issues in Help Community',
+            summary: 'Verify teammate solutions and mark resolved questions for future reference.',
+            steps: [
+              'Switch to the Help Community tab in this drawer to inspect open questions from teammates.',
+              'Post step-by-step answers or attach reference screenshots directly in replies.',
+              'Click Mark as Solution on the verified answer (or Mark Solved) so future users see the green Solved solution banner.'
+            ]
+          }
+        ]
+      },
+      Admin: {
+        role: 'Admin',
+        tagline: 'Full workspace governance: user provisioning, role control, audits, exports, backups, and maintenance.',
+        highlights: [
+          'Create user accounts, change roles (User / Moderator / Admin), and manage login access',
+          'Export full multi-sheet Excel workbooks and inspect protected Admin Audit Logs',
+          'Run full/typed backups, restore validated workspace snapshots, and toggle Maintenance Mode'
+        ],
+        chapters: [
+          {
+            id: 'admin-users',
+            title: '01. Provisioning Users, Roles & Access Control',
+            summary: 'Onboard teammates securely and enforce least-privilege role assignments.',
+            jumpTab: 'admin',
+            jumpLabel: 'Open Admin Panel',
+            steps: [
+              'Open Admin Panel and click Add User to create an account with Name, Employee ID, Role, Shift, Location, and temporary password.',
+              'Change any member’s role between User, Moderator, and Admin or toggle Login Access directly from the directory.',
+              'Trigger Force Password Reset whenever a member needs a mandatory password update on next login.'
+            ]
+          },
+          {
+            id: 'admin-exports-audit',
+            title: '02. Multi-Sheet Excel Exports & Audit Trails',
+            summary: 'Generate executive reports and review permanent operational records.',
+            jumpTab: 'activity',
+            jumpLabel: 'Open Activity Logs',
+            steps: [
+              'Use Export Excel in the top header bar to download a formatted multi-sheet workbook covering jobs, tasks, attendance, and monitoring stats.',
+              'Inspect Activity Logs for chronological workspace changes filtered by employee, project, or action type.',
+              'Review Protected Admin Audit Logs inside Admin Panel to verify sensitive user, role, backup, and cleanup events.'
+            ]
+          },
+          {
+            id: 'admin-backups',
+            title: '03. Workspace Backups, Restore & Safety Snapshots',
+            summary: 'Safeguard operational history before major cleanups or restores.',
+            jumpTab: 'admin',
+            jumpLabel: 'Open Backups & Controls',
+            steps: [
+              'Download complete workspace JSON backups or targeted project/user/guideline backups directly from Admin Panel.',
+              'Before applying any restore or cleanup, FiberOps automatically generates an internal safety backup snapshot.',
+              'Enable Maintenance Mode in Admin Panel during planned maintenance windows to pause non-admin edits cleanly.'
+            ]
+          },
+          {
+            id: 'admin-governance',
+            title: '04. Help Community Governance & Push Device Oversight',
+            summary: 'Keep community solutions accurate and manage team notification hygiene.',
+            steps: [
+              'Admins can mark any Help Community post Solved/Open, pin an accepted solution, or remove duplicate/outdated threads or replies.',
+              'Encourage teammates to bind their desktop/mobile devices via the Install button in the header so priority BoardRoom alerts and shift reminders reach them promptly.'
+            ]
+          }
+        ]
+      }
+    };
+
+    const helpState = {
+      open: false,
+      wide: false,
+      activeSection: 'guide', // 'guide' | 'community'
+      selectedRole: '',
+      guideSearch: '',
+      loaded: false,
+      loading: false,
+      posts: [],
+      communityFilter: 'all', // 'all' | 'open' | 'solved'
+      communityCategory: 'all',
+      communitySearch: '',
+      communitySort: 'recent', // 'recent' | 'upvotes' | 'unanswered'
+      activePostId: '',
+      askOpen: false,
+      submittingPost: false,
+      submittingReply: false,
+      askDraft: { title: '', category: 'Jobs & Tasks', body: '', imageData: '', imageName: '' },
+      replyDraft: { body: '', imageData: '', imageName: '' }
+    };
+
+    function resetHelpState() {
+      helpState.open = false;
+      helpState.activeSection = 'guide';
+      helpState.selectedRole = '';
+      helpState.guideSearch = '';
+      helpState.loaded = false;
+      helpState.loading = false;
+      helpState.posts = [];
+      helpState.activePostId = '';
+      helpState.askOpen = false;
+      helpState.askDraft = { title: '', category: 'Jobs & Tasks', body: '', imageData: '', imageName: '' };
+      helpState.replyDraft = { body: '', imageData: '', imageName: '' };
+      document.getElementById('fiber-help-drawer')?.classList.add('hidden');
+      document.getElementById('fiber-help-backdrop')?.classList.add('hidden');
+      updateHelpOpenBadge();
+    }
+
+    function updateHelpOpenBadge() {
+      const openCount = (helpState.posts || []).filter(p => p && p.status === 'open').length;
+      const badge = document.getElementById('help-open-badge');
+      if (badge) badge.classList.toggle('hidden', openCount <= 0);
+      const countEl = document.getElementById('help-community-open-count');
+      if (countEl) countEl.textContent = String(openCount);
+    }
+
+    function canModerateHelpPostClient(user, post) {
+      if (!user || !post) return false;
+      if (user.role === 'Admin' || user.role === 'Moderator') return true;
+      return post.authorId === user.id;
+    }
+
+    function canDeleteHelpReplyClient(user, post, reply) {
+      if (!user || !reply) return false;
+      if (user.role === 'Admin' || user.role === 'Moderator') return true;
+      if (post && post.authorId === user.id) return true;
+      return reply.authorId === user.id;
+    }
+
+    function formatHelpRelativeTime(iso) {
+      const ts = Date.parse(iso || '');
+      if (!Number.isFinite(ts)) return '';
+      const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      if (diffSec < 60) return 'Just now';
+      if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+      if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+      if (diffSec < 7 * 86400) return `${Math.floor(diffSec / 86400)}d ago`;
+      return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    }
+
+    async function fetchHelpPosts({ silent = false } = {}) {
+      if (!currentSessionUser || currentSessionUser.mustChangePassword) return;
+      if (!silent) helpState.loading = true;
+      try {
+        const res = await apiRequest('/api/help/posts', { method: 'GET', skipOverlay: silent });
+        if (res && res.ok && Array.isArray(res.posts)) {
+          helpState.posts = res.posts;
+          helpState.loaded = true;
+          updateHelpOpenBadge();
+        }
+      } catch (err) {
+        if (!silent) showToast(err.message || 'Could not load Help Community posts.', 'error');
+      } finally {
+        helpState.loading = false;
+        if (helpState.open && helpState.activeSection === 'community') {
+          renderHelpDrawer({ preserveScroll: true });
+        }
+      }
+    }
+
+    function handleHelpPostCreated(payload) {
+      const post = payload && payload.post;
+      if (!post || !post.id) return;
+      if (helpState.posts.some(p => p && p.id === post.id)) return;
+      helpState.posts.unshift(post);
+      updateHelpOpenBadge();
+      if (helpState.open && helpState.activeSection === 'community') {
+        renderHelpDrawer({ preserveScroll: true });
+      }
+    }
+
+    function handleHelpPostUpdated(payload) {
+      const post = payload && payload.post;
+      if (!post || !post.id) return;
+      const idx = helpState.posts.findIndex(p => p && p.id === post.id);
+      if (idx === -1) helpState.posts.unshift(post);
+      else helpState.posts[idx] = post;
+      updateHelpOpenBadge();
+      if (helpState.open && helpState.activeSection === 'community') {
+        renderHelpDrawer({ preserveScroll: true });
+      }
+    }
+
+    function handleHelpPostDeleted(payload) {
+      const id = payload && payload.id;
+      if (!id) return;
+      helpState.posts = helpState.posts.filter(p => p && p.id !== id);
+      if (helpState.activePostId === id) helpState.activePostId = '';
+      updateHelpOpenBadge();
+      if (helpState.open && helpState.activeSection === 'community') {
+        renderHelpDrawer({ preserveScroll: true });
+      }
+    }
+
+    function ensureHelpDrawerMounted() {
+      if (typeof document === 'undefined' || !document.body) return;
+      let backdrop = document.getElementById('fiber-help-backdrop');
+      if (!backdrop) {
+        backdrop = document.createElement('button');
+        backdrop.type = 'button';
+        backdrop.id = 'fiber-help-backdrop';
+        backdrop.className = 'fiber-help-backdrop hidden';
+        backdrop.setAttribute('aria-label', 'Close Help drawer');
+        backdrop.addEventListener('click', () => closeHelpDrawer());
+        document.body.appendChild(backdrop);
+      }
+      let drawer = document.getElementById('fiber-help-drawer');
+      if (!drawer) {
+        drawer = document.createElement('aside');
+        drawer.id = 'fiber-help-drawer';
+        drawer.className = 'fiber-help-drawer hidden';
+        drawer.setAttribute('role', 'dialog');
+        drawer.setAttribute('aria-modal', 'true');
+        drawer.setAttribute('aria-label', 'FiberOps Help & Community');
+        document.body.appendChild(drawer);
+      }
+    }
+
+    function openHelpDrawer(section = '', options = {}) {
+      const u = getCurrentUser();
+      if (!u) return;
+      ensureHelpDrawerMounted();
+      if (section === 'guide' || section === 'community') {
+        helpState.activeSection = section;
+      }
+      if (options && typeof options.postId === 'string' && options.postId) {
+        helpState.activeSection = 'community';
+        helpState.activePostId = options.postId;
+        helpState.askOpen = false;
+      }
+      if (!helpState.selectedRole || !HELP_ROLE_GUIDES[helpState.selectedRole]) {
+        helpState.selectedRole = HELP_ROLE_GUIDES[u.role] ? u.role : 'User';
+      }
+      helpState.open = true;
+      setMobileMoreOpen(false);
+      closeFiberQuickLinks();
+      if (!helpState.loaded && !helpState.loading) void fetchHelpPosts({ silent: true });
+      renderHelpDrawer();
+      document.getElementById('fiber-help-backdrop')?.classList.remove('hidden');
+      document.getElementById('fiber-help-drawer')?.classList.remove('hidden');
+    }
+
+    function closeHelpDrawer() {
+      helpState.open = false;
+      document.getElementById('fiber-help-drawer')?.classList.add('hidden');
+      document.getElementById('fiber-help-backdrop')?.classList.add('hidden');
+    }
+
+    function toggleHelpDrawer(forceSection = '') {
+      if (helpState.open && (!forceSection || forceSection === helpState.activeSection)) {
+        closeHelpDrawer();
+      } else {
+        openHelpDrawer(forceSection);
+      }
+    }
+
+    function renderHelpGuideHtml(u) {
+      const roleKey = HELP_ROLE_GUIDES[helpState.selectedRole] ? helpState.selectedRole : (HELP_ROLE_GUIDES[u.role] ? u.role : 'User');
+      const roleData = HELP_ROLE_GUIDES[roleKey];
+      const q = String(helpState.guideSearch || '').trim().toLowerCase();
+      const filteredChapters = (roleData.chapters || []).filter(ch => {
+        if (!q) return true;
+        const hay = `${ch.title} ${ch.summary} ${(ch.steps || []).join(' ')}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="fiber-help-role-tabs" role="tablist" aria-label="Role guide selector">
+              ${['User', 'Moderator', 'Admin'].map(role => {
+                const isOwn = u.role === role;
+                const active = roleKey === role;
+                return `<button type="button" role="tab" aria-selected="${active ? 'true' : 'false'}" data-help-role="${role}" class="fiber-help-role-tab ${active ? 'is-active' : ''}">${role}${isOwn ? ' <span class="opacity-70 font-normal">(You)</span>' : ''}</button>`;
+              }).join('')}
+            </div>
+            <div class="relative flex-1 sm:max-w-[230px]">
+              <input type="search" id="help-guide-search" value="${esc(helpState.guideSearch)}" placeholder="Search ${esc(roleKey)} guide…" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs outline-none focus:border-blue-500" />
+            </div>
+          </div>
+
+          <section class="fiber-help-role-banner">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h4 class="text-sm font-extrabold">${esc(roleData.role)} Workspace Guide</h4>
+              <span class="text-[11px] font-semibold opacity-75">${filteredChapters.length} chapter${filteredChapters.length === 1 ? '' : 's'}</span>
+            </div>
+            <p class="text-xs opacity-80 mt-1">${esc(roleData.tagline)}</p>
+            <ul class="mt-2.5 space-y-1 text-xs">
+              ${roleData.highlights.map(item => `<li class="flex items-start gap-2"><span class="text-blue-600 dark:text-sky-400 font-bold">✓</span><span>${esc(item)}</span></li>`).join('')}
+            </ul>
+          </section>
+
+          <div class="space-y-3">
+            ${filteredChapters.length ? filteredChapters.map(ch => `
+              <article class="fiber-help-chapter">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div class="min-w-0 flex-1">
+                    <h5 class="text-sm font-bold text-slate-900 dark:text-slate-100">${esc(ch.title)}</h5>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(ch.summary)}</p>
+                  </div>
+                  ${ch.jumpTab ? `<button type="button" data-help-jump-tab="${esc(ch.jumpTab)}" class="fiber-help-jump-btn shrink-0"><span>${esc(ch.jumpLabel || 'Open')}</span><i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i></button>` : ''}
+                </div>
+                <ol class="mt-3 space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+                  ${ch.steps.map((step, i) => `
+                    <li class="flex items-start gap-2">
+                      <span class="fiber-help-step-num tabular-nums">${i + 1}</span>
+                      <span class="leading-relaxed">${esc(step)}</span>
+                    </li>
+                  `).join('')}
+                </ol>
+              </article>
+            `).join('') : `
+              <div class="fiber-empty-state py-8 text-center">
+                <p class="text-xs font-semibold">No guide sections match "${esc(helpState.guideSearch)}" under ${esc(roleKey)}.</p>
+                <button type="button" id="help-guide-clear-search" class="mt-2 text-xs font-bold text-blue-600 dark:text-sky-400">Clear search</button>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function getFilteredHelpPosts() {
+      const q = String(helpState.communitySearch || '').trim().toLowerCase();
+      let list = (Array.isArray(helpState.posts) ? helpState.posts : []).filter(post => {
+        if (!post) return false;
+        if (helpState.communityFilter === 'open' && post.status !== 'open') return false;
+        if (helpState.communityFilter === 'solved' && post.status !== 'solved') return false;
+        if (helpState.communityCategory !== 'all' && post.category !== helpState.communityCategory) return false;
+        if (q) {
+          const hay = `${post.title} ${post.body} ${post.category} ${post.authorName} ${(post.replies || []).map(r => r.body).join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      if (helpState.communitySort === 'upvotes') {
+        list = [...list].sort((a, b) => (b.upvoterIds?.length || 0) - (a.upvoterIds?.length || 0) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      } else if (helpState.communitySort === 'unanswered') {
+        list = [...list].sort((a, b) => (a.replies?.length || 0) - (b.replies?.length || 0) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      } else {
+        list = [...list].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      }
+      return list;
+    }
+
+    function renderHelpCommunityPostDetailHtml(u, post) {
+      const canMod = canModerateHelpPostClient(u, post);
+      const upvoters = Array.isArray(post.upvoterIds) ? post.upvoterIds : [];
+      const hasUpvoted = upvoters.includes(u.id);
+      const replies = Array.isArray(post.replies) ? post.replies : [];
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <button type="button" id="help-back-list-btn" class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400">
+              <i data-lucide="chevron-left" class="w-4 h-4"></i>
+              <span>All Help Questions</span>
+            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              ${canMod ? `
+                <button type="button" id="help-detail-solve-btn" data-help-solve-post="${esc(post.id)}" data-next-status="${post.status === 'solved' ? 'open' : 'solved'}" class="fiber-help-solve-btn ${post.status === 'solved' ? 'is-solved' : ''}">
+                  <i data-lucide="${post.status === 'solved' ? 'rotate-ccw' : 'check-circle-2'}" class="w-3.5 h-3.5"></i>
+                  <span>${post.status === 'solved' ? 'Reopen Issue' : 'Mark Solved'}</span>
+                </button>
+                <button type="button" id="help-detail-delete-btn" data-help-delete-post="${esc(post.id)}" class="fiber-help-danger-btn" title="Delete post">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  <span>Delete</span>
+                </button>
+              ` : ''}
+            </div>
+          </div>
+
+          <article class="fiber-help-detail-card">
+            <div class="flex items-start gap-3">
+              <button type="button" data-help-upvote="${esc(post.id)}" class="fiber-help-upvote-btn ${hasUpvoted ? 'is-active' : ''}" title="${hasUpvoted ? 'Remove upvote' : 'Upvote this issue'}">
+                <i data-lucide="chevron-up" class="w-4 h-4"></i>
+                <span class="tabular-nums">${upvoters.length}</span>
+              </button>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="fiber-help-status ${post.status === 'solved' ? 'is-solved' : 'is-open'}">${post.status === 'solved' ? '✓ Solved' : 'Open'}</span>
+                  <span class="text-[11px] text-slate-500 dark:text-slate-400">${esc(post.category)} · ${esc(post.authorName)} (${esc(post.authorRole)}) · ${esc(formatHelpRelativeTime(post.createdAt))}</span>
+                </div>
+                <h3 class="text-base font-extrabold text-slate-900 dark:text-slate-100 mt-1.5 break-words">${esc(post.title)}</h3>
+                <p class="text-xs sm:text-[13px] text-slate-700 dark:text-slate-300 mt-2 whitespace-pre-wrap leading-relaxed break-words">${esc(post.body)}</p>
+                ${post.imageData ? `
+                  <div class="mt-3">
+                    <img src="${esc(post.imageData)}" alt="${esc(post.imageName || 'Issue screenshot')}" data-help-zoom-img class="fiber-help-attachment-img" title="Click to view full screenshot" />
+                  </div>
+                ` : ''}
+                ${post.status === 'solved' && post.solvedByName ? `
+                  <p class="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold mt-2.5">Marked solved by ${esc(post.solvedByName)} · ${esc(formatHelpRelativeTime(post.solvedAt || post.updatedAt))}</p>
+                ` : ''}
+              </div>
+            </div>
+          </article>
+
+          <div class="space-y-2.5">
+            <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 tabular-nums">${replies.length} Repl${replies.length === 1 ? 'y' : 'ies'}</h4>
+            ${replies.length ? replies.map(reply => {
+              const isAccepted = post.status === 'solved' && post.acceptedReplyId === reply.id;
+              const canDelReply = canDeleteHelpReplyClient(u, post, reply);
+              return `
+                <div class="fiber-help-reply ${isAccepted ? 'is-accepted' : ''}">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="text-xs">
+                      <strong class="font-bold text-slate-900 dark:text-slate-100">${esc(reply.authorName)}</strong>
+                      <span class="text-slate-500 dark:text-slate-400"> · ${esc(reply.authorRole)} · ${esc(formatHelpRelativeTime(reply.createdAt))}</span>
+                      ${isAccepted ? `<span class="ml-2 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">✓ Accepted Solution</span>` : ''}
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      ${canMod && !isAccepted ? `<button type="button" data-help-accept-reply="${esc(reply.id)}" data-help-post-id="${esc(post.id)}" class="fiber-help-accept-btn">Mark as Solution</button>` : ''}
+                      ${canDelReply ? `<button type="button" data-help-delete-reply="${esc(reply.id)}" data-help-post-id="${esc(post.id)}" class="fiber-chat-delete-btn" title="Delete reply">Delete</button>` : ''}
+                    </div>
+                  </div>
+                  ${reply.body ? `<p class="text-xs sm:text-[13px] text-slate-700 dark:text-slate-200 mt-1.5 whitespace-pre-wrap leading-relaxed break-words">${esc(reply.body)}</p>` : ''}
+                  ${reply.imageData ? `<img src="${esc(reply.imageData)}" alt="${esc(reply.imageName || 'Reply screenshot')}" data-help-zoom-img class="fiber-help-attachment-img mt-2" title="Click to zoom" />` : ''}
+                </div>
+              `;
+            }).join('') : `<p class="text-xs text-slate-500 dark:text-slate-400 py-3">No replies yet. Share troubleshooting steps or paste a helpful screenshot below.</p>`}
+          </div>
+
+          <form id="help-reply-form" class="fiber-help-reply-box space-y-2">
+            ${helpState.replyDraft.imageData ? `
+              <div class="fiber-chat-preview-bar">
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="${esc(helpState.replyDraft.imageData)}" alt="Preview" class="w-10 h-10 rounded-lg object-cover border border-slate-300/60" />
+                  <span class="text-xs font-semibold truncate">${esc(helpState.replyDraft.imageName || 'Screenshot ready')}</span>
+                </div>
+                <button type="button" id="help-reply-remove-img" class="fiber-chat-icon-btn" title="Remove screenshot"><i data-lucide="x" class="w-4 h-4"></i></button>
+              </div>
+            ` : ''}
+            <textarea id="help-reply-input" rows="2" maxlength="2500" placeholder="Write a helpful reply or paste a screenshot (Ctrl+V)…" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs outline-none focus:border-blue-500">${esc(helpState.replyDraft.body)}</textarea>
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <input type="file" id="help-reply-file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+                <button type="button" id="help-reply-attach-btn" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
+                  <i data-lucide="image-plus" class="w-3.5 h-3.5"></i>
+                  <span>Screenshot</span>
+                </button>
+              </div>
+              <button type="submit" id="help-reply-submit" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold" ${helpState.submittingReply ? 'disabled' : ''}>Post Reply</button>
+            </div>
+          </form>
+        </div>
+      `;
+    }
+
+    function renderHelpCommunityHtml(u) {
+      if (helpState.activePostId) {
+        const activePost = (helpState.posts || []).find(p => p && p.id === helpState.activePostId);
+        if (activePost) return renderHelpCommunityPostDetailHtml(u, activePost);
+        helpState.activePostId = '';
+      }
+
+      const posts = getFilteredHelpPosts();
+      const allPosts = Array.isArray(helpState.posts) ? helpState.posts : [];
+      const openCount = allPosts.filter(p => p && p.status === 'open').length;
+      const solvedCount = allPosts.filter(p => p && p.status === 'solved').length;
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${[['all', `All (${allPosts.length})`], ['open', `Open (${openCount})`], ['solved', `Solved (${solvedCount})`]].map(([key, label]) => `
+                <button type="button" data-help-filter="${key}" class="fiber-help-filter-btn ${helpState.communityFilter === key ? 'is-active' : ''} tabular-nums">${label}</button>
+              `).join('')}
+            </div>
+            <button type="button" id="help-ask-toggle-btn" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs">
+              <i data-lucide="${helpState.askOpen ? 'x' : 'plus'}" class="w-3.5 h-3.5"></i>
+              <span>${helpState.askOpen ? 'Cancel' : 'Ask Question'}</span>
+            </button>
+          </div>
+
+          ${helpState.askOpen ? `
+            <form id="help-ask-form" class="fiber-help-ask-card space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div class="sm:col-span-2">
+                  <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Question or Issue Title *</label>
+                  <input type="text" id="help-ask-title" required minlength="4" maxlength="160" value="${esc(helpState.askDraft.title)}" placeholder="e.g. Cannot resolve Doubt task or Punch button missing" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs outline-none focus:border-blue-500" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Category</label>
+                  <select id="help-ask-category" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs outline-none focus:border-blue-500">
+                    ${HELP_COMMUNITY_CATEGORIES.map(cat => `<option value="${esc(cat)}" ${helpState.askDraft.category === cat ? 'selected' : ''}>${esc(cat)}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Describe what happened *</label>
+                <textarea id="help-ask-body" required minlength="6" maxlength="4000" rows="3" placeholder="Explain steps or paste a screenshot (Ctrl+V) directly here…" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs outline-none focus:border-blue-500">${esc(helpState.askDraft.body)}</textarea>
+              </div>
+              ${helpState.askDraft.imageData ? `
+                <div class="fiber-chat-preview-bar">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <img src="${esc(helpState.askDraft.imageData)}" alt="Preview" class="w-10 h-10 rounded-lg object-cover border border-slate-300/60" />
+                    <span class="text-xs font-semibold truncate">${esc(helpState.askDraft.imageName || 'Screenshot attached')}</span>
+                  </div>
+                  <button type="button" id="help-ask-remove-img" class="fiber-chat-icon-btn" title="Remove screenshot"><i data-lucide="x" class="w-4 h-4"></i></button>
+                </div>
+              ` : ''}
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <input type="file" id="help-ask-file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+                  <button type="button" id="help-ask-attach-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
+                    <i data-lucide="image-plus" class="w-3.5 h-3.5"></i>
+                    <span>Attach Screenshot</span>
+                  </button>
+                </div>
+                <button type="submit" id="help-ask-submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold" ${helpState.submittingPost ? 'disabled' : ''}>Post Question</button>
+              </div>
+            </form>
+          ` : ''}
+
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <input type="search" id="help-community-search" value="${esc(helpState.communitySearch)}" placeholder="Search questions & solutions…" class="sm:col-span-2 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs outline-none focus:border-blue-500" />
+            <select id="help-community-category" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs outline-none focus:border-blue-500">
+              <option value="all" ${helpState.communityCategory === 'all' ? 'selected' : ''}>All categories</option>
+              ${HELP_COMMUNITY_CATEGORIES.map(cat => `<option value="${esc(cat)}" ${helpState.communityCategory === cat ? 'selected' : ''}>${esc(cat)}</option>`).join('')}
+            </select>
+            <select id="help-community-sort" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs outline-none focus:border-blue-500">
+              <option value="recent" ${helpState.communitySort === 'recent' ? 'selected' : ''}>Newest first</option>
+              <option value="upvotes" ${helpState.communitySort === 'upvotes' ? 'selected' : ''}>Most upvoted</option>
+              <option value="unanswered" ${helpState.communitySort === 'unanswered' ? 'selected' : ''}>Needs answer</option>
+            </select>
+          </div>
+
+          <div class="space-y-2.5">
+            ${posts.length ? posts.map(post => {
+              const upvoters = Array.isArray(post.upvoterIds) ? post.upvoterIds : [];
+              const hasUpvoted = upvoters.includes(u.id);
+              const replyCount = Array.isArray(post.replies) ? post.replies.length : 0;
+              return `
+                <article class="fiber-help-post-row">
+                  <button type="button" data-help-upvote="${esc(post.id)}" class="fiber-help-upvote-btn ${hasUpvoted ? 'is-active' : ''}" title="${hasUpvoted ? 'Remove upvote' : 'Upvote question'}">
+                    <i data-lucide="chevron-up" class="w-4 h-4"></i>
+                    <span class="tabular-nums">${upvoters.length}</span>
+                  </button>
+                  <button type="button" data-help-open-post="${esc(post.id)}" class="min-w-0 flex-1 text-left">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="fiber-help-status ${post.status === 'solved' ? 'is-solved' : 'is-open'}">${post.status === 'solved' ? '✓ Solved' : 'Open'}</span>
+                      <span class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${esc(post.category)} · ${esc(post.authorName)} · ${esc(formatHelpRelativeTime(post.createdAt))}</span>
+                    </div>
+                    <h4 class="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1 break-words">${esc(post.title)}</h4>
+                    <p class="text-xs text-slate-600 dark:text-slate-300 mt-0.5 line-clamp-2 break-words">${esc(post.body)}</p>
+                    <div class="mt-2 flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      <span>${replyCount} repl${replyCount === 1 ? 'y' : 'ies'}</span>
+                      ${post.imageData ? '<span>· Screenshot attached</span>' : ''}
+                    </div>
+                  </button>
+                </article>
+              `;
+            }).join('') : `
+              <div class="fiber-empty-state py-10 text-center">
+                <p class="text-sm font-bold text-slate-800 dark:text-slate-100">${allPosts.length ? 'No matching issues found' : 'No Help Community questions yet'}</p>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${allPosts.length ? 'Try clearing filters or posting a new question.' : 'Ask the first question or share a common solution with the team.'}</p>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHelpDrawer({ preserveScroll = false } = {}) {
+      const drawer = document.getElementById('fiber-help-drawer');
+      const u = getCurrentUser();
+      if (!drawer || !u) return;
+      const prevBodyScroll = preserveScroll ? (drawer.querySelector('.fiber-help-drawer-body')?.scrollTop || 0) : 0;
+      drawer.classList.toggle('is-wide', Boolean(helpState.wide));
+      const openCount = (helpState.posts || []).filter(p => p && p.status === 'open').length;
+
+      drawer.innerHTML = `
+        <div class="fiber-help-drawer-head">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0"><i data-lucide="circle-help" class="w-4 h-4"></i></span>
+            <div class="min-w-0">
+              <h3 class="text-sm font-extrabold truncate">Help &amp; Community</h3>
+              <p class="text-[11px] opacity-70 truncate">Role workflows &amp; live team Q&amp;A</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" id="help-drawer-expand" class="fiber-chat-icon-btn hidden sm:grid" title="${helpState.wide ? 'Compact drawer' : 'Expand drawer'}" aria-label="Toggle drawer width">
+              <i data-lucide="${helpState.wide ? 'minimize-2' : 'maximize-2'}" class="w-4 h-4"></i>
+            </button>
+            <button type="button" id="help-drawer-close" class="fiber-chat-icon-btn" title="Close" aria-label="Close Help drawer">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="fiber-help-mode-bar">
+          <button type="button" data-help-section="guide" class="fiber-help-mode-btn ${helpState.activeSection === 'guide' ? 'is-active' : ''}">
+            <i data-lucide="book-open-text" class="w-3.5 h-3.5"></i>
+            <span>App Guide by Role</span>
+          </button>
+          <button type="button" data-help-section="community" class="fiber-help-mode-btn ${helpState.activeSection === 'community' ? 'is-active' : ''}">
+            <i data-lucide="life-buoy" class="w-3.5 h-3.5"></i>
+            <span>Help Community</span>
+            <span id="help-community-open-count" class="fiber-help-mode-count tabular-nums ${openCount > 0 ? '' : 'hidden'}">${openCount}</span>
+          </button>
+        </div>
+
+        <div class="fiber-help-drawer-body custom-scroll">
+          ${helpState.activeSection === 'guide' ? renderHelpGuideHtml(u) : renderHelpCommunityHtml(u)}
+        </div>
+      `;
+      if (window.lucide) lucide.createIcons({ nodes: [drawer] });
+      bindHelpDrawerEvents(drawer, u);
+      const bodyEl = drawer.querySelector('.fiber-help-drawer-body');
+      if (preserveScroll && bodyEl) bodyEl.scrollTop = prevBodyScroll;
+    }
+
+    function bindHelpDrawerEvents(drawer, u) {
+      drawer.querySelector('#help-drawer-close')?.addEventListener('click', () => closeHelpDrawer());
+      drawer.querySelector('#help-drawer-expand')?.addEventListener('click', () => {
+        helpState.wide = !helpState.wide;
+        renderHelpDrawer({ preserveScroll: true });
+      });
+
+      drawer.querySelectorAll('[data-help-section]').forEach(btn => {
+        btn.onclick = () => {
+          helpState.activeSection = btn.dataset.helpSection === 'community' ? 'community' : 'guide';
+          if (helpState.activeSection === 'community' && !helpState.loaded && !helpState.loading) {
+            void fetchHelpPosts({ silent: true });
+          }
+          renderHelpDrawer();
+        };
+      });
+
+      drawer.querySelectorAll('[data-help-role]').forEach(btn => {
+        btn.onclick = () => {
+          const role = btn.dataset.helpRole;
+          if (HELP_ROLE_GUIDES[role]) {
+            helpState.selectedRole = role;
+            renderHelpDrawer();
+          }
+        };
+      });
+
+      const guideSearch = drawer.querySelector('#help-guide-search');
+      if (guideSearch) {
+        guideSearch.oninput = () => {
+          helpState.guideSearch = guideSearch.value;
+          const pos = guideSearch.selectionStart;
+          renderHelpDrawer();
+          const next = document.getElementById('help-guide-search');
+          if (next) {
+            next.focus({ preventScroll: true });
+            if (typeof pos === 'number') next.setSelectionRange(pos, pos);
+          }
+        };
+      }
+      drawer.querySelector('#help-guide-clear-search')?.addEventListener('click', () => {
+        helpState.guideSearch = '';
+        renderHelpDrawer();
+      });
+
+      drawer.querySelectorAll('[data-help-jump-tab]').forEach(btn => {
+        btn.onclick = () => {
+          const targetTab = btn.dataset.helpJumpTab;
+          closeHelpDrawer();
+          if (targetTab) {
+            state.activeTab = targetTab;
+            if (targetTab === 'admin' && !canManageUsersCheck(u) && u.role !== 'Moderator') state.activeTab = 'dashboard';
+            persistViewPreferences();
+            render();
+          }
+        };
+      });
+
+      drawer.querySelectorAll('[data-help-filter]').forEach(btn => {
+        btn.onclick = () => {
+          helpState.communityFilter = btn.dataset.helpFilter || 'all';
+          renderHelpDrawer();
+        };
+      });
+
+      drawer.querySelector('#help-ask-toggle-btn')?.addEventListener('click', () => {
+        helpState.askOpen = !helpState.askOpen;
+        renderHelpDrawer();
+      });
+
+      const cSearch = drawer.querySelector('#help-community-search');
+      if (cSearch) {
+        cSearch.oninput = () => {
+          helpState.communitySearch = cSearch.value;
+          const pos = cSearch.selectionStart;
+          renderHelpDrawer();
+          const next = document.getElementById('help-community-search');
+          if (next) {
+            next.focus({ preventScroll: true });
+            if (typeof pos === 'number') next.setSelectionRange(pos, pos);
+          }
+        };
+      }
+
+      drawer.querySelector('#help-community-category')?.addEventListener('change', e => {
+        helpState.communityCategory = e.target.value || 'all';
+        renderHelpDrawer();
+      });
+      drawer.querySelector('#help-community-sort')?.addEventListener('change', e => {
+        helpState.communitySort = e.target.value || 'recent';
+        renderHelpDrawer();
+      });
+
+      const bindHelpImageInputs = (textareaId, fileInputId, attachBtnId, removeBtnId, draftTarget) => {
+        const ta = drawer.querySelector(`#${textareaId}`);
+        const fileIn = drawer.querySelector(`#${fileInputId}`);
+        const attachBtn = drawer.querySelector(`#${attachBtnId}`);
+        const removeBtn = drawer.querySelector(`#${removeBtnId}`);
+
+        const processImg = async file => {
+          try {
+            const compressed = await compressImageFile(file);
+            draftTarget.imageData = compressed.imageData;
+            draftTarget.imageName = compressed.imageName;
+            renderHelpDrawer({ preserveScroll: true });
+          } catch (err) {
+            showToast(err.message || 'Could not attach screenshot.', 'error');
+          }
+        };
+
+        if (ta) {
+          ta.oninput = () => { draftTarget.body = ta.value; };
+          ta.addEventListener('paste', e => {
+            const pasted = extractImageFromClipboard(e);
+            if (pasted) { e.preventDefault(); void processImg(pasted); }
+          });
+          ta.addEventListener('dragover', e => {
+            if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
+          });
+          ta.addEventListener('drop', e => {
+            const files = e.dataTransfer && e.dataTransfer.files;
+            const img = files && Array.from(files).find(f => f && f.type && f.type.startsWith('image/'));
+            if (img) { e.preventDefault(); void processImg(img); }
+          });
+        }
+        if (attachBtn && fileIn) attachBtn.onclick = () => fileIn.click();
+        if (fileIn) {
+          fileIn.onchange = () => {
+            const f = fileIn.files && fileIn.files[0];
+            fileIn.value = '';
+            if (f) void processImg(f);
+          };
+        }
+        if (removeBtn) {
+          removeBtn.onclick = () => {
+            draftTarget.imageData = '';
+            draftTarget.imageName = '';
+            renderHelpDrawer({ preserveScroll: true });
+          };
+        }
+      };
+
+      const askTitle = drawer.querySelector('#help-ask-title');
+      if (askTitle) askTitle.oninput = () => { helpState.askDraft.title = askTitle.value; };
+      const askCategory = drawer.querySelector('#help-ask-category');
+      if (askCategory) askCategory.onchange = () => { helpState.askDraft.category = askCategory.value; };
+      bindHelpImageInputs('help-ask-body', 'help-ask-file', 'help-ask-attach-btn', 'help-ask-remove-img', helpState.askDraft);
+      bindHelpImageInputs('help-reply-input', 'help-reply-file', 'help-reply-attach-btn', 'help-reply-remove-img', helpState.replyDraft);
+
+      drawer.querySelector('#help-ask-form')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (helpState.submittingPost) return;
+        const title = String(helpState.askDraft.title || '').trim();
+        const body = String(helpState.askDraft.body || '').trim();
+        if (title.length < 4 || body.length < 6) {
+          showToast('Please enter a short title and description.', 'warning');
+          return;
+        }
+        helpState.submittingPost = true;
+        renderHelpDrawer({ preserveScroll: true });
+        try {
+          const res = await apiRequest('/api/help/posts', {
+            method: 'POST',
+            body: JSON.stringify({
+              title,
+              category: helpState.askDraft.category,
+              body,
+              imageData: helpState.askDraft.imageData,
+              imageName: helpState.askDraft.imageName
+            })
+          });
+          if (res && res.post) {
+            handleHelpPostCreated({ post: res.post });
+            helpState.askOpen = false;
+            helpState.activePostId = res.post.id;
+            helpState.askDraft = { title: '', category: helpState.askDraft.category, body: '', imageData: '', imageName: '' };
+            showToast('Question posted to Help Community.', 'success');
+          }
+        } catch (err) {
+          showToast(err.message || 'Could not post question.', 'error');
+        } finally {
+          helpState.submittingPost = false;
+          renderHelpDrawer();
+        }
+      });
+
+      drawer.querySelectorAll('[data-help-open-post]').forEach(btn => {
+        btn.onclick = () => {
+          helpState.activePostId = btn.dataset.helpOpenPost || '';
+          helpState.replyDraft = { body: '', imageData: '', imageName: '' };
+          renderHelpDrawer();
+        };
+      });
+
+      drawer.querySelector('#help-back-list-btn')?.addEventListener('click', () => {
+        helpState.activePostId = '';
+        renderHelpDrawer();
+      });
+
+      drawer.querySelectorAll('[data-help-upvote]').forEach(btn => {
+        btn.onclick = async () => {
+          const postId = btn.dataset.helpUpvote;
+          if (!postId) return;
+          try {
+            const res = await apiRequest(`/api/help/posts/${encodeURIComponent(postId)}/upvote`, { method: 'POST', skipOverlay: true });
+            if (res && res.post) handleHelpPostUpdated({ post: res.post });
+          } catch (err) {
+            showToast(err.message || 'Could not update vote.', 'error');
+          }
+        };
+      });
+
+      drawer.querySelectorAll('[data-help-solve-post]').forEach(btn => {
+        btn.onclick = async () => {
+          const postId = btn.dataset.helpSolvePost;
+          const status = btn.dataset.nextStatus === 'open' ? 'open' : 'solved';
+          try {
+            const res = await apiRequest(`/api/help/posts/${encodeURIComponent(postId)}/solve`, {
+              method: 'PATCH',
+              body: JSON.stringify({ status })
+            });
+            if (res && res.post) {
+              handleHelpPostUpdated({ post: res.post });
+              showToast(status === 'solved' ? 'Marked as Solved.' : 'Issue reopened.', 'success');
+            }
+          } catch (err) {
+            showToast(err.message || 'Could not update status.', 'error');
+          }
+        };
+      });
+
+      drawer.querySelectorAll('[data-help-accept-reply]').forEach(btn => {
+        btn.onclick = async () => {
+          const replyId = btn.dataset.helpAcceptReply;
+          const postId = btn.dataset.helpPostId;
+          if (!postId || !replyId) return;
+          try {
+            const res = await apiRequest(`/api/help/posts/${encodeURIComponent(postId)}/solve`, {
+              method: 'PATCH',
+              body: JSON.stringify({ status: 'solved', acceptedReplyId: replyId })
+            });
+            if (res && res.post) {
+              handleHelpPostUpdated({ post: res.post });
+              showToast('Accepted solution and marked Solved.', 'success');
+            }
+          } catch (err) {
+            showToast(err.message || 'Could not accept solution.', 'error');
+          }
+        };
+      });
+
+      drawer.querySelectorAll('[data-help-delete-post]').forEach(btn => {
+        btn.onclick = async () => {
+          const postId = btn.dataset.helpDeletePost;
+          if (!postId) return;
+          try {
+            await apiRequest(`/api/help/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' });
+            handleHelpPostDeleted({ id: postId });
+            showToast('Help post removed.', 'info');
+          } catch (err) {
+            showToast(err.message || 'Could not delete post.', 'error');
+          }
+        };
+      });
+
+      drawer.querySelectorAll('[data-help-delete-reply]').forEach(btn => {
+        btn.onclick = async () => {
+          const replyId = btn.dataset.helpDeleteReply;
+          const postId = btn.dataset.helpPostId;
+          if (!postId || !replyId) return;
+          try {
+            const res = await apiRequest(`/api/help/posts/${encodeURIComponent(postId)}/replies/${encodeURIComponent(replyId)}`, { method: 'DELETE' });
+            if (res && res.post) handleHelpPostUpdated({ post: res.post });
+          } catch (err) {
+            showToast(err.message || 'Could not delete reply.', 'error');
+          }
+        };
+      });
+
+      drawer.querySelectorAll('[data-help-zoom-img]').forEach(img => {
+        img.onclick = () => openChatLightbox(img.src, img.alt);
+      });
+
+      drawer.querySelector('#help-reply-form')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (helpState.submittingReply || !helpState.activePostId) return;
+        const body = String(helpState.replyDraft.body || '').trim();
+        if (!body && !helpState.replyDraft.imageData) {
+          showToast('Type a reply or attach a screenshot.', 'warning');
+          return;
+        }
+        helpState.submittingReply = true;
+        renderHelpDrawer({ preserveScroll: true });
+        try {
+          const res = await apiRequest(`/api/help/posts/${encodeURIComponent(helpState.activePostId)}/replies`, {
+            method: 'POST',
+            body: JSON.stringify({
+              body,
+              imageData: helpState.replyDraft.imageData,
+              imageName: helpState.replyDraft.imageName
+            })
+          });
+          if (res && res.post) {
+            handleHelpPostUpdated({ post: res.post });
+            helpState.replyDraft = { body: '', imageData: '', imageName: '' };
+          }
+        } catch (err) {
+          showToast(err.message || 'Could not post reply.', 'error');
+        } finally {
+          helpState.submittingReply = false;
+          renderHelpDrawer({ preserveScroll: true });
+        }
+      });
+    }
+
+    function canManageUsersCheck(u) {
+      return Boolean(u && u.role === 'Admin');
     }
 
     initializeApp();

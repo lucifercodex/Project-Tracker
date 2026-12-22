@@ -35,6 +35,21 @@ const {
   extractTaskMentions,
   computeUnreadSummary
 } = require('./chat');
+const {
+  HELP_CATEGORIES,
+  MAX_HELP_POSTS,
+  MAX_HELP_REPLIES_PER_POST,
+  MAX_HELP_TITLE_LENGTH,
+  MAX_HELP_BODY_LENGTH,
+  MAX_HELP_REPLY_LENGTH,
+  normalizeHelpCategory,
+  canModerateHelpPost,
+  canDeleteHelpReply,
+  validateHelpImageData,
+  validateHelpImageName,
+  normalizeHelpPost,
+  togglePostUpvote
+} = require('./help-community');
 const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
 const { currentDeliveredJobLogs } = require('./public/calendar-utils');
 const path = require('path');
@@ -700,6 +715,13 @@ function emitChatPruned(db = readDB()) {
   for (const socket of io.sockets.sockets.values()) {
     const user = getActiveSocketUser(socket, db);
     if (user) socket.emit('chat:pruned', { cutoffIso, retentionDays: CHAT_RETENTION_DAYS });
+  }
+}
+
+function emitHelpEvent(eventName, payload, db = readDB()) {
+  for (const socket of io.sockets.sockets.values()) {
+    const user = getActiveSocketUser(socket, db);
+    if (user) socket.emit(eventName, payload);
   }
 }
 
@@ -3494,6 +3516,265 @@ app.delete('/api/chat/messages/:id', requireAuth, asyncRoute(async (req, res) =>
     emitChatEvent('chat:message:deleted', { id: outcome.deleted.id, channelId: outcome.deleted.channelId }, outcome.deleted, db);
   }
   res.json({ ok: true, id: outcome.deleted.id, channelId: outcome.deleted.channelId });
+}));
+
+app.get('/api/help/posts', requireAuth, asyncRoute(async (_req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  const posts = (Array.isArray(db.helpPosts) ? db.helpPosts : [])
+    .map(normalizeHelpPost)
+    .filter(Boolean)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  res.json({ ok: true, categories: HELP_CATEGORIES, posts });
+}));
+
+app.post('/api/help/posts', requireAuth, rateLimit(25, 60 * 1000), asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const title = typeof body.title === 'string' ? body.title.replace(/[\r\n]+/g, ' ').trim() : '';
+  const details = typeof body.body === 'string' ? body.body.replace(/\r\n/g, '\n').trim() : '';
+  if (title.length < 4 || title.length > MAX_HELP_TITLE_LENGTH) {
+    return res.status(400).json({ ok: false, error: `Question title must be between 4 and ${MAX_HELP_TITLE_LENGTH} characters.` });
+  }
+  if (details.length < 6 || details.length > MAX_HELP_BODY_LENGTH) {
+    return res.status(400).json({ ok: false, error: `Description must be between 6 and ${MAX_HELP_BODY_LENGTH} characters.` });
+  }
+  const imgCheck = validateHelpImageData(body.imageData);
+  if (!imgCheck.ok) {
+    return res.status(400).json({ ok: false, error: imgCheck.error });
+  }
+  const imageName = imgCheck.imageData ? validateHelpImageName(body.imageName) : '';
+  const category = normalizeHelpCategory(body.category);
+
+  const { db, outcome, written } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const now = new Date().toISOString();
+    const post = normalizeHelpPost({
+      id: `help_${crypto.randomUUID()}`,
+      title,
+      body: details,
+      category,
+      status: 'open',
+      acceptedReplyId: '',
+      authorId: actor.id,
+      authorName: actor.name,
+      authorInitials: actor.initials || '',
+      authorRole: actor.role || 'User',
+      imageData: imgCheck.imageData,
+      imageName,
+      upvoterIds: [actor.id],
+      replies: [],
+      createdAt: now,
+      updatedAt: now
+    });
+    if (!Array.isArray(latest.helpPosts)) latest.helpPosts = [];
+    latest.helpPosts.unshift(post);
+    if (latest.helpPosts.length > MAX_HELP_POSTS) {
+      latest.helpPosts = latest.helpPosts.slice(0, MAX_HELP_POSTS);
+    }
+    return { post };
+  }, { keys: ['helpPosts'] });
+
+  if (outcome.skipWrite) {
+    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error || 'Could not post question.' });
+  }
+  if (written) emitHelpEvent('help:post:created', { post: outcome.post }, db);
+  res.status(201).json({ ok: true, post: outcome.post });
+}));
+
+app.post('/api/help/posts/:id/replies', requireAuth, rateLimit(40, 60 * 1000), asyncRoute(async (req, res) => {
+  const postId = String(req.params.id || '').trim();
+  if (!postId) return res.status(400).json({ ok: false, error: 'Help post ID is required.' });
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const replyText = typeof body.body === 'string' ? body.body.replace(/\r\n/g, '\n').trim() : '';
+  const imgCheck = validateHelpImageData(body.imageData);
+  if (!imgCheck.ok) {
+    return res.status(400).json({ ok: false, error: imgCheck.error });
+  }
+  const imageName = imgCheck.imageData ? validateHelpImageName(body.imageName) : '';
+  if (!replyText && !imgCheck.imageData) {
+    return res.status(400).json({ ok: false, error: 'Type a reply or attach a screenshot.' });
+  }
+  if (replyText.length > MAX_HELP_REPLY_LENGTH) {
+    return res.status(400).json({ ok: false, error: `Reply cannot exceed ${MAX_HELP_REPLY_LENGTH} characters.` });
+  }
+
+  const { db, outcome, written } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const list = Array.isArray(latest.helpPosts) ? latest.helpPosts : [];
+    const idx = list.findIndex(item => item && item.id === postId);
+    if (idx === -1) return { skipWrite: true, status: 404, error: 'Help question not found.' };
+    const target = normalizeHelpPost(list[idx]);
+    if (target.replies.length >= MAX_HELP_REPLIES_PER_POST) {
+      return { skipWrite: true, status: 400, error: 'This thread has reached the maximum reply limit.' };
+    }
+    const now = new Date().toISOString();
+    const reply = {
+      id: `hrep_${crypto.randomUUID()}`,
+      authorId: actor.id,
+      authorName: actor.name,
+      authorInitials: actor.initials || '',
+      authorRole: actor.role || 'User',
+      body: replyText,
+      imageData: imgCheck.imageData,
+      imageName,
+      createdAt: now
+    };
+    target.replies.push(reply);
+    target.updatedAt = now;
+    list[idx] = target;
+    latest.helpPosts = list;
+
+    let notificationsCreated = false;
+    if (target.authorId && target.authorId !== actor.id) {
+      if (!Array.isArray(latest.notifications)) latest.notifications = [];
+      const snippet = replyText ? (replyText.length > 110 ? `${replyText.slice(0, 107)}...` : replyText) : 'Shared a screenshot reply';
+      latest.notifications.unshift({
+        id: `ntf_${crypto.randomUUID()}`,
+        userId: target.authorId,
+        type: 'help',
+        category: 'help-reply',
+        severity: 'info',
+        title: `${actor.name} replied to your Help post`,
+        message: `${target.title}: ${snippet}`,
+        helpPostId: target.id,
+        createdAt: now
+      });
+      if (latest.notifications.length > 1500) latest.notifications = latest.notifications.slice(0, 1500);
+      notificationsCreated = true;
+    }
+    return { post: target, reply, notificationsCreated };
+  }, { keys: ['helpPosts', 'notifications'] });
+
+  if (outcome.skipWrite) {
+    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
+  }
+  if (written) {
+    emitHelpEvent('help:post:updated', { post: outcome.post }, db);
+    if (outcome.notificationsCreated) emitNotificationsSync(db);
+  }
+  res.status(201).json({ ok: true, post: outcome.post, reply: outcome.reply });
+}));
+
+app.post('/api/help/posts/:id/upvote', requireAuth, asyncRoute(async (req, res) => {
+  const postId = String(req.params.id || '').trim();
+  if (!postId) return res.status(400).json({ ok: false, error: 'Help post ID is required.' });
+  const { db, outcome, written } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const list = Array.isArray(latest.helpPosts) ? latest.helpPosts : [];
+    const idx = list.findIndex(item => item && item.id === postId);
+    if (idx === -1) return { skipWrite: true, status: 404, error: 'Help question not found.' };
+    const target = normalizeHelpPost(list[idx]);
+    const upvoted = togglePostUpvote(target, actor.id);
+    list[idx] = target;
+    latest.helpPosts = list;
+    return { post: target, upvoted };
+  }, { keys: ['helpPosts'] });
+
+  if (outcome.skipWrite) {
+    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
+  }
+  if (written) emitHelpEvent('help:post:updated', { post: outcome.post }, db);
+  res.json({ ok: true, post: outcome.post, upvoted: outcome.upvoted });
+}));
+
+app.patch('/api/help/posts/:id/solve', requireAuth, asyncRoute(async (req, res) => {
+  const postId = String(req.params.id || '').trim();
+  if (!postId) return res.status(400).json({ ok: false, error: 'Help post ID is required.' });
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const nextStatus = body.status === 'open' ? 'open' : 'solved';
+  const requestedReplyId = typeof body.acceptedReplyId === 'string' ? body.acceptedReplyId.trim() : '';
+
+  const { db, outcome, written } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const list = Array.isArray(latest.helpPosts) ? latest.helpPosts : [];
+    const idx = list.findIndex(item => item && item.id === postId);
+    if (idx === -1) return { skipWrite: true, status: 404, error: 'Help question not found.' };
+    const target = normalizeHelpPost(list[idx]);
+    if (!canModerateHelpPost(actor, target)) {
+      return { skipWrite: true, status: 403, error: 'Only the post author, Moderators, or Admins can mark an issue as Solved.' };
+    }
+    const now = new Date().toISOString();
+    target.status = nextStatus;
+    if (nextStatus === 'solved') {
+      target.acceptedReplyId = requestedReplyId && target.replies.some(r => r.id === requestedReplyId) ? requestedReplyId : '';
+      target.solvedById = actor.id;
+      target.solvedByName = actor.name;
+      target.solvedAt = now;
+    } else {
+      target.acceptedReplyId = '';
+      target.solvedById = '';
+      target.solvedByName = '';
+      target.solvedAt = '';
+    }
+    target.updatedAt = now;
+    list[idx] = target;
+    latest.helpPosts = list;
+    return { post: target };
+  }, { keys: ['helpPosts'] });
+
+  if (outcome.skipWrite) {
+    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
+  }
+  if (written) emitHelpEvent('help:post:updated', { post: outcome.post }, db);
+  res.json({ ok: true, post: outcome.post });
+}));
+
+app.delete('/api/help/posts/:id', requireAuth, asyncRoute(async (req, res) => {
+  const postId = String(req.params.id || '').trim();
+  if (!postId) return res.status(400).json({ ok: false, error: 'Help post ID is required.' });
+  const { db, outcome, written } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const list = Array.isArray(latest.helpPosts) ? latest.helpPosts : [];
+    const target = list.find(item => item && item.id === postId);
+    if (!target) return { skipWrite: true, status: 404, error: 'Help question not found.' };
+    if (!canModerateHelpPost(actor, target)) {
+      return { skipWrite: true, status: 403, error: 'Only the post author, Moderators, or Admins can delete this post.' };
+    }
+    latest.helpPosts = list.filter(item => item && item.id !== postId);
+    return { id: postId };
+  }, { keys: ['helpPosts'] });
+
+  if (outcome.skipWrite) {
+    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
+  }
+  if (written) emitHelpEvent('help:post:deleted', { id: outcome.id }, db);
+  res.json({ ok: true, id: outcome.id });
+}));
+
+app.delete('/api/help/posts/:id/replies/:replyId', requireAuth, asyncRoute(async (req, res) => {
+  const postId = String(req.params.id || '').trim();
+  const replyId = String(req.params.replyId || '').trim();
+  if (!postId || !replyId) return res.status(400).json({ ok: false, error: 'Post ID and Reply ID are required.' });
+  const { db, outcome, written } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const list = Array.isArray(latest.helpPosts) ? latest.helpPosts : [];
+    const idx = list.findIndex(item => item && item.id === postId);
+    if (idx === -1) return { skipWrite: true, status: 404, error: 'Help question not found.' };
+    const target = normalizeHelpPost(list[idx]);
+    const reply = target.replies.find(r => r && r.id === replyId);
+    if (!reply) return { skipWrite: true, status: 404, error: 'Reply not found.' };
+    if (!canDeleteHelpReply(actor, target, reply)) {
+      return { skipWrite: true, status: 403, error: 'You cannot delete this reply.' };
+    }
+    target.replies = target.replies.filter(r => r.id !== replyId);
+    if (target.acceptedReplyId === replyId) target.acceptedReplyId = '';
+    target.updatedAt = new Date().toISOString();
+    list[idx] = target;
+    latest.helpPosts = list;
+    return { post: target };
+  }, { keys: ['helpPosts'] });
+
+  if (outcome.skipWrite) {
+    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
+  }
+  if (written) emitHelpEvent('help:post:updated', { post: outcome.post }, db);
+  res.json({ ok: true, post: outcome.post });
 }));
 
 app.get('/api/state', requireAuth, asyncRoute(async (req, res) => {

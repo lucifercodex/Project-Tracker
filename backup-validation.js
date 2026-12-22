@@ -141,7 +141,7 @@ function validateBackupData(db, currentAdminId) {
     if (notification.acknowledgedAt && !validDate(notification.acknowledgedAt)) return 'Backup contains an invalid notification acknowledgement date.';
   }
   for (const notification of persistentNotifications) {
-    if (!notification || !validId(notification.id) || !validId(notification.userId) || !['assignment','mention','smart-reminder','shift-reminder'].includes(notification.type) || !text(notification.title, 200, true) || !text(notification.message, 1200, true) || !validDate(notification.createdAt) || (notification.readAt !== null && notification.readAt !== undefined && !validDate(notification.readAt))) return 'Backup contains an invalid personal notification record.';
+    if (!notification || !validId(notification.id) || !validId(notification.userId) || !['assignment','mention','smart-reminder','shift-reminder','chat','help'].includes(notification.type) || !text(notification.title, 200, true) || !text(notification.message, 1200, true) || !validDate(notification.createdAt) || (notification.readAt !== null && notification.readAt !== undefined && !validDate(notification.readAt))) return 'Backup contains an invalid personal notification record.';
     if (notification.type === 'shift-reminder') {
       const shiftCategories = new Set(['punch-in', 'punch-out']);
       if (!users.has(notification.userId) || !shiftCategories.has(notification.category) || !SHIFTS.has(notification.shift)
@@ -164,10 +164,28 @@ function validateBackupData(db, currentAdminId) {
       }
       if (notification.escalationHistory !== undefined && (!Array.isArray(notification.escalationHistory) || notification.escalationHistory.length > 10 || notification.escalationHistory.some(entry => !entry || !validDate(entry.at) || !Number.isInteger(entry.level) || !text(entry.target, 100, true)))) return 'Backup contains invalid smart reminder escalation history.';
       if (notification.sourceNotificationId !== undefined && !validId(notification.sourceNotificationId)) return 'Backup contains an invalid smart reminder escalation reference.';
+    } else if (notification.type === 'chat' || notification.chatChannelId) {
+      if (!users.has(notification.userId) || (notification.chatChannelId !== undefined && !text(notification.chatChannelId, 240, true))) {
+        return 'Backup contains an invalid chat notification record.';
+      }
+    } else if (notification.type === 'help' || notification.helpPostId) {
+      if (!users.has(notification.userId) || (notification.helpPostId !== undefined && !validId(notification.helpPostId))) {
+        return 'Backup contains an invalid help notification record.';
+      }
     } else {
       const notificationJob = jobIds.get(notification.jobId);
       const task = notificationJob && notificationJob.tasks.find(item => item.id === notification.taskId);
       if (!validId(notification.jobId) || !notificationJob || !validId(notification.taskId) || !task) return 'Backup contains an invalid personal notification record.';
+    }
+  }
+  if (db.helpPosts !== undefined) {
+    if (!Array.isArray(db.helpPosts) || db.helpPosts.length > 5000 || !uniqueBy(db.helpPosts, 'id')) {
+      return 'Backup contains invalid Help Community posts.';
+    }
+    for (const post of db.helpPosts) {
+      if (!post || !validId(post.id) || !text(post.title, 200, true) || !text(post.body || '', 5000) || (post.status !== 'open' && post.status !== 'solved')) {
+        return 'Backup contains an invalid Help Community post.';
+      }
     }
   }
   return null;
