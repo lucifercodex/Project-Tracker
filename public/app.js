@@ -30,22 +30,39 @@
       ...Array.from({ length: 10 }, (_, index) => ({ id: `male-${index + 1}`, group: 'Male', label: `Male ${index + 1}`, image: `/assets/avatars/male-${index + 1}.webp` })),
       ...Array.from({ length: 10 }, (_, index) => ({ id: `female-${index + 1}`, group: 'Female', label: `Female ${index + 1}`, image: `/assets/avatars/female-${index + 1}.webp` }))
     ];
+    const AVATAR_PRESET_MAP = new Map(AVATAR_PRESETS.map(item => [item.id, item]));
+    let cachedUsersSource = null;
+    let cachedUsersLength = -1;
+    let cachedUsersById = new Map();
+    function getUserById(userId) {
+      if (!userId) return null;
+      const users = (typeof state === 'object' && state && Array.isArray(state.users)) ? state.users : [];
+      if (users !== cachedUsersSource || users.length !== cachedUsersLength) {
+        cachedUsersSource = users;
+        cachedUsersLength = users.length;
+        cachedUsersById = new Map();
+        for (let i = 0; i < users.length; i++) {
+          if (users[i] && users[i].id) cachedUsersById.set(users[i].id, users[i]);
+        }
+      }
+      return cachedUsersById.get(userId) || null;
+    }
     function avatarMarkup(user, size = 'w-9 h-9') {
-      const preset = AVATAR_PRESETS.find(item => item.id === user?.avatar);
+      const preset = AVATAR_PRESET_MAP.get(user?.avatar);
       return preset
         ? `<img src="${preset.image}" class="${size} shrink-0 rounded-full object-cover border-2 border-white shadow-sm ring-1 ring-slate-200" alt="${esc(user?.name || preset.label)} avatar" loading="lazy" />`
         : `<span class="${size} shrink-0 rounded-full bg-blue-600 text-white inline-flex items-center justify-center text-xs font-bold border-2 border-white shadow-sm" role="img" aria-label="${esc(user?.name || 'User')} initials">${esc(user?.initials || user?.name?.slice(0,1) || '?')}</span>`;
     }
     function taskAssigneeMarkup(task, size = 'w-8 h-8') {
       if (!task?.assignedTo) return '';
-      const assignee = state.users.find(person => person.id === task.assignedTo);
+      const assignee = getUserById(task.assignedTo);
       const name = assignee?.name || 'Unavailable employee';
       return `<span class="fiber-task-assignee group relative inline-flex items-center" data-task-assignee="${esc(task.id)}" tabindex="0" aria-label="Assigned to ${esc(name)}" title="${esc(name)}">${avatarMarkup(assignee, size)}<span role="tooltip" class="pointer-events-none absolute z-30 bottom-full left-1/2 -translate-x-1/2 mb-2 whitespace-nowrap rounded-lg bg-slate-950 text-white text-[11px] font-semibold px-2.5 py-1.5 shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus:opacity-100 group-focus:visible transition">${esc(name)}</span></span>`;
     }
     function jobAssigneeAvatarsMarkup(job) {
       const ids = [...new Set((job.tasks || []).map(task => task.assignedTo).filter(Boolean))];
       if (!ids.length) return '';
-      return `<div class="flex items-center gap-1.5 min-w-0" aria-label="Assigned team"><span class="text-[10px] text-slate-400 mr-1">Team</span><div class="flex -space-x-2">${ids.slice(0, 6).map(id => { const person = state.users.find(item => item.id === id); return person ? taskAssigneeMarkup({ id: `job-${job.id}-${id}`, assignedTo: id }, 'w-7 h-7') : ''; }).join('')}</div>${ids.length > 6 ? `<span class="text-[10px] text-slate-500">+${ids.length - 6}</span>` : ''}</div>`;
+      return `<div class="flex items-center gap-1.5 min-w-0" aria-label="Assigned team"><span class="text-[10px] text-slate-400 mr-1">Team</span><div class="flex -space-x-2">${ids.slice(0, 6).map(id => { const person = getUserById(id); return person ? taskAssigneeMarkup({ id: `job-${job.id}-${id}`, assignedTo: id }, 'w-7 h-7') : ''; }).join('')}</div>${ids.length > 6 ? `<span class="text-[10px] text-slate-500">+${ids.length - 6}</span>` : ''}</div>`;
     }
     function usersSortedByName(users = state.users) {
       return [...users].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }) || String(a.employeeId || '').localeCompare(String(b.employeeId || ''), undefined, { sensitivity: 'base' }));
@@ -477,6 +494,7 @@
         selectedAdminUserIds: [],
         tableDensity: getTableDensity(null),
         sidebarCollapsed: false,
+        collapsedTaskCategories: {},
         mobileNavOpen: false
       };
     }
@@ -538,16 +556,16 @@
       if (!label || !dot) return;
       if (savesPending > 0) {
         label.textContent = 'Saving changes…';
-        dot.className = 'inline-block w-2 h-2 rounded-full bg-amber-500 animate-pulse';
+        dot.className = 'fiber-sync-dot is-pending';
       } else if (connectionState === 'connected') {
-        label.textContent = 'Live Sync Connected';
-        dot.className = 'inline-block w-2 h-2 rounded-full bg-emerald-500';
+        label.textContent = 'Live sync connected';
+        dot.className = 'fiber-sync-dot is-connected';
       } else if (connectionState === 'degraded') {
-        label.textContent = 'Sync Issue';
-        dot.className = 'inline-block w-2 h-2 rounded-full bg-rose-500';
+        label.textContent = 'Sync issue';
+        dot.className = 'fiber-sync-dot is-degraded';
       } else {
         label.textContent = 'Reconnecting…';
-        dot.className = 'inline-block w-2 h-2 rounded-full bg-amber-500 animate-pulse';
+        dot.className = 'fiber-sync-dot is-pending';
       }
     }
 
@@ -684,6 +702,7 @@
         selectedAdminUserIds: Array.isArray(viewSource.selectedAdminUserIds) ? viewSource.selectedAdminUserIds : [],
         tableDensity: resolvedTableDensity,
         sidebarCollapsed: resolvedSidebarCollapsed,
+        collapsedTaskCategories: viewSource.collapsedTaskCategories && typeof viewSource.collapsedTaskCategories === 'object' ? viewSource.collapsedTaskCategories : {},
         mobileNavOpen: false
       };
       setMaintenanceMeta(serverState);
@@ -797,13 +816,35 @@
       admin: ['users', 'jobs', 'attendanceLogs', 'adminAuditLogs', 'activityLogs', 'guidelines']
     };
 
+    function fastDeepEqual(a, b) {
+      if (Object.is(a, b)) return true;
+      if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+      const isArrA = Array.isArray(a);
+      if (isArrA !== Array.isArray(b)) return false;
+      if (isArrA) {
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) {
+          if (!fastDeepEqual(a[i], b[i])) return false;
+        }
+        return true;
+      }
+      const keysA = Object.keys(a);
+      const keysB = Object.keys(b);
+      if (keysA.length !== keysB.length) return false;
+      for (let i = 0; i < keysA.length; i++) {
+        const key = keysA[i];
+        if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+        if (!fastDeepEqual(a[key], b[key])) return false;
+      }
+      return true;
+    }
+
     function getChangedStateSlices(previous, next) {
       if (!previous || !next) return null;
-      const stable = value => JSON.stringify(stableViewCompare(value));
       const keys = ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'forecastPlans', 'personalTasks', 'guidelines', 'notifications', 'viewPreferences'];
       const changed = [];
       for (const key of keys) {
-        if (stable(previous[key] ?? null) !== stable(next[key] ?? null)) changed.push(key);
+        if (!fastDeepEqual(previous[key] ?? null, next[key] ?? null)) changed.push(key);
       }
       return changed;
     }
@@ -834,10 +875,7 @@
     }
 
     function updateShellChrome(u, openPunch, todoCount) {
-      const syncDot = document.getElementById('sync-status-dot');
-      if (syncDot) syncDot.className = `fiber-sync-dot ${connectionState === 'connected' ? 'is-connected' : 'is-pending'}`;
-      const syncText = document.getElementById('sync-status-text');
-      if (syncText) syncText.textContent = savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : 'Reconnecting…';
+      updateSyncIndicator();
       const jobCountEl = document.getElementById('header-job-count');
       if (jobCountEl) jobCountEl.textContent = `${state.jobs.length} jobs`;
       updateNotificationBadgeUI();
@@ -879,8 +917,6 @@
       const todoBadge = document.querySelector('[data-header-todo-count]');
       if (todoBadge && todoBadge.textContent !== String(todoCount)) todoBadge.textContent = String(todoCount);
       applySidebarCollapsed(Boolean(state.sidebarCollapsed), { persistLocal: false });
-      const progressBar = document.querySelector('.fiber-global-progress');
-      if (progressBar) progressBar.classList.toggle('is-active', savesPending > 0);
     }
 
     function startSocket() {
@@ -917,16 +953,18 @@
         if (Number(serverState.revision || 0) <= Number(state.revision || 0)) return;
         const previousState = state;
         const taskChanges = collectTaskOnlyChanges(previousState, serverState);
-        const changedSlices = getChangedStateSlices(previousState, serverState);
-        applyServerState(serverState, true);
-        if (socket && socket.auth) socket.auth.knownRevision = Number(state.revision || 0);
         if (taskChanges) {
+          applyServerState(serverState, true);
+          if (socket && socket.auth) socket.auth.knownRevision = Number(state.revision || 0);
           taskChanges.forEach(change => syncTaskRowUI(change.jobId, change.taskId));
           refreshTaskDependentPanels(taskChanges);
           updateHeaderTodoCount();
           updateNotificationBadgeUI();
           return;
         }
+        const changedSlices = getChangedStateSlices(previousState, serverState);
+        applyServerState(serverState, true);
+        if (socket && socket.auth) socket.auth.knownRevision = Number(state.revision || 0);
         if (Array.isArray(changedSlices) && changedSlices.length === 0) return;
         if (Array.isArray(changedSlices) && changedSlices.length === 1 && changedSlices[0] === 'notifications') {
           updateNotificationBadgeUI();
@@ -968,7 +1006,10 @@
       const rev = Number(state.revision || 0);
       const u = getCurrentUser();
       const base = `${rev}:${u ? u.id : ''}:${u ? u.avatar || '' : ''}`;
-      if (tabId === 'jobs') return `${base}:${canCreateJob}:${state.jobViewMode}:${state.jobListDisplayMode}:${state.selectedJobId || ''}:${state.jobSearchQuery}:${state.jobStatusFilter}:${state.jobAssigneeFilter}:${state.jobPriorityFilter}:${state.jobDueFilter}:${state.jobTaskCategoryFilter}:${state.showArchivedJobs}:${state.showArchivedTasks}:${state.searchQuery}:${state.statusFilter}:${state.categoryFilter}:${state.taskAssigneeFilter}:${state.taskPriorityFilter}:${state.taskDueFilter}:${JSON.stringify(state.jobListColumnPreferences || null)}:${getTableDensity()}`;
+      if (tabId === 'jobs') {
+        const collapsedSig = Object.keys(state.collapsedTaskCategories || {}).filter(k => state.collapsedTaskCategories[k]).sort().join(',');
+        return `${base}:${canCreateJob}:${state.jobViewMode}:${state.jobListDisplayMode}:${state.selectedJobId || ''}:${state.jobSearchQuery}:${state.jobStatusFilter}:${state.jobAssigneeFilter}:${state.jobPriorityFilter}:${state.jobDueFilter}:${state.jobTaskCategoryFilter}:${state.showArchivedJobs}:${state.showArchivedTasks}:${state.searchQuery}:${state.statusFilter}:${state.categoryFilter}:${state.taskAssigneeFilter}:${state.taskPriorityFilter}:${state.taskDueFilter}:${collapsedSig}:${JSON.stringify(state.jobListColumnPreferences || null)}:${getTableDensity()}`;
+      }
       if (tabId === 'todo') return `${base}:${state.todoFilter}:${state.todoSearchQuery}`;
       if (tabId === 'calendar') return `${base}:${state.calendarMonthKey}`;
       if (tabId === 'guidelines') return `${base}:${state.guidelineGroupBy}`;
@@ -1165,7 +1206,7 @@
       modalHasUnsavedChanges = false;
       root.innerHTML = html;
       root.classList.remove('hidden');
-      if (window.lucide) lucide.createIcons();
+      if (window.lucide) lucide.createIcons({ nodes: [root] });
     }
 
     function closeModal(force = false) {
@@ -1776,7 +1817,7 @@
         } catch (error) {
           confirmButton.disabled = false;
           confirmButton.innerHTML = '<i data-lucide="trash-2" class="w-4 h-4"></i> Delete Permanently';
-          if (window.lucide) lucide.createIcons();
+          if (window.lucide) lucide.createIcons({ nodes: [confirmButton] });
           showToast(error.message, 'error');
         }
       };
@@ -2231,34 +2272,64 @@
         return 0;
       }
     }
-    function openNotificationCenter() {
-      const notifications = [...(state.notifications || [])].sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+    let activeNotificationFilter = 'all';
+    function openNotificationCenter(filter = activeNotificationFilter) {
+      const validFilters = new Set(['all', 'unread', 'reminders', 'mentions']);
+      activeNotificationFilter = validFilters.has(filter) ? filter : 'all';
+      const allNotifications = [...(state.notifications || [])].sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+      const unreadNotifications = allNotifications.filter(item => !item.readAt);
+      const reminderNotifications = allNotifications.filter(item => item.type === 'smart-reminder' || item.type === 'shift-reminder' || item.category === 'escalation' || Number(item.escalationLevel || 0) > 0);
+      const mentionNotifications = allNotifications.filter(item => item.type === 'mention');
+      const notifications = activeNotificationFilter === 'unread'
+        ? unreadNotifications
+        : activeNotificationFilter === 'reminders'
+          ? reminderNotifications
+          : activeNotificationFilter === 'mentions'
+            ? mentionNotifications
+            : allNotifications;
+      const filterTabs = [
+        ['all', 'All', allNotifications.length],
+        ['unread', 'Unread', unreadNotifications.length],
+        ['reminders', 'Reminders & Escalations', reminderNotifications.length],
+        ['mentions', 'Mentions', mentionNotifications.length]
+      ];
+      const emptyLabel = activeNotificationFilter === 'unread'
+        ? 'All caught up — no unread notifications'
+        : activeNotificationFilter === 'reminders'
+          ? 'No automatic reminders or escalations right now'
+          : activeNotificationFilter === 'mentions'
+            ? 'No @mentions yet'
+            : 'No notifications yet';
       const historyMarkup = item => {
         const history = Array.isArray(item.history) ? item.history : [];
         if (!history.length) return '';
         return `<details class="mt-2 text-[10px] text-slate-500"><summary class="cursor-pointer font-semibold hover:text-blue-700">Acknowledgement & escalation history (${history.length})</summary><ol class="mt-2 ml-4 list-decimal space-y-1">${history.map(entry=>`<li><span class="font-semibold">${esc(String(entry.action||'event').replace(/-/g,' '))}</span> · ${esc(entry.at ? formatDT(entry.at) : '')}${entry.actor ? ` · ${esc(entry.actor)}` : ''}${entry.note ? `<p class="mt-0.5">${esc(entry.note)}</p>` : ''}</li>`).join('')}</ol></details>`;
       };
-      openModal(`<section class="w-full max-w-2xl max-h-[88vh] overflow-hidden bg-white rounded-2xl shadow-2xl border border-slate-200"><header class="p-5 border-b border-slate-200 flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-wider text-blue-600 font-bold">Personal inbox</p><h3 class="text-lg font-bold text-slate-900">Notification Centre</h3><p class="text-xs text-slate-500 mt-1">Assignments, mentions, automatic reminders and their acknowledgement / escalation history.</p></div><div class="flex items-center gap-2"><button type="button" id="notifications-mark-all" class="px-3 py-2 rounded-lg border text-xs font-semibold">Mark all read</button><button type="button" id="notifications-close" class="text-xl text-slate-400" aria-label="Close">×</button></div></header><div class="max-h-[68vh] overflow-y-auto divide-y divide-slate-100">${notifications.length ? notifications.map(item=>{
+      openModal(`<section class="w-full max-w-2xl max-h-[88vh] overflow-hidden bg-white rounded-2xl shadow-2xl border border-slate-200"><header class="p-5 pb-3 border-b border-slate-200 space-y-3"><div class="flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-wider text-blue-600 font-bold">Personal inbox</p><h3 class="text-lg font-bold text-slate-900">Notification Centre</h3><p class="text-xs text-slate-500 mt-1">Assignments, mentions, automatic reminders and their acknowledgement / escalation history.</p></div><div class="flex items-center gap-2 shrink-0"><button type="button" id="notifications-mark-all" ${unreadNotifications.length === 0 ? 'disabled' : ''} class="px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed">Mark all read</button><button type="button" id="notifications-close" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-xl text-slate-400 flex items-center justify-center" aria-label="Close">×</button></div></div><div class="flex items-center gap-1.5 overflow-x-auto pb-0.5" role="tablist" aria-label="Filter notifications">${filterTabs.map(([id, label, count]) => `<button type="button" role="tab" aria-selected="${activeNotificationFilter === id ? 'true' : 'false'}" data-notification-filter="${id}" class="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition border ${activeNotificationFilter === id ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}">${esc(label)} <span class="tabular-nums opacity-80 ml-0.5">(${count})</span></button>`).join('')}</div></header><div class="max-h-[64vh] overflow-y-auto custom-scroll divide-y divide-slate-100">${notifications.length ? notifications.map(item=>{
         const smart = item.type === 'smart-reminder';
         const shiftReminder = item.type === 'shift-reminder';
         const icon = item.type === 'mention' ? 'at-sign' : shiftReminder ? 'clock' : smart ? 'bell-ring' : 'list-checks';
         const iconStyle = item.type === 'mention' ? 'bg-violet-100 text-violet-700' : shiftReminder ? 'bg-emerald-100 text-emerald-800' : smart ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-700';
         const acknowledged = Boolean(item.acknowledgedAt);
         const resolved = Boolean(item.resolvedAt);
-        const escalationLabel = item.category === 'escalation' || Number(item.escalationLevel || 0) > 0 ? '<span class="inline-flex px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[9px] font-bold">Escalated</span>' : '';
-        const severityLabel = smart ? `<span class="inline-flex px-2 py-0.5 rounded-full ${item.severity==='critical'?'bg-rose-100 text-rose-700':item.severity==='high'?'bg-amber-100 text-amber-800':'bg-blue-100 text-blue-700'} text-[9px] font-bold">${esc(item.severity || 'reminder')}</span>` : shiftReminder ? `<span class="inline-flex px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-bold">${item.category==='punch-in'?'Punch In':'Punch Out'}</span>` : '';
+        const escalationLabel = item.category === 'escalation' || Number(item.escalationLevel || 0) > 0 ? '<span class="inline-flex px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-bold">Escalated</span>' : '';
+        const severityLabel = smart ? `<span class="inline-flex px-2 py-0.5 rounded-md ${item.severity==='critical'?'bg-rose-100 text-rose-700':item.severity==='high'?'bg-amber-100 text-amber-800':'bg-blue-100 text-blue-700'} text-[10px] font-bold">${esc(item.severity || 'reminder')}</span>` : shiftReminder ? `<span class="inline-flex px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold">${item.category==='punch-in'?'Punch In':'Punch Out'}</span>` : '';
+        const unreadText = !item.readAt ? '<span class="text-[10px] font-bold text-blue-600 uppercase tracking-wide">Unread</span>' : '';
         const relatedAction = shiftReminder
           ? `<button type="button" data-notification-shift="${esc(item.id)}" class="text-xs text-blue-700 font-semibold hover:underline">Open attendance reminder →</button>`
           : item.jobId ? `<button type="button" data-notification-open="${esc(item.id)}" data-job-id="${esc(item.jobId||'')}" data-task-name="${esc(item.taskName||'')}" class="text-xs text-blue-700 font-semibold hover:underline">Open related task →</button>` : '';
-        return `<article class="p-4 flex items-start gap-3 ${item.readAt?'bg-white':'bg-blue-50/60'}"><span class="w-9 h-9 rounded-xl ${iconStyle} flex items-center justify-center shrink-0"><i data-lucide="${icon}" class="w-4 h-4"></i></span><div class="min-w-0 flex-1"><div class="flex flex-wrap items-start justify-between gap-2"><h4 class="text-sm font-bold text-slate-900">${esc(item.title||'Notification')}</h4><div class="flex flex-wrap items-center gap-1">${severityLabel}${escalationLabel}${item.readAt?'':'<span class="w-2 h-2 rounded-full bg-blue-600 mt-1 shrink-0" aria-label="Unread"></span>'}</div></div><p class="text-xs text-slate-600 mt-1">${esc(item.message||'')}</p><p class="text-[10px] text-slate-400 mt-1">${esc(item.projectNumber||item.shift||'')} ${item.taskName?`· ${esc(item.taskName)}`:''} · ${esc(item.createdAt ? formatDT(item.createdAt) : '')}</p>${acknowledged?`<p class="mt-2 text-[10px] font-semibold text-emerald-700">Acknowledged ${esc(formatDT(item.acknowledgedAt))}</p>`:''}${resolved?`<p class="mt-2 text-[10px] font-semibold text-slate-500">Resolved ${esc(formatDT(item.resolvedAt))}</p>`:''}${historyMarkup(item)}<div class="flex flex-wrap items-center gap-2 mt-2">${relatedAction}${smart&&!acknowledged&&!resolved?`<button type="button" data-notification-ack="${esc(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-700">Acknowledge</button>`:''}</div></div></article>`;
-      }).join('') : '<div class="fiber-empty-state m-3"><p class="text-sm font-semibold text-slate-700">No notifications yet</p><p class="text-xs text-slate-500 mt-1">Assignments, mentions and automatic reminders will appear here.</p></div>'}</div></section>`);
+        return `<article class="p-4 flex items-start gap-3 ${item.readAt?'bg-white':'bg-blue-50/50'}"><span class="w-9 h-9 rounded-xl ${iconStyle} flex items-center justify-center shrink-0"><i data-lucide="${icon}" class="w-4 h-4"></i></span><div class="min-w-0 flex-1"><div class="flex flex-wrap items-start justify-between gap-2"><h4 class="text-sm font-bold text-slate-900">${esc(item.title||'Notification')}</h4><div class="flex flex-wrap items-center gap-1.5">${severityLabel}${escalationLabel}${unreadText}</div></div><p class="text-xs text-slate-600 mt-1">${esc(item.message||'')}</p><p class="text-[10px] text-slate-400 mt-1">${esc(item.projectNumber||item.shift||'')} ${item.taskName?`· ${esc(item.taskName)}`:''} · ${esc(item.createdAt ? formatDT(item.createdAt) : '')}</p>${acknowledged?`<p class="mt-2 text-[10px] font-semibold text-emerald-700">Acknowledged ${esc(formatDT(item.acknowledgedAt))}</p>`:''}${resolved?`<p class="mt-2 text-[10px] font-semibold text-slate-500">Resolved ${esc(formatDT(item.resolvedAt))}</p>`:''}${historyMarkup(item)}<div class="flex flex-wrap items-center gap-2 mt-2">${relatedAction}${smart&&!acknowledged&&!resolved?`<button type="button" data-notification-ack="${esc(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-700">Acknowledge</button>`:''}</div></div></article>`;
+      }).join('') : `<div class="fiber-empty-state m-3"><p class="text-sm font-semibold text-slate-700">${esc(emptyLabel)}</p><p class="text-xs text-slate-500 mt-1">Assignments, mentions and automatic reminders appear here.</p></div>`}</div></section>`);
       document.getElementById('notifications-close').onclick = closeModal;
+      document.querySelectorAll('[data-notification-filter]').forEach(button => {
+        button.onclick = () => openNotificationCenter(button.dataset.notificationFilter);
+      });
       document.getElementById('notifications-mark-all').onclick = async () => { if (await markNotificationsRead([], true)) { closeModal(); render(); showToast('Notifications marked as read.'); } };
       document.querySelectorAll('[data-notification-ack]').forEach(button => button.onclick = async () => {
         const count = await acknowledgeNotification([button.dataset.notificationAck]);
-        if (count) { closeModal(); openNotificationCenter(); showToast('Reminder acknowledged. Its history has been saved.'); }
+        if (count) { openNotificationCenter(activeNotificationFilter); showToast('Reminder acknowledged. Its history has been saved.'); }
       });
-      document.querySelectorAll('[data-notification-open]').forEach(button => button.onclick = async () => { const item = (state.notifications||[]).find(entry=>entry.id===button.dataset.notificationOpen); await markNotificationsRead([button.dataset.notificationOpen]); closeModal(); const job=state.jobs.find(entry=>entry.id===button.dataset.jobId); if(job){state.activeTab='jobs';state.jobViewMode='detail';state.selectedJobId=job.id;state.searchQuery=button.dataset.taskName||'';state.statusFilter='All';state.categoryFilter='All';render();} else showToast('The related job is no longer available.', 'info'); });
+      document.querySelectorAll('[data-notification-open]').forEach(button => button.onclick = async () => { await markNotificationsRead([button.dataset.notificationOpen]); closeModal(); const job=state.jobs.find(entry=>entry.id===button.dataset.jobId); if(job){state.activeTab='jobs';state.jobViewMode='detail';state.selectedJobId=job.id;state.searchQuery=button.dataset.taskName||'';state.statusFilter='All';state.categoryFilter='All';state.taskAssigneeFilter='All';render();} else showToast('The related job is no longer available.', 'info'); });
       document.querySelectorAll('[data-notification-shift]').forEach(button => button.onclick = async () => {
         await markNotificationsRead([button.dataset.notificationShift]);
         closeModal();
@@ -2268,7 +2339,6 @@
         checkShiftReminders();
         if (!shiftReminderModalOpen) showToast('Your current attendance does not need another reminder.', 'info');
       });
-      if (window.lucide) lucide.createIcons();
     }
     function openGlobalSearch() {
       openModal(`<section class="w-full max-w-2xl max-h-[86vh] overflow-hidden bg-white rounded-2xl shadow-2xl border border-slate-200"><header class="p-4 border-b"><div class="flex items-center justify-between"><h3 class="font-bold text-slate-900">Search FiberOps</h3><button type="button" id="global-search-close" class="text-xl text-slate-400" aria-label="Close">×</button></div><input id="global-search-input" autofocus autocomplete="off" placeholder="Search project number, task, city or guideline…" class="mt-3 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm" /></header><div id="global-search-results" class="max-h-[65vh] overflow-y-auto p-3"><p class="text-xs text-slate-500 p-3">Start typing to search your workspace.</p></div><p class="px-4 py-2 border-t text-[10px] text-slate-400">Tip: press Ctrl+K to open search and Esc to close</p></section>`);
@@ -2411,7 +2481,6 @@
       };
       document.getElementById('assignment-got-it').onclick = () => acknowledge(false);
       document.getElementById('assignment-open-todo').onclick = () => acknowledge(true);
-      if (window.lucide) lucide.createIcons();
     }
 
     function getMyTodoTasks() {
@@ -2557,7 +2626,7 @@
             <p class="text-[11px] text-slate-400 mt-4">No sample passwords or quick-login accounts are installed.</p>
           </div>
         </div>`;
-      if (window.lucide) lucide.createIcons();
+      if (window.lucide) lucide.createIcons({ nodes: [app] });
       document.getElementById('first-admin-form').onsubmit = async e => {
         e.preventDefault();
         const fd = new FormData(e.target);
@@ -3761,7 +3830,7 @@
           </div>
         </div>
       `;
-      if (window.lucide) lucide.createIcons();
+      if (window.lucide) lucide.createIcons({ nodes: [app] });
       document.getElementById('cancel-set-pw-btn').onclick = async () => {
         try { await apiRequest('/api/auth/logout', { method: 'POST' }); } catch (_) {}
         currentSessionUser = null;
@@ -3799,8 +3868,9 @@
     function getTheme() { return localStorage.getItem('fiberops-theme') === 'dark' ? 'dark' : 'light'; }
     function updateChartTheme(selected) {
       if (!window.Chart) return;
-      const textColor = selected === 'dark' ? '#b7c6da' : '#64748b';
-      const gridColor = selected === 'dark' ? 'rgba(148,163,184,.16)' : 'rgba(100,116,139,.12)';
+      const isDark = selected === 'dark';
+      const textColor = isDark ? '#b7c6da' : '#64748b';
+      const gridColor = isDark ? 'rgba(148,163,184,.16)' : 'rgba(100,116,139,.12)';
       Chart.defaults.color = textColor;
       for (const chart of chartInstances || []) {
         if (chart.options && chart.options.scales) {
@@ -3813,6 +3883,14 @@
         }
         if (chart.options && chart.options.plugins && chart.options.plugins.legend) {
           chart.options.plugins.legend.labels = { ...(chart.options.plugins.legend.labels || {}), color: textColor };
+        }
+        if (chart.options && chart.options.plugins && chart.options.plugins.tooltip) {
+          chart.options.plugins.tooltip = {
+            ...chart.options.plugins.tooltip,
+            backgroundColor: isDark ? '#09111f' : '#0f172a',
+            borderColor: isDark ? '#334155' : 'rgba(15,23,42,.08)',
+            borderWidth: 1
+          };
         }
         chart.update('none');
       }
@@ -3972,6 +4050,7 @@
       if (!container) return;
       const normalized = String(query || '').trim().toLocaleLowerCase();
       const allRows = Array.from(container.querySelectorAll('[data-task-row]'));
+      const today = isoDaysOffset(0);
       let visibleTotal = 0;
       allRows.forEach(row => {
         const haystack = String(row.dataset.taskSearch || '').toLocaleLowerCase();
@@ -3981,7 +4060,6 @@
         const matchesAssignee = state.taskAssigneeFilter === 'All' || row.dataset.taskAssigneeValue === state.taskAssigneeFilter;
         const matchesPriority = state.taskPriorityFilter === 'All' || row.dataset.taskPriorityValue === state.taskPriorityFilter;
         const due = row.dataset.taskDueValue || '';
-        const today = isoDaysOffset(0);
         const matchesDue = state.taskDueFilter === 'All' || (state.taskDueFilter === 'No deadline' ? !due : state.taskDueFilter === 'Overdue' ? Boolean(due && due < today && row.dataset.taskStatusValue !== 'Completed') : state.taskDueFilter === 'Today' ? due === today : state.taskDueFilter === 'Upcoming' ? Boolean(due && due > today) : true);
         const visible = matchesSearch && matchesCategory && matchesStatus && matchesAssignee && matchesPriority && matchesDue;
         row.classList.toggle('hidden', !visible);
@@ -3994,6 +4072,12 @@
         const completed = visibleRows.filter(row => row.dataset.taskStatusValue === 'Completed').length;
         const count = card.querySelector('[data-task-category-count]');
         if (count) count.textContent = `${completed}/${visibleRows.length} Done`;
+        const body = card.querySelector('[data-task-category-body]');
+        if (body) {
+          const catKey = `${state.selectedJobId || ''}:${card.dataset.taskCategoryCard || ''}`;
+          const isCollapsed = Boolean(state.collapsedTaskCategories && state.collapsedTaskCategories[catKey]);
+          body.classList.toggle('hidden', !normalized && isCollapsed);
+        }
       });
       const empty = document.getElementById('task-search-empty-state');
       if (empty) empty.classList.toggle('hidden', visibleTotal > 0);
@@ -4012,27 +4096,49 @@
 
     // Returns a list only when the snapshot changes task fields and nothing else
     // structural. Other workspace changes deliberately fall back to full render.
+    const stableViewCompareCache = new WeakMap();
     function stableViewCompare(value) {
       if (Array.isArray(value)) return value.map(stableViewCompare);
       if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableViewCompare(value[key])]));
       return value;
     }
+    function stableViewString(value) {
+      if (value && typeof value === 'object') {
+        const cached = stableViewCompareCache.get(value);
+        if (cached !== undefined) return cached;
+        const encoded = JSON.stringify(stableViewCompare(value));
+        stableViewCompareCache.set(value, encoded);
+        return encoded;
+      }
+      return JSON.stringify(value);
+    }
+    function jobScalarPropsEqual(a, b) {
+      if (Object.is(a, b)) return true;
+      if (!a || !b) return false;
+      const keysA = Object.keys(a);
+      const keysB = Object.keys(b);
+      if (keysA.length !== keysB.length) return false;
+      for (let i = 0; i < keysA.length; i++) {
+        const key = keysA[i];
+        if (key === 'tasks') continue;
+        if (!Object.prototype.hasOwnProperty.call(b, key) || !fastDeepEqual(a[key], b[key])) return false;
+      }
+      return true;
+    }
 
     function collectTaskOnlyChanges(previous, next) {
       if (!previous || !next || !Array.isArray(previous.jobs) || !Array.isArray(next.jobs)) return null;
-      const stable = value => JSON.stringify(stableViewCompare(value));
-      if (stable(previous.users || []) !== stable(next.users || [])) return null;
-      if (stable(previous.attendanceLogs || []) !== stable(next.attendanceLogs || [])) return null;
+      if (!fastDeepEqual(previous.users || [], next.users || [])) return null;
+      if (!fastDeepEqual(previous.attendanceLogs || [], next.attendanceLogs || [])) return null;
       // Task operations may append activity entries, but must never rewrite or remove old entries.
+      const stable = stableViewString;
       const oldLogs = previous.activityLogs || [], newLogs = next.activityLogs || [];
       if (newLogs.length < oldLogs.length || oldLogs.some((log, index) => stable(log) !== stable(newLogs[index]))) return null;
       const oldJobs = new Map((previous.jobs || []).map(job => [job.id, job]));
       if (oldJobs.size !== (next.jobs || []).length) return null;
       for (const job of next.jobs || []) {
         const oldJob = oldJobs.get(job.id);
-        if (!oldJob) return null;
-        const stripTasks = value => { const copy = { ...value }; delete copy.tasks; return copy; };
-        if (stable(stripTasks(oldJob)) !== stable(stripTasks(job))) return null;
+        if (!oldJob || !jobScalarPropsEqual(oldJob, job)) return null;
       }
       const before = getTaskRecordMap(previous), after = getTaskRecordMap(next);
       if (before.size !== after.size) return null;
@@ -4085,7 +4191,7 @@
       if (titleLineForAssignee && task.assignedTo) titleLineForAssignee.insertAdjacentHTML('afterbegin', taskAssigneeMarkup(task, 'w-8 h-8'));
       const assignmentLabel = row.querySelector('[data-task-assignment-label]');
       if (assignmentLabel) {
-        const assignedName = state.users.find(employee => employee.id === task.assignedTo)?.name;
+        const assignedName = getUserById(task.assignedTo)?.name;
         assignmentLabel.textContent = task.assignedTo ? `Assigned to ${assignedName || 'Unavailable employee'}` : 'Unassigned · the first user to update the status will automatically own this task';
         assignmentLabel.className = `text-[11px] ${task.assignedTo ? 'text-blue-700' : 'text-slate-400'} mt-0.5`;
       }
@@ -4126,7 +4232,7 @@
           controls.appendChild(revert);
         } else if ((!task.locked || !canManage) && revert) revert.remove();
       }
-      if (window.lucide) lucide.createIcons();
+      if (window.lucide) lucide.createIcons({ nodes: [row] });
       applyTaskSearchFilter(state.searchQuery);
       updateSelectedJobSummary(job);
     }
@@ -4263,10 +4369,11 @@
       else if (state.activeTab === 'activity') refreshActivityLogRows();
     }
 
-    function refreshActivityLogRows() {
-      const body = document.getElementById('activity-log-tbody');
-      if (!body) return;
-      body.innerHTML = state.activityLogs.map(a => `
+    const DEFAULT_ACTIVITY_LOG_WINDOW = 150;
+    let activityLogVisibleLimit = DEFAULT_ACTIVITY_LOG_WINDOW;
+
+    function activityLogRowsMarkup(logs) {
+      return logs.slice(0, activityLogVisibleLimit).map(a => `
         <tr class="hover:bg-slate-50">
           <td class="px-4 py-2.5 whitespace-nowrap text-slate-500">${formatDT(a.timestamp)}</td>
           <td class="px-4 py-2.5 font-semibold text-slate-800">${esc(a.userName)} <span class="text-[10px] text-slate-400">(${esc(a.userRole)})</span></td>
@@ -4274,6 +4381,38 @@
           <td class="px-4 py-2.5">${esc(a.taskName)}</td><td class="px-4 py-2.5">${esc(a.oldStatus)} → <strong>${esc(a.newStatus)}</strong></td>
           <td class="px-4 py-2.5 max-w-xs truncate">${a.filePath ? `<span class="font-mono text-[11px] text-blue-700 block truncate">${esc(a.filePath)}</span>` : ''}${a.note ? `<span class="text-amber-800 block truncate">${esc(a.note)}</span>` : ''}</td>
         </tr>`).join('');
+    }
+
+    function activityLogFooterMarkup(total) {
+      const shown = Math.min(total, activityLogVisibleLimit);
+      const remaining = Math.max(0, total - shown);
+      return `
+        <span class="text-xs text-slate-500 tabular-nums">Showing <strong>${shown.toLocaleString()}</strong> of <strong>${total.toLocaleString()}</strong> events</span>
+        ${remaining > 0 ? `<div class="flex items-center gap-2"><button type="button" data-activity-more class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold">Show ${Math.min(250, remaining)} more</button><button type="button" data-activity-all class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Show all (${total.toLocaleString()})</button></div>` : ''}
+      `;
+    }
+
+    function bindActivityFooterActions() {
+      document.querySelector('[data-activity-more]')?.addEventListener('click', () => {
+        activityLogVisibleLimit += 250;
+        refreshActivityLogRows();
+      });
+      document.querySelector('[data-activity-all]')?.addEventListener('click', () => {
+        activityLogVisibleLimit = (state.activityLogs || []).length + 1000;
+        refreshActivityLogRows();
+      });
+    }
+
+    function refreshActivityLogRows() {
+      const body = document.getElementById('activity-log-tbody');
+      if (!body) return;
+      const logs = state.activityLogs || [];
+      body.innerHTML = activityLogRowsMarkup(logs);
+      const footer = document.getElementById('activity-log-footer');
+      if (footer) {
+        footer.innerHTML = activityLogFooterMarkup(logs.length);
+        bindActivityFooterActions();
+      }
     }
 
     function refreshAfterTaskMutation(jobId, taskId) {
@@ -4469,7 +4608,7 @@
               <div class="fiber-brand-mark"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" /></div>
               <div class="min-w-0">
                 <div class="flex items-center gap-2"><h1 class="fiber-brand-title truncate">FiberOps</h1><span class="fiber-brand-version">WORKSPACE</span></div>
-                <p class="fiber-brand-status"><span id="sync-status-dot" class="fiber-sync-dot ${connectionState === 'connected' ? 'is-connected' : 'is-pending'}"></span><span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : 'Reconnecting…'}</span><span class="fiber-brand-separator">·</span><span id="header-job-count">${state.jobs.length} jobs</span></p>
+                <p class="fiber-brand-status"><span id="sync-status-dot" class="fiber-sync-dot ${savesPending > 0 ? 'is-pending' : connectionState === 'connected' ? 'is-connected' : connectionState === 'degraded' ? 'is-degraded' : 'is-pending'}"></span><span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : connectionState === 'degraded' ? 'Sync issue' : 'Reconnecting…'}</span><span class="fiber-brand-separator">·</span><span id="header-job-count">${state.jobs.length} jobs</span></p>
               </div>
             </div>
 
@@ -4535,7 +4674,7 @@
 
       applyTheme(getTheme(), false);
       applyTableDensity(getTableDensity());
-      if (window.lucide) lucide.createIcons();
+      if (window.lucide) lucide.createIcons({ nodes: [app] });
       bindEvents();
       const mountedMain = document.getElementById('fiber-main-content');
       if (mountedMain && state.activeTab !== 'dashboard') {
@@ -5054,8 +5193,37 @@ function openGuidelineForm(id = null) {
       if (!job || !task) return;
       const manager = ['Admin','Moderator'].includes(user?.role);
       if (!manager && (task.assignedTo !== user?.id || task.locked || task.archivedAt)) return showToast('Only the assigned employee or a manager can add a task note.', 'error');
-      openModal(`<section class="w-full max-w-xl bg-white rounded-2xl shadow-2xl p-5"><h3 class="text-lg font-bold text-slate-900">${task.note ? 'Update' : 'Add'} Task Note</h3><p class="text-xs text-slate-500 mt-1">${esc(job.projectNumber)} · ${esc(task.name)}</p><form id="task-note-form" class="space-y-3 mt-4"><textarea name="note" maxlength="4000" rows="5" class="w-full rounded-lg border border-slate-300 p-3 text-sm" placeholder="Add an update. Use @Employee Name or @EmployeeID to notify a colleague.">${esc(task.note || '')}</textarea><p class="text-[11px] text-slate-500">Mention colleagues using @ followed by their name or Employee ID.</p><div class="flex justify-end gap-2"><button type="button" id="task-note-cancel" class="px-4 py-2 border rounded-lg text-sm">Cancel</button><button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold">Save Note</button></div></form></section>`);
+      const teammates = usersSortedByName((state.users || []).filter(emp => emp.enabled !== false && emp.id !== user.id));
+      openModal(`<section class="w-full max-w-xl bg-white rounded-2xl shadow-2xl p-5"><div class="flex items-start justify-between gap-3"><div><h3 class="text-lg font-bold text-slate-900">${task.note ? 'Update' : 'Add'} Task Note</h3><p class="text-xs text-slate-500 mt-1">${esc(job.projectNumber)} · ${esc(task.name)}</p></div><button type="button" id="task-note-close" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-xl text-slate-400 flex items-center justify-center" aria-label="Close">×</button></div><form id="task-note-form" class="space-y-3 mt-4"><textarea id="task-note-textarea" name="note" maxlength="4000" rows="5" class="w-full rounded-lg border border-slate-300 p-3 text-sm" placeholder="Add an update. Click a teammate below or type @Employee Name / @EmployeeID to notify them.">${esc(task.note || '')}</textarea>${teammates.length ? `<div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2"><div class="flex items-center justify-between gap-2"><span class="text-[11px] font-semibold text-slate-600">Quick @mention teammate</span>${teammates.length > 6 ? `<input type="search" id="mention-picker-filter" placeholder="Filter teammates…" class="px-2.5 py-1 rounded-md border border-slate-200 bg-white text-[11px] w-40">` : ''}</div><div id="mention-picker-list" class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto custom-scroll">${teammates.map(emp => `<button type="button" data-insert-mention="${esc(emp.name)}" data-mention-search="${esc(`${emp.name} ${emp.employeeId || ''}`.toLowerCase())}" class="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:border-blue-300 hover:text-blue-700 text-[11px] font-semibold whitespace-nowrap shrink-0">@${esc(emp.name)}</button>`).join('')}</div></div>` : ''}<p class="text-[11px] text-slate-500">Mentioned teammates automatically receive a notification when you save.</p><div class="flex justify-end gap-2"><button type="button" id="task-note-cancel" class="px-4 py-2 border rounded-lg text-sm">Cancel</button><button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold">Save Note</button></div></form></section>`);
+      document.getElementById('task-note-close').onclick = closeModal;
       document.getElementById('task-note-cancel').onclick = closeModal;
+      const textarea = document.getElementById('task-note-textarea');
+      const mentionFilter = document.getElementById('mention-picker-filter');
+      if (mentionFilter) {
+        mentionFilter.oninput = () => {
+          const q = mentionFilter.value.trim().toLowerCase();
+          document.querySelectorAll('#mention-picker-list [data-insert-mention]').forEach(btn => {
+            btn.classList.toggle('hidden', Boolean(q && !String(btn.dataset.mentionSearch || '').includes(q)));
+          });
+        };
+      }
+      document.querySelectorAll('#mention-picker-list [data-insert-mention]').forEach(btn => {
+        btn.onclick = () => {
+          if (!textarea) return;
+          const handle = `@${btn.dataset.insertMention}`;
+          const start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : textarea.value.length;
+          const end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : start;
+          const before = textarea.value.slice(0, start);
+          const after = textarea.value.slice(end);
+          const prefix = before && !/\s$/.test(before) ? ' ' : '';
+          const suffix = after && !/^\s/.test(after) ? ' ' : ' ';
+          const insertion = `${prefix}${handle}${suffix}`;
+          textarea.value = before + insertion + after;
+          const nextCursor = before.length + insertion.length;
+          textarea.focus();
+          if (typeof textarea.setSelectionRange === 'function') textarea.setSelectionRange(nextCursor, nextCursor);
+        };
+      });
       document.getElementById('task-note-form').onsubmit = async event => {
         event.preventDefault(); const value = String(new FormData(event.currentTarget).get('note') || '').trim();
         if (value.length > 4000) return showToast('Task note cannot exceed 4,000 characters.', 'error');
@@ -5218,18 +5386,20 @@ function openGuidelineForm(id = null) {
         const q = (state.jobSearchQuery || '').trim().toLowerCase();
         const stFilter = state.jobStatusFilter || 'All';
         const showArchived = Boolean(state.showArchivedJobs);
+        const filterToday = isoDaysOffset(0);
         const filteredJobs = state.jobs.filter(j => {
           const matchArchive = Boolean(j.archivedAt) === showArchived;
           const matchSt = stFilter === 'All' || j.status === stFilter;
           const matchQ = !q || [j.projectNumber,j.cityName,j.state,j.hubId,j.clliCode].some(value=>String(value||'').toLowerCase().includes(q));
-          const tasks = j.tasks || []; const today = isoDaysOffset(0); const due = j.dueDate || '';
+          const tasks = j.tasks || []; const due = j.dueDate || '';
           const matchAssignee = state.jobAssigneeFilter === 'All' || tasks.some(task=>task.assignedTo===state.jobAssigneeFilter);
           const matchPriority = state.jobPriorityFilter === 'All' || (j.priority || 'Normal') === state.jobPriorityFilter;
           const matchCategory = state.jobTaskCategoryFilter === 'All' || tasks.some(task=>task.category===state.jobTaskCategoryFilter);
-          const matchDue = state.jobDueFilter === 'All' || (state.jobDueFilter === 'No deadline' ? !due : state.jobDueFilter === 'Overdue' ? Boolean(due && due < today && j.status !== 'Delivered') : state.jobDueFilter === 'Today' ? due === today : state.jobDueFilter === 'Upcoming' ? Boolean(due && due > today) : true);
+          const matchDue = state.jobDueFilter === 'All' || (state.jobDueFilter === 'No deadline' ? !due : state.jobDueFilter === 'Overdue' ? Boolean(due && due < filterToday && j.status !== 'Delivered') : state.jobDueFilter === 'Today' ? due === filterToday : state.jobDueFilter === 'Upcoming' ? Boolean(due && due > filterToday) : true);
           return matchArchive && matchSt && matchQ && matchAssignee && matchPriority && matchCategory && matchDue;
         });
 
+        const activeBlockersCount = getActiveJobBlockers().length;
         return `
           <div class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -5238,13 +5408,17 @@ function openGuidelineForm(id = null) {
                 <p class="text-xs text-slate-500">${showArchived ? 'Archived jobs are retained for historical reference.' : 'View active jobs, progress and project tasks.'}</p>
               </div>
               <div class="flex items-center gap-2 flex-wrap justify-end">
+                <button type="button" id="open-qc-doubt-queue" class="inline-flex items-center gap-1.5 px-3 py-2 border rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${activeBlockersCount > 0 ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}">
+                  <i data-lucide="shield-alert" class="w-3.5 h-3.5"></i>
+                  <span>QC &amp; Doubts <span class="tabular-nums">(${activeBlockersCount})</span></span>
+                </button>
                 <div class="fiber-job-view-toggle inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Jobs display mode">
                   <button type="button" data-job-list-layout="list" aria-pressed="${listDisplayMode === 'list'}" class="fiber-job-view-button ${listDisplayMode === 'list' ? 'is-active' : ''}"><i data-lucide="list" class="w-3.5 h-3.5"></i><span>List</span></button>
                   <button type="button" data-job-list-layout="card" aria-pressed="${listDisplayMode === 'card'}" class="fiber-job-view-button ${listDisplayMode === 'card' ? 'is-active' : ''}"><i data-lucide="layout-grid" class="w-3.5 h-3.5"></i><span>Cards</span></button>
                 </div>
-                <button id="toggle-archived-jobs" class="px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold">${showArchived ? 'View Active Jobs' : 'View Archived'}</button>
+                <button id="toggle-archived-jobs" class="px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0">${showArchived ? 'View Active Jobs' : 'View Archived'}</button>
               ${canCreateJob && !showArchived ? `
-                <button type="button" id="new-job-btn" class="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs">
+                <button type="button" id="new-job-btn" class="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs whitespace-nowrap shrink-0">
                   <i data-lucide="plus" class="w-4 h-4"></i> New Job
                 </button>
               ` : ''}
@@ -5333,13 +5507,14 @@ function openGuidelineForm(id = null) {
 
       // Keep all tasks matching the dropdown filters mounted. The text search
       // filters existing rows in-place, so typing never replaces the input node.
+      const taskFilterToday = isoDaysOffset(0);
       const filteredTasks = selectedJob.tasks.filter(t => {
         const matchCat = state.categoryFilter === 'All' || t.category === state.categoryFilter;
         const matchStatus = state.statusFilter === 'All' || t.status === state.statusFilter;
         const matchAssignee = state.taskAssigneeFilter === 'All' || t.assignedTo === state.taskAssigneeFilter;
         const matchPriority = state.taskPriorityFilter === 'All' || (t.priority || 'Normal') === state.taskPriorityFilter;
-        const due = t.dueDate || ''; const today = isoDaysOffset(0);
-        const matchDue = state.taskDueFilter === 'All' || (state.taskDueFilter === 'No deadline' ? !due : state.taskDueFilter === 'Overdue' ? Boolean(due && due < today && t.status !== 'Completed') : state.taskDueFilter === 'Today' ? due === today : state.taskDueFilter === 'Upcoming' ? Boolean(due && due > today) : true);
+        const due = t.dueDate || '';
+        const matchDue = state.taskDueFilter === 'All' || (state.taskDueFilter === 'No deadline' ? !due : state.taskDueFilter === 'Overdue' ? Boolean(due && due < taskFilterToday && t.status !== 'Completed') : state.taskDueFilter === 'Today' ? due === taskFilterToday : state.taskDueFilter === 'Upcoming' ? Boolean(due && due > taskFilterToday) : true);
         const matchArchive = Boolean(t.archivedAt) === Boolean(state.showArchivedTasks);
         return matchCat && matchStatus && matchAssignee && matchPriority && matchDue && matchArchive;
       });
@@ -5441,8 +5616,28 @@ function openGuidelineForm(id = null) {
             <select id="task-assignee-filter" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="All">All Employees</option>${usersSortedByName(state.users).map(user => `<option value="${esc(user.id)}" ${state.taskAssigneeFilter === user.id ? 'selected' : ''}>${esc(user.name)}</option>`).join('')}</select>
             <select id="task-priority-filter" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="All">All Priorities</option>${['Critical','High','Medium','Low','Normal'].map(value => `<option value="${value}" ${state.taskPriorityFilter === value ? 'selected' : ''}>${value}</option>`).join('')}</select>
             <select id="task-due-filter" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white"><option value="All">All Due Dates</option>${['Overdue','Today','Upcoming','No deadline'].map(value => `<option value="${value}" ${state.taskDueFilter === value ? 'selected' : ''}>${value}</option>`).join('')}</select>
-            <span id="task-search-result-count" class="fiber-task-result-count hidden" aria-live="polite"></span>
-            <button type="button" id="toggle-archived-tasks" class="px-3 py-2 border border-slate-200 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50">${state.showArchivedTasks ? 'View Active Tasks' : 'View Archived Tasks'}</button>
+            <div class="col-span-full flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div class="flex flex-wrap items-center gap-2">
+                ${(() => {
+                  const myTaskCount = (selectedJob.tasks || []).filter(t => t.assignedTo === u.id && Boolean(t.archivedAt) === Boolean(state.showArchivedTasks)).length;
+                  const myActive = state.taskAssigneeFilter === u.id;
+                  const categoryEntries = Object.keys(grouped);
+                  const allCollapsed = categoryEntries.length > 0 && categoryEntries.every(cat => Boolean(state.collapsedTaskCategories && state.collapsedTaskCategories[`${selectedJob.id}:${cat}`]));
+                  return `
+                    <button type="button" id="toggle-my-tasks-only" aria-pressed="${myActive ? 'true' : 'false'}" class="inline-flex items-center gap-1.5 px-3 py-1.5 border rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${myActive ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">
+                      <i data-lucide="user-check" class="w-3.5 h-3.5"></i>
+                      <span>My Tasks <span class="tabular-nums">(${myTaskCount})</span></span>
+                    </button>
+                    <button type="button" id="toggle-all-task-categories" data-all-collapsed="${allCollapsed ? 'true' : 'false'}" class="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-semibold bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0">
+                      <i data-lucide="${allCollapsed ? 'chevrons-up-down' : 'chevrons-down-up'}" class="w-3.5 h-3.5"></i>
+                      <span>${allCollapsed ? 'Expand All Categories' : 'Collapse All Categories'}</span>
+                    </button>
+                  `;
+                })()}
+                <button type="button" id="toggle-archived-tasks" class="px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 whitespace-nowrap shrink-0">${state.showArchivedTasks ? 'View Active Tasks' : 'View Archived Tasks'}</button>
+              </div>
+              <span id="task-search-result-count" class="fiber-task-result-count hidden text-xs font-medium text-slate-500" aria-live="polite"></span>
+            </div>
           </div>
           <div id="bulk-task-toolbar" class="fiber-bulk-toolbar hidden rounded-xl border border-blue-200 bg-blue-50/80 p-3 flex flex-wrap items-center justify-between gap-3" aria-live="polite">
             <div class="flex items-center gap-3 flex-wrap"><label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700"><input id="bulk-select-visible" type="checkbox" class="rounded border-slate-300"> Select visible</label><span id="bulk-selection-count" class="text-xs font-bold text-blue-700">0 selected</span></div>
@@ -5450,27 +5645,33 @@ function openGuidelineForm(id = null) {
           </div>
 
           <div id="task-groups-container" class="space-y-3">
-            ${Object.entries(grouped).map(([cat, tasks]) => `
-              <div data-task-category-card class="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-                <div class="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-3">
-                  <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 min-w-0 break-words">${esc(cat)}</h3>
-                  <span data-task-category-count class="text-xs text-slate-500 font-medium whitespace-nowrap">${tasks.filter(t => t.status === 'Completed').length}/${tasks.length} Done</span>
-                </div>
-                <div class="divide-y divide-slate-100">
+            ${Object.entries(grouped).map(([cat, tasks]) => {
+              const catKey = `${selectedJob.id}:${cat}`;
+              const isCollapsed = !String(state.searchQuery || '').trim() && Boolean(state.collapsedTaskCategories && state.collapsedTaskCategories[catKey]);
+              return `
+              <div data-task-category-card="${esc(cat)}" class="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+                <button type="button" data-toggle-task-category="${esc(cat)}" aria-expanded="${isCollapsed ? 'false' : 'true'}" class="w-full text-left bg-slate-50 hover:bg-slate-100 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-3 transition-colors">
+                  <span class="inline-flex items-center gap-2 min-w-0">
+                    <i data-lucide="${isCollapsed ? 'chevron-right' : 'chevron-down'}" class="w-4 h-4 text-slate-400 shrink-0"></i>
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 min-w-0 break-words">${esc(cat)}</h3>
+                  </span>
+                  <span data-task-category-count class="text-xs text-slate-500 font-medium whitespace-nowrap tabular-nums">${tasks.filter(t => t.status === 'Completed').length}/${tasks.length} Done</span>
+                </button>
+                <div data-task-category-body="${esc(cat)}" class="divide-y divide-slate-100 ${isCollapsed ? 'hidden' : ''}">
                   ${tasks.map(t => `
-                    <div data-task-row="${esc(t.id)}" data-task-status-value="${esc(t.status)}" data-task-category-value="${esc(t.category)}" data-task-assignee-value="${esc(t.assignedTo || '')}" data-task-priority-value="${esc(t.priority || 'Normal')}" data-task-due-value="${esc(t.dueDate || '')}" data-task-search="${esc([t.name, t.subgroup, t.category, t.status, t.filePath, t.note, t.priority || 'Normal', t.dueDate || '', (state.users.find(user => user.id === t.assignedTo) || {}).name || ''].filter(Boolean).join(' ').toLowerCase())}" class="fiber-task-row p-3 hover:bg-slate-50/70 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 transition-colors">
+                    <div data-task-row="${esc(t.id)}" data-task-status-value="${esc(t.status)}" data-task-category-value="${esc(t.category)}" data-task-assignee-value="${esc(t.assignedTo || '')}" data-task-priority-value="${esc(t.priority || 'Normal')}" data-task-due-value="${esc(t.dueDate || '')}" data-task-search="${esc([t.name, t.subgroup, t.category, t.status, t.filePath, t.note, t.priority || 'Normal', t.dueDate || '', getUserById(t.assignedTo)?.name || ''].filter(Boolean).join(' ').toLowerCase())}" class="fiber-task-row p-3 hover:bg-slate-50/70 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 transition-colors">
                       <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-2 flex-wrap">
                           <input type="checkbox" data-select-bulk-task="${esc(t.id)}" aria-label="Select ${esc(t.name)}" ${state.selectedTaskIds.includes(t.id) ? 'checked' : ''} ${!canRevert && (Boolean(t.archivedAt) || t.locked || (t.assignedTo && t.assignedTo !== u.id)) ? 'disabled title="Archived/completed tasks or another employee’s tasks cannot be bulk-updated"' : ''} class="rounded border-slate-300 text-blue-600 focus:ring-blue-500">
                           ${taskAssigneeMarkup(t, 'w-8 h-8')}
                           <span class="text-sm font-semibold text-slate-800">${esc(t.name)}</span>
                           <span class="text-[11px] text-slate-400">${esc(t.subgroup)}</span>
-                          <span class="fiber-priority-chip fiber-priority-${String(t.priority || 'Normal').toLowerCase()} text-[10px] px-2 py-0.5 rounded-full font-bold">${esc(t.priority || 'Normal')}</span>${t.dueDate ? `<span class="text-[10px] px-2 py-0.5 rounded-full ${t.dueDate < isoDaysOffset(0) && t.status !== 'Completed' ? 'bg-rose-100 text-rose-700' : t.dueDate === isoDaysOffset(0) ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}">Due ${esc(t.dueDate)}</span>` : ''}${(t.dependsOn || []).length ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-violet-50 text-violet-700">${t.dependsOn.length} prerequisite(s)</span>` : ''}
+                          <span class="fiber-priority-chip fiber-priority-${String(t.priority || 'Normal').toLowerCase()} text-[10px] px-2 py-0.5 rounded-full font-bold">${esc(t.priority || 'Normal')}</span>${t.dueDate ? `<span class="text-[10px] px-2 py-0.5 rounded-full ${t.dueDate < taskFilterToday && t.status !== 'Completed' ? 'bg-rose-100 text-rose-700' : t.dueDate === taskFilterToday ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}">Due ${esc(t.dueDate)}</span>` : ''}${(t.dependsOn || []).length ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-violet-50 text-violet-700">${t.dependsOn.length} prerequisite(s)</span>` : ''}
                           ${t.archivedAt ? `<span class="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">Archived</span>` : ''}
                           ${t.locked ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"><i data-lucide="lock" class="w-3 h-3"></i>Locked</span>` : ''}
                         </div>
                         <div data-task-note-display="${esc(t.id)}">${t.note ? `<div class="flex flex-wrap items-start gap-2 mt-1"><p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 inline-block whitespace-pre-wrap"><strong>Note:</strong> ${esc(t.note)}</p>${(canRevert || (t.assignedTo === u.id && !t.locked)) ? `<button type="button" data-clear-task-note="${esc(t.id)}" data-job-id="${esc(selectedJob.id)}" class="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 hover:text-rose-800 border border-rose-200 bg-rose-50 hover:bg-rose-100 rounded px-2 py-1" title="Clear current note; history is retained"><i data-lucide="eraser" class="w-3 h-3"></i>Clear Note</button>` : ''}</div>` : ''}</div>
-                        <p data-task-assignment-label="${esc(t.id)}" class="text-[11px] ${t.assignedTo ? 'text-blue-700' : 'text-slate-400'} mt-0.5">${t.assignedTo ? `Assigned to ${esc((state.users.find(employee => employee.id === t.assignedTo) || {}).name || 'Unavailable employee')}` : 'Unassigned · the first user to update the status will automatically own this task'}</p>
+                        <p data-task-assignment-label="${esc(t.id)}" class="text-[11px] ${t.assignedTo ? 'text-blue-700' : 'text-slate-400'} mt-0.5">${t.assignedTo ? `Assigned to ${esc(getUserById(t.assignedTo)?.name || 'Unavailable employee')}` : 'Unassigned · the first user to update the status will automatically own this task'}</p>
                         <p data-task-updated-label="${esc(t.id)}" class="text-[11px] text-slate-400 mt-0.5">${t.updatedBy ? `Last updated by ${esc(t.updatedBy)} • ${formatDT(t.updatedAt)}` : ''}</p>
                       </div>
 
@@ -5495,11 +5696,62 @@ function openGuidelineForm(id = null) {
                   `).join('')}
                 </div>
               </div>
-            `).join('')}
+            `; }).join('')}
             <div id="task-search-empty-state" class="fiber-empty-state hidden text-xs" role="status">No tasks match your search and selected filters.</div>
           </div>
         </div>
       `;
+    }
+
+    function getActiveJobBlockers() {
+      const priorityRank = { Critical: 0, High: 1, Medium: 2, Normal: 3, Low: 4 };
+      const blockerStatuses = new Set(['QC Required', 'Have Doubt', 'Need Query Raise']);
+      const list = [];
+      for (const job of state.jobs || []) {
+        if (job.archivedAt) continue;
+        for (const task of job.tasks || []) {
+          if (task.archivedAt || !blockerStatuses.has(task.status)) continue;
+          list.push({ job, task });
+        }
+      }
+      return list.sort((a, b) => {
+        const pa = priorityRank[a.task.priority || 'Normal'] ?? 3;
+        const pb = priorityRank[b.task.priority || 'Normal'] ?? 3;
+        if (pa !== pb) return pa - pb;
+        return String(a.job.projectNumber || '').localeCompare(String(b.job.projectNumber || ''));
+      });
+    }
+
+    let activeBlockerFilter = 'all';
+    function openBlockerQueueModal(filter = activeBlockerFilter) {
+      const validFilters = new Set(['all', 'qc', 'doubt']);
+      activeBlockerFilter = validFilters.has(filter) ? filter : 'all';
+      const all = getActiveJobBlockers();
+      const qcItems = all.filter(item => item.task.status === 'QC Required');
+      const doubtItems = all.filter(item => item.task.status === 'Have Doubt' || item.task.status === 'Need Query Raise');
+      const items = activeBlockerFilter === 'qc' ? qcItems : activeBlockerFilter === 'doubt' ? doubtItems : all;
+      const tabs = [
+        ['all', 'All Blockers & QC', all.length],
+        ['qc', 'QC Required', qcItems.length],
+        ['doubt', 'Doubts & Queries', doubtItems.length]
+      ];
+      openModal(`<section class="w-full max-w-3xl max-h-[88vh] overflow-hidden bg-white rounded-2xl shadow-2xl border border-slate-200" role="dialog" aria-modal="true" aria-label="QC and Doubt Queue"><header class="p-5 pb-3 border-b border-slate-200 space-y-3"><div class="flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-wider font-bold text-amber-700">Cross-job triage</p><h3 class="text-lg font-bold text-slate-900">QC &amp; Doubt Queue</h3><p class="text-xs text-slate-500 mt-1">Tasks awaiting QC review or blocked on doubts across active jobs.</p></div><button type="button" id="blocker-queue-close" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-xl text-slate-400 flex items-center justify-center" aria-label="Close">×</button></div><div class="flex items-center gap-1.5 overflow-x-auto pb-0.5" role="tablist" aria-label="Filter blockers">${tabs.map(([id, label, count]) => `<button type="button" role="tab" aria-selected="${activeBlockerFilter === id ? 'true' : 'false'}" data-blocker-filter="${id}" class="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition border ${activeBlockerFilter === id ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}">${esc(label)} <span class="tabular-nums opacity-80 ml-0.5">(${count})</span></button>`).join('')}</div></header><div class="max-h-[64vh] overflow-y-auto custom-scroll divide-y divide-slate-100">${items.length ? items.map(({ job, task }) => {
+        const owner = getUserById(task.assignedTo);
+        const statusTone = task.status === 'QC Required' ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-amber-50 text-amber-800 border-amber-200';
+        return `<article class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50"><div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><strong class="text-sm text-slate-900">${esc(task.name)}</strong><span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${statusTone}">${esc(task.status)}</span></div><p class="text-xs text-slate-500 mt-1">${esc(job.projectNumber)} · ${esc(job.cityName)}, ${esc(job.state)} · ${owner ? `Assigned to ${esc(owner.name)}` : 'Unassigned'}${task.dueDate || job.dueDate ? ` · Due ${esc(task.dueDate || job.dueDate)}` : ''}</p>${task.note ? `<p class="text-xs text-amber-800 mt-1.5 line-clamp-2">${esc(task.note)}</p>` : ''}</div><button type="button" data-blocker-open-task="${esc(task.id)}" data-job-id="${esc(job.id)}" class="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5">Open Task <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i></button></article>`;
+      }).join('') : `<div class="fiber-empty-state m-4"><p class="text-sm font-semibold text-slate-700">No matching QC or doubt tasks</p><p class="text-xs text-slate-500 mt-1">All active project tasks in this category are clear.</p></div>`}</div></section>`);
+      document.getElementById('blocker-queue-close').onclick = closeModal;
+      document.querySelectorAll('[data-blocker-filter]').forEach(btn => {
+        btn.onclick = () => openBlockerQueueModal(btn.dataset.blockerFilter);
+      });
+      document.querySelectorAll('[data-blocker-open-task]').forEach(btn => {
+        btn.onclick = () => {
+          state.taskAssigneeFilter = 'All';
+          state.taskPriorityFilter = 'All';
+          state.taskDueFilter = 'All';
+          openMonitoringTask(btn.dataset.jobId, btn.dataset.blockerOpenTask);
+        };
+      });
     }
 
 
@@ -5952,7 +6204,7 @@ function openGuidelineForm(id = null) {
         },
         interaction: { mode: 'index', intersect: false },
         scales: { x: { ticks: { color: themeTextColor, maxRotation: 0, autoSkip: true }, grid: { color: themeGridColor } }, y: { ticks: { color: themeTextColor, autoSkip: true }, grid: { color: themeGridColor } } },
-        plugins: { legend: { position: 'bottom', labels: { boxWidth: 9, boxHeight: 9, padding: 16, font: { size: 10, weight: '600' } } }, tooltip: { backgroundColor: '#0f172a', padding: 11, cornerRadius: 9, titleFont: { weight: '700' }, bodyFont: { size: 11 }, animation: { duration: 0 } } }
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 9, boxHeight: 9, padding: 16, font: { size: 10, weight: '600' } } }, tooltip: { backgroundColor: getTheme() === 'dark' ? '#09111f' : '#0f172a', borderColor: getTheme() === 'dark' ? '#334155' : 'rgba(15,23,42,.08)', borderWidth: 1, padding: 11, cornerRadius: 9, titleFont: { weight: '700' }, bodyFont: { size: 11 }, animation: { duration: 0 } } }
       };
       const mount = (id, type, data, options = {}) => {
         const canvas = document.getElementById(id);
@@ -6273,9 +6525,10 @@ function openGuidelineForm(id = null) {
     }
 
     function renderActivityTab() {
+      const logs = state.activityLogs || [];
       return `
         <div class="space-y-4">
-          <div class="flex items-center justify-between">
+          <div class="flex items-center justify-between gap-3 flex-wrap">
             <div>
               <h2 class="text-base font-bold text-slate-900">Real-Time Activity Log</h2>
               <p class="text-xs text-slate-500">Every status update, file path change, revert, and shift punch is recorded with user attribution.</p>
@@ -6285,7 +6538,7 @@ function openGuidelineForm(id = null) {
             </button>
           </div>
           <div class="bg-white rounded-xl border border-slate-200 max-h-[70vh] overflow-auto custom-scroll">
-            <table class="fiber-sticky-table w-full text-left text-xs">
+            <table class="fiber-sticky-table w-full text-left text-xs" data-no-row-anim="true">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
                 <tr>
                   <th class="px-4 py-3">Time</th>
@@ -6298,25 +6551,77 @@ function openGuidelineForm(id = null) {
                 </tr>
               </thead>
               <tbody id="activity-log-tbody" class="divide-y divide-slate-100">
-                ${state.activityLogs.map(a => `
-                  <tr class="hover:bg-slate-50">
-                    <td class="px-4 py-2.5 whitespace-nowrap text-slate-500">${formatDT(a.timestamp)}</td>
-                    <td class="px-4 py-2.5 font-semibold text-slate-800">${esc(a.userName)} <span class="text-[10px] text-slate-400">(${esc(a.userRole)})</span></td>
-                    <td class="px-4 py-2.5">${esc(a.action)}</td>
-                    <td class="px-4 py-2.5 font-semibold">${esc(a.projectNumber)}</td>
-                    <td class="px-4 py-2.5">${esc(a.taskName)}</td>
-                    <td class="px-4 py-2.5">${esc(a.oldStatus)} → <strong>${esc(a.newStatus)}</strong></td>
-                    <td class="px-4 py-2.5 max-w-xs truncate">
-                      ${a.filePath ? `<span class="font-mono text-[11px] text-blue-700 block truncate">${esc(a.filePath)}</span>` : ''}
-                      ${a.note ? `<span class="text-amber-800 block truncate">${esc(a.note)}</span>` : ''}
-                    </td>
-                  </tr>
-                `).join('')}
+                ${activityLogRowsMarkup(logs)}
               </tbody>
             </table>
           </div>
+          <div id="activity-log-footer" class="flex flex-wrap items-center justify-between gap-2 px-1">
+            ${activityLogFooterMarkup(logs.length)}
+          </div>
         </div>
       `;
+    }
+
+    function formatShiftElapsed(startIso) {
+      const startMs = Date.parse(startIso || '');
+      if (!Number.isFinite(startMs)) return 'Active';
+      const totalMinutes = Math.max(0, Math.floor((Date.now() - startMs) / 60000));
+      const hours = Math.floor(totalMinutes / 60);
+      const mins = totalMinutes % 60;
+      return `${hours}h ${String(mins).padStart(2, '0')}m`;
+    }
+
+    function renderShiftPresencePanel(u, canViewAll) {
+      const activeUsers = (state.users || []).filter(user => user.enabled !== false);
+      const shiftRosterCounts = Object.keys(SHIFTS).reduce((acc, key) => ({ ...acc, [key]: 0 }), {});
+      activeUsers.forEach(user => {
+        const key = SHIFTS[user.shift] ? user.shift : 'General';
+        shiftRosterCounts[key] = (shiftRosterCounts[key] || 0) + 1;
+      });
+      if (canViewAll) {
+        const openByUserId = new Map();
+        (state.attendanceLogs || []).forEach(entry => {
+          if (!entry || entry.punchOut || !entry.userId) return;
+          const prev = openByUserId.get(entry.userId);
+          if (!prev || String(entry.punchIn || '') > String(prev.punchIn || '')) openByUserId.set(entry.userId, entry);
+        });
+        const clockedIn = [...openByUserId.values()].sort((a, b) => String(b.punchIn || '').localeCompare(String(a.punchIn || '')));
+        return `
+          <section class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3" aria-label="Live Shift Presence">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-bold text-slate-900">Clocked In Now <span class="tabular-nums text-blue-600">(${clockedIn.length})</span></h3>
+                <p class="text-xs text-slate-500 mt-0.5">Live active shift sessions across the workspace · elapsed time shown in hours and minutes.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600 tabular-nums">
+                ${Object.entries(SHIFTS).map(([key, s]) => {
+                  const onShift = clockedIn.filter(entry => (entry.shift || 'General') === key).length;
+                  return `<span><strong class="text-slate-900">${esc(s.name)}</strong> ${onShift}/${shiftRosterCounts[key] || 0}</span>`;
+                }).join('<span aria-hidden="true" class="text-slate-300">·</span>')}
+              </div>
+            </div>
+            ${clockedIn.length ? `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">${clockedIn.map(entry => {
+              const member = getUserById(entry.userId) || { name: entry.userName, initials: String(entry.userName || 'U').slice(0, 2).toUpperCase() };
+              return `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3 flex items-center gap-3 min-w-0">${avatarMarkup(member, 'w-9 h-9')}<div class="min-w-0 flex-1"><p class="text-xs font-bold text-slate-900 truncate">${esc(member.name || entry.userName)}</p><p class="text-[11px] text-slate-500 truncate">${esc(entry.shift || 'General')} · Since ${esc(formatDT(entry.punchIn).split(',').pop()?.trim() || '')}</p></div><span class="text-xs font-bold text-emerald-700 tabular-nums shrink-0">${esc(formatShiftElapsed(entry.punchIn))}</span></div>`;
+            }).join('')}</div>` : `<div class="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">No employees are currently punched in.</div>`}
+          </section>
+        `;
+      }
+      const myOpenPunch = getOpenPunch(u.id);
+      return `
+        <section class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4" aria-label="Your Shift Presence">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-wider text-blue-600">Current session</p>
+            <h3 class="text-sm font-bold text-slate-900 mt-0.5">${myOpenPunch ? `Clocked In · <span class="tabular-nums text-emerald-700">${esc(formatShiftElapsed(myOpenPunch.punchIn))}</span> elapsed` : 'Not Currently Clocked In'}</h3>
+            <p class="text-xs text-slate-500 mt-0.5">${myOpenPunch ? `Punched in at ${esc(formatDT(myOpenPunch.punchIn))} · ${esc(myOpenPunch.shift || shiftNameOrDefault(u))} shift` : 'Use Punch In when your shift begins. Team shift roster: '}${!myOpenPunch ? Object.entries(SHIFTS).map(([key, s]) => `${esc(s.name)} (${shiftRosterCounts[key] || 0})`).join(' · ') : ''}</p>
+          </div>
+          <button type="button" id="attendance-quick-punch" class="px-4 py-2 rounded-lg text-xs font-semibold text-white whitespace-nowrap shrink-0 ${myOpenPunch ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'}">${myOpenPunch ? 'Punch Out Now' : 'Punch In Now'}</button>
+        </section>
+      `;
+    }
+
+    function shiftNameOrDefault(u) {
+      return (SHIFTS[u?.shift] || SHIFTS.General).name;
     }
 
     function renderAttendanceTab() {
@@ -6338,6 +6643,8 @@ function openGuidelineForm(id = null) {
               </button>
             ` : ''}
           </div>
+
+          ${renderShiftPresencePanel(u, canViewAll)}
 
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             ${Object.values(SHIFTS).map(s => `
@@ -7147,7 +7454,7 @@ function openGuidelineForm(id = null) {
               </div>
 
               <div class="fiber-admin-table-scroll max-h-[68vh] overflow-auto custom-scroll rounded-b-xl">
-                <table class="fiber-admin-user-table fiber-sticky-table w-full text-left text-xs" data-no-column-tools="true">
+                <table class="fiber-admin-user-table fiber-sticky-table w-full text-left text-xs" data-no-column-tools="true" data-no-row-anim="true">
                   <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
                     <tr>
                       <th data-no-sort="true" class="w-10 px-3 py-3 text-center">
@@ -7570,6 +7877,8 @@ function openGuidelineForm(id = null) {
 
       const punchBtn = document.getElementById('punch-btn');
       if (punchBtn) punchBtn.onclick = togglePunch;
+      document.getElementById('attendance-quick-punch')?.addEventListener('click', togglePunch);
+      document.getElementById('open-qc-doubt-queue')?.addEventListener('click', () => openBlockerQueueModal());
 
       document.querySelectorAll('[data-open-job]').forEach(b => {
         const openJob = () => {
@@ -7679,6 +7988,34 @@ function openGuidelineForm(id = null) {
       const assigneeSel = document.getElementById('task-assignee-filter'); if (assigneeSel) assigneeSel.onchange = event => { state.taskAssigneeFilter = event.target.value; render(); };
       const prioritySel = document.getElementById('task-priority-filter'); if (prioritySel) prioritySel.onchange = event => { state.taskPriorityFilter = event.target.value; render(); };
       const dueSel = document.getElementById('task-due-filter'); if (dueSel) dueSel.onchange = event => { state.taskDueFilter = event.target.value; render(); };
+      document.getElementById('toggle-my-tasks-only')?.addEventListener('click', () => {
+        const u = getCurrentUser();
+        if (!u) return;
+        state.taskAssigneeFilter = state.taskAssigneeFilter === u.id ? 'All' : u.id;
+        render();
+      });
+      document.getElementById('toggle-all-task-categories')?.addEventListener('click', event => {
+        const jobId = state.selectedJobId || '';
+        const shouldCollapse = event.currentTarget.dataset.allCollapsed !== 'true';
+        state.collapsedTaskCategories = { ...(state.collapsedTaskCategories || {}) };
+        document.querySelectorAll('[data-task-category-card]').forEach(card => {
+          const cat = card.dataset.taskCategoryCard;
+          if (!cat || card.classList.contains('hidden')) return;
+          state.collapsedTaskCategories[`${jobId}:${cat}`] = shouldCollapse;
+        });
+        render();
+      });
+      document.querySelectorAll('[data-toggle-task-category]').forEach(button => {
+        button.onclick = () => {
+          const cat = button.dataset.toggleTaskCategory;
+          if (!cat) return;
+          const jobId = state.selectedJobId || '';
+          const key = `${jobId}:${cat}`;
+          state.collapsedTaskCategories = { ...(state.collapsedTaskCategories || {}) };
+          state.collapsedTaskCategories[key] = !Boolean(state.collapsedTaskCategories[key]);
+          render();
+        };
+      });
       document.querySelectorAll('[data-edit-task-plan]').forEach(button => button.onclick = () => openTaskPlanningModal(button.dataset.jobId, button.dataset.editTaskPlan));
       document.querySelectorAll('[data-edit-task-note]').forEach(button => button.onclick = () => editTaskNote(button.dataset.jobId, button.dataset.editTaskNote));
       const showArchivedTasks = document.getElementById('toggle-archived-tasks');
@@ -7855,6 +8192,7 @@ function openGuidelineForm(id = null) {
           downloadCSV('activity_log.csv', ['Timestamp', 'User', 'Role', 'Action', 'Project #', 'Task', 'Old Status', 'New Status', 'File Path', 'Note'], rows);
         };
       }
+      bindActivityFooterActions();
 
       document.querySelectorAll('[data-correct-attendance]').forEach(button => {
         button.onclick = () => openAttendanceCorrectionModal(button.dataset.correctAttendance);
@@ -8014,7 +8352,7 @@ function openGuidelineForm(id = null) {
           const originalLabel = exportExcelButton.innerHTML;
           exportExcelButton.disabled = true;
           exportExcelButton.innerHTML = '<i data-lucide="loader-circle" class="w-3.5 h-3.5 animate-spin"></i><span>Preparing Excel…</span>';
-          if (window.lucide) lucide.createIcons();
+          if (window.lucide) lucide.createIcons({ nodes: [exportExcelButton] });
           try {
             const response = await fetch('/api/export.xlsx', { credentials: 'same-origin' });
             if (!response.ok) {
@@ -8038,7 +8376,7 @@ function openGuidelineForm(id = null) {
           } finally {
             exportExcelButton.disabled = false;
             exportExcelButton.innerHTML = originalLabel;
-            if (window.lucide) lucide.createIcons();
+            if (window.lucide) lucide.createIcons({ nodes: [exportExcelButton] });
           }
         };
       }

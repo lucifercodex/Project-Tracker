@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <script src="https://cdn.tailwindcss.com/3.4.17" defer></script>
-  <script src="/tailwind-config.js?v=2.4.6.7" defer></script>
+  <script src="/tailwind-config.js?v=2.4.6.29" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
   <script src="/socket.io/socket.io.js" defer></script>
@@ -78,12 +78,12 @@
     #app .bg-white.rounded-xl.border, #app .bg-white.rounded-2xl.border {
       box-shadow: var(--fiber-shadow);
     }
-    #app tbody tr { animation: fiber-row-in .28s ease both; }
-    #app tbody tr:nth-child(2) { animation-delay: 18ms; }
-    #app tbody tr:nth-child(3) { animation-delay: 36ms; }
-    #app tbody tr:nth-child(4) { animation-delay: 54ms; }
-    #app tbody tr:nth-child(5) { animation-delay: 72ms; }
-    #app tbody tr:nth-child(6) { animation-delay: 90ms; }
+    #app table:not([data-no-row-anim="true"]) tbody tr:nth-child(-n+6) { animation: fiber-row-in .24s ease both; }
+    #app table:not([data-no-row-anim="true"]) tbody tr:nth-child(2) { animation-delay: 16ms; }
+    #app table:not([data-no-row-anim="true"]) tbody tr:nth-child(3) { animation-delay: 32ms; }
+    #app table:not([data-no-row-anim="true"]) tbody tr:nth-child(4) { animation-delay: 48ms; }
+    #app table:not([data-no-row-anim="true"]) tbody tr:nth-child(5) { animation-delay: 64ms; }
+    #app table:not([data-no-row-anim="true"]) tbody tr:nth-child(6) { animation-delay: 80ms; }
     #modal-root:not(.hidden) { animation: fiber-backdrop-in .2s ease both; }
     #modal-root:not(.hidden) > div { animation: fiber-modal-in .27s cubic-bezier(.2,.8,.2,1) both; }
     #toast-container > div { animation: fiber-toast-in .24s cubic-bezier(.2,.8,.2,1) both; }
@@ -338,18 +338,22 @@
       #app .fiber-header-actions { margin-left:auto; flex-wrap:wrap; justify-content:flex-end; }
     }
 
-    html[data-theme="dark"] { color-scheme: dark; background:#0b1220; }
-    html[data-theme="dark"] body { background:radial-gradient(ellipse at 8% 0%,rgba(30,64,175,.18),transparent 36%),#0b1220; color:#e5edf8; }
+    html[data-theme="dark"] { color-scheme: dark; background:#0b1422; }
+    html[data-theme="dark"] body { background:radial-gradient(ellipse at 8% 0%,rgba(30,64,175,.18),transparent 36%),#0b1422; color:#e5edf8; }
     html[data-theme="dark"] #app > header,
     html[data-theme="dark"] #app .bg-white,
-    html[data-theme="dark"] #modal-root .bg-white { background-color:#111c2e !important; color:#e5edf8 !important; border-color:#26364d !important; }
+    html[data-theme="dark"] #app .bg-white\/80,
+    html[data-theme="dark"] #modal-root .bg-white,
+    html[data-theme="dark"] #modal-root .bg-white\/80 { background-color:#111c2e !important; color:#e5edf8 !important; border-color:#26364d !important; }
     html[data-theme="dark"] #app .bg-slate-50,
     html[data-theme="dark"] #app .bg-slate-50\/60,
     html[data-theme="dark"] #app .bg-slate-50\/70,
     html[data-theme="dark"] #app .bg-slate-50\/80,
+    html[data-theme="dark"] #app .bg-slate-50\/90,
     html[data-theme="dark"] #modal-root .bg-slate-50\/60,
     html[data-theme="dark"] #modal-root .bg-slate-50\/70,
     html[data-theme="dark"] #modal-root .bg-slate-50\/80,
+    html[data-theme="dark"] #modal-root .bg-slate-50\/90,
     html[data-theme="dark"] #app .bg-slate-100,
     html[data-theme="dark"] #app nav { background-color:#172438 !important; }
     html[data-theme="dark"] #app .text-slate-900,
@@ -363,8 +367,12 @@
     html[data-theme="dark"] #app .text-slate-400,
     html[data-theme="dark"] #modal-root .text-slate-600,
     html[data-theme="dark"] #modal-root .text-slate-500 { color:#9fb0c7 !important; }
+    html[data-theme="dark"] #app .text-slate-300,
+    html[data-theme="dark"] #modal-root .text-slate-300 { color:#cbd5e1 !important; }
     html[data-theme="dark"] #app [class*="border-slate-"],
-    html[data-theme="dark"] #modal-root [class*="border-slate-"] { border-color:#2b3b52 !important; }
+    html[data-theme="dark"] #modal-root [class*="border-slate-"],
+    html[data-theme="dark"] #app .border-white,
+    html[data-theme="dark"] #modal-root .border-white { border-color:#2b3b52 !important; }
     html[data-theme="dark"] #app input:not([type="checkbox"]):not([type="radio"]),
     html[data-theme="dark"] #app select,
     html[data-theme="dark"] #app textarea,
@@ -387,21 +395,31 @@
     html[data-theme="dark"] #app .fiber-todo-card,
     html[data-theme="dark"] #app .fiber-chart-panel,
     html[data-theme="dark"] #app .fiber-data-panel { background-color:#111c2e !important; border-color:#26364d !important; }
-    html[data-theme="dark"] #app .fiber-login-shell { background-color:#0b1220; }
+    html[data-theme="dark"] #app .fiber-login-shell { background-color:#0b1422; }
     html[data-theme="dark"] #app .fiber-login-panel { background:rgba(17,28,46,.96) !important; border-color:#2b3b52 !important; }
     html[data-theme="dark"] #app .fiber-login-panel h2,
     html[data-theme="dark"] #app .fiber-login-panel label { color:#e5edf8 !important; }
+    html[data-theme="dark"] #app .from-slate-100.via-blue-50.to-slate-100 { background:#0b1422 !important; }
     /* Consistent dark palette for every tab, dashboard, dropdown and overlay. */
-    html[data-theme="dark"] #app .bg-slate-900, html[data-theme="dark"] #modal-root .bg-slate-900 { background-color:#07101e !important; }
+    html[data-theme="dark"] #app .bg-slate-900, html[data-theme="dark"] #modal-root .bg-slate-900,
+    html[data-theme="dark"] #app .bg-slate-800, html[data-theme="dark"] #modal-root .bg-slate-800 { background-color:#1e293b !important; color:#f1f5f9 !important; border:1px solid #384e6c !important; }
+    html[data-theme="dark"] #app .hover\:bg-slate-900:hover, html[data-theme="dark"] #modal-root .hover\:bg-slate-900:hover { background-color:#27364d !important; border-color:#4b678c !important; }
+    html[data-theme="dark"] #app .hover\:bg-blue-600:hover, html[data-theme="dark"] #modal-root .hover\:bg-blue-600:hover { background-color:#2563eb !important; border-color:#3b82f6 !important; color:#ffffff !important; }
     html[data-theme="dark"] #app .bg-blue-50, html[data-theme="dark"] #modal-root .bg-blue-50,
+    html[data-theme="dark"] #app .bg-blue-50\/40, html[data-theme="dark"] #modal-root .bg-blue-50\/40,
+    html[data-theme="dark"] #app .bg-blue-50\/50, html[data-theme="dark"] #modal-root .bg-blue-50\/50,
     html[data-theme="dark"] #app .bg-blue-50\/60, html[data-theme="dark"] #modal-root .bg-blue-50\/60,
-    html[data-theme="dark"] #app .bg-blue-50\/70, html[data-theme="dark"] #modal-root .bg-blue-50\/70 { background-color:#142b4a !important; }
+    html[data-theme="dark"] #app .bg-blue-50\/70, html[data-theme="dark"] #modal-root .bg-blue-50\/70,
+    html[data-theme="dark"] #app .bg-blue-50\/80, html[data-theme="dark"] #modal-root .bg-blue-50\/80 { background-color:#142b4a !important; }
     html[data-theme="dark"] #app .bg-sky-50, html[data-theme="dark"] #modal-root .bg-sky-50 { background-color:#0f2a42 !important; }
     html[data-theme="dark"] #app .bg-sky-100, html[data-theme="dark"] #modal-root .bg-sky-100 { background-color:#153858 !important; }
     html[data-theme="dark"] #app .bg-indigo-50, html[data-theme="dark"] #modal-root .bg-indigo-50 { background-color:#20244a !important; }
-    html[data-theme="dark"] #app .bg-emerald-50, html[data-theme="dark"] #modal-root .bg-emerald-50 { background-color:#12352f !important; }
-    html[data-theme="dark"] #app .bg-amber-50, html[data-theme="dark"] #modal-root .bg-amber-50 { background-color:#3a2c16 !important; }
-    html[data-theme="dark"] #app .bg-rose-50, html[data-theme="dark"] #modal-root .bg-rose-50 { background-color:#3b1d2b !important; }
+    html[data-theme="dark"] #app .bg-emerald-50, html[data-theme="dark"] #modal-root .bg-emerald-50,
+    html[data-theme="dark"] #app .bg-emerald-50\/40, html[data-theme="dark"] #modal-root .bg-emerald-50\/40 { background-color:#12352f !important; }
+    html[data-theme="dark"] #app .bg-amber-50, html[data-theme="dark"] #modal-root .bg-amber-50,
+    html[data-theme="dark"] #app .bg-amber-50\/60, html[data-theme="dark"] #modal-root .bg-amber-50\/60 { background-color:#3a2c16 !important; }
+    html[data-theme="dark"] #app .bg-rose-50, html[data-theme="dark"] #modal-root .bg-rose-50,
+    html[data-theme="dark"] #app .bg-rose-50\/80, html[data-theme="dark"] #modal-root .bg-rose-50\/80 { background-color:#3b1d2b !important; }
     html[data-theme="dark"] #app .bg-cyan-50, html[data-theme="dark"] #modal-root .bg-cyan-50 { background-color:#123342 !important; }
     html[data-theme="dark"] #app .bg-cyan-100, html[data-theme="dark"] #modal-root .bg-cyan-100 { background-color:#164154 !important; }
     html[data-theme="dark"] #app .text-blue-700, html[data-theme="dark"] #app .text-blue-800, html[data-theme="dark"] #app .text-blue-900,
@@ -412,8 +430,8 @@
     html[data-theme="dark"] #modal-root .text-cyan-700, html[data-theme="dark"] #modal-root .text-cyan-800, html[data-theme="dark"] #modal-root .text-cyan-900 { color:#67e8f9 !important; }
     html[data-theme="dark"] #app .text-emerald-700, html[data-theme="dark"] #app .text-emerald-800, html[data-theme="dark"] #app .text-emerald-900,
     html[data-theme="dark"] #modal-root .text-emerald-700, html[data-theme="dark"] #modal-root .text-emerald-800, html[data-theme="dark"] #modal-root .text-emerald-900 { color:#86efac !important; }
-    html[data-theme="dark"] #app .text-amber-700, html[data-theme="dark"] #app .text-amber-800,
-    html[data-theme="dark"] #modal-root .text-amber-700, html[data-theme="dark"] #modal-root .text-amber-800 { color:#fcd34d !important; }
+    html[data-theme="dark"] #app .text-amber-700, html[data-theme="dark"] #app .text-amber-800, html[data-theme="dark"] #app .text-amber-950,
+    html[data-theme="dark"] #modal-root .text-amber-700, html[data-theme="dark"] #modal-root .text-amber-800, html[data-theme="dark"] #modal-root .text-amber-950 { color:#fcd34d !important; }
     html[data-theme="dark"] #app .text-rose-700, html[data-theme="dark"] #app .text-rose-800,
     html[data-theme="dark"] #modal-root .text-rose-700, html[data-theme="dark"] #modal-root .text-rose-800 { color:#fda4af !important; }
     html[data-theme="dark"] #app .text-red-600, html[data-theme="dark"] #app .text-red-700,
@@ -431,10 +449,15 @@
     html[data-theme="dark"] #app .hover\:bg-slate-50\/70:hover, html[data-theme="dark"] #modal-root .hover\:bg-slate-50\/70:hover,
     html[data-theme="dark"] #app .hover\:bg-slate-100:hover, html[data-theme="dark"] #modal-root .hover\:bg-slate-100:hover { background-color:#1f304a !important; }
     html[data-theme="dark"] #app .hover\:bg-slate-200:hover, html[data-theme="dark"] #modal-root .hover\:bg-slate-200:hover { background-color:#2a3e5e !important; }
-    html[data-theme="dark"] #app .hover\:bg-blue-50:hover, html[data-theme="dark"] #modal-root .hover\:bg-blue-50:hover { background-color:#1b365a !important; }
+    html[data-theme="dark"] #app .hover\:bg-blue-50:hover, html[data-theme="dark"] #modal-root .hover\:bg-blue-50:hover,
+    html[data-theme="dark"] #app .hover\:bg-blue-50\/40:hover, html[data-theme="dark"] #modal-root .hover\:bg-blue-50\/40:hover,
+    html[data-theme="dark"] #app .hover\:bg-blue-100:hover, html[data-theme="dark"] #modal-root .hover\:bg-blue-100:hover { background-color:#1b365a !important; }
     html[data-theme="dark"] #app .hover\:bg-sky-100:hover, html[data-theme="dark"] #modal-root .hover\:bg-sky-100:hover { background-color:#1a476e !important; }
+    html[data-theme="dark"] #app .hover\:bg-emerald-50:hover, html[data-theme="dark"] #modal-root .hover\:bg-emerald-50:hover,
     html[data-theme="dark"] #app .hover\:bg-emerald-100:hover, html[data-theme="dark"] #modal-root .hover\:bg-emerald-100:hover { background-color:#1b5244 !important; }
+    html[data-theme="dark"] #app .hover\:bg-amber-50:hover, html[data-theme="dark"] #modal-root .hover\:bg-amber-50:hover,
     html[data-theme="dark"] #app .hover\:bg-amber-100:hover, html[data-theme="dark"] #modal-root .hover\:bg-amber-100:hover { background-color:#5a411a !important; }
+    html[data-theme="dark"] #app .hover\:bg-rose-50:hover, html[data-theme="dark"] #modal-root .hover\:bg-rose-50:hover,
     html[data-theme="dark"] #app .hover\:bg-rose-100:hover, html[data-theme="dark"] #modal-root .hover\:bg-rose-100:hover { background-color:#612d42 !important; }
     html[data-theme="dark"] #app .shadow, html[data-theme="dark"] #app .shadow-sm, html[data-theme="dark"] #app .shadow-md, html[data-theme="dark"] #app .shadow-lg, html[data-theme="dark"] #modal-root .shadow-xl { box-shadow:0 12px 30px rgba(0,0,0,.22) !important; }
     html[data-theme="dark"] #app select option, html[data-theme="dark"] #modal-root select option { background:#111c2e; color:#e5edf8; }
@@ -449,6 +472,7 @@
     html[data-theme="dark"] #app [class*="to-violet-50"] { --tw-gradient-to:#292447 var(--tw-gradient-to-position) !important; }
     html[data-theme="dark"] #app [class*="to-blue-50"] { --tw-gradient-to:#142b4a var(--tw-gradient-to-position) !important; }
     html[data-theme="dark"] #app [class*="to-emerald-50"] { --tw-gradient-to:#12352f var(--tw-gradient-to-position) !important; }
+    html[data-theme="dark"] #app [class*="to-amber-50"] { --tw-gradient-to:#3a2c16 var(--tw-gradient-to-position) !important; }
     html[data-theme="dark"] #app [class*="bg-violet-50"], html[data-theme="dark"] #modal-root [class*="bg-violet-50"] { background-color:#292447 !important; }
     html[data-theme="dark"] #app [class*="bg-violet-100"], html[data-theme="dark"] #modal-root [class*="bg-violet-100"] { background-color:#37305d !important; }
     html[data-theme="dark"] #app [class*="bg-purple-50"], html[data-theme="dark"] #modal-root [class*="bg-purple-50"] { background-color:#302447 !important; }
@@ -1310,6 +1334,7 @@
     #app .fiber-brand-status { display: flex; align-items: center; gap: 6px; color: #78879d; font-size: 10px; font-weight: 600; margin-top: 4px; white-space: nowrap; }
     #app .fiber-sync-dot { display: inline-block; width: 7px; height: 7px; border-radius: 999px; background: #d69b35; box-shadow: 0 0 0 3px rgba(214,155,53,.12); flex: 0 0 auto; }
     #app .fiber-sync-dot.is-connected { background: #1bb981; box-shadow: 0 0 0 3px rgba(27,185,129,.13); }
+    #app .fiber-sync-dot.is-degraded { background: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.16); }
     #app .fiber-sync-dot.is-pending { animation: fiber-status-glow 1.8s ease-in-out infinite; }
     #app .fiber-brand-separator { color: #c3cddd; }
     #app .fiber-header-actions { margin-left: auto; justify-content: flex-end; flex: 0 1 auto; }
@@ -3313,7 +3338,7 @@
       --fo-danger: #dc2626;
     }
     html[data-theme="dark"] {
-      --fo-canvas: #0b1220;
+      --fo-canvas: #0b1422;
       --fo-surface: #111c2e;
       --fo-surface-muted: #172438;
       --fo-surface-hover: #1b2d47;
@@ -3802,6 +3827,6 @@
   <script src="/output-path.js?v=2.4.6.0" defer></script>
   <script src="/calendar-utils.js?v=2.4.6.0" defer></script>
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
-  <script src="/app.js?v=2.4.6.27" defer></script>
+  <script src="/app.js?v=2.4.6.29" defer></script>
 </body>
 </html>

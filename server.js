@@ -453,6 +453,22 @@ async function verifyPassword(password, user) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+function requiredRolesForRequest(req) {
+  const pathOnly = String(req.path || '');
+  const method = String(req.method || 'GET').toUpperCase();
+  if (pathOnly.startsWith('/api/admin/')) return ['Admin'];
+  if (pathOnly === '/api/export.xlsx' && method === 'GET') return ['Admin'];
+  if (pathOnly === '/api/users' && method === 'POST') return ['Admin'];
+  if (/^\/api\/users\/[^/]+\/reset-password$/.test(pathOnly) && method === 'POST') return ['Admin'];
+  if (/^\/api\/users\/[^/]+$/.test(pathOnly) && method === 'DELETE') return ['Admin'];
+  if (/^\/api\/jobs\/[^/]+$/.test(pathOnly) && method === 'DELETE') return ['Admin'];
+  if (pathOnly === '/api/guidelines' && method === 'POST') return ['Admin', 'Moderator'];
+  if (/^\/api\/guidelines\/[^/]+$/.test(pathOnly) && (method === 'PATCH' || method === 'DELETE')) return ['Admin', 'Moderator'];
+  if (/^\/api\/jobs\/[^/]+\/(archive|otp-remark)$/.test(pathOnly) && method === 'PATCH') return ['Admin', 'Moderator'];
+  if (/^\/api\/attendance\/[^/]+\/correct$/.test(pathOnly) && method === 'PATCH') return ['Admin', 'Moderator'];
+  return null;
+}
+
 function requireAuth(req, res, next) {
   try {
     const auth = getSession(req);
@@ -466,6 +482,10 @@ function requireAuth(req, res, next) {
         error: MAINTENANCE_ERROR,
         ...maintenanceMeta(auth.db)
       });
+    }
+    const allowedRoles = requiredRolesForRequest(req);
+    if (allowedRoles && !allowedRoles.includes(auth.user.role)) {
+      return res.status(403).json({ ok: false, error: 'You do not have permission to perform this action.' });
     }
     if (auth.user.mustChangePassword && !['/api/auth/password', '/api/auth/logout'].includes(req.path)) {
       return res.status(428).json({ ok: false, error: 'Change your temporary password before using FiberOps.' });
