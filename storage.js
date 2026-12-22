@@ -25,6 +25,8 @@ function emptyDB() {
     forecastPlans: [],
     personalTasks: [],
     guidelines: [],
+    chatMessages: [],
+    chatReads: {},
     sessions: [],
     settings: { maintenanceMode: false },
     createdAt: now,
@@ -34,9 +36,10 @@ function emptyDB() {
 
 function normalizeDB(value) {
   const db = { ...emptyDB(), ...(value && typeof value === 'object' ? value : {}) };
-  for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'assignmentNotifications', 'notifications', 'pushSubscriptions', 'shiftReminderSnoozes', 'forecastPlans', 'personalTasks', 'guidelines', 'sessions']) {
+  for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'assignmentNotifications', 'notifications', 'pushSubscriptions', 'shiftReminderSnoozes', 'forecastPlans', 'personalTasks', 'guidelines', 'chatMessages', 'sessions']) {
     if (!Array.isArray(db[key])) db[key] = [];
   }
+  if (!db.chatReads || typeof db.chatReads !== 'object' || Array.isArray(db.chatReads)) db.chatReads = {};
   if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) db.userPreferences = {};
   if (!db.settings || typeof db.settings !== 'object' || Array.isArray(db.settings)) db.settings = { maintenanceMode: false };
   db.settings.maintenanceMode = Boolean(db.settings.maintenanceMode);

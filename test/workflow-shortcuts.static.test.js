@@ -46,5 +46,5 @@ test('Shifts & Overtime shows role-aware live Shift Presence panel with tabular-
   assert.match(appJs, /tabular-nums/);
   assert.match(appJs, /id="attendance-quick-punch"/);
   assert.match(appJs, /\$\{renderShiftPresencePanel\(u, canViewAll\)\}/);
-  assert.match(indexHtml, /\/app\.js\?v=2\.4\.6\.(28|29|30|31|32|33|34|35)/);
+  assert.match(indexHtml, /\/app\.js\?v=2\.4\.6\.(28|29|30|31|32|33|34|35|36)/);
 });

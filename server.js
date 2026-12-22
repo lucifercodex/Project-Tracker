@@ -18,6 +18,22 @@ const QRCode = require('qrcode');
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const { validateForecastPlans } = require('./forecast-planning');
 const { cleanGuideline } = require('./guidelines');
+const {
+  CHAT_RETENTION_DAYS,
+  BOARDROOM_CHANNEL_ID,
+  MAX_CHAT_TEXT_LENGTH,
+  dmChannelId,
+  canUserAccessChannel,
+  canUserAccessMessage,
+  expiresAtFor,
+  pruneExpiredChatMessages,
+  validateChatImageData,
+  validateChatImageName,
+  extractChatMentions,
+  extractJobMentions,
+  extractTaskMentions,
+  computeUnreadSummary
+} = require('./chat');
 const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
 const { currentDeliveredJobLogs } = require('./public/calendar-utils');
 const path = require('path');
@@ -666,6 +682,23 @@ function emitToUserSockets(userId, eventName, payload, db = readDB()) {
   for (const socket of io.sockets.sockets.values()) {
     const user = getActiveSocketUser(socket, db);
     if (user && user.id === userId) socket.emit(eventName, payload);
+  }
+}
+
+function emitChatEvent(eventName, payload, message, db = readDB()) {
+  for (const socket of io.sockets.sockets.values()) {
+    const user = getActiveSocketUser(socket, db);
+    if (user && canUserAccessMessage(user, message)) {
+      socket.emit(eventName, payload);
+    }
+  }
+}
+
+function emitChatPruned(db = readDB()) {
+  const cutoffIso = new Date(Date.now() - CHAT_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  for (const socket of io.sockets.sockets.values()) {
+    const user = getActiveSocketUser(socket, db);
+    if (user) socket.emit('chat:pruned', { cutoffIso, retentionDays: CHAT_RETENTION_DAYS });
   }
 }
 
@@ -3255,6 +3288,196 @@ app.post('/api/my/notifications/read', requireAuth, asyncRoute(async (req, res) 
   res.json({ ok: true, changed: outcome.changed, state: publicState(db, req.auth.user) });
 }));
 
+// =========================================================================
+// INTERNAL CHAT & BOARDROOM (15-DAY AUTO-DISPOSAL, MENTIONS, IMAGES, EMOJIS)
+// =========================================================================
+app.get('/api/chat/messages', requireAuth, asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const { db, written } = await mutateDB(latest => {
+    const pruned = pruneExpiredChatMessages(latest);
+    if (!pruned.changed) return { skipWrite: true };
+    return { pruned };
+  }, { keys: ['chatMessages'] });
+  if (written) emitChatPruned(db);
+  const viewer = req.auth.user;
+  const visible = (Array.isArray(db.chatMessages) ? db.chatMessages : [])
+    .filter(msg => canUserAccessMessage(viewer, msg));
+  const reads = db.chatReads && db.chatReads[viewer.id] && typeof db.chatReads[viewer.id] === 'object'
+    ? db.chatReads[viewer.id]
+    : {};
+  const unread = computeUnreadSummary(visible, reads, viewer.id);
+  res.json({
+    ok: true,
+    retentionDays: CHAT_RETENTION_DAYS,
+    messages: visible,
+    reads,
+    ...unread
+  });
+}));
+
+app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const channelType = body.channelType === 'dm' ? 'dm' : 'boardroom';
+  const rawText = typeof body.text === 'string' ? body.text.replace(/\r\n/g, '\n').trim() : '';
+  if (rawText.length > MAX_CHAT_TEXT_LENGTH) {
+    return res.status(400).json({ ok: false, error: `Message cannot exceed ${MAX_CHAT_TEXT_LENGTH} characters.` });
+  }
+  const imgCheck = validateChatImageData(body.imageData);
+  if (!imgCheck.ok) {
+    return res.status(400).json({ ok: false, error: imgCheck.error });
+  }
+  const imageName = imgCheck.imageData ? validateChatImageName(body.imageName) : '';
+  if (!rawText && !imgCheck.imageData) {
+    return res.status(400).json({ ok: false, error: 'Type a message or attach an image to send.' });
+  }
+  const requestedRecipientId = channelType === 'dm' ? String(body.recipientId || '').trim() : '';
+  const declaredMentions = Array.isArray(body.mentionIds) ? body.mentionIds.slice(0, 30).map(String) : [];
+  const declaredJobIds = Array.isArray(body.jobMentionIds) ? body.jobMentionIds.slice(0, 20).map(String) : [];
+  const declaredTaskRefs = Array.isArray(body.taskMentions) ? body.taskMentions.slice(0, 20) : [];
+
+  const { db, outcome, written } = await mutateDB(latest => {
+    pruneExpiredChatMessages(latest);
+    const sender = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!sender) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+
+    let channelId = BOARDROOM_CHANNEL_ID;
+    let recipient = null;
+    if (channelType === 'dm') {
+      if (!requestedRecipientId || requestedRecipientId === sender.id) {
+        return { skipWrite: true, status: 400, error: 'Choose another team member to start a direct chat.' };
+      }
+      recipient = (latest.users || []).find(u => u.id === requestedRecipientId && u.enabled !== false);
+      if (!recipient) {
+        return { skipWrite: true, status: 404, error: 'Recipient not found or inactive.' };
+      }
+      channelId = dmChannelId(sender.id, recipient.id);
+    }
+
+    const now = new Date().toISOString();
+    const mentionedUsers = extractChatMentions(rawText, latest.users, declaredMentions, sender.id)
+      .filter(u => channelType === 'boardroom' || (recipient && u.id === recipient.id));
+    const jobMentions = extractJobMentions(rawText, latest.jobs, declaredJobIds);
+    const taskMentions = extractTaskMentions(rawText, latest.jobs, declaredTaskRefs);
+
+    const message = {
+      id: `msg_${crypto.randomUUID()}`,
+      channelId,
+      channelType,
+      senderId: sender.id,
+      senderName: sender.name,
+      senderInitials: sender.initials || '',
+      senderRole: sender.role,
+      recipientId: recipient ? recipient.id : '',
+      recipientName: recipient ? recipient.name : '',
+      text: rawText,
+      imageData: imgCheck.imageData,
+      imageName,
+      mentions: mentionedUsers.map(u => ({ id: u.id, name: u.name })),
+      jobMentions,
+      taskMentions,
+      createdAt: now,
+      expiresAt: expiresAtFor(now)
+    };
+
+    if (!Array.isArray(latest.chatMessages)) latest.chatMessages = [];
+    latest.chatMessages.push(message);
+    if (latest.chatMessages.length > 1000) {
+      latest.chatMessages = latest.chatMessages.slice(latest.chatMessages.length - 1000);
+    }
+
+    // Mark sender's own read pointer up to this message so it doesn't count as unread for sender
+    if (!latest.chatReads || typeof latest.chatReads !== 'object') latest.chatReads = {};
+    if (!latest.chatReads[sender.id] || typeof latest.chatReads[sender.id] !== 'object') latest.chatReads[sender.id] = {};
+    latest.chatReads[sender.id][channelId] = now;
+
+    // Create mention notifications (for BoardRoom @mentions or DM direct alerts)
+    const notifyTargets = new Map();
+    for (const u of mentionedUsers) notifyTargets.set(u.id, { user: u, isMention: true });
+    if (recipient && !notifyTargets.has(recipient.id)) {
+      notifyTargets.set(recipient.id, { user: recipient, isMention: false });
+    }
+    let notificationsCreated = false;
+    if (notifyTargets.size > 0) {
+      if (!Array.isArray(latest.notifications)) latest.notifications = [];
+      const snippet = rawText
+        ? (rawText.length > 120 ? `${rawText.slice(0, 117)}...` : rawText)
+        : `Sent an image${imageName ? `: ${imageName}` : ''}`;
+      for (const { user: target, isMention } of notifyTargets.values()) {
+        latest.notifications.unshift({
+          id: `ntf_${crypto.randomUUID()}`,
+          userId: target.id,
+          type: isMention ? 'mention' : 'chat',
+          severity: isMention ? 'normal' : 'info',
+          title: channelType === 'boardroom'
+            ? `${sender.name} mentioned you in BoardRoom`
+            : `New message from ${sender.name}`,
+          message: snippet,
+          createdAt: now,
+          chatChannelId: channelId
+        });
+        notificationsCreated = true;
+      }
+      if (latest.notifications.length > 1500) {
+        latest.notifications = latest.notifications.slice(0, 1500);
+      }
+    }
+
+    return { message, notificationsCreated };
+  }, { keys: ['chatMessages', 'chatReads', 'notifications'] });
+
+  if (outcome.skipWrite) {
+    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error || 'Could not send message.' });
+  }
+  if (written) {
+    emitChatEvent('chat:message', { message: outcome.message, retentionDays: CHAT_RETENTION_DAYS }, outcome.message, db);
+    if (outcome.notificationsCreated) emitNotificationsSync(db);
+  }
+  res.json({ ok: true, message: outcome.message, retentionDays: CHAT_RETENTION_DAYS });
+}));
+
+app.post('/api/chat/read', requireAuth, asyncRoute(async (req, res) => {
+  const channelId = String(req.body && req.body.channelId || '').trim();
+  if (!canUserAccessChannel(req.auth.user, channelId)) {
+    return res.status(403).json({ ok: false, error: 'You do not have access to this conversation.' });
+  }
+  const now = new Date().toISOString();
+  const { db } = await mutateDB(latest => {
+    if (!latest.chatReads || typeof latest.chatReads !== 'object') latest.chatReads = {};
+    if (!latest.chatReads[req.auth.user.id] || typeof latest.chatReads[req.auth.user.id] !== 'object') {
+      latest.chatReads[req.auth.user.id] = {};
+    }
+    latest.chatReads[req.auth.user.id][channelId] = now;
+    return { channelId, readAt: now };
+  }, { keys: ['chatReads'] });
+
+  const visible = (Array.isArray(db.chatMessages) ? db.chatMessages : [])
+    .filter(msg => canUserAccessMessage(req.auth.user, msg));
+  const reads = db.chatReads && db.chatReads[req.auth.user.id] ? db.chatReads[req.auth.user.id] : {};
+  res.json({ ok: true, channelId, readAt: now, reads, ...computeUnreadSummary(visible, reads, req.auth.user.id) });
+}));
+
+app.delete('/api/chat/messages/:id', requireAuth, asyncRoute(async (req, res) => {
+  const messageId = String(req.params.id || '').trim();
+  if (!messageId) return res.status(400).json({ ok: false, error: 'Message ID is required.' });
+  const { db, outcome, written } = await mutateDB(latest => {
+    const list = Array.isArray(latest.chatMessages) ? latest.chatMessages : [];
+    const target = list.find(item => item && item.id === messageId);
+    if (!target) return { skipWrite: true, status: 404, error: 'Message not found or already disposed.' };
+    if (target.senderId !== req.auth.user.id && req.auth.user.role !== 'Admin') {
+      return { skipWrite: true, status: 403, error: 'You can only delete your own messages.' };
+    }
+    latest.chatMessages = list.filter(item => item.id !== messageId);
+    return { deleted: target };
+  }, { keys: ['chatMessages'] });
+  if (outcome.skipWrite) {
+    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
+  }
+  if (written) {
+    emitChatEvent('chat:message:deleted', { id: outcome.deleted.id, channelId: outcome.deleted.channelId }, outcome.deleted, db);
+  }
+  res.json({ ok: true, id: outcome.deleted.id, channelId: outcome.deleted.channelId });
+}));
+
 app.get('/api/state', requireAuth, asyncRoute(async (req, res) => {
   await syncDBIfStale();
   const db = readDB();
@@ -3603,8 +3826,9 @@ async function initializeStorageWithRetry(attempt = 1) {
     if (process.env.NODE_ENV === 'production' && !process.env.SETUP_KEY && readDB().users.length === 0) {
       console.warn('WARNING: Set SETUP_KEY before exposing the first-run setup page publicly.');
     }
-    // Kick off initial notification and push sweeps once storage is ready.
+    // Kick off initial notification, push, and 15-day chat disposal sweeps once storage is ready.
     void runSmartNotificationCycle().then(() => runPushDeliveryCycle());
+    void runChatRetentionSweep();
   } catch (error) {
     if (shuttingDown) return;
     if (!process.env.DATABASE_URL) {
@@ -3621,6 +3845,29 @@ async function initializeStorageWithRetry(attempt = 1) {
   }
 }
 
+let chatRetentionRunning = false;
+async function runChatRetentionSweep() {
+  if (chatRetentionRunning || !storage) return;
+  chatRetentionRunning = true;
+  try {
+    const { db, outcome, written } = await mutateDB(latest => {
+      const pruned = pruneExpiredChatMessages(latest);
+      if (!pruned.changed) return { skipWrite: true, pruned };
+      return { pruned };
+    }, { keys: ['chatMessages'] });
+    if (written && outcome.pruned.removedCount > 0) {
+      emitChatPruned(db);
+      console.log(`Chat retention: disposed ${outcome.pruned.removedCount} messages older than ${CHAT_RETENTION_DAYS} days.`);
+    }
+  } catch (error) {
+    if (error && error.code !== 'REVISION_CONFLICT') {
+      console.error('Chat retention sweep failed:', error.message);
+    }
+  } finally {
+    chatRetentionRunning = false;
+  }
+}
+
 async function startServer() {
   const socketSessionSweep = setInterval(revalidateConnectedSockets, 15000);
   socketSessionSweep.unref();
@@ -3628,6 +3875,8 @@ async function startServer() {
   smartNotificationSweep.unref();
   const pushDeliverySweep = setInterval(() => { runPushDeliveryCycle(); }, 20000);
   pushDeliverySweep.unref();
+  const chatRetentionSweep = setInterval(() => { runChatRetentionSweep(); }, 60 * 60 * 1000);
+  chatRetentionSweep.unref();
   server.on('error', error => {
     console.error('FiberOps server failed to listen:', error.message);
     process.exit(1);
