@@ -226,17 +226,17 @@
     function renderJobListCell(columnId, job, metrics, canDeleteJobs) {
       const { done, total, pct, doubts, otp } = metrics;
       switch (columnId) {
-        case 'project': return `<td data-job-column="project" class="px-4 py-3 font-bold text-slate-900"><button data-open-job="${esc(job.id)}" class="text-left hover:text-blue-600 hover:underline">${esc(job.projectNumber)}</button>${otp && otp.missed ? `<span data-job-list-otp="${esc(job.id)}" title="${esc(job.otpMissRemark ? `OTP Miss remark: ${job.otpMissRemark}` : 'Commitment missed (OTP Miss)')}" class="fiber-otp-miss-badge ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full border font-bold whitespace-nowrap">OTP Miss</span>` : ''}${doubts ? `<span data-job-list-doubts="${esc(job.id)}" class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">${doubts} Doubt/Query</span>` : ''}</td>`;
-        case 'location': return `<td data-job-column="location" class="px-4 py-3 text-slate-700">${esc(job.cityName || '—')}, ${esc(job.state || '—')}</td>`;
-        case 'hub': return `<td data-job-column="hub" class="px-4 py-3 text-slate-600">${esc(job.hubId || '—')}</td>`;
-        case 'infinium': return `<td data-job-column="infinium" class="px-4 py-3 text-slate-600">${esc(job.infiniumId || '—')}</td>`;
-        case 'clli': return `<td data-job-column="clli" class="px-4 py-3 text-slate-600">${esc(job.clliCode || '—')}</td>`;
-        case 'dueDate': return `<td data-job-column="dueDate" class="px-4 py-3 font-medium text-slate-800 whitespace-nowrap">${esc(job.dueDate || '—')}</td>`;
-        case 'priority': return `<td data-job-column="priority" class="px-4 py-3"><span class="px-2 py-0.5 rounded-full border text-[10px] font-bold ${jobPriorityBadgeClass(job.priority)}">${esc(job.priority || 'Normal')}</span></td>`;
-        case 'status': return `<td data-job-column="status" class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full border font-semibold ${statusBadgeClass(job.status)}">${esc(jobStatusDisplayLabel(job.status))}</span></td>`;
-        case 'progress': return `<td data-job-column="progress" class="px-4 py-3 min-w-[140px]"><div class="flex items-center justify-between text-[11px] mb-1"><span data-job-list-done="${esc(job.id)}" class="font-semibold text-slate-700">${done}/${total}</span><span data-job-list-pct="${esc(job.id)}" class="text-slate-500">${pct}%</span></div><div class="w-full bg-slate-200 rounded-full h-1.5 overflow-hidden"><div data-job-list-progress="${esc(job.id)}" class="bg-blue-600 h-1.5 rounded-full" style="width:${pct}%"></div></div></td>`;
-        case 'team': return `<td data-job-column="team" class="px-4 py-3">${jobAssigneeAvatarsMarkup(job) || '<span class="text-slate-400">—</span>'}</td>`;
-        case 'actions': return `<td data-job-column="actions" class="px-4 py-3 text-right"><div class="inline-flex items-center justify-end gap-1.5"><button data-open-job="${esc(job.id)}" class="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-blue-600 text-white rounded-lg text-xs font-semibold transition">Open Details <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i></button>${canDeleteJobs ? `<button type="button" data-delete-job="${esc(job.id)}" title="Permanently delete ${esc(job.projectNumber)}" aria-label="Permanently delete ${esc(job.projectNumber)}" class="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 hover:border-rose-300"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}</div></td>`;
+        case 'project': return `<td data-job-column="project" data-label="Project #" data-mobile-span="full" class="px-4 py-3 font-bold text-slate-900"><button data-open-job="${esc(job.id)}" class="text-left hover:text-blue-600 hover:underline">${esc(job.projectNumber)}</button>${otp && otp.missed ? `<span data-job-list-otp="${esc(job.id)}" title="${esc(job.otpMissRemark ? `OTP Miss remark: ${job.otpMissRemark}` : 'Commitment missed (OTP Miss)')}" class="fiber-otp-miss-badge ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full border font-bold whitespace-nowrap">OTP Miss</span>` : ''}${doubts ? `<span data-job-list-doubts="${esc(job.id)}" class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">${doubts} Doubt/Query</span>` : ''}</td>`;
+        case 'location': return `<td data-job-column="location" data-label="Location" class="px-4 py-3 text-slate-700">${esc(job.cityName || '—')}, ${esc(job.state || '—')}</td>`;
+        case 'hub': return `<td data-job-column="hub" data-label="HUB ID" class="px-4 py-3 text-slate-600">${esc(job.hubId || '—')}</td>`;
+        case 'infinium': return `<td data-job-column="infinium" data-label="Infinium" class="px-4 py-3 text-slate-600">${esc(job.infiniumId || '—')}</td>`;
+        case 'clli': return `<td data-job-column="clli" data-label="CLLI" class="px-4 py-3 text-slate-600">${esc(job.clliCode || '—')}</td>`;
+        case 'dueDate': return `<td data-job-column="dueDate" data-label="Due Date" class="px-4 py-3 font-medium text-slate-800 whitespace-nowrap">${esc(job.dueDate || '—')}</td>`;
+        case 'priority': return `<td data-job-column="priority" data-label="Priority" class="px-4 py-3"><span class="px-2 py-0.5 rounded-full border text-[10px] font-bold ${jobPriorityBadgeClass(job.priority)}">${esc(job.priority || 'Normal')}</span></td>`;
+        case 'status': return `<td data-job-column="status" data-label="Status" class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full border font-semibold ${statusBadgeClass(job.status)}">${esc(jobStatusDisplayLabel(job.status))}</span></td>`;
+        case 'progress': return `<td data-job-column="progress" data-label="Progress" class="px-4 py-3 min-w-[140px]"><div class="flex items-center justify-between text-[11px] mb-1"><span data-job-list-done="${esc(job.id)}" class="font-semibold text-slate-700">${done}/${total}</span><span data-job-list-pct="${esc(job.id)}" class="text-slate-500">${pct}%</span></div><div class="w-full bg-slate-200 rounded-full h-1.5 overflow-hidden"><div data-job-list-progress="${esc(job.id)}" class="bg-blue-600 h-1.5 rounded-full" style="width:${pct}%"></div></div></td>`;
+        case 'team': return `<td data-job-column="team" data-label="Team" class="px-4 py-3">${jobAssigneeAvatarsMarkup(job) || '<span class="text-slate-400">—</span>'}</td>`;
+        case 'actions': return `<td data-job-column="actions" data-label="Actions" data-mobile-span="full" class="px-4 py-3 text-right"><div class="inline-flex items-center justify-end gap-1.5"><button data-open-job="${esc(job.id)}" class="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-blue-600 text-white rounded-lg text-xs font-semibold transition">Open Details <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i></button>${canDeleteJobs ? `<button type="button" data-delete-job="${esc(job.id)}" title="Permanently delete ${esc(job.projectNumber)}" aria-label="Permanently delete ${esc(job.projectNumber)}" class="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 hover:border-rose-300"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}</div></td>`;
         default: return '';
       }
     }
@@ -903,11 +903,16 @@
           switchBtn.innerHTML = avatarMarkup(u, 'w-9 h-9');
         }
       }
-      document.querySelectorAll('.fiber-sidebar [data-tab]').forEach(link => {
+      document.querySelectorAll('.fiber-sidebar [data-tab], #fiber-mobile-tabbar [data-tab], #fiber-mobile-more-sheet [data-tab]').forEach(link => {
         const isActive = link.dataset.tab === state.activeTab;
         link.classList.toggle('is-active', isActive);
         link.setAttribute('aria-current', isActive ? 'page' : 'false');
       });
+      const moreBtn = document.getElementById('fiber-mobile-more-btn');
+      if (moreBtn) {
+        const moreActive = ['current-work', 'calendar', 'forecast', 'attendance', 'guidelines', 'activity', 'admin', 'profile'].includes(state.activeTab);
+        moreBtn.classList.toggle('is-active', moreActive || mobileMoreOpen);
+      }
       const profileLink = document.querySelector('.fiber-sidebar-profile');
       if (profileLink && u) {
         const avatarEl = profileLink.querySelector('.fiber-account-avatar');
@@ -915,8 +920,18 @@
         const nameEl = profileLink.querySelector('.fiber-sidebar-profile-text strong');
         if (nameEl && nameEl.textContent !== String(u.name || '')) nameEl.textContent = u.name || '';
       }
-      const todoBadge = document.querySelector('[data-header-todo-count]');
-      if (todoBadge && todoBadge.textContent !== String(todoCount)) todoBadge.textContent = String(todoCount);
+      const mobileMoreProfile = document.getElementById('fiber-mobile-more-profile');
+      if (mobileMoreProfile && u) {
+        const nameEl = mobileMoreProfile.querySelector('strong');
+        if (nameEl && nameEl.textContent !== String(u.name || '')) nameEl.textContent = u.name || '';
+      }
+      document.querySelectorAll('[data-header-todo-count]').forEach(todoBadge => {
+        const text = String(todoCount);
+        if (todoBadge.textContent !== text) todoBadge.textContent = text;
+        if (todoBadge.classList.contains('fiber-mobile-tab-badge')) {
+          todoBadge.classList.toggle('hidden', Number(todoCount) <= 0);
+        }
+      });
       applySidebarCollapsed(Boolean(state.sidebarCollapsed), { persistLocal: false });
     }
 
@@ -2455,6 +2470,9 @@
       app.classList.add('fiber-public-page');
       app.classList.remove('fiber-sidebar-collapsed', 'fiber-mobile-open');
       delete app.dataset.shellSignature;
+      document.getElementById('fiber-chat-fab')?.classList.add('hidden');
+      document.getElementById('fiber-chat-widget')?.classList.add('hidden');
+      document.getElementById('fiber-chat-incoming-peek')?.classList.add('hidden');
       return app;
     }
 
@@ -4003,6 +4021,24 @@
       chartInstances = liveCharts;
     }
 
+    let mobileMoreOpen = false;
+    function setMobileMoreOpen(open) {
+      mobileMoreOpen = Boolean(open);
+      const sheet = document.getElementById('fiber-mobile-more-sheet');
+      const backdrop = document.getElementById('fiber-mobile-more-backdrop');
+      const btn = document.getElementById('fiber-mobile-more-btn');
+      if (sheet) {
+        sheet.classList.toggle('is-open', mobileMoreOpen);
+        sheet.setAttribute('aria-hidden', mobileMoreOpen ? 'false' : 'true');
+      }
+      if (backdrop) backdrop.classList.toggle('is-open', mobileMoreOpen);
+      if (btn) {
+        btn.setAttribute('aria-expanded', mobileMoreOpen ? 'true' : 'false');
+        const moreActive = ['current-work', 'calendar', 'forecast', 'attendance', 'guidelines', 'activity', 'admin', 'profile'].includes(state.activeTab);
+        btn.classList.toggle('is-active', moreActive || mobileMoreOpen);
+      }
+    }
+
     function applyTheme(theme, animate = true) {
       const selected = theme === 'dark' ? 'dark' : 'light';
       document.documentElement.dataset.theme = selected;
@@ -4013,6 +4049,11 @@
       if (button) {
         button.innerHTML = selected === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span class="hidden sm:inline">Day</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span class="hidden sm:inline">Night</span>';
         if (window.lucide) lucide.createIcons({ nodes: [button] });
+      }
+      const mobileButton = document.getElementById('mobile-theme-toggle-btn');
+      if (mobileButton) {
+        mobileButton.innerHTML = selected === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day Mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night Mode</span>';
+        if (window.lucide) lucide.createIcons({ nodes: [mobileButton] });
       }
       updateChartTheme(selected);
       if (animate) window.setTimeout(() => document.documentElement.classList.remove('fiber-theme-transition'), 650);
@@ -4355,8 +4396,13 @@
     }
 
     function updateHeaderTodoCount() {
-      const badge = document.querySelector('[data-header-todo-count]');
-      if (badge) badge.textContent = getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
+      const count = getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
+      document.querySelectorAll('[data-header-todo-count]').forEach(badge => {
+        badge.textContent = count;
+        if (badge.classList.contains('fiber-mobile-tab-badge')) {
+          badge.classList.toggle('hidden', count <= 0);
+        }
+      });
     }
 
     function updateJobListProgress(job) {
@@ -4482,11 +4528,11 @@
     function activityLogRowsMarkup(logs) {
       return logs.slice(0, activityLogVisibleLimit).map(a => `
         <tr class="hover:bg-slate-50">
-          <td class="px-4 py-2.5 whitespace-nowrap text-slate-500">${formatDT(a.timestamp)}</td>
-          <td class="px-4 py-2.5 font-semibold text-slate-800">${esc(a.userName)} <span class="text-[10px] text-slate-400">(${esc(a.userRole)})</span></td>
-          <td class="px-4 py-2.5">${esc(a.action)}</td><td class="px-4 py-2.5 font-semibold">${esc(a.projectNumber)}</td>
-          <td class="px-4 py-2.5">${esc(a.taskName)}</td><td class="px-4 py-2.5">${esc(a.oldStatus)} → <strong>${esc(a.newStatus)}</strong></td>
-          <td class="px-4 py-2.5 max-w-xs truncate">${a.filePath ? `<span class="font-mono text-[11px] text-blue-700 block truncate">${esc(a.filePath)}</span>` : ''}${a.note ? `<span class="text-amber-800 block truncate">${esc(a.note)}</span>` : ''}</td>
+          <td data-label="Time" data-mobile-span="full" class="px-4 py-2.5 whitespace-nowrap text-slate-500">${formatDT(a.timestamp)}</td>
+          <td data-label="User" class="px-4 py-2.5 font-semibold text-slate-800">${esc(a.userName)} <span class="text-[10px] text-slate-400">(${esc(a.userRole)})</span></td>
+          <td data-label="Action" class="px-4 py-2.5">${esc(a.action)}</td><td data-label="Project #" class="px-4 py-2.5 font-semibold">${esc(a.projectNumber)}</td>
+          <td data-label="Task" class="px-4 py-2.5">${esc(a.taskName)}</td><td data-label="Change" class="px-4 py-2.5">${esc(a.oldStatus)} → <strong>${esc(a.newStatus)}</strong></td>
+          <td data-label="File Path / Note" data-mobile-span="full" class="px-4 py-2.5 max-w-xs truncate">${a.filePath ? `<span class="font-mono text-[11px] text-blue-700 block truncate">${esc(a.filePath)}</span>` : ''}${a.note ? `<span class="text-amber-800 block truncate">${esc(a.note)}</span>` : ''}</td>
         </tr>`).join('');
     }
 
@@ -4858,12 +4904,82 @@
         <button type="button" id="fiber-sidebar-backdrop" class="fiber-sidebar-backdrop" aria-label="Close navigation"></button>
 
         <main id="fiber-main-content" class="fiber-app-main min-w-0">${mainMarkup}</main>
+
+        ${(() => {
+          const chatCount = Number(chatState.unreadTotal || 0);
+          const chatBadge = chatCount > 99 ? '99+' : String(chatCount);
+          const moreActive = ['current-work', 'calendar', 'forecast', 'attendance', 'guidelines', 'activity', 'admin', 'profile'].includes(state.activeTab);
+          const moreItems = [
+            { id: 'current-work', label: 'Current Work', icon: 'briefcase-business' },
+            { id: 'calendar', label: 'Delivery Calendar', icon: 'calendar-days' },
+            { id: 'forecast', label: 'Forecast & Planning', icon: 'calendar-range' },
+            { id: 'attendance', label: 'Shifts & Overtime', icon: 'clock-3' },
+            { id: 'guidelines', label: 'Guidelines', icon: 'book-open-check' },
+            { id: 'activity', label: 'Activity Logs', icon: 'history' },
+            ...(canManageShifts ? [{ id: 'admin', label: canManageUsers ? 'Admin Panel' : 'Assign Shifts', icon: 'shield-check' }] : []),
+            { id: 'profile', label: 'My Profile', icon: 'user-round' }
+          ];
+          return `
+            <nav id="fiber-mobile-tabbar" class="fiber-mobile-tabbar" aria-label="Phone bottom navigation">
+              <button type="button" data-tab="dashboard" class="fiber-mobile-tab ${state.activeTab === 'dashboard' ? 'is-active' : ''}" aria-current="${state.activeTab === 'dashboard' ? 'page' : 'false'}">
+                <i data-lucide="layout-dashboard" class="w-5 h-5"></i>
+                <span>Home</span>
+              </button>
+              <button type="button" data-tab="jobs" class="fiber-mobile-tab ${state.activeTab === 'jobs' ? 'is-active' : ''}" aria-current="${state.activeTab === 'jobs' ? 'page' : 'false'}">
+                <i data-lucide="folder-kanban" class="w-5 h-5"></i>
+                <span>Jobs</span>
+              </button>
+              <button type="button" data-tab="todo" class="fiber-mobile-tab ${state.activeTab === 'todo' ? 'is-active' : ''}" aria-current="${state.activeTab === 'todo' ? 'page' : 'false'}">
+                <i data-lucide="list-checks" class="w-5 h-5"></i>
+                <span>To-Do</span>
+                <span data-header-todo-count class="fiber-mobile-tab-badge ${todoCount > 0 ? '' : 'hidden'}">${todoCount}</span>
+              </button>
+              <button type="button" data-tab="messages" class="fiber-mobile-tab ${state.activeTab === 'messages' ? 'is-active' : ''}" aria-current="${state.activeTab === 'messages' ? 'page' : 'false'}">
+                <i data-lucide="message-square-text" class="w-5 h-5"></i>
+                <span>Messages</span>
+                <span data-header-chat-count class="fiber-mobile-tab-badge ${chatCount > 0 ? '' : 'hidden'}">${chatBadge}</span>
+              </button>
+              <button type="button" id="fiber-mobile-more-btn" class="fiber-mobile-tab ${moreActive ? 'is-active' : ''}" aria-expanded="false" aria-controls="fiber-mobile-more-sheet">
+                <i data-lucide="layout-grid" class="w-5 h-5"></i>
+                <span>More</span>
+              </button>
+            </nav>
+            <button type="button" id="fiber-mobile-more-backdrop" class="fiber-mobile-more-backdrop" aria-label="Close workspace menu"></button>
+            <section id="fiber-mobile-more-sheet" class="fiber-mobile-more-sheet" role="dialog" aria-modal="true" aria-label="All workspace pages" aria-hidden="true">
+              <div class="fiber-mobile-sheet-handle" aria-hidden="true"><span></span></div>
+              <div class="fiber-mobile-more-head">
+                <button type="button" id="fiber-mobile-more-profile" data-tab="profile" class="fiber-mobile-more-profile ${state.activeTab === 'profile' ? 'is-active' : ''}">
+                  ${avatarMarkup(u, 'w-10 h-10')}
+                  <span class="min-w-0 text-left">
+                    <strong class="block text-sm font-bold truncate">${esc(u.name)}</strong>
+                    <small class="block text-[11px] opacity-75 truncate">${esc(u.employeeId)} · ${esc(u.role)}</small>
+                  </span>
+                </button>
+                <button type="button" id="fiber-mobile-more-close" class="fiber-mobile-more-close" aria-label="Close menu"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div class="fiber-mobile-more-grid custom-scroll">
+                ${moreItems.map(item => `
+                  <button type="button" data-tab="${item.id}" class="fiber-mobile-more-item ${state.activeTab === item.id ? 'is-active' : ''}" aria-current="${state.activeTab === item.id ? 'page' : 'false'}">
+                    <span class="fiber-mobile-more-icon"><i data-lucide="${item.icon}" class="w-[18px] h-[18px]"></i></span>
+                    <span class="fiber-mobile-more-label">${esc(item.label)}</span>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="fiber-mobile-more-actions">
+                <button type="button" id="mobile-theme-toggle-btn" class="fiber-mobile-action-btn" aria-label="Switch theme"></button>
+                <button type="button" id="mobile-self-password-btn" class="fiber-mobile-action-btn"><i data-lucide="key-round" class="w-4 h-4"></i><span>Password</span></button>
+                <button type="button" id="mobile-signout-btn" class="fiber-mobile-action-btn is-danger"><i data-lucide="power" class="w-4 h-4"></i><span>Sign Out</span></button>
+              </div>
+            </section>
+          `;
+        })()}
       `;
 
       const savedAppScrolls = existingMain ? captureScrollPositions(app) : [];
       const savedFullWinX = existingMain ? (window.scrollX || 0) : 0;
       const savedFullWinY = existingMain ? (window.scrollY || 0) : 0;
 
+      mobileMoreOpen = false;
       app.innerHTML = pageMarkup;
       app.dataset.shellSignature = shellSignature;
       clearTabPanelCache();
@@ -5677,8 +5793,8 @@ function openGuidelineForm(id = null) {
               }
               const preferences = getJobListColumnPreferences();
               const visibleColumns = preferences.order.filter(id => preferences.visible.includes(id));
-              return `<div class="bg-white rounded-xl border border-slate-200 max-h-[68vh] overflow-auto custom-scroll shadow-xs">
-                <table id="jobs-list-table" data-no-column-tools="true" class="fiber-sticky-table w-full min-w-[980px] text-left text-xs">
+              return `<div class="fiber-mobile-table-wrap bg-white rounded-xl border border-slate-200 max-h-[68vh] overflow-auto custom-scroll shadow-xs">
+                <table id="jobs-list-table" data-no-column-tools="true" class="fiber-sticky-table fiber-mobile-cards w-full min-w-[980px] text-left text-xs">
                   <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr>${visibleColumns.map(id => { const column = JOB_LIST_COLUMN_DEFS.find(item => item.id === id); return `<th data-job-column="${id}" class="px-4 py-3 whitespace-nowrap">${esc(column.label)}</th>`; }).join('')}</tr></thead>
                   <tbody class="divide-y divide-slate-100">
                     ${filteredJobs.length === 0 ? `<tr><td colspan="${visibleColumns.length}" class="px-4 py-8 text-center text-slate-500">No jobs match your filter.</td></tr>` : ''}
@@ -6137,8 +6253,8 @@ function openGuidelineForm(id = null) {
           </div>
           <section class="fiber-data-panel bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0">
             <div class="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2"><div><h3 class="text-sm font-bold text-slate-900">Job Detail Report</h3><p class="text-xs text-slate-500 mt-1">Exact task counts and due dates for each project</p></div><span class="text-xs text-slate-500">${jobs.length} jobs</span></div>
-            <div class="overflow-x-auto custom-scroll"><table class="w-full min-w-[820px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Project #</th><th class="px-4 py-3">Location</th><th class="px-4 py-3">Job Status</th><th class="px-4 py-3">Due Date</th><th class="px-4 py-3">Completed</th><th class="px-4 py-3">In Progress</th><th class="px-4 py-3">Doubt / Query</th></tr></thead><tbody class="divide-y divide-slate-100">
-              ${jobs.map(job => { const tasks = job.tasks || []; let done = 0, inProgress = 0, attention = 0; for (let t = 0; t < tasks.length; t++) { const st = tasks[t].status; if (st === 'Completed') done++; else if (st === 'In Progress') inProgress++; else if (st === 'Have Doubt' || st === 'Need Query Raise') attention++; } return `<tr class="hover:bg-blue-50/50"><td class="px-4 py-3 font-bold text-slate-900"><button type="button" data-monitor-open-job="${esc(job.id)}" class="text-blue-700 hover:underline font-bold">${esc(job.projectNumber)}</button></td><td class="px-4 py-3">${esc(job.cityName)}, ${esc(job.state)}</td><td class="px-4 py-3"><span class="px-2 py-1 rounded-full border text-[11px] font-semibold ${statusBadgeClass(job.status)}">${esc(jobStatusDisplayLabel(job.status))}</span></td><td class="px-4 py-3">${esc(job.dueDate || '—')}</td><td class="px-4 py-3 text-emerald-700 font-bold">${done}/${tasks.length}</td><td class="px-4 py-3 text-blue-700 font-semibold">${inProgress}</td><td class="px-4 py-3 text-amber-700 font-semibold"><button type="button" data-monitor-job-doubts="${esc(job.id)}" class="hover:underline">${attention}</button></td></tr>`; }).join('')}
+            <div class="overflow-x-auto custom-scroll"><table class="fiber-mobile-cards w-full min-w-[820px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Project #</th><th class="px-4 py-3">Location</th><th class="px-4 py-3">Job Status</th><th class="px-4 py-3">Due Date</th><th class="px-4 py-3">Completed</th><th class="px-4 py-3">In Progress</th><th class="px-4 py-3">Doubt / Query</th></tr></thead><tbody class="divide-y divide-slate-100">
+              ${jobs.map(job => { const tasks = job.tasks || []; let done = 0, inProgress = 0, attention = 0; for (let t = 0; t < tasks.length; t++) { const st = tasks[t].status; if (st === 'Completed') done++; else if (st === 'In Progress') inProgress++; else if (st === 'Have Doubt' || st === 'Need Query Raise') attention++; } return `<tr class="hover:bg-blue-50/50"><td data-label="Project #" data-mobile-span="full" class="px-4 py-3 font-bold text-slate-900"><button type="button" data-monitor-open-job="${esc(job.id)}" class="text-blue-700 hover:underline font-bold">${esc(job.projectNumber)}</button></td><td data-label="Location" class="px-4 py-3">${esc(job.cityName)}, ${esc(job.state)}</td><td data-label="Job Status" class="px-4 py-3"><span class="px-2 py-1 rounded-full border text-[11px] font-semibold ${statusBadgeClass(job.status)}">${esc(jobStatusDisplayLabel(job.status))}</span></td><td data-label="Due Date" class="px-4 py-3">${esc(job.dueDate || '—')}</td><td data-label="Completed" class="px-4 py-3 text-emerald-700 font-bold">${done}/${tasks.length}</td><td data-label="In Progress" class="px-4 py-3 text-blue-700 font-semibold">${inProgress}</td><td data-label="Doubt / Query" class="px-4 py-3 text-amber-700 font-semibold"><button type="button" data-monitor-job-doubts="${esc(job.id)}" class="hover:underline">${attention}</button></td></tr>`; }).join('')}
               ${jobs.length === 0 ? '<tr><td colspan="7" class="px-4 py-10 text-center text-slate-500">No job data available yet. Create a job to populate monitoring.</td></tr>' : ''}
             </tbody></table></div>
           </section>
@@ -6263,8 +6379,8 @@ function openGuidelineForm(id = null) {
           </div>
           <section class="fiber-data-panel bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0">
             <div class="px-4 sm:px-5 py-4 border-b border-slate-100"><h3 class="text-sm font-bold text-slate-900">Task Wise Detail Report</h3><p class="text-xs text-slate-500 mt-1">Aggregated task status across every job</p></div>
-            <div class="overflow-x-auto custom-scroll"><table class="w-full min-w-[760px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Task Name</th><th class="px-4 py-3">Category</th><th class="px-4 py-3">Total</th><th class="px-4 py-3">Completed</th><th class="px-4 py-3">In Progress</th><th class="px-4 py-3">QC Req</th><th class="px-4 py-3">Doubt / Query</th><th class="px-4 py-3">Not Started</th></tr></thead><tbody class="divide-y divide-slate-100">
-              ${Object.entries(taskAgg).map(([name, item]) => `<tr class="hover:bg-blue-50/50"><td class="px-4 py-2.5 font-semibold text-slate-800"><button type="button" data-monitor-task-name="${esc(name)}" class="text-blue-700 hover:underline text-left">${esc(name)}</button></td><td class="px-4 py-2.5 text-slate-500">${esc(item.category)}</td><td class="px-4 py-2.5 font-semibold">${item.total}</td><td class="px-4 py-2.5 text-emerald-700 font-bold">${item.Completed}</td><td class="px-4 py-2.5 text-blue-700 font-semibold">${item['In Progress']}</td><td class="px-4 py-2.5 text-indigo-700 font-semibold">${item['QC Required']}</td><td class="px-4 py-2.5 text-amber-700 font-semibold">${item['Have Doubt'] + item['Need Query Raise']}</td><td class="px-4 py-2.5 text-slate-500">${item['Not Started']}</td></tr>`).join('')}
+            <div class="overflow-x-auto custom-scroll"><table class="fiber-mobile-cards w-full min-w-[760px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Task Name</th><th class="px-4 py-3">Category</th><th class="px-4 py-3">Total</th><th class="px-4 py-3">Completed</th><th class="px-4 py-3">In Progress</th><th class="px-4 py-3">QC Req</th><th class="px-4 py-3">Doubt / Query</th><th class="px-4 py-3">Not Started</th></tr></thead><tbody class="divide-y divide-slate-100">
+              ${Object.entries(taskAgg).map(([name, item]) => `<tr class="hover:bg-blue-50/50"><td data-label="Task Name" data-mobile-span="full" class="px-4 py-2.5 font-semibold text-slate-800"><button type="button" data-monitor-task-name="${esc(name)}" class="text-blue-700 hover:underline text-left">${esc(name)}</button></td><td data-label="Category" class="px-4 py-2.5 text-slate-500">${esc(item.category)}</td><td data-label="Total" class="px-4 py-2.5 font-semibold">${item.total}</td><td data-label="Completed" class="px-4 py-2.5 text-emerald-700 font-bold">${item.Completed}</td><td data-label="In Progress" class="px-4 py-2.5 text-blue-700 font-semibold">${item['In Progress']}</td><td data-label="QC Req" class="px-4 py-2.5 text-indigo-700 font-semibold">${item['QC Required']}</td><td data-label="Doubt / Query" class="px-4 py-2.5 text-amber-700 font-semibold">${item['Have Doubt'] + item['Need Query Raise']}</td><td data-label="Not Started" class="px-4 py-2.5 text-slate-500">${item['Not Started']}</td></tr>`).join('')}
               ${Object.keys(taskAgg).length === 0 ? '<tr><td colspan="8" class="px-4 py-10 text-center text-slate-500">No task data available yet.</td></tr>' : ''}
             </tbody></table></div>
           </section>
@@ -6293,8 +6409,8 @@ function openGuidelineForm(id = null) {
           </div>
           <section class="fiber-data-panel bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0">
             <div class="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap justify-between items-center gap-2"><div><h3 class="text-sm font-bold text-slate-900">Delivery Monitoring</h3><p class="text-xs text-slate-500 mt-1">Delivery classification and completion progress for each job</p></div><span class="text-xs text-slate-500">As of ${esc(today)}</span></div>
-            <div class="overflow-x-auto custom-scroll"><table class="w-full min-w-[780px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Project #</th><th class="px-4 py-3">Location</th><th class="px-4 py-3">Due Date</th><th class="px-4 py-3">Delivery Stage</th><th class="px-4 py-3">Task Progress</th><th class="px-4 py-3">Progress</th></tr></thead><tbody class="divide-y divide-slate-100">
-              ${sorted.map(job => { const tasks = job.tasks || []; let done = 0; for (let t = 0; t < tasks.length; t++) if (tasks[t].status === 'Completed') done++; const pct = tasks.length ? Math.round(done / tasks.length * 100) : 0; const bucket = deliveryBucketForJob(job, today); const stageClass = bucket === 'Delivered' ? 'bg-emerald-50 text-emerald-700' : bucket === 'Overdue' ? 'bg-rose-50 text-rose-700' : bucket === 'Due Today' ? 'bg-violet-50 text-violet-700' : bucket === 'Upcoming' ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-600'; return `<tr class="hover:bg-blue-50/50"><td class="px-4 py-3 font-bold text-slate-900"><button type="button" data-monitor-open-job="${esc(job.id)}" class="text-blue-700 hover:underline">${esc(job.projectNumber)}</button></td><td class="px-4 py-3">${esc(job.cityName)}, ${esc(job.state)}</td><td class="px-4 py-3">${esc(job.dueDate || 'Unscheduled')}</td><td class="px-4 py-3"><span class="px-2 py-1 rounded-full text-[11px] font-bold ${stageClass}">${bucket}</span></td><td class="px-4 py-3 font-semibold">${done}/${tasks.length}</td><td class="px-4 py-3 min-w-[150px]"><div class="flex items-center gap-2"><div class="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-emerald-500" style="width:${pct}%"></div></div><span class="font-bold text-slate-700 w-10 text-right">${pct}%</span></div></td></tr>`; }).join('')}
+            <div class="overflow-x-auto custom-scroll"><table class="fiber-mobile-cards w-full min-w-[780px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Project #</th><th class="px-4 py-3">Location</th><th class="px-4 py-3">Due Date</th><th class="px-4 py-3">Delivery Stage</th><th class="px-4 py-3">Task Progress</th><th class="px-4 py-3">Progress</th></tr></thead><tbody class="divide-y divide-slate-100">
+              ${sorted.map(job => { const tasks = job.tasks || []; let done = 0; for (let t = 0; t < tasks.length; t++) if (tasks[t].status === 'Completed') done++; const pct = tasks.length ? Math.round(done / tasks.length * 100) : 0; const bucket = deliveryBucketForJob(job, today); const stageClass = bucket === 'Delivered' ? 'bg-emerald-50 text-emerald-700' : bucket === 'Overdue' ? 'bg-rose-50 text-rose-700' : bucket === 'Due Today' ? 'bg-violet-50 text-violet-700' : bucket === 'Upcoming' ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-600'; return `<tr class="hover:bg-blue-50/50"><td data-label="Project #" data-mobile-span="full" class="px-4 py-3 font-bold text-slate-900"><button type="button" data-monitor-open-job="${esc(job.id)}" class="text-blue-700 hover:underline">${esc(job.projectNumber)}</button></td><td data-label="Location" class="px-4 py-3">${esc(job.cityName)}, ${esc(job.state)}</td><td data-label="Due Date" class="px-4 py-3">${esc(job.dueDate || 'Unscheduled')}</td><td data-label="Delivery Stage" class="px-4 py-3"><span class="px-2 py-1 rounded-full text-[11px] font-bold ${stageClass}">${bucket}</span></td><td data-label="Task Progress" class="px-4 py-3 font-semibold">${done}/${tasks.length}</td><td data-label="Progress" data-mobile-span="full" class="px-4 py-3 min-w-[150px]"><div class="flex items-center gap-2"><div class="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-emerald-500" style="width:${pct}%"></div></div><span class="font-bold text-slate-700 w-10 text-right">${pct}%</span></div></td></tr>`; }).join('')}
               ${sorted.length === 0 ? '<tr><td colspan="6" class="px-4 py-10 text-center text-slate-500">No deliveries to monitor yet. Create jobs with due dates to populate this report.</td></tr>' : ''}
             </tbody></table></div>
           </section>
@@ -6321,8 +6437,8 @@ function openGuidelineForm(id = null) {
           </div>
           <section class="fiber-data-panel bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0">
             <div class="px-4 sm:px-5 py-4 border-b border-slate-100"><h3 class="text-sm font-bold text-slate-900">Employee Performance Detail</h3><p class="text-xs text-slate-500 mt-1">Metrics are calculated from recorded activity events</p></div>
-            <div class="overflow-x-auto custom-scroll"><table class="w-full min-w-[820px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Employee</th><th class="px-4 py-3">Employee ID</th><th class="px-4 py-3">Role</th><th class="px-4 py-3">Tracked Updates</th><th class="px-4 py-3">Tasks Completed</th><th class="px-4 py-3">Active Workload</th><th class="px-4 py-3">Doubts / Queries</th><th class="px-4 py-3">Last Activity</th></tr></thead><tbody class="divide-y divide-slate-100">
-              ${employees.map(employee => { const uid = userIdByName.get(employee.name); const activeCount = uid ? (activeWorkloadByUserId.get(uid) || 0) : 0; return `<tr class="hover:bg-blue-50/50"><td class="px-4 py-3 font-semibold text-slate-800"><button type="button" data-monitor-employee-name="${esc(employee.name)}" class="text-blue-700 hover:underline text-left">${esc(employee.name)}</button></td><td class="px-4 py-3 font-mono">${esc(employee.employeeId || '—')}</td><td class="px-4 py-3">${esc(employee.role || 'Historical')}</td><td class="px-4 py-3">${employee.updates}</td><td class="px-4 py-3 text-emerald-700 font-bold">${employee.completed}</td><td class="px-4 py-3 font-semibold">${activeCount}</td><td class="px-4 py-3 text-amber-700">${employee.queries}</td><td class="px-4 py-3">${employee.lastActive ? formatDT(employee.lastActive) : '—'}</td></tr>`; }).join('')}
+            <div class="overflow-x-auto custom-scroll"><table class="fiber-mobile-cards w-full min-w-[820px] text-left text-xs"><thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase"><tr><th class="px-4 py-3">Employee</th><th class="px-4 py-3">Employee ID</th><th class="px-4 py-3">Role</th><th class="px-4 py-3">Tracked Updates</th><th class="px-4 py-3">Tasks Completed</th><th class="px-4 py-3">Active Workload</th><th class="px-4 py-3">Doubts / Queries</th><th class="px-4 py-3">Last Activity</th></tr></thead><tbody class="divide-y divide-slate-100">
+              ${employees.map(employee => { const uid = userIdByName.get(employee.name); const activeCount = uid ? (activeWorkloadByUserId.get(uid) || 0) : 0; return `<tr class="hover:bg-blue-50/50"><td data-label="Employee" data-mobile-span="full" class="px-4 py-3 font-semibold text-slate-800"><button type="button" data-monitor-employee-name="${esc(employee.name)}" class="text-blue-700 hover:underline text-left">${esc(employee.name)}</button></td><td data-label="Employee ID" class="px-4 py-3 font-mono">${esc(employee.employeeId || '—')}</td><td data-label="Role" class="px-4 py-3">${esc(employee.role || 'Historical')}</td><td data-label="Tracked Updates" class="px-4 py-3">${employee.updates}</td><td data-label="Tasks Completed" class="px-4 py-3 text-emerald-700 font-bold">${employee.completed}</td><td data-label="Active Workload" class="px-4 py-3 font-semibold">${activeCount}</td><td data-label="Doubts / Queries" class="px-4 py-3 text-amber-700">${employee.queries}</td><td data-label="Last Activity" class="px-4 py-3">${employee.lastActive ? formatDT(employee.lastActive) : '—'}</td></tr>`; }).join('')}
               ${employees.length === 0 ? '<tr><td colspan="8" class="px-4 py-10 text-center text-slate-500">No employee activity recorded yet.</td></tr>' : ''}
             </tbody></table></div>
             <p class="px-4 sm:px-5 py-3 text-[11px] text-slate-500 border-t border-slate-100">Historical names remain visible even if an account has since been removed.</p>
@@ -6818,8 +6934,8 @@ function openGuidelineForm(id = null) {
               <i data-lucide="download" class="w-3.5 h-3.5"></i> Export Activity CSV
             </button>
           </div>
-          <div class="bg-white rounded-xl border border-slate-200 max-h-[70vh] overflow-auto custom-scroll">
-            <table class="fiber-sticky-table w-full text-left text-xs" data-no-row-anim="true">
+          <div class="fiber-mobile-table-wrap bg-white rounded-xl border border-slate-200 max-h-[70vh] overflow-auto custom-scroll">
+            <table class="fiber-sticky-table fiber-mobile-cards w-full text-left text-xs" data-no-row-anim="true">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
                 <tr>
                   <th class="px-4 py-3">Time</th>
@@ -7301,8 +7417,8 @@ function openGuidelineForm(id = null) {
             `).join('')}
           </div>
 
-          <div class="bg-white rounded-xl border border-slate-200 max-h-[70vh] overflow-auto custom-scroll">
-            <table class="fiber-sticky-table w-full text-left text-xs">
+          <div class="fiber-mobile-table-wrap bg-white rounded-xl border border-slate-200 max-h-[70vh] overflow-auto custom-scroll">
+            <table class="fiber-sticky-table fiber-mobile-cards w-full text-left text-xs">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
                 <tr>
                   <th class="px-4 py-3">Date</th>
@@ -7318,14 +7434,14 @@ function openGuidelineForm(id = null) {
               <tbody class="divide-y divide-slate-100">
                 ${logs.map(a => `
                   <tr class="hover:bg-slate-50">
-                    <td class="px-4 py-2.5 font-medium">${esc(a.date)}</td>
-                    <td class="px-4 py-2.5 font-semibold text-slate-800">${esc(a.userName)}</td>
-                    <td class="px-4 py-2.5">${esc(a.shift)}</td>
-                    <td class="px-4 py-2.5">${formatDT(a.punchIn)}</td>
-                    <td class="px-4 py-2.5">${a.punchOut ? formatDT(a.punchOut) : '<span class="text-emerald-600 font-semibold">Active</span>'}</td>
-                    <td class="px-4 py-2.5 font-semibold">${a.punchOut ? a.workedHours.toFixed(2) : '—'}</td>
-                    <td class="px-4 py-2.5 font-bold ${a.overtimeHours > 0 ? 'text-amber-700' : 'text-slate-500'}">${a.punchOut ? a.overtimeHours.toFixed(2) : '—'}</td>
-                    ${canViewAll ? `<td class="px-4 py-2.5 text-right"><button type="button" data-correct-attendance="${esc(a.id)}" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-slate-50">Correct</button></td>` : ''}
+                    <td data-label="Date" class="px-4 py-2.5 font-medium">${esc(a.date)}</td>
+                    <td data-label="User" class="px-4 py-2.5 font-semibold text-slate-800">${esc(a.userName)}</td>
+                    <td data-label="Shift" class="px-4 py-2.5">${esc(a.shift)}</td>
+                    <td data-label="Punch In" class="px-4 py-2.5">${formatDT(a.punchIn)}</td>
+                    <td data-label="Punch Out" class="px-4 py-2.5">${a.punchOut ? formatDT(a.punchOut) : '<span class="text-emerald-600 font-semibold">Active</span>'}</td>
+                    <td data-label="Worked (hrs)" class="px-4 py-2.5 font-semibold">${a.punchOut ? a.workedHours.toFixed(2) : '—'}</td>
+                    <td data-label="Overtime (hrs)" class="px-4 py-2.5 font-bold ${a.overtimeHours > 0 ? 'text-amber-700' : 'text-slate-500'}">${a.punchOut ? a.overtimeHours.toFixed(2) : '—'}</td>
+                    ${canViewAll ? `<td data-label="Actions" data-mobile-span="full" class="px-4 py-2.5 text-right"><button type="button" data-correct-attendance="${esc(a.id)}" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-slate-50">Correct</button></td>` : ''}
                   </tr>
                 `).join('')}
               </tbody>
@@ -7577,6 +7693,7 @@ function openGuidelineForm(id = null) {
       const cellHeight = compact ? 'min-h-[42px] sm:min-h-[50px]' : 'min-h-[76px] sm:min-h-[104px]';
       const cellPadding = compact ? 'p-1' : 'p-1.5 sm:p-2';
       return `
+        <div class="fiber-calendar-scroll custom-scroll">
         <div class="fiber-calendar-grid grid grid-cols-7 gap-1 ${compact ? 'fiber-calendar-compact' : ''}">
           ${headings.map((label, index) => `<div class="text-center text-[9px] sm:text-[10px] font-bold uppercase tracking-wide py-1 ${index === 6 ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'}">${label}</div>`).join('')}
           ${days.map(day => {
@@ -7610,6 +7727,7 @@ function openGuidelineForm(id = null) {
               ${moreCount ? `<span class="fiber-calendar-more">+${moreCount} more</span>` : ''}
             </button>`;
           }).join('')}
+        </div>
         </div>`;
     }
 
@@ -7645,7 +7763,7 @@ function openGuidelineForm(id = null) {
         <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-600 dark:text-emerald-400">Delivery operations</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Delivery Calendar</h2><p class="text-sm font-semibold text-blue-700 dark:text-blue-300">${esc(formatMonthLabel(monthKey))}</p><p class="text-sm text-slate-500 dark:text-slate-400">Open due commitments and completed delivery history. Weeks run Monday through Sunday.</p></div><div class="flex items-center gap-2"><button data-calendar-nav="-1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Previous</button><button data-calendar-nav="0" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Today</button><button data-calendar-nav="1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Next</button></div></div>
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3"><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">Delivered jobs</p><p class="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">${deliveries.length}</p></div><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">On time</p><p class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">${onTime}</p></div><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">Overdue</p><p class="text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1">${overdue}</p></div><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">No due date at delivery</p><p class="text-2xl font-bold text-slate-700 dark:text-slate-200 mt-1">${unscheduled}</p></div></div>
         ${riskJobs.length ? `<section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl p-4 space-y-3"><div><h3 class="font-bold text-slate-900 dark:text-slate-100">Overdue & Delivery Risk</h3><p class="text-xs text-slate-500 dark:text-slate-400">Open jobs past due or approaching their deadlines with incomplete work.</p></div><div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">${riskJobs.map(job=>`<div class="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-3 flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-xs font-bold text-slate-900 dark:text-slate-100">${esc(job.projectNumber)}</p><p class="text-[11px] text-slate-500 dark:text-slate-400">${esc(job.cityName)}, ${esc(job.state)} · Due ${esc(job.dueDate)}</p></div><span class="shrink-0 text-[10px] font-bold px-2 py-1 rounded-full ${riskForJob(job)==='Overdue'?'bg-rose-100 text-rose-700':riskForJob(job)==='High'?'bg-orange-100 text-orange-700':'bg-amber-100 text-amber-700'}">${riskForJob(job)==='Overdue'?'Overdue':`${riskForJob(job)} Risk`}</span><button type="button" data-calendar-open-job="${esc(job.id)}" class="shrink-0 text-xs text-blue-700 dark:text-blue-300 font-semibold">Open</button></div>`).join('')}</div></section>` : ''}${renderCalendarLegend()}<section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl p-3 sm:p-5"><div class="flex items-center justify-between gap-3 mb-4"><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(monthKey))}</h3><span class="text-xs text-slate-500 dark:text-slate-400">${deliveries.length} deliveries</span></div>${renderCalendarMonthGrid(monthKey, 'delivered')}</section>
-        <section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl overflow-hidden"><div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700"><h3 class="font-bold text-slate-900 dark:text-slate-100">Delivery records</h3><p class="text-xs text-slate-500 dark:text-slate-400">Only jobs currently marked Delivered appear here. If a job is reopened or moved to another status, it is removed from live delivery totals; its previous status transitions remain available in Activity Logs. Task completion and job status Completed do not count as delivery.</p></div><div class="overflow-x-auto"><table class="w-full min-w-[700px] text-xs text-slate-700 dark:text-slate-200"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Performance</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">${deliveries.map(event => `<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60"><td class="p-3">${esc(formatDT(event.timestamp))}</td><td class="p-3 font-semibold text-slate-900 dark:text-slate-100">${esc(event.projectNumber)}</td><td class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td class="p-3">${esc(event.employee)}</td><td class="p-3">${event.jobId ? `<button data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 dark:text-blue-300 font-semibold">Open</button>` : 'Historical job'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-8 text-center text-slate-500 dark:text-slate-400">No jobs were delivered in this month.</td></tr>'}</tbody></table></div></section>
+        <section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl overflow-hidden"><div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700"><h3 class="font-bold text-slate-900 dark:text-slate-100">Delivery records</h3><p class="text-xs text-slate-500 dark:text-slate-400">Only jobs currently marked Delivered appear here. If a job is reopened or moved to another status, it is removed from live delivery totals; its previous status transitions remain available in Activity Logs. Task completion and job status Completed do not count as delivery.</p></div><div class="overflow-x-auto"><table class="fiber-mobile-cards w-full min-w-[700px] text-xs text-slate-700 dark:text-slate-200"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Performance</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">${deliveries.map(event => `<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60"><td data-label="Delivered" data-mobile-span="full" class="p-3">${esc(formatDT(event.timestamp))}</td><td data-label="Project #" class="p-3 font-semibold text-slate-900 dark:text-slate-100">${esc(event.projectNumber)}</td><td data-label="Due Date" class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td data-label="Performance" class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td data-label="Submitted by" class="p-3">${esc(event.employee)}</td><td data-label="Actions" data-mobile-span="full" class="p-3">${event.jobId ? `<button data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 dark:text-blue-300 font-semibold">Open</button>` : 'Historical job'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-8 text-center text-slate-500 dark:text-slate-400">No jobs were delivered in this month.</td></tr>'}</tbody></table></div></section>
       </section>`;
     }
 
@@ -8229,7 +8347,7 @@ function openGuidelineForm(id = null) {
               </section>
               <section class="fiber-admin-audit rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-3">
                 <div><h3 class="text-base font-bold text-slate-900">Protected Admin Audit Trail</h3><p class="text-xs text-slate-500 mt-1">Separate from the employee Activity Log. Activity Log cleanup does not erase these administrative records.</p></div>
-                <div class="max-h-[58vh] overflow-auto custom-scroll rounded-lg border border-slate-100"><table class="fiber-admin-audit-table fiber-sticky-table w-full text-left text-xs" data-no-column-tools="true"><thead class="bg-slate-50 text-slate-500 uppercase"><tr><th class="px-3 py-2">Date</th><th class="px-3 py-2">Administrator</th><th class="px-3 py-2">Action</th><th class="px-3 py-2">Details</th></tr></thead><tbody class="divide-y divide-slate-100">${(state.adminAuditLogs || []).slice(0,100).map(entry => `<tr><td class="px-3 py-2 whitespace-nowrap text-slate-500">${formatDT(entry.timestamp)}</td><td class="px-3 py-2 font-semibold text-slate-700">${esc(entry.adminName || 'Admin')}</td><td class="px-3 py-2 font-semibold text-slate-800">${esc(entry.action || '')}</td><td class="px-3 py-2 text-slate-600">${esc(entry.details || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="px-3 py-5 text-center text-slate-400">No protected Admin actions recorded yet.</td></tr>'}</tbody></table></div>
+                <div class="fiber-mobile-table-wrap max-h-[58vh] overflow-auto custom-scroll rounded-lg border border-slate-100"><table class="fiber-admin-audit-table fiber-sticky-table fiber-mobile-cards w-full text-left text-xs" data-no-column-tools="true"><thead class="bg-slate-50 text-slate-500 uppercase"><tr><th class="px-3 py-2">Date</th><th class="px-3 py-2">Administrator</th><th class="px-3 py-2">Action</th><th class="px-3 py-2">Details</th></tr></thead><tbody class="divide-y divide-slate-100">${(state.adminAuditLogs || []).slice(0,100).map(entry => `<tr><td data-label="Date" class="px-3 py-2 whitespace-nowrap text-slate-500">${formatDT(entry.timestamp)}</td><td data-label="Administrator" class="px-3 py-2 font-semibold text-slate-700">${esc(entry.adminName || 'Admin')}</td><td data-label="Action" data-mobile-span="full" class="px-3 py-2 font-semibold text-slate-800">${esc(entry.action || '')}</td><td data-label="Details" data-mobile-span="full" class="px-3 py-2 text-slate-600">${esc(entry.details || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="px-3 py-5 text-center text-slate-400">No protected Admin actions recorded yet.</td></tr>'}</tbody></table></div>
               </section>
             </section>
           ` : ''}
@@ -8286,6 +8404,7 @@ function openGuidelineForm(id = null) {
       const closeMobileNavigation = () => {
         appShell?.classList.remove('fiber-mobile-open');
         mobileNavToggle?.setAttribute('aria-expanded', 'false');
+        setMobileMoreOpen(false);
       };
       const bindShellOnce = (id, handler) => {
         const el = document.getElementById(id);
@@ -8298,6 +8417,9 @@ function openGuidelineForm(id = null) {
         mobileNavToggle?.setAttribute('aria-expanded', String(open));
       });
       bindShellOnce('fiber-sidebar-backdrop', closeMobileNavigation);
+      bindShellOnce('fiber-mobile-more-btn', () => setMobileMoreOpen(!mobileMoreOpen));
+      bindShellOnce('fiber-mobile-more-backdrop', () => setMobileMoreOpen(false));
+      bindShellOnce('fiber-mobile-more-close', () => setMobileMoreOpen(false));
       bindShellOnce('sidebar-collapse-toggle', () => {
         if (!appShell) return;
         const nextCollapsed = !Boolean(state.sidebarCollapsed);
@@ -8451,8 +8573,18 @@ function openGuidelineForm(id = null) {
       };
       const themeBtn = document.getElementById('theme-toggle-btn');
       if (themeBtn) { applyTheme(getTheme(), false); themeBtn.onclick = () => applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); }
+      const mobileThemeBtn = document.getElementById('mobile-theme-toggle-btn');
+      if (mobileThemeBtn && mobileThemeBtn.dataset.shellBound !== '1') {
+        mobileThemeBtn.dataset.shellBound = '1';
+        mobileThemeBtn.onclick = () => applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+      }
       const selfPasswordBtn = document.getElementById('self-password-btn');
       if (selfPasswordBtn) selfPasswordBtn.onclick = openSelfPasswordModal;
+      const mobileSelfPasswordBtn = document.getElementById('mobile-self-password-btn');
+      if (mobileSelfPasswordBtn && mobileSelfPasswordBtn.dataset.shellBound !== '1') {
+        mobileSelfPasswordBtn.dataset.shellBound = '1';
+        mobileSelfPasswordBtn.onclick = () => { setMobileMoreOpen(false); openSelfPasswordModal(); };
+      }
       const profileAvatar = document.getElementById('profile-avatar-action');
       if (profileAvatar) profileAvatar.onclick = () => {
         const current = getCurrentUser();
@@ -9098,32 +9230,39 @@ function openGuidelineForm(id = null) {
       const cleanupUsers = document.getElementById('cleanup-user-data');
       if (cleanupUsers) cleanupUsers.onclick = () => runCleanup('users');
 
+      const handleUserSignout = async (buttonEl, event) => {
+        setMobileMoreOpen(false);
+        const clickPointer = getEventPointer(event, buttonEl);
+        const farewellMsg = getRandomLogoutMessage(getCurrentUser());
+        closeFiberQuickLinks();
+        stopDashboardGreetingCycle();
+        resetChatState();
+        if (buttonEl) buttonEl.disabled = true;
+        try { await apiRequest('/api/auth/logout', { method: 'POST' }); } catch (_) {}
+        await triggerDustSwitch(() => {
+          currentSessionUser = null;
+          assignmentNotificationQueue = [];
+          clearTimeout(assignmentPopupTimer);
+          state.currentUserId = null;
+          if (socket) { socket.disconnect(); socket = null; }
+          renderLoginPage();
+        }, {
+          exitSelector: '#app',
+          enterSelector: '#fiber-orbis-card',
+          pointer: clickPointer,
+          originEl: buttonEl,
+          label: farewellMsg
+        });
+        showToast(farewellMsg, 'info');
+      };
       const signoutBtn = document.getElementById('signout-btn');
       if (signoutBtn) {
-        signoutBtn.onclick = async event => {
-          const clickPointer = getEventPointer(event, signoutBtn);
-          const farewellMsg = getRandomLogoutMessage(getCurrentUser());
-          closeFiberQuickLinks();
-          stopDashboardGreetingCycle();
-          resetChatState();
-          signoutBtn.disabled = true;
-          try { await apiRequest('/api/auth/logout', { method: 'POST' }); } catch (_) {}
-          await triggerDustSwitch(() => {
-            currentSessionUser = null;
-            assignmentNotificationQueue = [];
-            clearTimeout(assignmentPopupTimer);
-            state.currentUserId = null;
-            if (socket) { socket.disconnect(); socket = null; }
-            renderLoginPage();
-          }, {
-            exitSelector: '#app',
-            enterSelector: '#fiber-orbis-card',
-            pointer: clickPointer,
-            originEl: signoutBtn,
-            label: farewellMsg
-          });
-          showToast(farewellMsg, 'info');
-        };
+        signoutBtn.onclick = event => handleUserSignout(signoutBtn, event);
+      }
+      const mobileSignoutBtn = document.getElementById('mobile-signout-btn');
+      if (mobileSignoutBtn && mobileSignoutBtn.dataset.shellBound !== '1') {
+        mobileSignoutBtn.dataset.shellBound = '1';
+        mobileSignoutBtn.onclick = event => handleUserSignout(mobileSignoutBtn, event);
       }
 
       const exportExcelButton = document.getElementById('export-workspace-excel');
@@ -10310,6 +10449,7 @@ function openGuidelineForm(id = null) {
       unreadByChannel: {},
       activeChannelId: CHAT_BOARDROOM_ID,
       widgetOpen: false,
+      mobileThreadOpen: false,
       searchQuery: '',
       widgetSearchQuery: '',
       widgetSearchOpen: false,
@@ -10391,6 +10531,7 @@ function openGuidelineForm(id = null) {
       chatState.unreadByChannel = {};
       chatState.activeChannelId = CHAT_BOARDROOM_ID;
       chatState.widgetOpen = false;
+      chatState.mobileThreadOpen = false;
       chatState.widgetSearchQuery = '';
       chatState.widgetSearchOpen = false;
       if (chatState.incomingPeekTimer) { clearTimeout(chatState.incomingPeekTimer); chatState.incomingPeekTimer = null; }
@@ -11252,19 +11393,19 @@ function openGuidelineForm(id = null) {
       const partner = isBoard ? null : getChatPartnerFromChannel(chatState.activeChannelId);
       const boardUnread = chatState.unreadByChannel[CHAT_BOARDROOM_ID] || 0;
       return `
-        <div class="space-y-4 min-w-0">
-          <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
+        <div class="fiber-messages-page space-y-3 min-w-0">
+          <div class="fiber-messages-page-head flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
               <h2 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-950">Messages &amp; BoardRoom</h2>
               <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Internal chat with <strong>@user</strong>, <strong>#job</strong> (opens tasks), <strong>!task</strong> mentions, images &amp; emojis.</p>
             </div>
-            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-700/60 text-[11px] font-bold text-amber-800 dark:text-amber-300 self-start sm:self-auto">
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-700/60 text-[11px] font-bold text-amber-800 dark:text-amber-300 self-start sm:self-auto shrink-0">
               <i data-lucide="clock-alert" class="w-3.5 h-3.5"></i>
               <span>${chatState.retentionDays}-Day Auto-Disposal Active</span>
             </span>
           </div>
 
-          <section class="fiber-messages-shell" aria-label="FiberOps Messaging Workspace">
+          <section class="fiber-messages-shell ${chatState.mobileThreadOpen ? 'is-thread-open' : ''}" aria-label="FiberOps Messaging Workspace">
             <aside class="fiber-messages-sidebar">
               <div class="p-3 border-b border-slate-200/80 dark:border-slate-800">
                 <button type="button" data-chat-channel="${CHAT_BOARDROOM_ID}" class="fiber-messages-channel-item ${isBoard ? 'is-active' : ''}">
@@ -11284,9 +11425,10 @@ function openGuidelineForm(id = null) {
               </div>
             </aside>
 
-            <div class="flex flex-col min-h-0 min-w-0">
+            <div class="fiber-messages-thread flex flex-col min-h-0 min-w-0">
               <div class="fiber-chat-widget-head">
-                <div class="flex items-center gap-2.5 min-w-0">
+                <div class="flex items-center gap-2 min-w-0">
+                  <button type="button" id="chat-mobile-back-btn" class="fiber-messages-back-btn fiber-chat-icon-btn shrink-0" title="All conversations" aria-label="Back to conversations"><i data-lucide="chevron-left" class="w-5 h-5"></i></button>
                   ${isBoard
                     ? `<span class="w-9 h-9 rounded-xl bg-blue-600/15 text-blue-600 dark:text-sky-400 flex items-center justify-center shrink-0"><i data-lucide="megaphone" class="w-4 h-4"></i></span>`
                     : `<span class="shrink-0">${avatarMarkup(partner || { name: '?', initials: '?' }, 'w-9 h-9')}</span>`}
@@ -11316,6 +11458,7 @@ function openGuidelineForm(id = null) {
       scope.querySelectorAll('[data-chat-channel]').forEach(btn => {
         btn.onclick = () => {
           chatState.activeChannelId = btn.dataset.chatChannel || CHAT_BOARDROOM_ID;
+          chatState.mobileThreadOpen = true;
           chatState.pickerOpen.page = '';
           chatState.mentionState.page = null;
           void markChatChannelRead(chatState.activeChannelId);
@@ -11335,6 +11478,13 @@ function openGuidelineForm(id = null) {
         void markChatChannelRead(chatState.activeChannelId);
       }
       bindMessagesChannelButtons(document.getElementById('fiber-main-content'));
+      const backBtn = document.getElementById('chat-mobile-back-btn');
+      if (backBtn) {
+        backBtn.onclick = () => {
+          chatState.mobileThreadOpen = false;
+          document.querySelector('.fiber-messages-shell')?.classList.remove('is-thread-open');
+        };
+      }
       const refreshBtn = document.getElementById('chat-refresh-page');
       if (refreshBtn) refreshBtn.onclick = () => void fetchChatMessages();
       const searchInput = document.getElementById('chat-user-search');

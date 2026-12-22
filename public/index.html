@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>FiberOps — Task & Delivery Intelligence</title>
   <link rel="icon" type="image/png" href="/assets/fiberops-logo.png" />
   <link rel="manifest" href="/site.webmanifest" />
@@ -2796,14 +2796,16 @@
     @keyframes fiber-processing-spin { to { transform: rotate(360deg); } }
     .fiber-processing-indicator {
       position: fixed;
-      z-index: 140;
-      right: 18px;
-      bottom: 78px;
+      z-index: 1210;
+      top: calc(var(--horizon-header-height, 68px) + 10px);
+      left: 50%;
+      right: auto;
+      bottom: auto;
       display: inline-flex;
       align-items: center;
       gap: 9px;
-      max-width: min(260px, calc(100vw - 28px));
-      padding: 9px 13px;
+      max-width: min(320px, calc(100vw - 24px));
+      padding: 8px 14px;
       border: 1px solid rgba(148,163,184,.28);
       border-radius: 999px;
       color: #1e293b;
@@ -2816,10 +2818,10 @@
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
-      transform: translateY(7px) scale(.98);
+      transform: translate(-50%, -8px) scale(.98);
       transition: opacity .18s ease, transform .18s ease, visibility .18s ease;
     }
-    .fiber-processing-indicator.is-visible { opacity: 1; visibility: visible; transform: translateY(0) scale(1); }
+    .fiber-processing-indicator.is-visible { opacity: 1; visibility: visible; transform: translate(-50%, 0) scale(1); }
     .fiber-processing-spinner {
       display: inline-block;
       flex: 0 0 14px;
@@ -2839,8 +2841,18 @@
       box-shadow: 0 10px 30px rgba(0,0,0,.32);
     }
     html[data-theme="dark"] .fiber-processing-spinner { border-color: rgba(96,165,250,.22); border-top-color: #60a5fa; border-right-color: #22d3ee; }
-    @media (max-width: 640px) {
-      .fiber-processing-indicator { right: 12px; bottom: 72px; padding: 8px 11px; }
+    body:has(.fiber-public-page) .fiber-processing-indicator,
+    body:has(.fiber-chat-widget:not(.hidden)) .fiber-processing-indicator {
+      top: calc(env(safe-area-inset-top, 0px) + 12px);
+    }
+    @media (max-width: 760px) {
+      .fiber-processing-indicator {
+        top: calc(var(--horizon-header-height, 96px) + 8px);
+        left: 50%;
+        right: auto;
+        bottom: auto;
+        padding: 7px 12px;
+      }
     }
     @media (prefers-reduced-motion: reduce) {
       .fiber-processing-indicator { transition: none; }
@@ -3745,10 +3757,39 @@
       color: #e2e8f0;
       box-shadow: 0 28px 72px rgba(2, 8, 23, .62);
     }
-    @media (max-width: 640px) {
-      .fiber-chat-fab { right: 16px; bottom: 16px; width: 52px; height: 52px; border-radius: 16px; }
-      .fiber-chat-widget { right: 10px; left: 10px; bottom: 78px; width: auto; height: min(74vh, 560px); }
-      .fiber-chat-peek { right: 10px; left: 10px; bottom: 78px; width: auto; }
+    @media (max-width: 760px) {
+      .fiber-chat-fab {
+        right: 14px;
+        bottom: calc(68px + env(safe-area-inset-bottom, 0px) + 12px);
+        width: 52px;
+        height: 52px;
+        border-radius: 16px;
+      }
+      .fiber-chat-widget {
+        inset: 0;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        width: 100vw;
+        max-width: 100vw;
+        height: 100dvh;
+        max-height: 100dvh;
+        border-radius: 0;
+        border: 0;
+        z-index: 1050;
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+      }
+      .fiber-chat-peek {
+        right: 10px;
+        left: 10px;
+        bottom: calc(68px + env(safe-area-inset-bottom, 0px) + 10px);
+        width: auto;
+        max-width: none;
+        border-radius: 16px;
+      }
+      .fiber-chat-peek-input { font-size: 16px; min-height: 40px; }
     }
 
     .fiber-chat-peek {
@@ -4062,12 +4103,17 @@
       border-bottom-color: rgba(217, 119, 6, .35);
     }
 
+    #app > .fiber-app-main:has(.fiber-messages-page) {
+      padding-top: clamp(12px, 1.5vw, 18px);
+      padding-bottom: 16px;
+    }
+    .fiber-messages-back-btn { display: none; }
     .fiber-messages-shell {
       display: grid;
-      grid-template-columns: 290px minmax(0, 1fr);
-      height: min(74vh, 720px);
+      grid-template-columns: 280px minmax(0, 1fr);
+      height: calc(100dvh - var(--horizon-header-height, 68px) - 96px);
       min-height: 480px;
-      border-radius: 20px;
+      border-radius: 18px;
       border: 1px solid #e2e8f0;
       background: #ffffff;
       overflow: hidden;
@@ -4078,10 +4124,8 @@
       background: #0d1829;
       box-shadow: 0 14px 36px rgba(2, 8, 23, .42);
     }
-    @media (max-width: 900px) {
-      .fiber-messages-shell { grid-template-columns: 1fr; height: auto; min-height: 560px; }
-      .fiber-messages-sidebar { max-height: 220px; border-right: 0 !important; border-bottom: 1px solid #e2e8f0; }
-      html[data-theme="dark"] .fiber-messages-sidebar { border-bottom-color: #1f324d; }
+    @media (max-width: 900px) and (min-width: 761px) {
+      .fiber-messages-shell { grid-template-columns: 230px minmax(0, 1fr); height: calc(100dvh - var(--horizon-header-height, 66px) - 94px); }
     }
     .fiber-messages-sidebar {
       display: flex;
@@ -4278,7 +4322,7 @@
 
     .fiber-chat-composer {
       position: relative;
-      padding: 10px 12px 12px;
+      padding: 8px 12px 10px;
       border-top: 1px solid #e2e8f0;
       background: #ffffff;
     }
@@ -4286,9 +4330,11 @@
       border-top-color: #1f324d;
       background: #0d1829;
     }
+    #app > .fiber-app-main textarea.fiber-chat-input,
     .fiber-chat-input {
       width: 100%;
-      min-height: 38px;
+      height: 38px;
+      min-height: 38px !important;
       max-height: 110px;
       resize: none;
       border-radius: 12px;
@@ -5009,13 +5055,506 @@
         overflow: visible !important;
       }
     }
+
+    /* Non-overlapping Toast positioning (Welcome back & status alerts clear of ChatBox/FAB/Peek) */
+    #toast-container {
+      top: calc(var(--horizon-header-height, 68px) + 12px) !important;
+      right: 18px !important;
+      bottom: auto !important;
+      left: auto !important;
+      z-index: 1200 !important;
+      pointer-events: none;
+    }
+    #toast-container > * {
+      pointer-events: auto;
+    }
+    body:has(.fiber-public-page) #toast-container {
+      top: calc(env(safe-area-inset-top, 0px) + 14px) !important;
+    }
+    @media (max-width: 760px) {
+      #toast-container {
+        top: calc(var(--horizon-header-height, 96px) + 8px) !important;
+        left: 10px !important;
+        right: 10px !important;
+        max-width: none !important;
+      }
+      body:has(.fiber-public-page) #toast-container,
+      body:has(.fiber-chat-widget:not(.hidden)) #toast-container {
+        top: calc(env(safe-area-inset-top, 0px) + 10px) !important;
+      }
+    }
+
+    /* Phone-Screen Bottom Tab Bar, More Sheet, Stacked Table Cards & Scrollable Calendars */
+    .fiber-mobile-tabbar,
+    .fiber-mobile-more-backdrop,
+    .fiber-mobile-more-sheet {
+      display: none;
+    }
+    .fiber-calendar-scroll {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    @media (max-width: 760px) {
+      #app .fiber-mobile-nav-toggle,
+      #app > .fiber-sidebar,
+      #app > .fiber-sidebar-backdrop {
+        display: none !important;
+      }
+      #app > .fiber-app-main {
+        padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important;
+      }
+      #app > .fiber-app-main:has(.fiber-messages-page) {
+        padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
+      }
+
+      /* Bottom Tab Bar */
+      .fiber-mobile-tabbar {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 900;
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        align-items: stretch;
+        padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
+        border-top: 1px solid #dbe4f0;
+        background: rgba(255, 255, 255, .94);
+        -webkit-backdrop-filter: blur(18px);
+        backdrop-filter: blur(18px);
+        box-shadow: 0 -10px 28px rgba(15, 23, 42, .08);
+      }
+      html[data-theme="dark"] .fiber-mobile-tabbar {
+        border-top-color: #1f324d;
+        background: rgba(11, 20, 36, .95);
+        box-shadow: 0 -10px 30px rgba(2, 6, 23, .45);
+      }
+      .fiber-mobile-tab {
+        position: relative;
+        min-height: 52px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        padding: 4px 2px;
+        border: 0;
+        border-radius: 12px;
+        background: transparent;
+        color: #64748b;
+        font-size: 10px;
+        font-weight: 650;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition: color .14s ease, background-color .14s ease;
+      }
+      .fiber-mobile-tab.is-active {
+        color: #2563eb;
+        background: rgba(37, 99, 235, .09);
+      }
+      html[data-theme="dark"] .fiber-mobile-tab {
+        color: #94a3b8;
+      }
+      html[data-theme="dark"] .fiber-mobile-tab.is-active {
+        color: #60a5fa;
+        background: rgba(59, 130, 246, .16);
+      }
+      .fiber-mobile-tab-icon-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .fiber-mobile-tab-badge {
+        position: absolute;
+        top: -5px;
+        right: -9px;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 9999px;
+        background: #e11d48;
+        color: #ffffff;
+        font-size: 9px;
+        font-weight: 800;
+        line-height: 16px;
+        text-align: center;
+        border: 1.5px solid #ffffff;
+        font-variant-numeric: tabular-nums;
+      }
+      html[data-theme="dark"] .fiber-mobile-tab-badge {
+        border-color: #0b1424;
+      }
+      .fiber-mobile-tab-badge.hidden {
+        display: none !important;
+      }
+      .fiber-mobile-tab-label {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* More Slide-Up Sheet */
+      .fiber-mobile-more-backdrop {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 980;
+        border: 0;
+        background: rgba(6, 17, 32, .5);
+        -webkit-backdrop-filter: blur(3px);
+        backdrop-filter: blur(3px);
+      }
+      .fiber-mobile-more-backdrop.is-open {
+        display: block;
+      }
+      .fiber-mobile-more-sheet {
+        display: flex;
+        flex-direction: column;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 990;
+        max-height: 82dvh;
+        padding: 10px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+        border-radius: 22px 22px 0 0;
+        border-top: 1px solid #dbe4f0;
+        background: #ffffff;
+        color: #0f172a;
+        box-shadow: 0 -20px 56px rgba(15, 23, 42, .24);
+        transform: translateY(105%);
+        transition: transform .22s cubic-bezier(.22, 1, .36, 1);
+        overflow-y: auto;
+      }
+      .fiber-mobile-more-sheet.is-open {
+        transform: translateY(0);
+      }
+      html[data-theme="dark"] .fiber-mobile-more-sheet {
+        border-top-color: #243754;
+        background: #0d1829;
+        color: #e2e8f0;
+        box-shadow: 0 -22px 60px rgba(2, 6, 23, .65);
+      }
+      .fiber-mobile-more-handle {
+        width: 40px;
+        height: 4px;
+        margin: 0 auto 10px;
+        border-radius: 9999px;
+        background: #cbd5e1;
+      }
+      html[data-theme="dark"] .fiber-mobile-more-handle {
+        background: #334155;
+      }
+      .fiber-mobile-more-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 4px 2px 12px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      html[data-theme="dark"] .fiber-mobile-more-head {
+        border-bottom-color: #1f324d;
+      }
+      .fiber-mobile-more-profile {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        text-align: left;
+        background: transparent;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+      }
+      .fiber-mobile-more-profile strong {
+        display: block;
+        font-size: 13px;
+        font-weight: 750;
+        color: inherit;
+      }
+      .fiber-mobile-more-profile small {
+        display: block;
+        font-size: 11px;
+        color: #64748b;
+      }
+      html[data-theme="dark"] .fiber-mobile-more-profile small {
+        color: #94a3b8;
+      }
+      .fiber-mobile-more-close {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+        color: #475569;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+      }
+      html[data-theme="dark"] .fiber-mobile-more-close {
+        border-color: #293e5c;
+        background: #132238;
+        color: #cbd5e1;
+      }
+      .fiber-mobile-more-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        padding: 12px 0;
+      }
+      .fiber-mobile-more-item {
+        min-height: 48px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 9px 11px;
+        border-radius: 13px;
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+        color: #1e293b;
+        font-size: 12px;
+        font-weight: 650;
+        text-align: left;
+        cursor: pointer;
+      }
+      .fiber-mobile-more-item.is-active {
+        border-color: #3b82f6;
+        background: #eff6ff;
+        color: #1d4ed8;
+      }
+      html[data-theme="dark"] .fiber-mobile-more-item {
+        border-color: #223552;
+        background: #112036;
+        color: #e2e8f0;
+      }
+      html[data-theme="dark"] .fiber-mobile-more-item.is-active {
+        border-color: #60a5fa;
+        background: #1b3457;
+        color: #eff6ff;
+      }
+      .fiber-mobile-more-icon {
+        width: 30px;
+        height: 30px;
+        flex: 0 0 30px;
+        border-radius: 9px;
+        background: #ffffff;
+        color: #2563eb;
+        display: grid;
+        place-items: center;
+      }
+      html[data-theme="dark"] .fiber-mobile-more-icon {
+        background: #0a1424;
+        color: #60a5fa;
+      }
+      .fiber-mobile-more-actions {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        padding-top: 10px;
+        border-top: 1px solid #e2e8f0;
+      }
+      html[data-theme="dark"] .fiber-mobile-more-actions {
+        border-top-color: #1f324d;
+      }
+      .fiber-mobile-action-btn {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 8px 6px;
+        border-radius: 12px;
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+        color: #334155;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .fiber-mobile-action-btn.is-danger {
+        color: #e11d48;
+        border-color: rgba(225, 29, 72, .24);
+        background: rgba(225, 29, 72, .06);
+      }
+      html[data-theme="dark"] .fiber-mobile-action-btn {
+        border-color: #243754;
+        background: #132238;
+        color: #e2e8f0;
+      }
+      html[data-theme="dark"] .fiber-mobile-action-btn.is-danger {
+        color: #fda4af;
+        border-color: rgba(244, 63, 94, .32);
+        background: rgba(190, 18, 60, .18);
+      }
+
+      /* Messages 2-Pane Mobile Screen */
+      .fiber-messages-page-head p {
+        display: none;
+      }
+      .fiber-messages-shell {
+        grid-template-columns: 1fr !important;
+        height: calc(100dvh - var(--horizon-header-height, 96px) - 70px - env(safe-area-inset-bottom, 0px) - 62px) !important;
+        min-height: 400px !important;
+        border-radius: 16px;
+      }
+      .fiber-messages-sidebar {
+        max-height: none !important;
+        height: 100%;
+        border-right: 0 !important;
+        border-bottom: 0 !important;
+      }
+      .fiber-messages-thread {
+        display: none !important;
+        height: 100%;
+        min-height: 0;
+      }
+      .fiber-messages-shell.is-thread-open .fiber-messages-sidebar {
+        display: none !important;
+      }
+      .fiber-messages-shell.is-thread-open .fiber-messages-thread {
+        display: flex !important;
+      }
+      .fiber-messages-back-btn {
+        display: grid !important;
+      }
+
+      /* Stacked 2-Column Mobile Cards for Wide Tables */
+      .fiber-mobile-table-wrap {
+        max-height: none !important;
+        overflow: visible !important;
+        border: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+      }
+      #app table.fiber-mobile-cards {
+        display: block !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        border: 0 !important;
+        background: transparent !important;
+      }
+      #app table.fiber-mobile-cards thead {
+        display: none !important;
+      }
+      #app table.fiber-mobile-cards tbody {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) !important;
+        gap: 10px !important;
+        padding: 4px 0 !important;
+        background: transparent !important;
+      }
+      #app table.fiber-mobile-cards tbody tr {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 4px 10px !important;
+        min-width: 0 !important;
+        padding: 11px !important;
+        border-radius: 14px !important;
+        border: 1px solid #dce4ee !important;
+        background: #ffffff !important;
+        box-shadow: 0 4px 16px rgba(15, 23, 42, .05) !important;
+        animation: none !important;
+      }
+      html[data-theme="dark"] #app table.fiber-mobile-cards tbody tr {
+        border-color: #283c58 !important;
+        background: #101e33 !important;
+        box-shadow: 0 6px 18px rgba(2, 6, 23, .32) !important;
+      }
+      #app table.fiber-mobile-cards tbody td {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        gap: 3px !important;
+        min-width: 0 !important;
+        padding: 5px 4px !important;
+        border: 0 !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+        font-size: 12px !important;
+      }
+      #app table.fiber-mobile-cards tbody td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        color: #64748b;
+        font-size: 9px;
+        line-height: 1.2;
+        font-weight: 800;
+        letter-spacing: .06em;
+        text-transform: uppercase;
+      }
+      html[data-theme="dark"] #app table.fiber-mobile-cards tbody td[data-label]::before {
+        color: #8ea3be;
+      }
+      #app table.fiber-mobile-cards tbody td[data-mobile-span="full"],
+      #app table.fiber-mobile-cards tbody td[colspan] {
+        grid-column: 1 / -1 !important;
+      }
+      #app table.fiber-mobile-cards tbody td[colspan] {
+        align-items: center !important;
+        text-align: center !important;
+        padding: 18px 10px !important;
+      }
+
+      /* Scrollable Month Grids for Delivery Calendar & Forecast */
+      .fiber-calendar-scroll .fiber-calendar-grid {
+        min-width: 700px;
+      }
+
+      /* Task Controls & Paths on Phones */
+      .fiber-task-row-controls > select,
+      .fiber-task-row-controls > button {
+        min-height: 38px;
+      }
+
+      /* iOS Safari 16px Input Discipline (prevents auto-zoom on focus) */
+      #app input:not([type="checkbox"]):not([type="radio"]),
+      #app select,
+      #app textarea,
+      #modal-root input:not([type="checkbox"]):not([type="radio"]),
+      #modal-root select,
+      #modal-root textarea,
+      .fiber-chat-input,
+      .fiber-aurora-login input {
+        font-size: 16px !important;
+      }
+    }
+
+    @media (max-width: 640px) {
+      #modal-root {
+        align-items: flex-end !important;
+        padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+      }
+      #modal-root > div,
+      #modal-root > section {
+        max-height: 91dvh !important;
+        overflow-y: auto !important;
+        border-radius: 20px 20px 14px 14px !important;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .fiber-aurora-login {
+        padding: 58px 10px 20px !important;
+      }
+      .fiber-orbis-card {
+        border-radius: 20px !important;
+      }
+      .fiber-aurora-footer {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
   <div id="app" class="min-h-screen flex flex-col"></div>
 
   <!-- Toast Container -->
-  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
+  <div id="toast-container" class="fixed top-4 right-4 z-[1200] flex flex-col gap-2 max-w-sm"></div>
 
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-[120] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
@@ -5023,6 +5562,6 @@
   <script src="/output-path.js?v=2.4.6.0" defer></script>
   <script src="/calendar-utils.js?v=2.4.6.0" defer></script>
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
-  <script src="/app.js?v=2.4.6.39" defer></script>
+  <script src="/app.js?v=2.4.6.40" defer></script>
 </body>
 </html>
