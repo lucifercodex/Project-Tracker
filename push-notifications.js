@@ -153,14 +153,20 @@ function activePushSubscriptionsForNotification(db, userId, notificationCreatedA
 
 function buildPushPayload(notification) {
   const id = String(notification && notification.id || '').slice(0, 100);
+  const isPriority = Boolean(notification && (notification.severity === 'critical' || notification.priority === 'high'));
   return {
     title: String(notification && notification.title || 'FiberOps notification').slice(0, 100),
     body: String(notification && notification.message || 'Open FiberOps to review this update.').slice(0, 240),
     icon: '/assets/pwa-192.png',
     badge: '/assets/pwa-192.png',
     tag: `fiberops-${id}`,
-    renotify: false,
-    data: { url: `/?notificationId=${encodeURIComponent(id)}`, notificationId: id }
+    renotify: isPriority,
+    ...(isPriority ? { requireInteraction: true } : {}),
+    data: {
+      url: `/?notificationId=${encodeURIComponent(id)}`,
+      notificationId: id,
+      ...(notification && notification.chatChannelId ? { chatChannelId: String(notification.chatChannelId).slice(0, 120) } : {})
+    }
   };
 }
 

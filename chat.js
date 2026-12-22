@@ -77,8 +77,18 @@ function validateChatImageName(raw) {
   return raw.replace(/[\r\n<>]/g, '').trim().slice(0, 120);
 }
 
-function extractChatMentions(text, users, declaredIds, senderId) {
+const EVERYONE_MENTION_RE = /(?:^|[\s(])@everyone(?![a-z0-9_])/i;
+
+function hasEveryoneMention(text, explicitFlag = false) {
+  if (explicitFlag === true) return true;
+  return EVERYONE_MENTION_RE.test(String(text || ''));
+}
+
+function extractChatMentions(text, users, declaredIds, senderId, options = {}) {
   const enabledUsers = (Array.isArray(users) ? users : []).filter(u => u && u.enabled !== false && u.id && u.id !== senderId);
+  if (options && options.allowEveryone && hasEveryoneMention(text, options.mentionEveryone)) {
+    return enabledUsers;
+  }
   const found = new Map();
   const safeDeclared = Array.isArray(declaredIds) ? declaredIds : [];
   for (const id of safeDeclared) {
@@ -201,6 +211,7 @@ module.exports = {
   pruneExpiredChatMessages,
   validateChatImageData,
   validateChatImageName,
+  hasEveryoneMention,
   extractChatMentions,
   extractJobMentions,
   extractTaskMentions,

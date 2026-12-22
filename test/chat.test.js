@@ -11,6 +11,7 @@ const {
   canUserAccessMessage,
   pruneExpiredChatMessages,
   validateChatImageData,
+  hasEveryoneMention,
   extractChatMentions,
   extractJobMentions,
   extractTaskMentions,
@@ -89,6 +90,21 @@ test('extracts @user, #job, and !task mentions accurately', () => {
   assert.deepEqual(taskHits.map(t => `${t.jobId}:${t.taskId}`), ['j1:t1']);
 });
 
+test('@Everyone expands to all enabled teammates only in BoardRoom and respects word boundaries', () => {
+  const users = [
+    { id: 'u1', name: 'Sender', enabled: true },
+    { id: 'u2', name: 'Bob', enabled: true },
+    { id: 'u3', name: 'Carol', enabled: true },
+    { id: 'u4', name: 'Disabled', enabled: false }
+  ];
+  assert.equal(hasEveryoneMention('Heads up @Everyone!'), true);
+  assert.equal(hasEveryoneMention('Hey @everyoneelse'), false);
+  const boardHits = extractChatMentions('Heads up @Everyone!', users, [], 'u1', { allowEveryone: true });
+  assert.deepEqual(boardHits.map(u => u.id), ['u2', 'u3']);
+  const dmHits = extractChatMentions('Heads up @Everyone!', users, [], 'u1', { allowEveryone: false });
+  assert.deepEqual(dmHits, []);
+});
+
 test('computeUnreadSummary ignores self messages and counts unread per channel', () => {
   const messages = [
     { id: '1', channelId: 'boardroom', senderId: 'u2', createdAt: '2026-12-22T10:00:00.000Z' },
@@ -119,22 +135,47 @@ test('UI wires floating ChatBox, Messages tab, @/# /! click-to-open, emojis, ima
     'Auto-disposed after',
     "socket.on('chat:message'",
     "socket.on('chat:message:deleted'",
-    "socket.on('chat:pruned'"
+    "socket.on('chat:pruned'",
+    'id="chat-widget-boardroom-btn"',
+    'id="chat-widget-user-search"',
+    'id="chat-widget-user-results"',
+    'id="messages-dm-list"',
+    'function captureScrollPositions(root)',
+    'function restoreScrollPositions(root, snapshot',
+    'extractImageFromClipboard',
+    'chat-popover-peek',
+    'fiber-chat-everyone-token',
+    'fiber-chat-incoming-peek',
+    'function showIncomingChatPeek(msg, { preserveDraft = false } = {})'
   ]) {
     assert.ok(appJs.includes(token), `Missing expected JS token: ${token}`);
   }
   assert.equal(/lucide\.createIcons\s*\(\s*\)/.test(appJs), false, 'Found unscoped lucide.createIcons() call');
+  assert.equal(appJs.includes('fiber-chat-channel-strip'), false, 'Old horizontal chat chip strip should be replaced');
+  assert.equal(appJs.includes('data-chat-tool="everyone"'), false, 'Extra @Everyone toolbar button should not exist');
+  assert.equal(appJs.includes('data-chat-tool="@"'), false, 'Extra @ toolbar button should not exist');
+  assert.equal(appJs.includes('data-chat-tool="#"'), false, 'Extra # toolbar button should not exist');
+  assert.equal(appJs.includes('data-chat-tool="!"'), false, 'Extra ! toolbar button should not exist');
 
   for (const token of [
     '.fiber-chat-fab',
     '.fiber-chat-widget',
+    '.fiber-chat-nav-bar',
+    '.fiber-chat-boardroom-btn',
+    '.fiber-chat-search-input',
+    '.fiber-chat-user-dropdown',
+    '.fiber-chat-user-option',
+    '.fiber-chat-everyone-token',
+    '.fiber-chat-peek',
     '.fiber-messages-shell',
     '.fiber-chat-disposal-banner',
     '.fiber-chat-job-token',
     '.fiber-chat-task-token',
     '.fiber-chat-lightbox',
     'html[data-theme="dark"] .fiber-chat-widget',
-    'html[data-theme="dark"] .fiber-messages-shell'
+    'html[data-theme="dark"] .fiber-messages-shell',
+    'html[data-theme="dark"] .fiber-chat-user-dropdown',
+    'html[data-theme="dark"] .fiber-chat-peek'
   ]) {
     assert.ok(html.includes(token), `Missing expected CSS token: ${token}`);
   }

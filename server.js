@@ -29,6 +29,7 @@ const {
   pruneExpiredChatMessages,
   validateChatImageData,
   validateChatImageName,
+  hasEveryoneMention,
   extractChatMentions,
   extractJobMentions,
   extractTaskMentions,
@@ -3331,6 +3332,7 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
     return res.status(400).json({ ok: false, error: 'Type a message or attach an image to send.' });
   }
   const requestedRecipientId = channelType === 'dm' ? String(body.recipientId || '').trim() : '';
+  const requestedMentionEveryone = channelType === 'boardroom' && body.mentionEveryone === true;
   const declaredMentions = Array.isArray(body.mentionIds) ? body.mentionIds.slice(0, 30).map(String) : [];
   const declaredJobIds = Array.isArray(body.jobMentionIds) ? body.jobMentionIds.slice(0, 20).map(String) : [];
   const declaredTaskRefs = Array.isArray(body.taskMentions) ? body.taskMentions.slice(0, 20) : [];
@@ -3354,8 +3356,11 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
     }
 
     const now = new Date().toISOString();
-    const mentionedUsers = extractChatMentions(rawText, latest.users, declaredMentions, sender.id)
-      .filter(u => channelType === 'boardroom' || (recipient && u.id === recipient.id));
+    const mentionEveryone = channelType === 'boardroom' && hasEveryoneMention(rawText, requestedMentionEveryone);
+    const mentionedUsers = extractChatMentions(rawText, latest.users, declaredMentions, sender.id, {
+      allowEveryone: channelType === 'boardroom',
+      mentionEveryone
+    }).filter(u => channelType === 'boardroom' || (recipient && u.id === recipient.id));
     const jobMentions = extractJobMentions(rawText, latest.jobs, declaredJobIds);
     const taskMentions = extractTaskMentions(rawText, latest.jobs, declaredTaskRefs);
 
@@ -3372,6 +3377,7 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
       text: rawText,
       imageData: imgCheck.imageData,
       imageName,
+      mentionEveryone: Boolean(mentionEveryone),
       mentions: mentionedUsers.map(u => ({ id: u.id, name: u.name })),
       jobMentions,
       taskMentions,
@@ -3390,39 +3396,48 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
     if (!latest.chatReads[sender.id] || typeof latest.chatReads[sender.id] !== 'object') latest.chatReads[sender.id] = {};
     latest.chatReads[sender.id][channelId] = now;
 
-    // Create mention notifications (for BoardRoom @mentions or DM direct alerts)
+    // Create mention notifications (for BoardRoom @Everyone/@mentions or DM direct alerts)
     const notifyTargets = new Map();
     for (const u of mentionedUsers) notifyTargets.set(u.id, { user: u, isMention: true });
     if (recipient && !notifyTargets.has(recipient.id)) {
       notifyTargets.set(recipient.id, { user: recipient, isMention: false });
     }
     let notificationsCreated = false;
+    let shouldPushNow = false;
     if (notifyTargets.size > 0) {
       if (!Array.isArray(latest.notifications)) latest.notifications = [];
       const snippet = rawText
         ? (rawText.length > 120 ? `${rawText.slice(0, 117)}...` : rawText)
         : `Sent an image${imageName ? `: ${imageName}` : ''}`;
       for (const { user: target, isMention } of notifyTargets.values()) {
+        const isPriorityMention = Boolean(isMention && channelType === 'boardroom');
+        const severity = isMention ? (mentionEveryone ? 'critical' : 'high') : 'info';
         latest.notifications.unshift({
           id: `ntf_${crypto.randomUUID()}`,
           userId: target.id,
           type: isMention ? 'mention' : 'chat',
-          severity: isMention ? 'normal' : 'info',
+          category: mentionEveryone && isMention ? 'everyone-mention' : (isMention ? 'chat-mention' : 'chat-dm'),
+          severity,
+          ...(isPriorityMention || isMention ? { priority: 'high' } : {}),
           title: channelType === 'boardroom'
-            ? `${sender.name} mentioned you in BoardRoom`
+            ? (mentionEveryone
+              ? `${sender.name} mentioned @Everyone in BoardRoom`
+              : `${sender.name} mentioned you in BoardRoom`)
             : `New message from ${sender.name}`,
           message: snippet,
           createdAt: now,
-          chatChannelId: channelId
+          chatChannelId: channelId,
+          chatMessageId: message.id
         });
         notificationsCreated = true;
+        if (isMention) shouldPushNow = true;
       }
       if (latest.notifications.length > 1500) {
         latest.notifications = latest.notifications.slice(0, 1500);
       }
     }
 
-    return { message, notificationsCreated };
+    return { message, notificationsCreated, shouldPushNow };
   }, { keys: ['chatMessages', 'chatReads', 'notifications'] });
 
   if (outcome.skipWrite) {
@@ -3431,6 +3446,9 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
   if (written) {
     emitChatEvent('chat:message', { message: outcome.message, retentionDays: CHAT_RETENTION_DAYS }, outcome.message, db);
     if (outcome.notificationsCreated) emitNotificationsSync(db);
+    if (outcome.shouldPushNow) {
+      setImmediate(() => { void runPushDeliveryCycle(); });
+    }
   }
   res.json({ ok: true, message: outcome.message, retentionDays: CHAT_RETENTION_DAYS });
 }));
@@ -3761,7 +3779,7 @@ async function runPushDeliveryCycle() {
           await client.sendNotification(
             { endpoint: subscription.endpoint, keys: subscription.keys },
             JSON.stringify(buildPushPayload(notification)),
-            { TTL: 3600, urgency: notification.severity === 'critical' ? 'high' : 'normal', timeout: 10000 }
+            { TTL: 3600, urgency: (notification.severity === 'critical' || notification.priority === 'high') ? 'high' : 'normal', timeout: 10000 }
           );
           outcomes.push({ notificationId: notification.id, subscriptionId: subscription.id, success: true, count: count + 1, at: new Date().toISOString() });
         } catch (error) {

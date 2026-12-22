@@ -3748,6 +3748,94 @@
     @media (max-width: 640px) {
       .fiber-chat-fab { right: 16px; bottom: 16px; width: 52px; height: 52px; border-radius: 16px; }
       .fiber-chat-widget { right: 10px; left: 10px; bottom: 78px; width: auto; height: min(74vh, 560px); }
+      .fiber-chat-peek { right: 10px; left: 10px; bottom: 78px; width: auto; }
+    }
+
+    .fiber-chat-peek {
+      position: fixed;
+      right: 22px;
+      bottom: 88px;
+      z-index: 955;
+      width: 328px;
+      max-width: calc(100vw - 24px);
+      border-radius: 18px;
+      border: 1px solid #cbd5e1;
+      background: rgba(255, 255, 255, .98);
+      color: #0f172a;
+      box-shadow: 0 22px 52px rgba(15, 23, 42, .22);
+      overflow: visible;
+      backdrop-filter: blur(10px);
+      animation: fiber-ql-in .2s cubic-bezier(.22, 1, .36, 1) both;
+    }
+    .fiber-chat-peek.hidden { display: none !important; }
+    .fiber-chat-peek.is-priority {
+      border-color: #f43f5e;
+      box-shadow: 0 22px 52px rgba(225, 29, 72, .22);
+    }
+    html[data-theme="dark"] .fiber-chat-peek {
+      border-color: #293e5c;
+      background: rgba(13, 24, 41, .97);
+      color: #e2e8f0;
+      box-shadow: 0 24px 56px rgba(2, 8, 23, .64);
+    }
+    html[data-theme="dark"] .fiber-chat-peek.is-priority {
+      border-color: #fb7185;
+      box-shadow: 0 24px 56px rgba(225, 29, 72, .32);
+    }
+    .fiber-chat-peek-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px 6px;
+      border-radius: 18px 18px 0 0;
+    }
+    .fiber-chat-peek-body {
+      padding: 0 12px 9px;
+      font-size: 12.5px;
+      line-height: 1.42;
+      color: #334155;
+      max-height: 76px;
+      overflow-y: auto;
+      word-break: break-word;
+    }
+    html[data-theme="dark"] .fiber-chat-peek-body { color: #cbd5e1; }
+    .fiber-chat-peek-form {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px 10px;
+      border-top: 1px solid #e2e8f0;
+      border-radius: 0 0 18px 18px;
+      background: #f8fafc;
+    }
+    html[data-theme="dark"] .fiber-chat-peek-form {
+      border-top-color: #1f324d;
+      background: #0a1424;
+    }
+    .fiber-chat-peek-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 7px 10px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 12px;
+      outline: none;
+    }
+    .fiber-chat-peek-input:focus {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, .14);
+    }
+    html[data-theme="dark"] .fiber-chat-peek-input {
+      border-color: #243957;
+      background: #0f1d32;
+      color: #e2e8f0;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .fiber-chat-peek, .fiber-chat-widget { animation: none; }
     }
 
     .fiber-chat-widget-head {
@@ -3779,50 +3867,167 @@
     html[data-theme="dark"] .fiber-chat-icon-btn { color: #94a3b8; }
     html[data-theme="dark"] .fiber-chat-icon-btn:hover { background: #1e3352; color: #93c5fd; }
 
-    .fiber-chat-channel-strip {
+    .fiber-chat-nav-bar {
+      position: relative;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
       padding: 8px 10px;
-      overflow-x: auto;
       border-bottom: 1px solid #e2e8f0;
       background: #f8fafc;
+      flex: 0 0 auto;
     }
-    html[data-theme="dark"] .fiber-chat-channel-strip {
+    html[data-theme="dark"] .fiber-chat-nav-bar {
       border-bottom-color: #1f324d;
       background: #0a1424;
     }
-    .fiber-chat-chip {
+    .fiber-chat-boardroom-btn {
       position: relative;
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 6px;
       flex: 0 0 auto;
-      padding: 6px 10px;
-      border-radius: 9px;
-      border: 1px solid #e2e8f0;
+      padding: 7px 11px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
       background: #ffffff;
       color: #334155;
       font-size: 11px;
       font-weight: 700;
+      white-space: nowrap;
       cursor: pointer;
-      transition: all .14s ease;
+      transition: background-color .14s ease, border-color .14s ease, color .14s ease;
     }
-    .fiber-chat-chip:hover { border-color: #93c5fd; color: #1d4ed8; }
-    .fiber-chat-chip.is-active {
+    .fiber-chat-boardroom-btn:hover { border-color: #93c5fd; color: #1d4ed8; }
+    .fiber-chat-boardroom-btn.is-active {
       border-color: #2563eb;
       background: #2563eb;
       color: #ffffff;
     }
-    html[data-theme="dark"] .fiber-chat-chip {
+    .fiber-chat-boardroom-btn.is-active .fiber-chat-unread-dot {
+      background: #ffffff;
+      color: #1d4ed8;
+    }
+    html[data-theme="dark"] .fiber-chat-boardroom-btn {
       border-color: #243957;
       background: #122238;
       color: #cbd5e1;
     }
-    html[data-theme="dark"] .fiber-chat-chip.is-active {
+    html[data-theme="dark"] .fiber-chat-boardroom-btn:hover { border-color: #3b82f6; color: #93c5fd; }
+    html[data-theme="dark"] .fiber-chat-boardroom-btn.is-active {
       border-color: #3b82f6;
       background: #2563eb;
       color: #ffffff;
+    }
+    .fiber-chat-search-wrap {
+      position: relative;
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+    }
+    .fiber-chat-search-icon {
+      position: absolute;
+      left: 9px;
+      pointer-events: none;
+      color: #64748b;
+      display: inline-flex;
+      align-items: center;
+    }
+    html[data-theme="dark"] .fiber-chat-search-icon { color: #94a3b8; }
+    .fiber-chat-search-input {
+      width: 100%;
+      min-width: 0;
+      padding: 7px 28px 7px 29px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 12px;
+      font-weight: 500;
+      outline: none;
+      transition: border-color .14s ease, box-shadow .14s ease;
+    }
+    .fiber-chat-search-input:focus {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, .14);
+    }
+    .fiber-chat-search-input::placeholder { color: #94a3b8; }
+    html[data-theme="dark"] .fiber-chat-search-input {
+      border-color: #243957;
+      background: #0f1d32;
+      color: #e2e8f0;
+    }
+    html[data-theme="dark"] .fiber-chat-search-input:focus {
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, .2);
+    }
+    html[data-theme="dark"] .fiber-chat-search-input::placeholder { color: #64748b; }
+    .fiber-chat-search-clear {
+      position: absolute;
+      right: 5px;
+      width: 20px;
+      height: 20px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: #64748b;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .fiber-chat-search-clear:hover { background: rgba(100, 116, 139, .15); color: #0f172a; }
+    html[data-theme="dark"] .fiber-chat-search-clear:hover { background: rgba(148, 163, 184, .18); color: #f8fafc; }
+    .fiber-chat-user-dropdown {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 10px;
+      right: 10px;
+      max-height: 240px;
+      overflow-y: auto;
+      z-index: 30;
+      border-radius: 12px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, .18);
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .fiber-chat-user-dropdown.hidden { display: none !important; }
+    html[data-theme="dark"] .fiber-chat-user-dropdown {
+      border-color: #293e5c;
+      background: #0f1d32;
+      box-shadow: 0 20px 44px rgba(2, 8, 23, .65);
+    }
+    .fiber-chat-user-option {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #1e293b;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+    }
+    .fiber-chat-user-option:hover { background: #eff6ff; color: #0f172a; }
+    .fiber-chat-user-option.is-active {
+      background: #dbeafe;
+      border-color: #93c5fd;
+      color: #1e3a8a;
+    }
+    html[data-theme="dark"] .fiber-chat-user-option { color: #cbd5e1; }
+    html[data-theme="dark"] .fiber-chat-user-option:hover { background: #162a47; color: #f8fafc; }
+    html[data-theme="dark"] .fiber-chat-user-option.is-active {
+      background: #1d3557;
+      border-color: #3b82f6;
+      color: #eff6ff;
     }
     .fiber-chat-unread-dot {
       min-width: 17px;
@@ -3966,6 +4171,10 @@
       border-color: #f59e0b;
       box-shadow: 0 0 0 2px rgba(245, 158, 11, .16);
     }
+    .fiber-chat-row.is-everyone .fiber-chat-bubble {
+      border-color: #e11d48;
+      box-shadow: 0 0 0 2px rgba(225, 29, 72, .16);
+    }
     .fiber-chat-mention-token {
       display: inline-block;
       padding: 0 5px;
@@ -3980,6 +4189,24 @@
     }
     .fiber-chat-row.is-self .fiber-chat-mention-token {
       background: rgba(255, 255, 255, .24);
+      color: #ffffff;
+    }
+    .fiber-chat-everyone-token {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 6px;
+      border-radius: 5px;
+      font-weight: 800;
+      background: rgba(225, 29, 72, .14);
+      color: #be123c;
+    }
+    html[data-theme="dark"] .fiber-chat-everyone-token {
+      background: rgba(244, 63, 94, .26);
+      color: #fda4af;
+    }
+    .fiber-chat-row.is-self .fiber-chat-everyone-token {
+      background: rgba(255, 255, 255, .26);
       color: #ffffff;
     }
     .fiber-chat-job-token,
@@ -4157,9 +4384,11 @@
       text-align: left;
       cursor: pointer;
     }
-    .fiber-mention-item:hover { background: #eff6ff; color: #1d4ed8; }
+    .fiber-mention-item:hover,
+    .fiber-mention-item.is-selected { background: #eff6ff; color: #1d4ed8; }
     html[data-theme="dark"] .fiber-mention-item { color: #e2e8f0; }
-    html[data-theme="dark"] .fiber-mention-item:hover { background: #1b3252; color: #93c5fd; }
+    html[data-theme="dark"] .fiber-mention-item:hover,
+    html[data-theme="dark"] .fiber-mention-item.is-selected { background: #1b3252; color: #93c5fd; }
 
     .fiber-chat-preview-bar {
       display: flex;
@@ -4794,6 +5023,6 @@
   <script src="/output-path.js?v=2.4.6.0" defer></script>
   <script src="/calendar-utils.js?v=2.4.6.0" defer></script>
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
-  <script src="/app.js?v=2.4.6.36" defer></script>
+  <script src="/app.js?v=2.4.6.39" defer></script>
 </body>
 </html>

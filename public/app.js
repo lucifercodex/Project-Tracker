@@ -1236,10 +1236,21 @@
 
     function openModal(html) {
       const root = document.getElementById('modal-root');
+      const wasOpen = Boolean(root && !root.classList.contains('hidden'));
+      const prevDialog = wasOpen ? root.querySelector('[role="dialog"]') : null;
+      const prevLabel = prevDialog ? (prevDialog.getAttribute('aria-label') || '') : '';
+      const savedScrolls = wasOpen ? captureScrollPositions(root) : [];
       modalHasUnsavedChanges = false;
       root.innerHTML = html;
       root.classList.remove('hidden');
       if (window.lucide) lucide.createIcons({ nodes: [root] });
+      if (wasOpen && savedScrolls.length) {
+        const nextDialog = root.querySelector('[role="dialog"]');
+        const nextLabel = nextDialog ? (nextDialog.getAttribute('aria-label') || '') : '';
+        if (prevLabel === nextLabel) {
+          restoreScrollPositions(root, savedScrolls);
+        }
+      }
     }
 
     function closeModal(force = false) {
@@ -2355,11 +2366,21 @@
         const acknowledged = Boolean(item.acknowledgedAt);
         const resolved = Boolean(item.resolvedAt);
         const escalationLabel = item.category === 'escalation' || Number(item.escalationLevel || 0) > 0 ? '<span class="inline-flex px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-bold">Escalated</span>' : '';
-        const severityLabel = smart ? `<span class="inline-flex px-2 py-0.5 rounded-md ${item.severity==='critical'?'bg-rose-100 text-rose-700':item.severity==='high'?'bg-amber-100 text-amber-800':'bg-blue-100 text-blue-700'} text-[10px] font-bold">${esc(item.severity || 'reminder')}</span>` : shiftReminder ? `<span class="inline-flex px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold">${item.category==='punch-in'?'Punch In':'Punch Out'}</span>` : '';
+        const severityLabel = smart
+          ? `<span class="inline-flex px-2 py-0.5 rounded-md ${item.severity==='critical'?'bg-rose-100 text-rose-700':item.severity==='high'?'bg-amber-100 text-amber-800':'bg-blue-100 text-blue-700'} text-[10px] font-bold">${esc(item.severity || 'reminder')}</span>`
+          : shiftReminder
+            ? `<span class="inline-flex px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold">${item.category==='punch-in'?'Punch In':'Punch Out'}</span>`
+            : item.category === 'everyone-mention'
+              ? '<span class="inline-flex px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-bold">Priority · @Everyone</span>'
+              : item.type === 'mention' && item.priority === 'high'
+                ? '<span class="inline-flex px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold">Priority</span>'
+                : '';
         const unreadText = !item.readAt ? '<span class="text-[10px] font-bold text-blue-600 uppercase tracking-wide">Unread</span>' : '';
         const relatedAction = shiftReminder
           ? `<button type="button" data-notification-shift="${esc(item.id)}" class="text-xs text-blue-700 font-semibold hover:underline">Open attendance reminder →</button>`
-          : item.jobId ? `<button type="button" data-notification-open="${esc(item.id)}" data-job-id="${esc(item.jobId||'')}" data-task-name="${esc(item.taskName||'')}" class="text-xs text-blue-700 font-semibold hover:underline">Open related task →</button>` : '';
+          : item.chatChannelId
+            ? `<button type="button" data-notification-chat="${esc(item.id)}" data-chat-channel-id="${esc(item.chatChannelId)}" class="text-xs text-blue-700 font-semibold hover:underline">${item.chatChannelId === 'boardroom' ? 'Open BoardRoom →' : 'Open chat →'}</button>`
+            : item.jobId ? `<button type="button" data-notification-open="${esc(item.id)}" data-job-id="${esc(item.jobId||'')}" data-task-name="${esc(item.taskName||'')}" class="text-xs text-blue-700 font-semibold hover:underline">Open related task →</button>` : '';
         return `<article class="p-4 flex items-start gap-3 ${item.readAt?'bg-white':'bg-blue-50/50'}"><span class="w-9 h-9 rounded-xl ${iconStyle} flex items-center justify-center shrink-0"><i data-lucide="${icon}" class="w-4 h-4"></i></span><div class="min-w-0 flex-1"><div class="flex flex-wrap items-start justify-between gap-2"><h4 class="text-sm font-bold text-slate-900">${esc(item.title||'Notification')}</h4><div class="flex flex-wrap items-center gap-1.5">${severityLabel}${escalationLabel}${unreadText}</div></div><p class="text-xs text-slate-600 mt-1">${esc(item.message||'')}</p><p class="text-[10px] text-slate-400 mt-1">${esc(item.projectNumber||item.shift||'')} ${item.taskName?`· ${esc(item.taskName)}`:''} · ${esc(item.createdAt ? formatDT(item.createdAt) : '')}</p>${acknowledged?`<p class="mt-2 text-[10px] font-semibold text-emerald-700">Acknowledged ${esc(formatDT(item.acknowledgedAt))}</p>`:''}${resolved?`<p class="mt-2 text-[10px] font-semibold text-slate-500">Resolved ${esc(formatDT(item.resolvedAt))}</p>`:''}${historyMarkup(item)}<div class="flex flex-wrap items-center gap-2 mt-2">${relatedAction}${smart&&!acknowledged&&!resolved?`<button type="button" data-notification-ack="${esc(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-700">Acknowledge</button>`:''}</div></div></article>`;
       }).join('') : `<div class="fiber-empty-state m-3"><p class="text-sm font-semibold text-slate-700">${esc(emptyLabel)}</p><p class="text-xs text-slate-500 mt-1">Assignments, mentions and automatic reminders appear here.</p></div>`}</div></section>`);
       document.getElementById('notifications-close').onclick = closeModal;
@@ -2370,6 +2391,17 @@
       document.querySelectorAll('[data-notification-ack]').forEach(button => button.onclick = async () => {
         const count = await acknowledgeNotification([button.dataset.notificationAck]);
         if (count) { openNotificationCenter(activeNotificationFilter); showToast('Reminder acknowledged. Its history has been saved.'); }
+      });
+      document.querySelectorAll('[data-notification-chat]').forEach(button => button.onclick = async () => {
+        const channelId = button.dataset.chatChannelId || CHAT_BOARDROOM_ID;
+        await markNotificationsRead([button.dataset.notificationChat]);
+        closeModal();
+        chatState.widgetOpen = false;
+        chatState.activeChannelId = channelId;
+        state.activeTab = 'messages';
+        persistViewState();
+        render({ fromTabSwitch: true });
+        void markChatChannelRead(channelId);
       });
       document.querySelectorAll('[data-notification-open]').forEach(button => button.onclick = async () => { await markNotificationsRead([button.dataset.notificationOpen]); closeModal(); const job=state.jobs.find(entry=>entry.id===button.dataset.jobId); if(job){state.activeTab='jobs';state.jobViewMode='detail';state.selectedJobId=job.id;state.searchQuery=button.dataset.taskName||'';state.statusFilter='All';state.categoryFilter='All';state.taskAssigneeFilter='All';render();} else showToast('The related job is no longer available.', 'info'); });
       document.querySelectorAll('[data-notification-shift]').forEach(button => button.onclick = async () => {
@@ -4497,6 +4529,73 @@
     }
 
     // Re-rendering other SPA search fields may replace their input nodes; the
+    // App-wide scroll preservation: capture vertical & horizontal scroll positions
+    // for every scrolled container inside a root before replacing DOM markup, then
+    // restore them immediately (and once more after layout/icons settle).
+    function getScrollContainerKey(el, root, indexBySig) {
+      if (el.dataset && el.dataset.scrollKey) return `k:${el.dataset.scrollKey}`;
+      if (el.id) return `id:${el.id}`;
+      const cls = typeof el.className === 'string'
+        ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 4).join('.')
+        : '';
+      const base = `p:${el.tagName}:${cls}`;
+      const idx = indexBySig.get(base) || 0;
+      indexBySig.set(base, idx + 1);
+      return `${base}#${idx}`;
+    }
+
+    function captureScrollPositions(root) {
+      const entries = [];
+      if (!root || typeof root.querySelectorAll !== 'function') return entries;
+      const indexBySig = new Map();
+      const candidates = root.querySelectorAll('*');
+      for (let i = 0; i < candidates.length; i += 1) {
+        const el = candidates[i];
+        const key = getScrollContainerKey(el, root, indexBySig);
+        const top = el.scrollTop || 0;
+        const left = el.scrollLeft || 0;
+        if (top > 0 || left > 0) {
+          const maxTop = Math.max(0, (el.scrollHeight || 0) - (el.clientHeight || 0));
+          entries.push({
+            key,
+            top,
+            left,
+            nearBottom: maxTop > 0 && (maxTop - top) <= 48
+          });
+        }
+      }
+      return entries;
+    }
+
+    function restoreScrollPositions(root, snapshot, { followBottomIds = [] } = {}) {
+      if (!root || !Array.isArray(snapshot) || !snapshot.length) return;
+      const followSet = new Set(followBottomIds);
+      const apply = () => {
+        const indexBySig = new Map();
+        const byKey = new Map();
+        const candidates = root.querySelectorAll('*');
+        for (let i = 0; i < candidates.length; i += 1) {
+          const el = candidates[i];
+          const key = getScrollContainerKey(el, root, indexBySig);
+          byKey.set(key, el);
+        }
+        for (const entry of snapshot) {
+          const el = byKey.get(entry.key);
+          if (!el) continue;
+          if (entry.nearBottom && el.id && followSet.has(el.id)) {
+            el.scrollTop = el.scrollHeight;
+          } else {
+            el.scrollTop = entry.top;
+          }
+          if (entry.left > 0) el.scrollLeft = entry.left;
+        }
+      };
+      apply();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(apply);
+      }
+    }
+
     // task search itself uses applyTaskSearchFilter and never needs this helper.
     function renderKeepingInputFocus(inputId, sourceInput) {
       const wasFocused = Boolean(sourceInput && document.activeElement === sourceInput);
@@ -4597,11 +4696,9 @@
           ${activeTab === 'admin' ? renderAdminTab(canManageUsers, canManageShifts) : ''}
         `;
 
-        const prevAdminScroller = activeTab === 'admin' && !switchingTab
-          ? existingMain.querySelector('.fiber-admin-table-scroll')
-          : null;
-        const savedAdminScrollTop = prevAdminScroller ? prevAdminScroller.scrollTop : 0;
-        const savedWindowScrollY = activeTab === 'admin' && !switchingTab ? window.scrollY : 0;
+        const savedContainerScrolls = !switchingTab ? captureScrollPositions(existingMain) : [];
+        const savedWindowScrollX = !switchingTab ? (window.scrollX || 0) : 0;
+        const savedWindowScrollY = !switchingTab ? (window.scrollY || 0) : 0;
 
         if (preserveDashboardCharts) {
           const nextMain = document.createElement('div');
@@ -4630,16 +4727,18 @@
         if (window.lucide) lucide.createIcons({ nodes: [existingMain] });
         applyTableDensity(getTableDensity());
         bindEvents();
-        if (prevAdminScroller) {
-          const nextAdminScroller = existingMain.querySelector('.fiber-admin-table-scroll');
-          if (nextAdminScroller) nextAdminScroller.scrollTop = savedAdminScrollTop;
-          if (savedWindowScrollY) window.scrollTo({ top: savedWindowScrollY, behavior: 'auto' });
-        }
         if (cacheableTab) {
           tabPanelCache.set(activeTab, { key: nextCacheKey, nodes: Array.from(existingMain.childNodes) });
         }
         lastRenderedTab = activeTab;
         if (activeTab === 'dashboard') initDashboardCharts({ animate: !preserveDashboardCharts });
+        if (!switchingTab) {
+          if (savedContainerScrolls.length) restoreScrollPositions(existingMain, savedContainerScrolls);
+          if (pendingViewScrollRestore === null && (savedWindowScrollY > 0 || savedWindowScrollX > 0)) {
+            window.scrollTo({ left: savedWindowScrollX, top: savedWindowScrollY, behavior: 'auto' });
+            requestAnimationFrame(() => window.scrollTo({ left: savedWindowScrollX, top: savedWindowScrollY, behavior: 'auto' }));
+          }
+        }
         persistViewState();
         if (pendingViewScrollRestore !== null) {
           const y = pendingViewScrollRestore;
@@ -4761,6 +4860,10 @@
         <main id="fiber-main-content" class="fiber-app-main min-w-0">${mainMarkup}</main>
       `;
 
+      const savedAppScrolls = existingMain ? captureScrollPositions(app) : [];
+      const savedFullWinX = existingMain ? (window.scrollX || 0) : 0;
+      const savedFullWinY = existingMain ? (window.scrollY || 0) : 0;
+
       app.innerHTML = pageMarkup;
       app.dataset.shellSignature = shellSignature;
       clearTabPanelCache();
@@ -4778,11 +4881,14 @@
         });
       }
       if (state.activeTab === 'dashboard') initDashboardCharts({ animate: true });
+      if (savedAppScrolls.length) restoreScrollPositions(app, savedAppScrolls);
       persistViewState();
       if (pendingViewScrollRestore !== null) {
         const y = pendingViewScrollRestore;
         pendingViewScrollRestore = null;
         requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }));
+      } else if (existingMain && (savedFullWinY > 0 || savedFullWinX > 0)) {
+        requestAnimationFrame(() => window.scrollTo({ left: savedFullWinX, top: savedFullWinY, behavior: 'auto' }));
       }
     }
 
@@ -10205,13 +10311,18 @@ function openGuidelineForm(id = null) {
       activeChannelId: CHAT_BOARDROOM_ID,
       widgetOpen: false,
       searchQuery: '',
+      widgetSearchQuery: '',
+      widgetSearchOpen: false,
+      incomingPeek: null,
+      incomingPeekTimer: null,
       sending: false,
+      pickerOpen: { widget: '', page: '', peek: '' },
+      mentionState: { widget: null, page: null, peek: null },
       drafts: {
-        widget: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [] },
-        page: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [] }
-      },
-      pickerOpen: { widget: '', page: '' },
-      mentionState: { widget: null, page: null }
+        widget: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false },
+        page: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false },
+        peek: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false }
+      }
     };
 
     function chatDmChannelId(userA, userB) {
@@ -10230,9 +10341,9 @@ function openGuidelineForm(id = null) {
     }
 
     function getChatDraft(surface) {
-      const key = surface === 'widget' ? 'widget' : 'page';
+      const key = surface === 'widget' ? 'widget' : surface === 'peek' ? 'peek' : 'page';
       if (!chatState.drafts[key]) {
-        chatState.drafts[key] = { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [] };
+        chatState.drafts[key] = { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false };
       }
       return chatState.drafts[key];
     }
@@ -10280,17 +10391,24 @@ function openGuidelineForm(id = null) {
       chatState.unreadByChannel = {};
       chatState.activeChannelId = CHAT_BOARDROOM_ID;
       chatState.widgetOpen = false;
+      chatState.widgetSearchQuery = '';
+      chatState.widgetSearchOpen = false;
+      if (chatState.incomingPeekTimer) { clearTimeout(chatState.incomingPeekTimer); chatState.incomingPeekTimer = null; }
+      chatState.incomingPeek = null;
       chatState.sending = false;
-      chatState.pickerOpen = { widget: '', page: '' };
-      chatState.mentionState = { widget: null, page: null };
+      chatState.pickerOpen = { widget: '', page: '', peek: '' };
+      chatState.mentionState = { widget: null, page: null, peek: null };
       chatState.drafts = {
-        widget: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [] },
-        page: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [] }
+        widget: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false },
+        page: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false },
+        peek: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false }
       };
       const fab = document.getElementById('fiber-chat-fab');
       const widget = document.getElementById('fiber-chat-widget');
+      const peek = document.getElementById('fiber-chat-incoming-peek');
       if (fab) fab.classList.add('hidden');
       if (widget) widget.classList.add('hidden');
+      if (peek) peek.classList.add('hidden');
       document.querySelector('.fiber-chat-lightbox')?.remove();
       updateChatUnreadBadges();
     }
@@ -10321,6 +10439,7 @@ function openGuidelineForm(id = null) {
 
     function isUserMentionedInMessage(msg, user) {
       if (!msg || !user || msg.senderId === user.id) return false;
+      if (msg.mentionEveryone && msg.channelType === 'boardroom') return true;
       if (Array.isArray(msg.mentions) && msg.mentions.some(m => m && m.id === user.id)) return true;
       return false;
     }
@@ -10371,6 +10490,13 @@ function openGuidelineForm(id = null) {
             `<button type="button" class="fiber-chat-job-token" data-chat-jump-job="${esc(job.id)}" title="Open Job #${esc(job.projectNumber)} tasks">${matched}</button>`
           ));
         }
+      }
+
+      // Replace @Everyone priority mention in BoardRoom
+      if (msg?.channelType === 'boardroom' || msg?.mentionEveryone) {
+        escaped = escaped.replace(/(^|[\s(])(@everyone)(?![A-Za-z0-9_])/gi, (full, pre, matched) => (
+          `${pre}${addToken(`<span class="fiber-chat-everyone-token" title="Priority alert sent to all team members">${matched}</span>`)}`
+        ));
       }
 
       // Replace verified @User mentions
@@ -10445,11 +10571,15 @@ function openGuidelineForm(id = null) {
         recomputeChatUnread();
         if (u && msg.senderId !== u.id) {
           const isMention = isUserMentionedInMessage(msg, u);
-          if (isMention || msg.channelType === 'dm') {
+          if (!chatState.widgetOpen && state.activeTab !== 'messages') {
+            showIncomingChatPeek(msg);
+          } else if (isMention || msg.channelType === 'dm') {
             showToast(
               msg.channelType === 'dm'
                 ? `💬 ${msg.senderName}: ${(msg.text || 'Sent an image').slice(0, 60)}`
-                : `🔔 ${msg.senderName} mentioned you in BoardRoom`,
+                : msg.mentionEveryone
+                  ? `📢 ${msg.senderName} mentioned @Everyone in BoardRoom`
+                  : `🔔 ${msg.senderName} mentioned you in BoardRoom`,
               'info'
             );
           }
@@ -10572,10 +10702,10 @@ function openGuidelineForm(id = null) {
           initials: msg.senderInitials || ''
         };
         return `
-          <div class="fiber-chat-row ${isSelf ? 'is-self' : ''} ${isMention ? 'is-mention' : ''}" data-chat-msg-id="${esc(msg.id)}">
+          <div class="fiber-chat-row ${isSelf ? 'is-self' : ''} ${isMention ? 'is-mention' : ''} ${msg.mentionEveryone ? 'is-everyone' : ''}" data-chat-msg-id="${esc(msg.id)}">
             ${!isSelf ? `<span class="shrink-0">${avatarMarkup(senderUser, 'w-7 h-7')}</span>` : ''}
             <div class="min-w-0">
-              ${!isSelf ? `<p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1 px-1">${esc(msg.senderName || 'Teammate')} <span class="font-medium opacity-75">· ${esc(msg.senderRole || '')}</span></p>` : ''}
+              ${!isSelf ? `<p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1 px-1">${esc(msg.senderName || 'Teammate')} <span class="font-medium opacity-75">· ${esc(msg.senderRole || '')}</span>${msg.mentionEveryone ? ' <span class="text-rose-600 dark:text-rose-400 font-extrabold">· Priority</span>' : ''}</p>` : ''}
               <div class="fiber-chat-bubble">
                 ${msg.text ? `<div>${formatChatMessageHtml(msg)}</div>` : ''}
                 ${msg.imageData ? `<img src="${esc(msg.imageData)}" alt="${esc(msg.imageName || 'Shared image')}" class="fiber-chat-image" data-chat-lightbox-name="${esc(msg.imageName || '')}" loading="lazy" />` : ''}
@@ -10595,22 +10725,34 @@ function openGuidelineForm(id = null) {
     function detectChatMentionToken(text, cursorPos) {
       const pos = typeof cursorPos === 'number' ? cursorPos : String(text || '').length;
       const before = String(text || '').slice(0, pos);
-      const match = before.match(/(^|\s)([@#!])([^\s@#!]{0,36})$/);
+      const match = before.match(/(^|[\s(,])([@#!])([^\s@#!]{0,36})$/);
       if (!match) return null;
       return {
         trigger: match[2],
         query: match[3] || '',
         startIndex: before.length - match[3].length - 1,
-        endIndex: pos
+        endIndex: pos,
+        selectedIndex: 0
       };
     }
 
-    function getMentionSuggestions(trigger, query) {
+    function getMentionSuggestions(trigger, query, channelIdOverride = '') {
       const q = String(query || '').trim().toLowerCase();
       const u = getCurrentUser();
+      const targetChannelId = channelIdOverride || chatState.activeChannelId;
       if (trigger === '@') {
-        return (state.users || [])
-          .filter(item => item && item.enabled !== false && (!u || item.id !== u.id))
+        const isBoard = targetChannelId === CHAT_BOARDROOM_ID;
+        const enabledOthers = (state.users || []).filter(item => item && item.enabled !== false && (!u || item.id !== u.id));
+        const everyoneOption = isBoard && (!q || 'everyone'.startsWith(q) || 'all'.startsWith(q))
+          ? [{
+              type: 'everyone',
+              id: 'everyone',
+              insert: '@Everyone ',
+              title: '@Everyone',
+              sub: `Priority push notification to all ${enabledOthers.length} teammates`
+            }]
+          : [];
+        const userOptions = enabledOthers
           .filter(item => !q || String(item.name || '').toLowerCase().includes(q) || String(item.employeeId || '').toLowerCase().includes(q))
           .slice(0, 8)
           .map(item => ({
@@ -10620,6 +10762,7 @@ function openGuidelineForm(id = null) {
             title: item.name,
             sub: `${item.employeeId || ''} · ${item.role || ''}`
           }));
+        return [...everyoneOption, ...userOptions];
       }
       if (trigger === '#') {
         return (state.jobs || [])
@@ -10658,13 +10801,32 @@ function openGuidelineForm(id = null) {
       return [];
     }
 
+    function extractImageFromClipboard(event) {
+      const cd = event && event.clipboardData;
+      if (!cd) return null;
+      if (cd.items && cd.items.length) {
+        for (const item of cd.items) {
+          if (item && item.type && item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (file) return file;
+          }
+        }
+      }
+      if (cd.files && cd.files.length) {
+        for (const file of cd.files) {
+          if (file && file.type && file.type.startsWith('image/')) return file;
+        }
+      }
+      return null;
+    }
+
     function renderChatComposerHtml(surface) {
       const draft = getChatDraft(surface);
       const isBoard = chatState.activeChannelId === CHAT_BOARDROOM_ID;
       const partner = isBoard ? null : getChatPartnerFromChannel(chatState.activeChannelId);
       const placeholder = isBoard
-        ? 'Message BoardRoom… (@ user, # job, ! task)'
-        : `Message ${partner ? partner.name : 'teammate'}… (@ # ! supported)`;
+        ? 'Message BoardRoom… @user @Everyone #job !task or paste image'
+        : `Message ${partner ? partner.name : 'teammate'}… #job !task or paste image`;
       return `
         <div class="fiber-chat-composer" data-chat-surface="${surface}">
           <div id="chat-popover-${surface}" class="fiber-chat-popover hidden"></div>
@@ -10677,20 +10839,12 @@ function openGuidelineForm(id = null) {
               <button type="button" class="fiber-chat-icon-btn" data-chat-remove-img="${surface}" title="Remove image" aria-label="Remove image"><i data-lucide="x" class="w-4 h-4"></i></button>
             </div>
           ` : ''}
-          <div class="flex items-center justify-between gap-1 mb-1.5">
-            <div class="flex items-center gap-1">
-              <button type="button" class="fiber-chat-icon-btn" data-chat-tool="emoji" data-chat-surface="${surface}" title="Insert emoji" aria-label="Insert emoji"><i data-lucide="smile" class="w-4 h-4"></i></button>
-              <button type="button" class="fiber-chat-icon-btn text-xs font-extrabold" data-chat-tool="@" data-chat-surface="${surface}" title="Mention a user (@)" aria-label="Mention user">@</button>
-              <button type="button" class="fiber-chat-icon-btn text-xs font-extrabold text-emerald-600 dark:text-emerald-400" data-chat-tool="#" data-chat-surface="${surface}" title="Mention a job (#)" aria-label="Mention job">#</button>
-              <button type="button" class="fiber-chat-icon-btn text-xs font-extrabold text-violet-600 dark:text-violet-400" data-chat-tool="!" data-chat-surface="${surface}" title="Mention a task (!)" aria-label="Mention task">!</button>
-              <button type="button" class="fiber-chat-icon-btn" data-chat-tool="image" data-chat-surface="${surface}" title="Attach image (or paste)" aria-label="Attach image"><i data-lucide="image-plus" class="w-4 h-4"></i></button>
-              <input type="file" id="chat-file-${surface}" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
-            </div>
-            <span class="text-[10px] font-medium text-slate-400 hidden sm:inline">Enter to send · 15d auto-dispose</span>
-          </div>
-          <div class="flex items-end gap-2">
+          <div class="flex items-end gap-1.5">
+            <button type="button" class="fiber-chat-icon-btn shrink-0 mb-0.5" data-chat-tool="emoji" data-chat-surface="${surface}" title="Insert emoji" aria-label="Insert emoji"><i data-lucide="smile" class="w-4 h-4"></i></button>
+            <button type="button" class="fiber-chat-icon-btn shrink-0 mb-0.5" data-chat-tool="image" data-chat-surface="${surface}" title="Attach image (or Ctrl+V paste in box)" aria-label="Attach image"><i data-lucide="image-plus" class="w-4 h-4"></i></button>
+            <input type="file" id="chat-file-${surface}" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
             <textarea id="chat-input-${surface}" class="fiber-chat-input" rows="1" maxlength="2000" placeholder="${esc(placeholder)}">${esc(draft.text)}</textarea>
-            <button type="button" id="chat-send-${surface}" class="fiber-chat-send-btn" title="Send message" aria-label="Send message" ${chatState.sending ? 'disabled' : ''}>
+            <button type="button" id="chat-send-${surface}" class="fiber-chat-send-btn" title="Send message (15d auto-dispose)" aria-label="Send message" ${chatState.sending ? 'disabled' : ''}>
               <i data-lucide="send-horizontal" class="w-4 h-4"></i>
             </button>
           </div>
@@ -10698,9 +10852,25 @@ function openGuidelineForm(id = null) {
       `;
     }
 
-    function renderChatPopover(surface) {
+    function moveChatMentionSelection(surface, delta) {
+      const pop = document.getElementById(`chat-popover-${surface}`);
+      const mState = chatState.mentionState[surface];
+      if (!pop || !mState || pop.classList.contains('hidden')) return false;
+      const btns = Array.from(pop.querySelectorAll('[data-chat-mention-idx]'));
+      if (!btns.length) return false;
+      const current = Number(mState.selectedIndex || 0);
+      const next = (current + delta + btns.length) % btns.length;
+      mState.selectedIndex = next;
+      btns.forEach((btn, idx) => btn.classList.toggle('is-selected', idx === next));
+      btns[next]?.scrollIntoView({ block: 'nearest' });
+      return true;
+    }
+
+    function renderChatPopover(surface, options = {}) {
       const pop = document.getElementById(`chat-popover-${surface}`);
       if (!pop) return;
+      const inputId = options.inputId || `chat-input-${surface}`;
+      const channelId = options.channelId || chatState.activeChannelId;
       const mode = chatState.pickerOpen[surface];
       if (mode === 'emoji') {
         pop.innerHTML = `
@@ -10716,7 +10886,7 @@ function openGuidelineForm(id = null) {
         pop.querySelector('[data-chat-close-pop]')?.addEventListener('click', () => { chatState.pickerOpen[surface] = ''; pop.classList.add('hidden'); });
         pop.querySelectorAll('[data-chat-emoji]').forEach(btn => {
           btn.onclick = () => {
-            const input = document.getElementById(`chat-input-${surface}`);
+            const input = document.getElementById(inputId);
             const draft = getChatDraft(surface);
             const em = btn.dataset.chatEmoji || '';
             if (input) {
@@ -10724,7 +10894,7 @@ function openGuidelineForm(id = null) {
               const end = input.selectionEnd ?? start;
               input.value = `${input.value.slice(0, start)}${em}${input.value.slice(end)}`;
               draft.text = input.value;
-              input.focus();
+              input.focus({ preventScroll: true });
               input.setSelectionRange(start + em.length, start + em.length);
             } else {
               draft.text += em;
@@ -10736,7 +10906,9 @@ function openGuidelineForm(id = null) {
 
       const mState = chatState.mentionState[surface];
       if (mState) {
-        const items = getMentionSuggestions(mState.trigger, mState.query);
+        const items = getMentionSuggestions(mState.trigger, mState.query, channelId);
+        const selIdx = Math.min(Math.max(0, Number(mState.selectedIndex || 0)), Math.max(0, items.length - 1));
+        mState.selectedIndex = selIdx;
         const heading = mState.trigger === '@' ? 'Mention teammate' : mState.trigger === '#' ? 'Mention job (opens tasks on click)' : 'Mention task (opens task on click)';
         pop.innerHTML = `
           <div class="flex items-center justify-between mb-1 px-1">
@@ -10744,8 +10916,8 @@ function openGuidelineForm(id = null) {
             <span class="text-[10px] font-bold text-blue-600 dark:text-sky-400">${esc(mState.trigger)}</span>
           </div>
           ${items.length ? items.map((item, idx) => `
-            <button type="button" class="fiber-mention-item" data-chat-mention-idx="${idx}">
-              <span class="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 text-[11px] font-extrabold ${item.type === 'user' ? 'bg-blue-500/15 text-blue-600 dark:text-sky-400' : item.type === 'job' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-violet-500/15 text-violet-600 dark:text-violet-400'}">${item.type === 'user' ? '@' : item.type === 'job' ? '#' : '!'}</span>
+            <button type="button" class="fiber-mention-item ${idx === selIdx ? 'is-selected' : ''}" data-chat-mention-idx="${idx}">
+              <span class="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 text-[11px] font-extrabold ${item.type === 'everyone' ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400' : item.type === 'user' ? 'bg-blue-500/15 text-blue-600 dark:text-sky-400' : item.type === 'job' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-violet-500/15 text-violet-600 dark:text-violet-400'}">${item.type === 'everyone' ? '📢' : item.type === 'user' ? '@' : item.type === 'job' ? '#' : '!'}</span>
               <span class="min-w-0 flex-1">
                 <strong class="block truncate">${esc(item.title)}</strong>
                 <small class="block opacity-70 truncate">${esc(item.sub)}</small>
@@ -10758,13 +10930,14 @@ function openGuidelineForm(id = null) {
           btn.onclick = () => {
             const chosen = items[Number(btn.dataset.chatMentionIdx)];
             if (!chosen) return;
-            const input = document.getElementById(`chat-input-${surface}`);
+            const input = document.getElementById(inputId);
             const draft = getChatDraft(surface);
             if (!input) return;
             const before = input.value.slice(0, mState.startIndex);
             const after = input.value.slice(mState.endIndex);
             input.value = `${before}${chosen.insert}${after}`;
             draft.text = input.value;
+            if (chosen.type === 'everyone') draft.mentionEveryone = true;
             if (chosen.type === 'user' && !draft.mentionIds.includes(chosen.id)) draft.mentionIds.push(chosen.id);
             if (chosen.type === 'job' && !draft.jobMentionIds.includes(chosen.id)) draft.jobMentionIds.push(chosen.id);
             if (chosen.type === 'task' && !draft.taskMentions.some(t => t.jobId === chosen.jobId && t.taskId === chosen.taskId)) {
@@ -10772,7 +10945,7 @@ function openGuidelineForm(id = null) {
             }
             chatState.mentionState[surface] = null;
             pop.classList.add('hidden');
-            input.focus();
+            input.focus({ preventScroll: true });
             const caret = before.length + chosen.insert.length;
             input.setSelectionRange(caret, caret);
           };
@@ -10808,6 +10981,7 @@ function openGuidelineForm(id = null) {
             text,
             imageData: draft.imageData,
             imageName: draft.imageName,
+            mentionEveryone: Boolean(isBoard && (draft.mentionEveryone || /(?:^|[\s(])@everyone(?![a-z0-9_])/i.test(text))),
             mentionIds: draft.mentionIds,
             jobMentionIds: draft.jobMentionIds,
             taskMentions: draft.taskMentions
@@ -10819,6 +10993,7 @@ function openGuidelineForm(id = null) {
         draft.mentionIds = [];
         draft.jobMentionIds = [];
         draft.taskMentions = [];
+        draft.mentionEveryone = false;
         chatState.pickerOpen[surface] = '';
         chatState.mentionState[surface] = null;
         if (res && res.message && !chatState.messages.some(m => m.id === res.message.id)) {
@@ -10926,38 +11101,53 @@ function openGuidelineForm(id = null) {
           renderChatPopover(surface);
         });
         input.addEventListener('keydown', event => {
+          const pop = document.getElementById(`chat-popover-${surface}`);
+          const mentionOpen = Boolean(chatState.mentionState[surface] && pop && !pop.classList.contains('hidden'));
           if (event.key === 'Escape') {
             chatState.pickerOpen[surface] = '';
             chatState.mentionState[surface] = null;
             renderChatPopover(surface);
             return;
           }
-          if (event.key === 'Enter' && !event.shiftKey) {
-            const pop = document.getElementById(`chat-popover-${surface}`);
-            const firstMention = chatState.mentionState[surface] && pop && !pop.classList.contains('hidden')
-              ? pop.querySelector('[data-chat-mention-idx="0"]')
+          if (mentionOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault();
+            moveChatMentionSelection(surface, event.key === 'ArrowDown' ? 1 : -1);
+            return;
+          }
+          if ((event.key === 'Enter' && !event.shiftKey) || (mentionOpen && event.key === 'Tab')) {
+            const selIdx = Number(chatState.mentionState[surface]?.selectedIndex || 0);
+            const activeMention = mentionOpen
+              ? (pop.querySelector(`[data-chat-mention-idx="${selIdx}"]`) || pop.querySelector('[data-chat-mention-idx="0"]'))
               : null;
-            if (firstMention) {
+            if (activeMention) {
               event.preventDefault();
-              firstMention.click();
+              activeMention.click();
               return;
             }
-            event.preventDefault();
-            void sendChatMessage(surface);
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              void sendChatMessage(surface);
+            }
           }
         });
         input.addEventListener('paste', event => {
-          const items = event.clipboardData && event.clipboardData.items;
-          if (!items) return;
-          for (const item of items) {
-            if (item.type && item.type.startsWith('image/')) {
-              const file = item.getAsFile();
-              if (file) {
-                event.preventDefault();
-                void handleImageFile(file);
-                return;
-              }
-            }
+          const pastedFile = extractImageFromClipboard(event);
+          if (pastedFile) {
+            event.preventDefault();
+            void handleImageFile(pastedFile);
+          }
+        });
+        input.addEventListener('dragover', event => {
+          if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files')) {
+            event.preventDefault();
+          }
+        });
+        input.addEventListener('drop', event => {
+          const files = event.dataTransfer && event.dataTransfer.files;
+          const img = files && Array.from(files).find(f => f && f.type && f.type.startsWith('image/'));
+          if (img) {
+            event.preventDefault();
+            void handleImageFile(img);
           }
         });
       }
@@ -10988,24 +11178,70 @@ function openGuidelineForm(id = null) {
             renderChatPopover(surface);
           } else if (tool === 'image') {
             fileInput?.click();
-          } else if (['@', '#', '!'].includes(tool)) {
-            chatState.pickerOpen[surface] = '';
-            if (input) {
-              const pos = input.selectionStart ?? input.value.length;
-              const prefix = pos > 0 && !/\s/.test(input.value[pos - 1]) ? ` ${tool}` : tool;
-              input.value = `${input.value.slice(0, pos)}${prefix}${input.value.slice(pos)}`;
-              draft.text = input.value;
-              const newPos = pos + prefix.length;
-              input.focus();
-              input.setSelectionRange(newPos, newPos);
-              chatState.mentionState[surface] = detectChatMentionToken(input.value, newPos);
-            } else {
-              chatState.mentionState[surface] = { trigger: tool, query: '', startIndex: 0, endIndex: 0 };
-            }
-            renderChatPopover(surface);
           }
         };
       });
+    }
+
+    function getSortedChatTeammates(currentUser, query = '') {
+      if (!currentUser) return [];
+      const q = String(query || '').trim().toLowerCase();
+      return (state.users || [])
+        .filter(item => item && item.enabled !== false && item.id !== currentUser.id)
+        .filter(item => !q
+          || String(item.name || '').toLowerCase().includes(q)
+          || String(item.role || '').toLowerCase().includes(q)
+          || String(item.employeeId || '').toLowerCase().includes(q))
+        .sort((a, b) => {
+          const cidA = chatDmChannelId(currentUser.id, a.id);
+          const cidB = chatDmChannelId(currentUser.id, b.id);
+          const unreadDiff = (chatState.unreadByChannel[cidB] || 0) - (chatState.unreadByChannel[cidA] || 0);
+          if (unreadDiff !== 0) return unreadDiff;
+          return String(a.name || '').localeCompare(String(b.name || ''));
+        });
+    }
+
+    function renderMessagesDmListHtml(u, query = '') {
+      const teammates = getSortedChatTeammates(u, query);
+      return `
+        <p class="px-2 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Direct Messages</p>
+        ${teammates.map(member => {
+          const cid = chatDmChannelId(u.id, member.id);
+          const unread = chatState.unreadByChannel[cid] || 0;
+          return `
+            <button type="button" data-chat-channel="${esc(cid)}" class="fiber-messages-channel-item ${chatState.activeChannelId === cid ? 'is-active' : ''}">
+              <span class="shrink-0">${avatarMarkup(member, 'w-8 h-8')}</span>
+              <span class="min-w-0 flex-1">
+                <strong class="block text-xs font-bold truncate">${esc(member.name)}</strong>
+                <small class="block text-[10px] opacity-65 truncate">${esc(member.role || member.employeeId || '')}</small>
+              </span>
+              ${unread > 0 ? `<span class="fiber-chat-unread-dot">${unread}</span>` : ''}
+            </button>
+          `;
+        }).join('')}
+        ${teammates.length === 0 ? `<p class="px-3 py-4 text-xs text-slate-400 text-center">No matching teammates.</p>` : ''}
+      `;
+    }
+
+    function renderChatWidgetUserDropdownHtml(u, query = '') {
+      const teammates = getSortedChatTeammates(u, query);
+      if (!teammates.length) {
+        return `<p class="px-3 py-3 text-xs text-slate-400 text-center">No matching teammates.</p>`;
+      }
+      return teammates.map(member => {
+        const cid = chatDmChannelId(u.id, member.id);
+        const unread = chatState.unreadByChannel[cid] || 0;
+        return `
+          <button type="button" data-chat-wchannel="${esc(cid)}" class="fiber-chat-user-option ${chatState.activeChannelId === cid ? 'is-active' : ''}" role="option" aria-selected="${chatState.activeChannelId === cid ? 'true' : 'false'}">
+            <span class="shrink-0">${avatarMarkup(member, 'w-7 h-7')}</span>
+            <span class="min-w-0 flex-1">
+              <strong class="block text-xs font-bold truncate">${esc(member.name)}</strong>
+              <small class="block text-[10px] opacity-65 truncate">${esc(member.role || member.employeeId || '')}</small>
+            </span>
+            ${unread > 0 ? `<span class="fiber-chat-unread-dot">${unread}</span>` : ''}
+          </button>
+        `;
+      }).join('');
     }
 
     function renderMessagesTab() {
@@ -11014,11 +11250,6 @@ function openGuidelineForm(id = null) {
       if (!chatState.loaded && !chatState.loading) void fetchChatMessages({ silent: true });
       const isBoard = chatState.activeChannelId === CHAT_BOARDROOM_ID;
       const partner = isBoard ? null : getChatPartnerFromChannel(chatState.activeChannelId);
-      const q = String(chatState.searchQuery || '').trim().toLowerCase();
-      const teammates = (state.users || [])
-        .filter(item => item && item.enabled !== false && item.id !== u.id)
-        .filter(item => !q || String(item.name || '').toLowerCase().includes(q) || String(item.role || '').toLowerCase().includes(q) || String(item.employeeId || '').toLowerCase().includes(q))
-        .sort((a, b) => a.name.localeCompare(b.name));
       const boardUnread = chatState.unreadByChannel[CHAT_BOARDROOM_ID] || 0;
       return `
         <div class="space-y-4 min-w-0">
@@ -11048,23 +11279,8 @@ function openGuidelineForm(id = null) {
                   <input type="search" id="chat-user-search" value="${esc(chatState.searchQuery)}" placeholder="Search teammates…" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs outline-none focus:border-blue-500" />
                 </div>
               </div>
-              <div class="flex-1 overflow-y-auto custom-scroll p-2 space-y-1">
-                <p class="px-2 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Direct Messages</p>
-                ${teammates.map(member => {
-                  const cid = chatDmChannelId(u.id, member.id);
-                  const unread = chatState.unreadByChannel[cid] || 0;
-                  return `
-                    <button type="button" data-chat-channel="${esc(cid)}" class="fiber-messages-channel-item ${chatState.activeChannelId === cid ? 'is-active' : ''}">
-                      <span class="shrink-0">${avatarMarkup(member, 'w-8 h-8')}</span>
-                      <span class="min-w-0 flex-1">
-                        <strong class="block text-xs font-bold truncate">${esc(member.name)}</strong>
-                        <small class="block text-[10px] opacity-65 truncate">${esc(member.role || member.employeeId || '')}</small>
-                      </span>
-                      ${unread > 0 ? `<span class="fiber-chat-unread-dot">${unread}</span>` : ''}
-                    </button>
-                  `;
-                }).join('')}
-                ${teammates.length === 0 ? `<p class="px-3 py-4 text-xs text-slate-400 text-center">No matching teammates.</p>` : ''}
+              <div id="messages-dm-list" data-scroll-key="messages-dm-list" class="flex-1 overflow-y-auto custom-scroll p-2 space-y-1">
+                ${renderMessagesDmListHtml(u, chatState.searchQuery)}
               </div>
             </aside>
 
@@ -11085,7 +11301,7 @@ function openGuidelineForm(id = null) {
                 <i data-lucide="trash-2" class="w-3.5 h-3.5 shrink-0"></i>
                 <span>Heads up: All messages and images are automatically disposed after <strong>${chatState.retentionDays} days</strong>. Keep permanent notes inside Jobs.</span>
               </div>
-              <div id="chat-stream-page" class="fiber-chat-stream custom-scroll">
+              <div id="chat-stream-page" data-scroll-key="chat-stream-page" class="fiber-chat-stream custom-scroll">
                 ${renderChatMessagesStreamHtml(chatState.activeChannelId)}
               </div>
               ${renderChatComposerHtml('page')}
@@ -11095,17 +11311,9 @@ function openGuidelineForm(id = null) {
       `;
     }
 
-    function bindMessagesTab() {
-      const stream = document.getElementById('chat-stream-page');
-      if (stream) {
-        bindChatStreamInteractions(stream, 'page');
-        stream.scrollTop = stream.scrollHeight;
-      }
-      bindChatComposer('page');
-      if ((chatState.unreadByChannel[chatState.activeChannelId] || 0) > 0) {
-        void markChatChannelRead(chatState.activeChannelId);
-      }
-      document.querySelectorAll('#fiber-main-content [data-chat-channel]').forEach(btn => {
+    function bindMessagesChannelButtons(scope) {
+      if (!scope) return;
+      scope.querySelectorAll('[data-chat-channel]').forEach(btn => {
         btn.onclick = () => {
           chatState.activeChannelId = btn.dataset.chatChannel || CHAT_BOARDROOM_ID;
           chatState.pickerOpen.page = '';
@@ -11114,16 +11322,33 @@ function openGuidelineForm(id = null) {
           refreshOpenChatViews({ scrollBottom: true, focusSurface: 'page' });
         };
       });
+    }
+
+    function bindMessagesTab({ scrollBottom = true } = {}) {
+      const stream = document.getElementById('chat-stream-page');
+      if (stream) {
+        bindChatStreamInteractions(stream, 'page');
+        if (scrollBottom) stream.scrollTop = stream.scrollHeight;
+      }
+      bindChatComposer('page');
+      if ((chatState.unreadByChannel[chatState.activeChannelId] || 0) > 0) {
+        void markChatChannelRead(chatState.activeChannelId);
+      }
+      bindMessagesChannelButtons(document.getElementById('fiber-main-content'));
       const refreshBtn = document.getElementById('chat-refresh-page');
       if (refreshBtn) refreshBtn.onclick = () => void fetchChatMessages();
       const searchInput = document.getElementById('chat-user-search');
       if (searchInput) {
         searchInput.oninput = () => {
           chatState.searchQuery = searchInput.value;
-          const pos = searchInput.selectionStart;
-          render();
-          const next = document.getElementById('chat-user-search');
-          if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch (_) {} }
+          const dmList = document.getElementById('messages-dm-list');
+          const u = getCurrentUser();
+          if (dmList && u) {
+            const prevTop = dmList.scrollTop;
+            dmList.innerHTML = renderMessagesDmListHtml(u, chatState.searchQuery);
+            bindMessagesChannelButtons(dmList);
+            dmList.scrollTop = prevTop;
+          }
         };
       }
     }
@@ -11140,11 +11365,12 @@ function openGuidelineForm(id = null) {
         fab.setAttribute('title', 'Messages & BoardRoom (15-day auto-disposal)');
         fab.innerHTML = `<i data-lucide="message-square-text" class="w-6 h-6"></i><span id="fiber-chat-fab-badge" class="fiber-chat-fab-badge hidden">0</span>`;
         fab.addEventListener('click', () => {
+          hideIncomingChatPeek();
           chatState.widgetOpen = !chatState.widgetOpen;
           if (chatState.widgetOpen && !chatState.loaded) void fetchChatMessages({ silent: true });
           if (chatState.widgetOpen) void markChatChannelRead(chatState.activeChannelId);
           syncChatFloatingVisibility();
-          if (chatState.widgetOpen) renderChatWidget();
+          if (chatState.widgetOpen) renderChatWidget({ scrollBottom: true });
         });
         document.body.appendChild(fab);
         if (window.lucide) lucide.createIcons({ nodes: [fab] });
@@ -11157,26 +11383,288 @@ function openGuidelineForm(id = null) {
         widget.setAttribute('aria-label', 'Quick ChatBox');
         document.body.appendChild(widget);
       }
+      let peek = document.getElementById('fiber-chat-incoming-peek');
+      if (!peek) {
+        peek = document.createElement('aside');
+        peek.id = 'fiber-chat-incoming-peek';
+        peek.className = 'fiber-chat-peek hidden';
+        peek.setAttribute('aria-label', 'Incoming message quick reply');
+        document.body.appendChild(peek);
+      }
       syncChatFloatingVisibility();
+    }
+
+    function hideIncomingChatPeek() {
+      if (chatState.incomingPeekTimer) {
+        clearTimeout(chatState.incomingPeekTimer);
+        chatState.incomingPeekTimer = null;
+      }
+      chatState.incomingPeek = null;
+      chatState.mentionState.peek = null;
+      chatState.pickerOpen.peek = '';
+      chatState.drafts.peek = { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false };
+      const peek = document.getElementById('fiber-chat-incoming-peek');
+      if (peek) peek.classList.add('hidden');
+    }
+
+    function scheduleIncomingPeekAutoHide(msg) {
+      if (chatState.incomingPeekTimer) {
+        clearTimeout(chatState.incomingPeekTimer);
+        chatState.incomingPeekTimer = null;
+      }
+      // Keep priority @Everyone alerts visible until replied to or dismissed
+      if (msg && msg.mentionEveryone) return;
+      chatState.incomingPeekTimer = setTimeout(() => {
+        const input = document.getElementById('chat-peek-reply-input');
+        const peekDraft = getChatDraft('peek');
+        if (peekDraft.imageData || (input && (document.activeElement === input || input.value.trim()))) {
+          scheduleIncomingPeekAutoHide(msg);
+          return;
+        }
+        hideIncomingChatPeek();
+      }, 18000);
+    }
+
+    function showIncomingChatPeek(msg, { preserveDraft = false } = {}) {
+      if (!msg || !currentSessionUser || currentSessionUser.mustChangePassword || state.activeTab === 'messages' || chatState.widgetOpen) return;
+      ensureChatShellMounted();
+      const peek = document.getElementById('fiber-chat-incoming-peek');
+      if (!peek) return;
+      chatState.incomingPeek = msg;
+      const peekDraft = getChatDraft('peek');
+      if (!preserveDraft) {
+        peekDraft.text = '';
+        peekDraft.imageData = '';
+        peekDraft.imageName = '';
+        peekDraft.mentionIds = [];
+        peekDraft.jobMentionIds = [];
+        peekDraft.taskMentions = [];
+        peekDraft.mentionEveryone = false;
+        chatState.mentionState.peek = null;
+        chatState.pickerOpen.peek = '';
+      }
+      const isBoard = msg.channelType === 'boardroom' || msg.channelId === CHAT_BOARDROOM_ID;
+      const channelId = msg.channelId || CHAT_BOARDROOM_ID;
+      const senderUser = (state.users || []).find(item => item.id === msg.senderId) || {
+        id: msg.senderId,
+        name: msg.senderName || 'Teammate',
+        initials: msg.senderInitials || ''
+      };
+      const label = msg.mentionEveryone
+        ? 'Priority · @Everyone'
+        : isBoard
+          ? 'BoardRoom'
+          : 'Direct Message';
+      const snippet = msg.text
+        ? formatChatMessageHtml(msg)
+        : `<span class="opacity-80">📷 Sent an image${msg.imageName ? `: ${esc(msg.imageName)}` : ''}</span>`;
+      peek.className = `fiber-chat-peek${msg.mentionEveryone ? ' is-priority' : ''}`;
+      peek.innerHTML = `
+        <div class="fiber-chat-peek-head">
+          <button type="button" id="chat-peek-open" class="flex items-center gap-2 min-w-0 text-left flex-1" title="Open full chat">
+            <span class="shrink-0">${isBoard && msg.mentionEveryone
+              ? `<span class="w-7 h-7 rounded-full bg-rose-600 text-white flex items-center justify-center"><i data-lucide="megaphone" class="w-3.5 h-3.5"></i></span>`
+              : avatarMarkup(senderUser, 'w-7 h-7')}</span>
+            <span class="min-w-0 flex-1">
+              <strong class="block text-xs font-extrabold truncate">${esc(msg.senderName || 'Teammate')}</strong>
+              <small class="block text-[10px] font-bold truncate ${msg.mentionEveryone ? 'text-rose-600 dark:text-rose-400' : 'text-blue-600 dark:text-sky-400'}">${esc(label)}</small>
+            </span>
+          </button>
+          <button type="button" id="chat-peek-close" class="fiber-chat-icon-btn shrink-0" title="Dismiss" aria-label="Dismiss incoming message"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+        </div>
+        <div class="fiber-chat-peek-body custom-scroll">${snippet}</div>
+        <form id="chat-peek-reply-form" class="fiber-chat-peek-form">
+          <div id="chat-popover-peek" class="fiber-chat-popover hidden"></div>
+          ${peekDraft.imageData ? `
+            <div class="fiber-chat-preview-bar !mb-0" id="chat-img-preview-peek">
+              <div class="flex items-center gap-2 min-w-0">
+                <img src="${esc(peekDraft.imageData)}" alt="Preview" class="w-9 h-9 rounded-lg object-cover border border-slate-300/60" />
+                <span class="text-[11px] font-semibold truncate">${esc(peekDraft.imageName || 'Image ready')}</span>
+              </div>
+              <button type="button" class="fiber-chat-icon-btn" id="chat-peek-remove-img" title="Remove image" aria-label="Remove image"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+            </div>
+          ` : ''}
+          <div class="flex items-center gap-1.5">
+            <input type="text" id="chat-peek-reply-input" class="fiber-chat-peek-input" value="${esc(peekDraft.text)}" maxlength="2000" placeholder="Quick reply… @ # ! or paste image" autocomplete="off" aria-label="Quick reply to ${esc(msg.senderName || 'message')}" />
+            <button type="submit" id="chat-peek-reply-send" class="fiber-chat-send-btn !w-8 !h-8 !rounded-[10px]" title="Send reply" aria-label="Send quick reply">
+              <i data-lucide="send-horizontal" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+        </form>
+      `;
+      if (window.lucide) lucide.createIcons({ nodes: [peek] });
+      peek.querySelectorAll('[data-chat-jump-job]').forEach(btn => {
+        btn.onclick = () => {
+          const jobId = btn.dataset.chatJumpJob;
+          if (jobId) { hideIncomingChatPeek(); openMonitoringJob(jobId); }
+        };
+      });
+      peek.querySelectorAll('[data-chat-jump-task]').forEach(btn => {
+        btn.onclick = () => {
+          const [jobId, taskId] = String(btn.dataset.chatJumpTask || '').split(':::');
+          if (jobId && taskId) { hideIncomingChatPeek(); openMonitoringTask(jobId, taskId); }
+        };
+      });
+      document.getElementById('chat-peek-close')?.addEventListener('click', () => hideIncomingChatPeek());
+      document.getElementById('chat-peek-remove-img')?.addEventListener('click', () => {
+        peekDraft.imageData = '';
+        peekDraft.imageName = '';
+        showIncomingChatPeek(msg, { preserveDraft: true });
+        document.getElementById('chat-peek-reply-input')?.focus({ preventScroll: true });
+      });
+      document.getElementById('chat-peek-open')?.addEventListener('click', () => {
+        chatState.activeChannelId = channelId;
+        hideIncomingChatPeek();
+        chatState.widgetOpen = true;
+        void markChatChannelRead(chatState.activeChannelId);
+        syncChatFloatingVisibility();
+        renderChatWidget({ scrollBottom: true });
+      });
+      const form = document.getElementById('chat-peek-reply-form');
+      const input = document.getElementById('chat-peek-reply-input');
+      const handlePeekImage = async file => {
+        try {
+          const compressed = await compressImageFile(file);
+          peekDraft.imageData = compressed.imageData;
+          peekDraft.imageName = compressed.imageName;
+          showIncomingChatPeek(msg, { preserveDraft: true });
+          document.getElementById('chat-peek-reply-input')?.focus({ preventScroll: true });
+        } catch (err) {
+          showToast(err.message || 'Could not attach image.', 'error');
+        }
+      };
+      if (input) {
+        input.addEventListener('input', () => {
+          peekDraft.text = input.value;
+          const detected = detectChatMentionToken(input.value, input.selectionStart);
+          chatState.mentionState.peek = detected;
+          renderChatPopover('peek', { inputId: 'chat-peek-reply-input', channelId });
+        });
+        input.addEventListener('keydown', e => {
+          const pop = document.getElementById('chat-popover-peek');
+          const mentionOpen = Boolean(chatState.mentionState.peek && pop && !pop.classList.contains('hidden'));
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            if (mentionOpen) {
+              chatState.mentionState.peek = null;
+              renderChatPopover('peek', { inputId: 'chat-peek-reply-input', channelId });
+            } else {
+              hideIncomingChatPeek();
+            }
+            return;
+          }
+          if (mentionOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault();
+            moveChatMentionSelection('peek', e.key === 'ArrowDown' ? 1 : -1);
+            return;
+          }
+          if (mentionOpen && (e.key === 'Enter' || e.key === 'Tab')) {
+            const selIdx = Number(chatState.mentionState.peek?.selectedIndex || 0);
+            const activeMention = pop.querySelector(`[data-chat-mention-idx="${selIdx}"]`) || pop.querySelector('[data-chat-mention-idx="0"]');
+            if (activeMention) {
+              e.preventDefault();
+              activeMention.click();
+            }
+          }
+        });
+        input.addEventListener('paste', e => {
+          const pastedFile = extractImageFromClipboard(e);
+          if (pastedFile) {
+            e.preventDefault();
+            void handlePeekImage(pastedFile);
+          }
+        });
+        input.addEventListener('dragover', e => {
+          if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
+        });
+        input.addEventListener('drop', e => {
+          const files = e.dataTransfer && e.dataTransfer.files;
+          const img = files && Array.from(files).find(f => f && f.type && f.type.startsWith('image/'));
+          if (img) { e.preventDefault(); void handlePeekImage(img); }
+        });
+      }
+      if (form && input) {
+        form.addEventListener('submit', async e => {
+          e.preventDefault();
+          const replyText = input.value.trim();
+          if ((!replyText && !peekDraft.imageData) || chatState.sending) return;
+          chatState.sending = true;
+          const sendBtn = document.getElementById('chat-peek-reply-send');
+          if (sendBtn) sendBtn.disabled = true;
+          try {
+            const res = await apiRequest('/api/chat/messages', {
+              method: 'POST',
+              body: JSON.stringify({
+                channelType: isBoard ? 'boardroom' : 'dm',
+                recipientId: isBoard ? '' : msg.senderId,
+                text: replyText,
+                imageData: peekDraft.imageData,
+                imageName: peekDraft.imageName,
+                mentionEveryone: Boolean(isBoard && (peekDraft.mentionEveryone || /(?:^|[\s(])@everyone(?![a-z0-9_])/i.test(replyText))),
+                mentionIds: peekDraft.mentionIds,
+                jobMentionIds: peekDraft.jobMentionIds,
+                taskMentions: peekDraft.taskMentions
+              })
+            });
+            if (res && res.message && !chatState.messages.some(m => m.id === res.message.id)) {
+              chatState.messages.push(res.message);
+            }
+            void markChatChannelRead(channelId);
+            recomputeChatUnread();
+            hideIncomingChatPeek();
+            showToast(`Reply sent to ${isBoard ? 'BoardRoom' : (msg.senderName || 'teammate')}.`, 'success');
+          } catch (err) {
+            showToast(err.message || 'Could not send reply.', 'error');
+            if (sendBtn) sendBtn.disabled = false;
+          } finally {
+            chatState.sending = false;
+          }
+        });
+      }
+      scheduleIncomingPeekAutoHide(msg);
     }
 
     function syncChatFloatingVisibility() {
       const fab = document.getElementById('fiber-chat-fab');
       const widget = document.getElementById('fiber-chat-widget');
+      const peek = document.getElementById('fiber-chat-incoming-peek');
       const showFab = Boolean(currentSessionUser && !currentSessionUser.mustChangePassword && state.activeTab !== 'messages');
       if (fab) fab.classList.toggle('hidden', !showFab);
       if (widget) widget.classList.toggle('hidden', !(showFab && chatState.widgetOpen));
+      if (peek) {
+        const showPeek = Boolean(showFab && !chatState.widgetOpen && chatState.incomingPeek);
+        peek.classList.toggle('hidden', !showPeek);
+      }
       updateChatUnreadBadges();
     }
 
-    function renderChatWidget() {
+    function bindChatWidgetChannelOptions(dropdown, widget) {
+      if (!dropdown) return;
+      dropdown.querySelectorAll('[data-chat-wchannel]').forEach(btn => {
+        btn.onclick = () => {
+          chatState.activeChannelId = btn.dataset.chatWchannel || CHAT_BOARDROOM_ID;
+          chatState.widgetSearchOpen = false;
+          chatState.widgetSearchQuery = '';
+          chatState.pickerOpen.widget = '';
+          chatState.mentionState.widget = null;
+          void markChatChannelRead(chatState.activeChannelId);
+          renderChatWidget({ scrollBottom: true });
+          const nextInput = document.getElementById('chat-input-widget');
+          if (nextInput && widget) nextInput.focus({ preventScroll: true });
+        };
+      });
+    }
+
+    function renderChatWidget({ scrollBottom = false } = {}) {
       const widget = document.getElementById('fiber-chat-widget');
       const u = getCurrentUser();
       if (!widget || !u) return;
+      const savedScrolls = captureScrollPositions(widget);
       const isBoard = chatState.activeChannelId === CHAT_BOARDROOM_ID;
       const partner = isBoard ? null : getChatPartnerFromChannel(chatState.activeChannelId);
       const boardUnread = chatState.unreadByChannel[CHAT_BOARDROOM_ID] || 0;
-      const teammates = (state.users || []).filter(item => item && item.enabled !== false && item.id !== u.id).slice(0, 18);
+      const searchVal = String(chatState.widgetSearchQuery || '');
+      const dropdownOpen = Boolean(chatState.widgetSearchOpen || searchVal.trim());
 
       widget.innerHTML = `
         <div class="fiber-chat-widget-head">
@@ -11189,28 +11677,26 @@ function openGuidelineForm(id = null) {
             <button type="button" id="chat-widget-close" class="fiber-chat-icon-btn" title="Minimize ChatBox" aria-label="Minimize ChatBox"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
         </div>
-        <div class="fiber-chat-channel-strip custom-scroll">
-          <button type="button" data-chat-wchannel="${CHAT_BOARDROOM_ID}" class="fiber-chat-chip ${isBoard ? 'is-active' : ''}">
+        <div class="fiber-chat-nav-bar" data-chat-widget-nav>
+          <button type="button" id="chat-widget-boardroom-btn" data-chat-wchannel="${CHAT_BOARDROOM_ID}" class="fiber-chat-boardroom-btn ${isBoard ? 'is-active' : ''}" aria-pressed="${isBoard ? 'true' : 'false'}">
+            <i data-lucide="megaphone" class="w-3.5 h-3.5 shrink-0"></i>
             <span>BoardRoom</span>
             ${boardUnread > 0 ? `<span class="fiber-chat-unread-dot">${boardUnread}</span>` : ''}
           </button>
-          ${teammates.map(member => {
-            const cid = chatDmChannelId(u.id, member.id);
-            const unread = chatState.unreadByChannel[cid] || 0;
-            const first = String(member.name || '').trim().split(/\s+/)[0] || member.name;
-            return `
-              <button type="button" data-chat-wchannel="${esc(cid)}" class="fiber-chat-chip ${chatState.activeChannelId === cid ? 'is-active' : ''}" title="${esc(member.name)}">
-                <span>${esc(first)}</span>
-                ${unread > 0 ? `<span class="fiber-chat-unread-dot">${unread}</span>` : ''}
-              </button>
-            `;
-          }).join('')}
+          <div class="fiber-chat-search-wrap">
+            <span class="fiber-chat-search-icon" aria-hidden="true"><i data-lucide="search" class="w-3.5 h-3.5"></i></span>
+            <input type="search" id="chat-widget-user-search" class="fiber-chat-search-input" value="${esc(searchVal)}" placeholder="Find user…" autocomplete="off" aria-label="Search teammates" aria-expanded="${dropdownOpen ? 'true' : 'false'}" aria-controls="chat-widget-user-results" />
+            <button type="button" id="chat-widget-search-clear" class="fiber-chat-search-clear ${searchVal ? '' : 'hidden'}" title="Clear search" aria-label="Clear search"><i data-lucide="x" class="w-3 h-3"></i></button>
+          </div>
+          <div id="chat-widget-user-results" data-scroll-key="chat-widget-user-results" class="fiber-chat-user-dropdown custom-scroll ${dropdownOpen ? '' : 'hidden'}" role="listbox" aria-label="Team members">
+            ${renderChatWidgetUserDropdownHtml(u, searchVal)}
+          </div>
         </div>
         <div class="fiber-chat-disposal-banner">
           <i data-lucide="clock-alert" class="w-3.5 h-3.5 shrink-0"></i>
           <span>Auto-disposed after <strong>${chatState.retentionDays} days</strong> (messages &amp; images).</span>
         </div>
-        <div id="chat-stream-widget" class="fiber-chat-stream custom-scroll">
+        <div id="chat-stream-widget" data-scroll-key="chat-stream-widget" class="fiber-chat-stream custom-scroll">
           ${renderChatMessagesStreamHtml(chatState.activeChannelId)}
         </div>
         ${renderChatComposerHtml('widget')}
@@ -11219,28 +11705,103 @@ function openGuidelineForm(id = null) {
       const stream = document.getElementById('chat-stream-widget');
       if (stream) {
         bindChatStreamInteractions(stream, 'widget');
+      }
+      if (scrollBottom && stream) {
+        stream.scrollTop = stream.scrollHeight;
+      } else if (savedScrolls.length) {
+        restoreScrollPositions(widget, savedScrolls, { followBottomIds: ['chat-stream-widget'] });
+      } else if (stream) {
         stream.scrollTop = stream.scrollHeight;
       }
       bindChatComposer('widget');
       document.getElementById('chat-widget-close')?.addEventListener('click', () => {
         chatState.widgetOpen = false;
+        chatState.widgetSearchOpen = false;
         syncChatFloatingVisibility();
       });
       document.getElementById('chat-widget-expand')?.addEventListener('click', () => {
         chatState.widgetOpen = false;
+        chatState.widgetSearchOpen = false;
         state.activeTab = 'messages';
         persistViewState();
         render({ fromTabSwitch: true });
       });
-      widget.querySelectorAll('[data-chat-wchannel]').forEach(btn => {
-        btn.onclick = () => {
-          chatState.activeChannelId = btn.dataset.chatWchannel || CHAT_BOARDROOM_ID;
+      const boardBtn = document.getElementById('chat-widget-boardroom-btn');
+      if (boardBtn) {
+        boardBtn.onclick = () => {
+          chatState.activeChannelId = CHAT_BOARDROOM_ID;
+          chatState.widgetSearchOpen = false;
+          chatState.widgetSearchQuery = '';
           chatState.pickerOpen.widget = '';
           chatState.mentionState.widget = null;
-          void markChatChannelRead(chatState.activeChannelId);
-          renderChatWidget();
+          void markChatChannelRead(CHAT_BOARDROOM_ID);
+          renderChatWidget({ scrollBottom: true });
         };
-      });
+      }
+      const searchInput = document.getElementById('chat-widget-user-search');
+      const clearBtn = document.getElementById('chat-widget-search-clear');
+      const dropdown = document.getElementById('chat-widget-user-results');
+      const navBar = widget.querySelector('[data-chat-widget-nav]');
+      bindChatWidgetChannelOptions(dropdown, widget);
+
+      const syncDropdown = (open) => {
+        chatState.widgetSearchOpen = open;
+        if (dropdown) dropdown.classList.toggle('hidden', !open);
+        if (searchInput) searchInput.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
+
+      if (searchInput) {
+        searchInput.addEventListener('focus', () => syncDropdown(true));
+        searchInput.addEventListener('input', () => {
+          chatState.widgetSearchQuery = searchInput.value;
+          if (clearBtn) clearBtn.classList.toggle('hidden', !searchInput.value);
+          if (dropdown) {
+            const prevTop = dropdown.scrollTop;
+            dropdown.innerHTML = renderChatWidgetUserDropdownHtml(u, chatState.widgetSearchQuery);
+            bindChatWidgetChannelOptions(dropdown, widget);
+            dropdown.scrollTop = prevTop;
+          }
+          syncDropdown(true);
+        });
+        searchInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            if (searchInput.value) {
+              searchInput.value = '';
+              chatState.widgetSearchQuery = '';
+              if (clearBtn) clearBtn.classList.add('hidden');
+              if (dropdown) {
+                dropdown.innerHTML = renderChatWidgetUserDropdownHtml(u, '');
+                bindChatWidgetChannelOptions(dropdown, widget);
+              }
+            }
+            syncDropdown(false);
+            searchInput.blur();
+          }
+        });
+      }
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          chatState.widgetSearchQuery = '';
+          if (searchInput) {
+            searchInput.value = '';
+            searchInput.focus({ preventScroll: true });
+          }
+          clearBtn.classList.add('hidden');
+          if (dropdown) {
+            dropdown.innerHTML = renderChatWidgetUserDropdownHtml(u, '');
+            bindChatWidgetChannelOptions(dropdown, widget);
+          }
+          syncDropdown(true);
+        });
+      }
+      if (navBar) {
+        widget.onclick = (e) => {
+          if (chatState.widgetSearchOpen && !navBar.contains(e.target)) {
+            syncDropdown(false);
+          }
+        };
+      }
     }
 
     function refreshOpenChatViews({ scrollBottom = false, focusSurface = '' } = {}) {
@@ -11248,21 +11809,27 @@ function openGuidelineForm(id = null) {
       if (state.activeTab === 'messages') {
         const main = document.getElementById('fiber-main-content');
         if (main) {
+          const savedScrolls = captureScrollPositions(main);
           main.innerHTML = renderMessagesTab();
           if (window.lucide) lucide.createIcons({ nodes: [main] });
-          bindMessagesTab();
-          if (!scrollBottom) {
+          bindMessagesTab({ scrollBottom });
+          if (savedScrolls.length) {
+            restoreScrollPositions(main, savedScrolls, {
+              followBottomIds: scrollBottom ? [] : ['chat-stream-page']
+            });
+          }
+          if (scrollBottom) {
             const st = document.getElementById('chat-stream-page');
             if (st) st.scrollTop = st.scrollHeight;
           }
         }
       }
       if (chatState.widgetOpen && state.activeTab !== 'messages') {
-        renderChatWidget();
+        renderChatWidget({ scrollBottom });
       }
       if (focusSurface) {
         const nextInput = document.getElementById(`chat-input-${focusSurface}`);
-        if (nextInput) nextInput.focus();
+        if (nextInput) nextInput.focus({ preventScroll: true });
       }
     }
 
