@@ -155,6 +155,19 @@ function validateBackupData(db, currentAdminId) {
     if (!entry || !validId(entry.id) || !validId(entry.userId) || !text(entry.userName, 100, true) || !SHIFTS.has(entry.shift) || !validDateOnly(entry.date) || !validDate(entry.punchIn) || (entry.punchOut && (!validDate(entry.punchOut) || Date.parse(entry.punchOut) < Date.parse(entry.punchIn)))) return 'Backup contains an invalid attendance record.';
     // Historical attendance may refer to a user account removed after the entry was recorded.
   }
+  if (db.leaveRecords !== undefined) {
+    const LEAVE_TYPES = new Set(['PL', 'CO', 'P', 'WFH']);
+    if (!Array.isArray(db.leaveRecords) || db.leaveRecords.length > 100000 || !uniqueBy(db.leaveRecords, 'id')) {
+      return 'Backup contains invalid leave records.';
+    }
+    for (const entry of db.leaveRecords) {
+      if (!entry || !validId(entry.id) || !validId(entry.userId) || !text(entry.userName || '', 100, true)
+        || !validDateOnly(entry.date) || !LEAVE_TYPES.has(entry.type) || !text(entry.note || '', 500)
+        || (entry.createdAt && !validDate(entry.createdAt)) || (entry.updatedAt && !validDate(entry.updatedAt))) {
+        return 'Backup contains an invalid leave record.';
+      }
+    }
+  }
   const jobIds = new Map(db.jobs.map(job => [job.id, job]));
   for (const notification of notifications) {
     const job = notification && jobIds.get(notification.jobId);

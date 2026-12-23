@@ -452,6 +452,7 @@
         jobs: [],
         activityLogs: [],
         attendanceLogs: [],
+        leaveRecords: [],
         forecastPlans: [],
         personalTasks: [],
         guidelines: [],
@@ -494,6 +495,9 @@
         selectedAdminUserIds: [],
         tableDensity: getTableDensity(null),
         sidebarCollapsed: false,
+        leaveMonthKey: '',
+        leaveSheetSearch: '',
+        leaveSheetShiftFilter: 'All',
         collapsedTaskCategories: {},
         mobileNavOpen: false
       };
@@ -2252,6 +2256,9 @@
       const safeToRetry = method === 'GET' || method === 'HEAD';
       const timeoutMs = Number.isFinite(Number(options.timeoutMs)) ? Math.max(3000, Math.min(60000, Number(options.timeoutMs))) : 20000;
       const { timeoutMs: _timeoutMs, ...fetchOptions } = options;
+      if (fetchOptions.body && typeof fetchOptions.body === 'object' && !(fetchOptions.body instanceof FormData) && !(fetchOptions.body instanceof Blob) && !(fetchOptions.body instanceof URLSearchParams) && !(fetchOptions.body instanceof ArrayBuffer) && !ArrayBuffer.isView(fetchOptions.body)) {
+        fetchOptions.body = JSON.stringify(fetchOptions.body);
+      }
       let attempt = 0;
       try {
         while (true) {
@@ -2263,7 +2270,7 @@
               cache: 'no-store',
               ...fetchOptions,
               signal: controller.signal,
-              headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }
+              headers: { ...(fetchOptions.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }
             });
             const data = await response.json().catch(() => ({}));
             const retryableStatus = [502, 503, 504].includes(response.status);
@@ -2358,6 +2365,9 @@
         jobListColumnPreferences: prefs.jobsListColumns ? prefs.jobsListColumns : (viewSource.jobListColumnPreferences || null),
         dashboardMode: viewSource.dashboardMode || 'job',
         calendarMonthKey: validMonthKey(viewSource.calendarMonthKey) ? viewSource.calendarMonthKey : currentMonthKey(),
+        leaveMonthKey: validMonthKey(viewSource.leaveMonthKey) ? viewSource.leaveMonthKey : currentMonthKey(),
+        leaveSheetSearch: typeof viewSource.leaveSheetSearch === 'string' ? viewSource.leaveSheetSearch : '',
+        leaveSheetShiftFilter: typeof viewSource.leaveSheetShiftFilter === 'string' ? viewSource.leaveSheetShiftFilter : 'All',
         searchQuery: viewSource.searchQuery || '',
         statusFilter: viewSource.statusFilter || 'All',
         categoryFilter: viewSource.categoryFilter || 'All',
@@ -2382,7 +2392,7 @@
         mobileNavOpen: false
       };
       setMaintenanceMeta(serverState);
-      state = { ...serverState, users: usersSortedByName(Array.isArray(serverState.users) ? serverState.users : []), notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], personalTasks: Array.isArray(serverState.personalTasks) ? serverState.personalTasks : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: userId };
+      state = { ...serverState, users: usersSortedByName(Array.isArray(serverState.users) ? serverState.users : []), notifications: Array.isArray(serverState.notifications) ? serverState.notifications : [], leaveRecords: Array.isArray(serverState.leaveRecords) ? serverState.leaveRecords : [], forecastPlans: Array.isArray(serverState.forecastPlans) ? serverState.forecastPlans : [], personalTasks: Array.isArray(serverState.personalTasks) ? serverState.personalTasks : [], appTimeZone: serverState.appTimeZone || 'Asia/Kolkata', ...view, currentUserId: userId };
       if (userId) {
         setStoredSidebarCollapsed(resolvedSidebarCollapsed, userId);
         applyTableDensity(resolvedTableDensity, { userId });
@@ -2390,7 +2400,7 @@
     }
 
     const VIEW_STATE_STORAGE_PREFIX = 'fiberops-view-state:v1:';
-    const VALID_VIEW_TABS = new Set(['profile', 'jobs', 'current-work', 'guidelines', 'todo', 'dashboard', 'calendar', 'forecast', 'activity', 'attendance', 'admin']);
+    const VALID_VIEW_TABS = new Set(['profile', 'jobs', 'current-work', 'guidelines', 'todo', 'dashboard', 'calendar', 'leave-calendar', 'forecast', 'activity', 'attendance', 'admin']);
     let pendingViewScrollRestore = null;
 
     function viewStateStorageKey(userId) {
@@ -6673,6 +6683,7 @@
           ${activeTab === 'todo' ? renderTodoTab() : ''}
           ${activeTab === 'dashboard' ? renderDashboardTab() : ''}
           ${activeTab === 'calendar' ? renderCalendarTab() : ''}
+          ${activeTab === 'leave-calendar' ? renderLeaveCalendarTab() : ''}
           ${activeTab === 'forecast' ? renderForecastTab() : ''}
           ${activeTab === 'activity' ? renderActivityTab() : ''}
           ${activeTab === 'attendance' ? renderAttendanceTab() : ''}
@@ -6743,6 +6754,7 @@
           ${state.activeTab === 'todo' ? renderTodoTab() : ''}
           ${state.activeTab === 'dashboard' ? renderDashboardTab() : ''}
           ${state.activeTab === 'calendar' ? renderCalendarTab() : ''}
+          ${state.activeTab === 'leave-calendar' ? renderLeaveCalendarTab() : ''}
           ${state.activeTab === 'forecast' ? renderForecastTab() : ''}
           ${state.activeTab === 'activity' ? renderActivityTab() : ''}
           ${state.activeTab === 'attendance' ? renderAttendanceTab() : ''}
@@ -6760,6 +6772,7 @@
         ]},
         { label: 'Operations', items: [
           { id: 'calendar', label: 'Delivery Calendar', detail: 'Committed deliveries', icon: 'calendar-days' },
+          { id: 'leave-calendar', label: 'Leave Calendar', detail: 'Leaves & monthly sheet', icon: 'calendar-off' },
           { id: 'forecast', label: 'Forecast & Planning', detail: 'Targets and planning', icon: 'calendar-range' },
           { id: 'attendance', label: 'Shifts & Overtime', detail: 'Attendance and shifts', icon: 'clock-3' }
         ]},
@@ -6850,10 +6863,11 @@
         ${(() => {
           const chatCount = Number(chatState.unreadTotal || 0);
           const chatBadge = chatCount > 99 ? '99+' : String(chatCount);
-          const moreActive = ['current-work', 'calendar', 'forecast', 'attendance', 'guidelines', 'activity', 'admin', 'profile'].includes(state.activeTab);
+          const moreActive = ['current-work', 'calendar', 'leave-calendar', 'forecast', 'attendance', 'guidelines', 'activity', 'admin', 'profile'].includes(state.activeTab);
           const moreItems = [
             { id: 'current-work', label: 'Current Work', icon: 'briefcase-business' },
             { id: 'calendar', label: 'Delivery Calendar', icon: 'calendar-days' },
+            { id: 'leave-calendar', label: 'Leave Calendar', icon: 'calendar-off' },
             { id: 'forecast', label: 'Forecast & Planning', icon: 'calendar-range' },
             { id: 'attendance', label: 'Shifts & Overtime', icon: 'clock-3' },
             { id: 'guidelines', label: 'Guidelines', icon: 'book-open-check' },
@@ -9712,6 +9726,560 @@ function openGuidelineForm(id = null) {
       </section>`;
     }
 
+    const LEAVE_TYPE_META = {
+      PL: { code: 'PL', label: 'Paid Leave', category: 'leave' },
+      CO: { code: 'CO', label: 'Comp Off', category: 'leave' },
+      P: { code: 'P', label: 'Present', category: 'attendance' },
+      WFH: { code: 'WFH', label: 'Work From Home', category: 'attendance' }
+    };
+    const LEAVE_ONLY_TYPES = [LEAVE_TYPE_META.PL, LEAVE_TYPE_META.CO];
+    const ATTENDANCE_MARK_TYPES = [LEAVE_TYPE_META.P, LEAVE_TYPE_META.WFH];
+
+    function renderLeaveTypeOptions(selectedCode = '', includeAttendance = true) {
+      if (!includeAttendance) {
+        return LEAVE_ONLY_TYPES.map(lt => `<option value="${esc(lt.code)}" ${selectedCode === lt.code ? 'selected' : ''}>${esc(lt.label)} (${esc(lt.code)})</option>`).join('');
+      }
+      return `
+        <optgroup label="Leave Types">
+          ${LEAVE_ONLY_TYPES.map(lt => `<option value="${esc(lt.code)}" ${selectedCode === lt.code ? 'selected' : ''}>${esc(lt.label)} (${esc(lt.code)})</option>`).join('')}
+        </optgroup>
+        <optgroup label="Attendance">
+          ${ATTENDANCE_MARK_TYPES.map(lt => `<option value="${esc(lt.code)}" ${selectedCode === lt.code ? 'selected' : ''}>${esc(lt.label)} (${esc(lt.code)})</option>`).join('')}
+        </optgroup>`;
+    }
+
+    function getWeeklyOffLabel(dateKey) {
+      const fromUtil = window.FiberOpsCalendarUtils?.calendarHolidayLabel(dateKey);
+      if (fromUtil) return fromUtil;
+      const dt = new Date(`${dateKey}T00:00:00.000Z`);
+      if (!Number.isFinite(dt.getTime())) return '';
+      const dow = dt.getUTCDay();
+      if (dow === 0) return 'Sunday';
+      if (dow === 6) {
+        const occ = Math.floor((dt.getUTCDate() - 1) / 7) + 1;
+        if (occ === 1) return '1st Saturday';
+        if (occ === 3) return '3rd Saturday';
+      }
+      return '';
+    }
+
+    function canManageLeaves() {
+      return ['Admin', 'Moderator'].includes(getCurrentUser()?.role);
+    }
+
+    function monthDayKeys(monthKey) {
+      const year = Number(monthKey.slice(0, 4));
+      const month = Number(monthKey.slice(5, 7));
+      const count = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      const out = [];
+      for (let d = 1; d <= count; d += 1) {
+        const key = `${monthKey}-${String(d).padStart(2, '0')}`;
+        const dt = new Date(Date.UTC(year, month - 1, d));
+        const offLabel = getWeeklyOffLabel(key);
+        const isSunday = dt.getUTCDay() === 0;
+        out.push({
+          key,
+          day: d,
+          weekday: ['S', 'M', 'T', 'W', 'T', 'F', 'S'][dt.getUTCDay()],
+          isSunday,
+          isWeeklyOff: Boolean(offLabel),
+          isOffSaturday: Boolean(offLabel) && !isSunday,
+          offLabel
+        });
+      }
+      return out;
+    }
+
+    function buildMonthlyAttendanceLeaveSheet(monthKey) {
+      const viewer = getCurrentUser();
+      const manager = canManageLeaves();
+      const searchQ = String(state.leaveSheetSearch || '').trim().toLowerCase();
+      const shiftFilter = String(state.leaveSheetShiftFilter || 'All');
+      const todayKey = dateKeyInAppTime(new Date());
+      const days = monthDayKeys(monthKey);
+
+      const baseUsers = manager
+        ? (state.users || []).filter(u => u && u.enabled !== false)
+        : (viewer ? [viewer] : []);
+
+      const employees = baseUsers.filter(u => {
+        if (manager && shiftFilter !== 'All' && u.shift !== shiftFilter) return false;
+        if (searchQ) {
+          const hay = `${u.name || ''} ${u.employeeId || ''} ${u.shift || ''}`.toLowerCase();
+          if (!hay.includes(searchQ)) return false;
+        }
+        return true;
+      });
+
+      const attMap = new Map();
+      for (const log of (state.attendanceLogs || [])) {
+        if (!log || !log.userId || !String(log.date || '').startsWith(monthKey)) continue;
+        const k = `${log.userId}|${log.date}`;
+        const prev = attMap.get(k) || { workedHours: 0, overtimeHours: 0, count: 0, firstIn: '', lastOut: '' };
+        prev.workedHours += Number(log.workedHours || 0);
+        prev.overtimeHours += Number(log.overtimeHours || 0);
+        prev.count += 1;
+        if (!prev.firstIn || log.punchIn < prev.firstIn) prev.firstIn = log.punchIn;
+        if (log.punchOut && (!prev.lastOut || log.punchOut > prev.lastOut)) prev.lastOut = log.punchOut;
+        attMap.set(k, prev);
+      }
+
+      const leaveMap = new Map();
+      for (const rec of (state.leaveRecords || [])) {
+        if (!rec || !rec.userId || !String(rec.date || '').startsWith(monthKey)) continue;
+        leaveMap.set(`${rec.userId}|${rec.date}`, rec);
+      }
+
+      const rows = employees.map(emp => {
+        const totals = { present: 0, wfh: 0, paidLeave: 0, compOff: 0, absent: 0, workedHours: 0, overtimeHours: 0 };
+        const cells = days.map(day => {
+          const k = `${emp.id}|${day.key}`;
+          const att = attMap.get(k) || null;
+          const entry = leaveMap.get(k) || null;
+          const offLabel = day.offLabel;
+          const isOff = day.isWeeklyOff;
+
+          if (att) {
+            totals.workedHours += att.workedHours;
+            totals.overtimeHours += att.overtimeHours;
+          }
+
+          let code = '';
+          let cssClass = 'fiber-sheet-cell-future';
+          let tooltip = `${emp.name} · ${formatCalendarDay(day.key)}`;
+
+          if (entry) {
+            const meta = LEAVE_TYPE_META[entry.type] || { label: entry.type };
+            if (entry.type === 'P') {
+              code = isOff ? 'P*' : 'P';
+              cssClass = isOff ? 'fiber-sheet-cell-PH' : 'fiber-sheet-cell-P';
+              totals.present += 1;
+              tooltip += ` · Present${isOff ? ` (${offLabel} — Weekly Off)` : ''}${entry.note ? `: ${entry.note}` : ''}`;
+            } else if (entry.type === 'WFH') {
+              code = isOff ? 'WFH*' : 'WFH';
+              cssClass = isOff ? 'fiber-sheet-cell-WFHH' : 'fiber-sheet-cell-WFH';
+              totals.wfh += 1;
+              tooltip += ` · Work From Home${isOff ? ` (${offLabel} — Weekly Off)` : ''}${entry.note ? `: ${entry.note}` : ''}`;
+            } else if (entry.type === 'PL') {
+              code = 'PL';
+              cssClass = 'fiber-sheet-cell-PL';
+              totals.paidLeave += 1;
+              tooltip += ` · Paid Leave${entry.note ? `: ${entry.note}` : ''}`;
+            } else if (entry.type === 'CO') {
+              code = 'CO';
+              cssClass = 'fiber-sheet-cell-CO';
+              totals.compOff += 1;
+              tooltip += ` · Comp Off${entry.note ? `: ${entry.note}` : ''}`;
+            } else {
+              code = entry.type;
+              cssClass = `fiber-sheet-cell-${entry.type}`;
+              tooltip += ` · ${meta.label}${entry.note ? `: ${entry.note}` : ''}`;
+            }
+            if (att) tooltip += ` (Punched ${formatHours(att.workedHours)})`;
+          } else if (att) {
+            code = isOff ? 'P*' : 'P';
+            cssClass = isOff ? 'fiber-sheet-cell-PH' : 'fiber-sheet-cell-P';
+            totals.present += 1;
+            tooltip += ` · Present${isOff ? ` (${offLabel} — Weekly Off)` : ''} · Worked ${formatHours(att.workedHours)}${att.overtimeHours > 0 ? ` · OT ${formatHours(att.overtimeHours)}` : ''}`;
+          } else if (isOff) {
+            code = 'OFF';
+            cssClass = 'fiber-sheet-cell-OFF';
+            tooltip += ` · ${offLabel} (Weekly Off)`;
+          } else if (day.key < todayKey) {
+            code = 'A';
+            cssClass = 'fiber-sheet-cell-A';
+            totals.absent += 1;
+            tooltip += ' · No attendance or leave recorded';
+          } else {
+            code = '·';
+            cssClass = 'fiber-sheet-cell-future';
+            tooltip += day.key === todayKey ? ' · Today (not marked yet)' : ' · Upcoming';
+          }
+
+          return {
+            dateKey: day.key,
+            code,
+            cssClass,
+            tooltip,
+            isSunday: day.isSunday,
+            isOffSaturday: day.isOffSaturday,
+            isToday: day.key === todayKey
+          };
+        });
+
+        return { emp, cells, totals };
+      });
+
+      return { days, rows };
+    }
+
+    function openMarkLeaveModal(preselectDate = '', preselectUserId = '') {
+      const viewer = getCurrentUser();
+      if (!viewer) return;
+      const manager = canManageLeaves();
+      const activeUsers = (state.users || []).filter(u => u && u.enabled !== false);
+      const monthKey = validMonthKey(state.leaveMonthKey) ? state.leaveMonthKey : currentMonthKey();
+      const todayKey = dateKeyInAppTime(new Date());
+      const defaultDate = /^\d{4}-\d{2}-\d{2}$/.test(preselectDate)
+        ? preselectDate
+        : (todayKey.startsWith(monthKey) ? todayKey : `${monthKey}-01`);
+      const defaultUserId = manager ? (preselectUserId || activeUsers[0]?.id || viewer.id) : viewer.id;
+      openModal(`
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6">
+          <div class="flex items-center justify-between gap-3 mb-4">
+            <div>
+              <h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${manager ? 'Mark Leave / Attendance' : 'Mark My Leave'}</h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(formatMonthLabel(monthKey))}${manager ? '' : ` · ${esc(viewer.name)}`}</p>
+            </div>
+            <button type="button" id="close-modal-btn" class="text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
+          </div>
+          <form id="mark-leave-form" class="space-y-3.5">
+            ${manager ? `
+              <div>
+                <label class="block text-xs font-semibold mb-1 text-slate-600 dark:text-slate-300">Employee *</label>
+                <select name="userId" required class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+                  ${activeUsers.map(u => `<option value="${esc(u.id)}" ${u.id === defaultUserId ? 'selected' : ''}>${esc(u.name)} (${esc(u.employeeId)} · ${esc(u.shift)})</option>`).join('')}
+                </select>
+              </div>
+            ` : `<input type="hidden" name="userId" value="${esc(viewer.id)}" />`}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold mb-1 text-slate-600 dark:text-slate-300">Start Date *</label>
+                <input type="date" name="startDate" required value="${esc(defaultDate)}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold mb-1 text-slate-600 dark:text-slate-300">End Date *</label>
+                <input type="date" name="endDate" required value="${esc(defaultDate)}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <div>
+                <label class="block text-xs font-semibold mb-1 text-slate-600 dark:text-slate-300">${manager ? 'Type *' : 'Leave Type *'}</label>
+                <select name="type" required class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+                  ${renderLeaveTypeOptions('PL', manager)}
+                </select>
+              </div>
+              <label class="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 pb-2 cursor-pointer">
+                <input type="checkbox" name="skipOffDays" checked class="rounded border-slate-300 text-blue-600" />
+                Skip Sundays &amp; 1st/3rd Sat
+              </label>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold mb-1 text-slate-600 dark:text-slate-300">Note (optional)</label>
+              <input type="text" name="note" maxlength="300" placeholder="${manager ? 'e.g. Comp off for Sunday shift, WFH…' : 'e.g. Personal leave, comp off…'}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" id="cancel-mark-leave" class="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Cancel</button>
+              <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Save</button>
+            </div>
+          </form>
+        </div>
+      `);
+      document.getElementById('close-modal-btn')?.addEventListener('click', closeModal);
+      document.getElementById('cancel-mark-leave')?.addEventListener('click', closeModal);
+      document.getElementById('mark-leave-form')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const submitBtn = e.target.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const result = await apiRequest('/api/leaves', {
+            method: 'POST',
+            body: JSON.stringify({
+              userId: String(fd.get('userId') || viewer.id),
+              startDate: String(fd.get('startDate') || ''),
+              endDate: String(fd.get('endDate') || ''),
+              type: String(fd.get('type') || ''),
+              note: String(fd.get('note') || ''),
+              skipOffDays: Boolean(fd.get('skipOffDays'))
+            })
+          });
+          if (result.state) applyServerState(result.state, true);
+          closeModal();
+          render();
+          showToast(result.message || 'Entry saved.', 'success');
+        } catch (err) {
+          showToast(err.message || 'Could not save entry.', 'error');
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      });
+    }
+
+    function openLeaveDayModal(dateKey, preselectUserId = '') {
+      const viewer = getCurrentUser();
+      if (!viewer) return;
+      const manager = canManageLeaves();
+      const dayEntries = (state.leaveRecords || []).filter(r => r && r.date === dateKey);
+      const activeUsers = (state.users || []).filter(u => u && u.enabled !== false);
+      const targetDefaultId = manager ? (preselectUserId || activeUsers[0]?.id || viewer.id) : viewer.id;
+      const existingForPreselect = dayEntries.find(r => r.userId === targetDefaultId) || null;
+      const ownBlockedByAttendance = !manager && existingForPreselect && !['PL', 'CO'].includes(existingForPreselect.type);
+      const offLabel = getWeeklyOffLabel(dateKey);
+
+      openModal(`
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-lg w-full p-5 sm:p-6 space-y-4">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatCalendarDay(dateKey))}</h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${offLabel ? `${esc(offLabel)} · Weekly Off (still open for Present/WFH)` : (manager ? 'Manage team leave & attendance' : 'Your leave entry for this day')}</p>
+            </div>
+            <button type="button" id="close-modal-btn" class="text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
+          </div>
+          ${dayEntries.length ? `
+            <div class="space-y-2 max-h-[36vh] overflow-y-auto custom-scroll">
+              ${dayEntries.map(r => {
+                const meta = LEAVE_TYPE_META[r.type] || { code: r.type, label: r.type };
+                const canRemove = manager || (r.userId === viewer.id && ['PL', 'CO'].includes(r.type));
+                return `<div class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="text-sm font-semibold text-slate-900 dark:text-slate-100">${esc(r.userName)}</span>
+                      <span class="fiber-leave-pill fiber-leave-${esc(r.type)}"><span class="fiber-leave-dot fiber-leave-dot-${esc(r.type)}"></span>${esc(meta.label)}</span>
+                    </div>
+                    ${r.note ? `<p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">${esc(r.note)}</p>` : ''}
+                  </div>
+                  ${canRemove ? `<button type="button" data-remove-leave-id="${esc(r.id)}" class="shrink-0 px-2.5 py-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40 text-xs font-semibold">Remove</button>` : ''}
+                </div>`;
+              }).join('')}
+            </div>
+          ` : '<p class="text-xs text-slate-500 dark:text-slate-400 py-3 px-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">No entries marked for this date.</p>'}
+          ${ownBlockedByAttendance ? `
+            <p class="text-xs text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-700 pt-3">Attendance marked as <strong>${esc(LEAVE_TYPE_META[existingForPreselect.type]?.label || existingForPreselect.type)}</strong> can only be updated by an Admin or Moderator.</p>
+          ` : `
+            <form id="quick-leave-form" class="border-t border-slate-200 dark:border-slate-700 pt-4 space-y-2.5">
+              <p class="text-xs font-semibold text-slate-500 dark:text-slate-400">${manager ? 'Add / update entry' : 'Mark / update your leave'}</p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                ${manager ? `
+                  <select name="userId" required class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs">
+                    ${activeUsers.map(u => `<option value="${esc(u.id)}" ${u.id === targetDefaultId ? 'selected' : ''}>${esc(u.name)} (${esc(u.employeeId)})</option>`).join('')}
+                  </select>
+                ` : `<input type="hidden" name="userId" value="${esc(viewer.id)}" />`}
+                <select name="type" required class="${manager ? '' : 'sm:col-span-2 '}rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs">
+                  ${renderLeaveTypeOptions(existingForPreselect?.type || (manager && offLabel ? 'P' : 'PL'), manager)}
+                </select>
+              </div>
+              <div class="flex gap-2">
+                <input type="text" name="note" maxlength="300" value="${esc(existingForPreselect?.note || '')}" placeholder="Optional note…" class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs" />
+                <button type="submit" class="shrink-0 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Save</button>
+              </div>
+            </form>
+          `}
+        </div>
+      `);
+      document.getElementById('close-modal-btn')?.addEventListener('click', closeModal);
+      document.querySelectorAll('#modal-root [data-remove-leave-id]').forEach(btn => {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            const result = await apiRequest(`/api/leaves/${encodeURIComponent(btn.dataset.removeLeaveId)}`, { method: 'DELETE' });
+            if (result.state) applyServerState(result.state, true);
+            render();
+            openLeaveDayModal(dateKey, preselectUserId);
+            showToast(result.message || 'Entry removed.', 'success');
+          } catch (err) {
+            showToast(err.message || 'Could not remove entry.', 'error');
+            btn.disabled = false;
+          }
+        };
+      });
+      document.getElementById('quick-leave-form')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const submitBtn = e.target.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const result = await apiRequest('/api/leaves', {
+            method: 'POST',
+            body: JSON.stringify({
+              userId: String(fd.get('userId') || viewer.id),
+              startDate: dateKey,
+              endDate: dateKey,
+              type: String(fd.get('type') || ''),
+              note: String(fd.get('note') || '')
+            })
+          });
+          if (result.state) applyServerState(result.state, true);
+          render();
+          openLeaveDayModal(dateKey, String(fd.get('userId') || viewer.id));
+          showToast(result.message || 'Entry saved.', 'success');
+        } catch (err) {
+          showToast(err.message || 'Could not save entry.', 'error');
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      });
+    }
+
+    function exportMonthlyAttendanceLeaveCSV(monthKey) {
+      const { days, rows } = buildMonthlyAttendanceLeaveSheet(monthKey);
+      const headers = [
+        'Employee ID',
+        'Employee Name',
+        'Shift',
+        ...days.map(d => `${String(d.day).padStart(2, '0')} (${d.weekday})`),
+        'Present',
+        'Work From Home',
+        'Paid Leave',
+        'Comp Off',
+        'Absent',
+        'Worked Hours',
+        'Overtime Hours'
+      ];
+      const csvRows = rows.map(({ emp, cells, totals }) => [
+        emp.employeeId || '',
+        emp.name || '',
+        emp.shift || '',
+        ...cells.map(c => c.code === '·' ? '' : c.code),
+        totals.present,
+        totals.wfh,
+        totals.paidLeave,
+        totals.compOff,
+        totals.absent,
+        totals.workedHours.toFixed(2),
+        totals.overtimeHours.toFixed(2)
+      ]);
+      downloadCSV(`attendance_leave_sheet_${monthKey}.csv`, headers, csvRows);
+    }
+
+    function renderLeaveCalendarTab() {
+      const monthKey = validMonthKey(state.leaveMonthKey) ? state.leaveMonthKey : currentMonthKey();
+      const todayKey = dateKeyInAppTime(new Date());
+      const manager = canManageLeaves();
+      const days = monthCalendarDays(monthKey);
+      const { days: sheetDays, rows: sheetRows } = buildMonthlyAttendanceLeaveSheet(monthKey);
+      const totalPaidLeave = sheetRows.reduce((sum, r) => sum + r.totals.paidLeave, 0);
+      const totalCompOff = sheetRows.reduce((sum, r) => sum + r.totals.compOff, 0);
+      const totalPresentDays = sheetRows.reduce((sum, r) => sum + r.totals.present, 0);
+      const totalWfhDays = sheetRows.reduce((sum, r) => sum + r.totals.wfh, 0);
+      const headings = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+      return `<section class="space-y-4 min-w-0">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">Leave Calendar</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${manager ? 'Click any date to manage team leave or attendance.' : 'See team leaves to plan ahead, or click any date to mark your Paid Leave / Comp Off.'}</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
+              <button type="button" data-leave-nav="-1" aria-label="Previous month" class="px-2.5 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 text-sm">‹</button>
+              <span class="px-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 min-w-[126px] text-center border-x border-slate-200 dark:border-slate-700">${esc(formatMonthLabel(monthKey))}</span>
+              <button type="button" data-leave-nav="1" aria-label="Next month" class="px-2.5 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 text-sm">›</button>
+            </div>
+            <button type="button" data-leave-nav="0" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold">Today</button>
+            <button type="button" id="open-mark-leave-btn" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold">
+              <i data-lucide="calendar-plus" class="w-4 h-4"></i>${manager ? 'Mark Entry' : 'Mark My Leave'}
+            </button>
+          </div>
+        </div>
+
+        <div class="fiber-leave-kpi-strip">
+          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">${manager ? 'Paid Leaves' : 'Your Paid Leaves'}</span><p class="text-lg font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">${totalPaidLeave}</p></div>
+          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">${manager ? 'Comp Offs' : 'Your Comp Offs'}</span><p class="text-lg font-bold text-amber-600 dark:text-amber-400 tabular-nums">${totalCompOff}</p></div>
+          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">${manager ? 'Present' : 'Your Present'}</span><p class="text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">${totalPresentDays}</p></div>
+          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">${manager ? 'Work From Home' : 'Your WFH'}</span><p class="text-lg font-bold text-sky-600 dark:text-sky-400 tabular-nums">${totalWfhDays}</p></div>
+        </div>
+
+        <section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl p-3 sm:p-4">
+          <div class="fiber-calendar-scroll custom-scroll">
+            <div class="fiber-calendar-grid grid grid-cols-7 gap-1.5">
+              ${headings.map((label, idx) => `<div class="text-center text-[10px] font-semibold uppercase tracking-wider pb-1.5 ${idx >= 5 ? 'text-slate-400 dark:text-slate-500' : 'text-slate-500 dark:text-slate-400'}">${label}</div>`).join('')}
+              ${days.map(day => {
+                const dayEntries = (state.leaveRecords || []).filter(r => r && r.date === day.key);
+                const offLabel = getWeeklyOffLabel(day.key);
+                const cellClasses = [
+                  'fiber-leave-cell',
+                  offLabel ? 'fiber-leave-cell-off' : '',
+                  !day.inMonth ? 'fiber-leave-cell-outside' : '',
+                  day.key === todayKey ? 'fiber-leave-cell-today' : ''
+                ].filter(Boolean).join(' ');
+                const limit = 2;
+                const rowsHtml = dayEntries.slice(0, limit).map(r => {
+                  const firstName = String(r.userName || '').trim().split(/\s+/)[0] || r.userName;
+                  const label = `${firstName} · ${r.type}`;
+                  return `<span class="fiber-leave-row fiber-leave-${esc(r.type)}"><span class="fiber-leave-dot fiber-leave-dot-${esc(r.type)}"></span><span>${esc(label)}</span></span>`;
+                }).join('');
+                const moreCount = Math.max(0, dayEntries.length - limit);
+                const offText = offLabel ? `<span class="fiber-calendar-off-tag">${offLabel === 'Sunday' ? 'OFF' : offLabel.replace(' Saturday', '')}</span>` : '';
+                const dateLabel = `${formatCalendarDay(day.key)}${offLabel ? ` · ${offLabel} (Off)` : ''}${dayEntries.length ? ` · ${dayEntries.length} entries` : ''}`;
+                return `<button type="button" data-leave-day="${day.key}" title="${esc(dateLabel)}" aria-label="${esc(dateLabel)}" class="${cellClasses} min-h-[70px] sm:min-h-[82px] p-1.5 sm:p-2 min-w-0 text-left rounded-lg border transition flex flex-col">
+                  <div class="flex items-center justify-between gap-1 mb-1">
+                    <span class="fiber-calendar-day-number text-xs font-semibold ${day.key === todayKey ? 'text-blue-600 dark:text-blue-400' : ''}">${day.day}</span>
+                    ${offText}
+                  </div>
+                  <div class="space-y-1 min-w-0 flex-1">${rowsHtml}</div>
+                  ${moreCount ? `<span class="text-[9.5px] font-semibold text-slate-400 dark:text-slate-500 mt-0.5">+${moreCount} more</span>` : ''}
+                </button>`;
+              }).join('')}
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 mt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+            <span class="inline-flex items-center gap-1.5"><span class="fiber-leave-dot fiber-leave-dot-P"></span>Present (P / P*)</span>
+            <span class="inline-flex items-center gap-1.5"><span class="fiber-leave-dot fiber-leave-dot-WFH"></span>WFH</span>
+            <span class="inline-flex items-center gap-1.5"><span class="fiber-leave-dot fiber-leave-dot-PL"></span>Paid Leave (PL)</span>
+            <span class="inline-flex items-center gap-1.5"><span class="fiber-leave-dot fiber-leave-dot-CO"></span>Comp Off (CO)</span>
+            <span>· <strong>OFF</strong>: Sundays &amp; 1st/3rd Saturdays</span>
+          </div>
+        </section>
+
+        <section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">Monthly Attendance &amp; Leave Sheet</h3>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">${esc(formatMonthLabel(monthKey))} · <strong>P*</strong> / <strong>WFH*</strong> = present on an off day.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              ${manager ? `
+                <input type="search" id="leave-sheet-search" value="${esc(state.leaveSheetSearch || '')}" placeholder="Search employee…" aria-label="Search employee" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs w-40 sm:w-44" />
+                <select id="leave-sheet-shift" aria-label="Filter by shift" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs">
+                  <option value="All" ${state.leaveSheetShiftFilter === 'All' ? 'selected' : ''}>All Shifts</option>
+                  ${Object.values(SHIFTS).map(s => `<option value="${esc(s.name)}" ${state.leaveSheetShiftFilter === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+                </select>
+              ` : ''}
+              <button type="button" id="export-leave-sheet-csv" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold">
+                <i data-lucide="download" class="w-3.5 h-3.5"></i>Export CSV
+              </button>
+            </div>
+          </div>
+          <div class="fiber-sheet-wrap custom-scroll">
+            <table class="fiber-sheet-table">
+              <thead>
+                <tr>
+                  <th class="fiber-sheet-emp-col">Employee</th>
+                  ${sheetDays.map(d => `<th class="${d.isSunday ? 'fiber-sheet-sunday' : d.isOffSaturday ? 'fiber-sheet-weekly-off' : ''} ${d.key === todayKey ? 'fiber-sheet-today' : ''}" title="${esc(formatCalendarDay(d.key))}${d.offLabel ? ` · ${esc(d.offLabel)} (Off)` : ''}"><div>${d.day}</div><div class="text-[9px] font-medium opacity-75">${d.weekday}</div></th>`).join('')}
+                  <th class="fiber-sheet-sum-head" title="Present Days">P</th>
+                  <th class="fiber-sheet-sum-head" title="Work From Home">WFH</th>
+                  <th class="fiber-sheet-sum-head" title="Paid Leave">PL</th>
+                  <th class="fiber-sheet-sum-head" title="Comp Off">CO</th>
+                  <th class="fiber-sheet-sum-head" title="Absent Working Days">A</th>
+                  <th class="fiber-sheet-sum-head" title="Total Worked Hours">Hrs</th>
+                  <th class="fiber-sheet-sum-head" title="Total Overtime Hours">OT</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${sheetRows.length ? sheetRows.map(({ emp, cells, totals }) => `
+                  <tr>
+                    <td class="fiber-sheet-emp-col">
+                      <div class="font-semibold text-slate-900 dark:text-slate-100 truncate">${esc(emp.name)}</div>
+                      <div class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${esc(emp.employeeId)} · ${esc(emp.shift)}</div>
+                    </td>
+                    ${cells.map(c => `<td class="${c.isSunday ? 'fiber-sheet-sunday' : c.isOffSaturday ? 'fiber-sheet-weekly-off' : ''} ${c.isToday ? 'fiber-sheet-today' : ''}">
+                      <button type="button" data-sheet-date="${c.dateKey}" data-sheet-user="${esc(emp.id)}" title="${esc(c.tooltip)}" class="fiber-sheet-cell-btn ${c.cssClass}">${esc(c.code)}</button>
+                    </td>`).join('')}
+                    <td class="fiber-sheet-sum-cell text-emerald-700 dark:text-emerald-400">${totals.present}</td>
+                    <td class="fiber-sheet-sum-cell text-sky-700 dark:text-sky-400">${totals.wfh}</td>
+                    <td class="fiber-sheet-sum-cell text-indigo-700 dark:text-indigo-400">${totals.paidLeave}</td>
+                    <td class="fiber-sheet-sum-cell text-amber-700 dark:text-amber-400">${totals.compOff}</td>
+                    <td class="fiber-sheet-sum-cell text-rose-600 dark:text-rose-400">${totals.absent}</td>
+                    <td class="fiber-sheet-sum-cell">${totals.workedHours.toFixed(1)}</td>
+                    <td class="fiber-sheet-sum-cell text-blue-700 dark:text-blue-400">${totals.overtimeHours.toFixed(1)}</td>
+                  </tr>
+                `).join('') : `<tr><td colspan="${sheetDays.length + 8}" class="p-8 text-center text-slate-500 dark:text-slate-400">No matching employees found for this filter.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </section>`;
+    }
+
     function canManageForecasts() { return ['Admin', 'Moderator'].includes(getCurrentUser()?.role); }
 
     async function saveForecastPlan(monthKey, updater) {
@@ -10476,6 +11044,43 @@ function openGuidelineForm(id = null) {
       });
       document.querySelectorAll('[data-calendar-open-job]').forEach(button => {
         button.onclick = () => openMonitoringJob(button.dataset.calendarOpenJob);
+      });
+      document.querySelectorAll('[data-leave-nav]').forEach(button => {
+        button.onclick = () => {
+          const offset = Number(button.dataset.leaveNav || 0);
+          state.leaveMonthKey = offset === 0 ? currentMonthKey() : addMonthsToKey(state.leaveMonthKey || currentMonthKey(), offset);
+          render();
+        };
+      });
+      document.getElementById('open-mark-leave-btn')?.addEventListener('click', () => openMarkLeaveModal());
+      document.querySelectorAll('[data-leave-day]').forEach(button => {
+        button.onclick = () => openLeaveDayModal(button.dataset.leaveDay);
+      });
+      document.querySelectorAll('[data-sheet-date]').forEach(button => {
+        button.onclick = () => openLeaveDayModal(button.dataset.sheetDate, button.dataset.sheetUser || '');
+      });
+      const leaveSheetSearch = document.getElementById('leave-sheet-search');
+      if (leaveSheetSearch) {
+        leaveSheetSearch.oninput = () => {
+          const caret = leaveSheetSearch.selectionStart;
+          state.leaveSheetSearch = leaveSheetSearch.value;
+          render();
+          const refreshed = document.getElementById('leave-sheet-search');
+          if (refreshed) {
+            refreshed.focus();
+            try { refreshed.setSelectionRange(caret, caret); } catch (_) {}
+          }
+        };
+      }
+      const leaveSheetShift = document.getElementById('leave-sheet-shift');
+      if (leaveSheetShift) {
+        leaveSheetShift.onchange = () => {
+          state.leaveSheetShiftFilter = leaveSheetShift.value;
+          render();
+        };
+      }
+      document.getElementById('export-leave-sheet-csv')?.addEventListener('click', () => {
+        exportMonthlyAttendanceLeaveCSV(validMonthKey(state.leaveMonthKey) ? state.leaveMonthKey : currentMonthKey());
       });
       document.querySelectorAll('[data-add-planned-job]').forEach(button => {
         button.onclick = () => openPlannedJobModal(button.dataset.addPlannedJob);

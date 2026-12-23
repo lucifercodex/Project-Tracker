@@ -61,7 +61,7 @@ test('dust login/logout transitions and FiberOps Quick Links wiring exist', () =
     '.fiber-greeting-panel',
     'html[data-theme="dark"] #app .fiber-greeting-panel',
     'prefers-reduced-motion: reduce',
-    '/app.js?v=2.4.6.46',
+    '/app.js?v=2.4.6.51',
     'crossorigin="anonymous"'
   ]) {
     assert.ok(html.includes(token), `Missing expected HTML/CSS token: ${token}`);

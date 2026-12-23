@@ -15,6 +15,8 @@ const appJs = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
 const indexHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 const companionJs = fs.readFileSync(path.join(root, 'public', 'companion-3d.js'), 'utf8');
 const swJs = fs.readFileSync(path.join(root, 'public', 'sw.js'), 'utf8');
+const serverJs = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const stateSecurityJs = fs.readFileSync(path.join(root, 'state-security.js'), 'utf8');
 
 const ACCENT_THEME_IDS = [
   'ocean-blue', 'indigo-royal', 'violet-pulse', 'plum-berry', 'rose-crimson',
@@ -133,12 +135,12 @@ test('backup-validation accepts 20 accent themes and companion prefs including f
 
 test('Service Worker, IndexedDB cache, delta sync, 20 themes, search bar fix, and Companion wiring are intact', () => {
   // Service worker caching (must guard JS MIME types and precache three.core.js)
-  assert.match(swJs, /fiberops-shell-v2\.4\.6\.46/);
-  assert.match(swJs, /fiberops-assets-v2\.4\.6\.46/);
+  assert.match(swJs, /fiberops-shell-v2\.4\.6\.51/);
+  assert.match(swJs, /fiberops-assets-v2\.4\.6\.51/);
   assert.match(swJs, /\/vendor\/three\/three\.core\.js/);
   assert.match(swJs, /isValidAssetResponse/);
-  assert.match(swJs, /\/companion-3d\.js\?v=2\.4\.6\.46/);
-  assert.match(swJs, /\/app\.js\?v=2\.4\.6\.46/);
+  assert.match(swJs, /\/companion-3d\.js\?v=2\.4\.6\.51/);
+  assert.match(swJs, /\/app\.js\?v=2\.4\.6\.51/);
 
   // 3D Companion models: Win98 Clippy + realistic quadruped legs/tails + procedural iris/tabby textures + expressions + spring poses
   assert.match(companionJs, /function createRuledNoteTexture\(/);
@@ -171,7 +173,7 @@ test('Service Worker, IndexedDB cache, delta sync, 20 themes, search bar fix, an
   assert.match(indexHtml, /\.fiber-companion-fx-pop/);
   assert.match(indexHtml, /width:\s*124px;\s*height:\s*104px;/);
   assert.equal(/\.fiber-companion-stage\s*\{[^}]*transition:\s*transform/s.test(indexHtml), false, 'Companion stage must use rAF steering rather than rigid CSS transform transitions');
-  assert.match(indexHtml, /\/companion-3d\.js\?v=2\.4\.6\.46/);
+  assert.match(indexHtml, /\/companion-3d\.js\?v=2\.4\.6\.51/);
   for (const themeId of ACCENT_THEME_IDS) {
     assert.ok(indexHtml.includes(`html[data-accent="${themeId}"]`), `Missing CSS theme block for ${themeId}`);
   }
@@ -211,10 +213,59 @@ test('Service Worker, IndexedDB cache, delta sync, 20 themes, search bar fix, an
     'function notifyCompanionAfterPunchIn(',
     'function openForgotPasswordModal(',
     'function renderPersonalizationCard(',
-    'followCursor'
+    'followCursor',
+    'leave-calendar',
+    'function renderLeaveCalendarTab(',
+    'function buildMonthlyAttendanceLeaveSheet('
   ]) {
     assert.ok(appJs.includes(token), `Missing expected app.js token: ${token}`);
   }
+
+  // Guard against TDZ crash: createInitialState() must not call currentMonthKey() before state & formatters init
+  const initStateMatch = appJs.match(/function createInitialState\(\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(initStateMatch, 'Expected createInitialState() function');
+  assert.equal(initStateMatch[0].includes('currentMonthKey('), false, 'createInitialState() must not call currentMonthKey() before state/caches initialize');
+
+  // Guard against unstringified JSON body error in /api/leaves
+  assert.equal(/apiRequest\('\/api\/leaves',\s*\{\s*method:\s*'POST',\s*body:\s*\{/s.test(appJs), false, 'POST /api/leaves must stringify JSON body');
+  assert.match(appJs, /Paid Leave/);
+  assert.match(appJs, /Comp Off/);
+  assert.match(appJs, /getWeeklyOffLabel/);
+  assert.match(appJs, /skipOffDays/);
+
+  // Leave Calendar backend wiring & privacy
+  assert.ok(serverJs.includes("app.post('/api/leaves'"), 'Missing POST /api/leaves route');
+  assert.ok(serverJs.includes("app.delete('/api/leaves/:id'"), 'Missing DELETE /api/leaves/:id route');
+  assert.ok(serverJs.includes('function isWeeklyOffDateKey('), 'Missing isWeeklyOffDateKey helper');
+  assert.ok(serverJs.includes('const SELF_SERVICE_LEAVE_TYPES = new Set('), 'Missing SELF_SERVICE_LEAVE_TYPES guard');
+  assert.match(appJs, /Mark My Leave/);
+  assert.match(appJs, /fiber-leave-kpi-strip/);
+  assert.match(appJs, /fiber-leave-dot/);
+  assert.ok(stateSecurityJs.includes('function leavesForViewer('), 'Missing leavesForViewer helper');
+});
+
+test('backup-validation accepts PL, CO, P, WFH leaveRecords and rejects legacy or invalid types/dates', () => {
+  const validDb = makeBaseDb({
+    leaveRecords: [
+      { id: 'lv_pl', userId: 'u_admin', userName: 'Test Admin', date: '2026-12-15', type: 'PL', note: 'Paid leave', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+      { id: 'lv_co', userId: 'u_admin', userName: 'Test Admin', date: '2026-12-16', type: 'CO', note: 'Comp off' },
+      { id: 'lv_p', userId: 'u_admin', userName: 'Test Admin', date: '2026-12-05', type: 'P', note: 'Worked 1st Sat' },
+      { id: 'lv_wfh', userId: 'u_admin', userName: 'Test Admin', date: '2026-12-17', type: 'WFH', note: 'Remote' }
+    ]
+  });
+  assert.equal(validateBackupData(validDb, 'u_admin'), null);
+
+  for (const invalidType of ['CL', 'SL', 'HD', 'LOP', 'INVALID']) {
+    const badTypeDb = makeBaseDb({
+      leaveRecords: [{ id: 'lv_bad_type', userId: 'u_admin', userName: 'Test Admin', date: '2026-12-15', type: invalidType, note: '' }]
+    });
+    assert.match(String(validateBackupData(badTypeDb, 'u_admin')), /leave/i, `Expected ${invalidType} to be rejected`);
+  }
+
+  const badDateDb = makeBaseDb({
+    leaveRecords: [{ id: 'lv_bad_date', userId: 'u_admin', userName: 'Test Admin', date: '2026-02-30', type: 'PL', note: '' }]
+  });
+  assert.match(String(validateBackupData(badDateDb, 'u_admin')), /leave/i);
 });
 
 test('Live server endpoints: forgot-password via Authenticator, workspace prefs, and delta state sync', async () => {
@@ -412,6 +463,170 @@ test('Live server endpoints: forgot-password via Authenticator, workspace prefs,
     assert.equal(filteredDelta.unchanged, false);
     assert.deepEqual(filteredDelta.changedKeys, []);
     assert.deepEqual(filteredDelta.sections, {});
+
+    // 12. Leave Calendar API & RBAC: types (PL, CO, P, WFH), 1st/3rd Sat + Sun weekly offs, and next month
+    const empLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employeeId: 'EMP200', password: 'OldEmpPass!9' })
+    });
+    assert.equal(empLogin.status, 200);
+    const empCookie = (empLogin.headers.get('set-cookie') || '').split(';')[0];
+    assert.ok(empCookie.includes('fiberops_session='), 'Expected employee session cookie');
+
+    // Regular user CAN mark their own PL/CO leave
+    const selfLeaveRes = await fetch(`${baseUrl}/api/leaves`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: empCookie },
+      body: JSON.stringify({ userId: 'u_unbound', startDate: '2026-12-22', type: 'PL', note: 'Self mark' })
+    });
+    assert.equal(selfLeaveRes.status, 201);
+    const selfLeaveJson = await selfLeaveRes.json();
+    const selfLeave = selfLeaveJson.state.leaveRecords.find(r => r.userId === 'u_unbound' && r.date === '2026-12-22');
+    assert.ok(selfLeave);
+
+    // Regular user CAN delete their own PL/CO leave
+    const selfDelRes = await fetch(`${baseUrl}/api/leaves/${encodeURIComponent(selfLeave.id)}`, {
+      method: 'DELETE',
+      headers: { Cookie: empCookie }
+    });
+    assert.equal(selfDelRes.status, 200);
+
+    // Regular user gets 403 when trying to mark leave for ANOTHER user
+    const otherUserRes = await fetch(`${baseUrl}/api/leaves`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: empCookie },
+      body: JSON.stringify({ userId: 'u_admin', startDate: '2026-12-22', type: 'PL', note: 'For admin' })
+    });
+    assert.equal(otherUserRes.status, 403);
+
+    // Regular user gets 403 when trying to mark Present (P) or WFH attendance
+    const selfPresentRes = await fetch(`${baseUrl}/api/leaves`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: empCookie },
+      body: JSON.stringify({ userId: 'u_unbound', startDate: '2026-12-22', type: 'P', note: 'Self present' })
+    });
+    assert.equal(selfPresentRes.status, 403);
+
+    // Reject removed legacy leave type CL
+    const legacyRes = await fetch(`${baseUrl}/api/leaves`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({ userId: 'u_unbound', startDate: '2026-12-04', type: 'CL', note: 'Old type' })
+    });
+    assert.equal(legacyRes.status, 400);
+
+    // Admin marks Fri 2026-12-04 to Mon 2026-12-07 skipping weekly offs (1st Sat Dec 5 + Sun Dec 6) -> 2 days
+    const markEmpRes = await fetch(`${baseUrl}/api/leaves`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({
+        userId: 'u_unbound',
+        startDate: '2026-12-04',
+        endDate: '2026-12-07',
+        type: 'PL',
+        note: 'Paid leave range',
+        skipOffDays: true
+      })
+    });
+    assert.equal(markEmpRes.status, 201);
+    const markEmpJson = await markEmpRes.json();
+    assert.equal(markEmpJson.ok, true);
+    assert.equal(markEmpJson.count, 2);
+
+    // Admin marks 2nd Sat range Fri 2026-12-11 to Mon 2026-12-14 skipping weekly offs -> 3 days (2nd Sat kept!)
+    const mark2ndSatRes = await fetch(`${baseUrl}/api/leaves`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({
+        userId: 'u_unbound',
+        startDate: '2026-12-11',
+        endDate: '2026-12-14',
+        type: 'CO',
+        note: 'Comp off range',
+        skipOffDays: true
+      })
+    });
+    assert.equal(mark2ndSatRes.status, 201);
+    const mark2ndSatJson = await mark2ndSatRes.json();
+    assert.equal(mark2ndSatJson.count, 3);
+
+    // Admin explicitly marks Present (P) on 1st Saturday (2026-12-05) — allowed because employee can be present!
+    const markOffPresentRes = await fetch(`${baseUrl}/api/leaves`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({
+        userId: 'u_admin',
+        startDate: '2026-12-05',
+        type: 'P',
+        note: 'Worked on 1st Saturday'
+      })
+    });
+    assert.equal(markOffPresentRes.status, 201);
+    const markOffPresentJson = await markOffPresentRes.json();
+    const adminPresent = markOffPresentJson.state.leaveRecords.find(r => r.userId === 'u_admin' && r.date === '2026-12-05');
+    assert.ok(adminPresent && adminPresent.type === 'P');
+
+    // Admin marks WFH in next month (Jan 2027)
+    const markNextMonthRes = await fetch(`${baseUrl}/api/leaves`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({
+        userId: 'u_admin',
+        startDate: '2027-01-04',
+        type: 'WFH',
+        note: 'Remote Monday'
+      })
+    });
+    assert.equal(markNextMonthRes.status, 201);
+
+    // Admin marks own Paid Leave with private note so team can plan around it without seeing note
+    const markAdminLeaveRes = await fetch(`${baseUrl}/api/leaves`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({
+        userId: 'u_admin',
+        startDate: '2026-12-18',
+        type: 'PL',
+        note: 'Private medical appointment'
+      })
+    });
+    assert.equal(markAdminLeaveRes.status, 201);
+    const markAdminLeaveJson = await markAdminLeaveRes.json();
+    const adminLeave = markAdminLeaveJson.state.leaveRecords.find(r => r.userId === 'u_admin' && r.date === '2026-12-18');
+    assert.ok(adminLeave);
+
+    // Regular user sees own records (5) + teammate PL/CO leave markings (1) = 6, with teammate private note stripped and P/WFH attendance hidden
+    const empState = await fetch(`${baseUrl}/api/state/sync?sinceRevision=0`, {
+      headers: { Cookie: empCookie }
+    }).then(r => r.json());
+    assert.equal(empState.sections.leaveRecords.length, 6);
+    const seenAdminLeave = empState.sections.leaveRecords.find(r => r.id === adminLeave.id);
+    assert.ok(seenAdminLeave && seenAdminLeave.userName === 'Admin Tester' && seenAdminLeave.type === 'PL');
+    assert.equal(seenAdminLeave.note, '');
+    assert.equal(empState.sections.leaveRecords.some(r => r.userId === 'u_admin' && ['P', 'WFH'].includes(r.type)), false);
+
+    // Regular user cannot delete teammate's leave
+    const empDelAdminRes = await fetch(`${baseUrl}/api/leaves/${encodeURIComponent(adminLeave.id)}`, {
+      method: 'DELETE',
+      headers: { Cookie: empCookie }
+    });
+    assert.equal(empDelAdminRes.status, 403);
+
+    // Admin sees all 8 records and can delete one
+    const adminState = await fetch(`${baseUrl}/api/state/sync?sinceRevision=0`, {
+      headers: { Cookie: sessionCookie }
+    }).then(r => r.json());
+    assert.equal(adminState.sections.leaveRecords.length, 8);
+
+    const delRes = await fetch(`${baseUrl}/api/leaves/${encodeURIComponent(adminPresent.id)}`, {
+      method: 'DELETE',
+      headers: { Cookie: sessionCookie }
+    });
+    assert.equal(delRes.status, 200);
+    const delJson = await delRes.json();
+    assert.equal(delJson.ok, true);
+    assert.equal(delJson.state.leaveRecords.length, 7);
   } finally {
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));

@@ -9,7 +9,7 @@ const { same, mergeNewEntries } = require('./activity-history');
 const { passwordValidationError } = require('./password-policy');
 const { requiredTaskAuditActions } = require('./task-audit');
 const { validateBackupEnvelope, validateBackupData } = require('./backup-validation');
-const { attendanceForViewer, activityLogsForViewer, mergeAttendanceForEmployee } = require('./state-security');
+const { attendanceForViewer, leavesForViewer, activityLogsForViewer, mergeAttendanceForEmployee } = require('./state-security');
 const { createAssignmentNotifications, backfillExistingAssignments, pendingAssignmentNotifications, acknowledgeAssignmentNotifications } = require('./assignment-notifications');
 const { processSmartNotifications, acknowledgeSmartNotifications } = require('./smart-notifications');
 const { processShiftPushReminders, isShiftReminderStillRelevant } = require('./shift-reminders');
@@ -418,6 +418,7 @@ function publicState(db, viewer = null) {
     ...(viewer && viewer.role === 'Admin' ? { adminAuditLogs: Array.isArray(db.adminAuditLogs) ? db.adminAuditLogs.slice(0, 500) : [] } : {}),
     // Attendance is private by default. Only managers receive the full team view.
     attendanceLogs: attendanceForViewer(db.attendanceLogs, viewer),
+    leaveRecords: leavesForViewer(db.leaveRecords, viewer),
     forecastPlans: Array.isArray(db.forecastPlans) ? db.forecastPlans : [],
     personalTasks: (Array.isArray(db.personalTasks) ? db.personalTasks : []).filter(item => viewer && item.createdBy === viewer.id),
     guidelines: Array.isArray(db.guidelines) ? db.guidelines : [],
@@ -3107,6 +3108,7 @@ app.post('/api/admin/cleanup', requireAuth, requireRole('Admin'), asyncRoute(asy
     db.users = db.users.filter(user => user.id === admin.id);
     db.userPreferences = Object.fromEntries(Object.entries(db.userPreferences || {}).filter(([userId]) => userId === admin.id));
     db.attendanceLogs = db.attendanceLogs.filter(log => log.userId === admin.id);
+    db.leaveRecords = (Array.isArray(db.leaveRecords) ? db.leaveRecords : []).filter(item => item.userId === admin.id);
     db.assignmentNotifications = db.assignmentNotifications.filter(item => item.userId === admin.id);
     db.notifications = (db.notifications || []).filter(item => item.userId === admin.id);
     db.sessions = db.sessions.filter(session => session.tokenHash === req.auth.session.tokenHash);
@@ -3155,6 +3157,167 @@ app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Mode
   if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
   emitStateSync(db);
   res.json({ ok: true, state: publicState(db, outcome.actor), message: 'Attendance correction saved and recorded in Activity Log.' });
+}));
+
+const VALID_LEAVE_TYPES = new Set(['PL', 'CO', 'P', 'WFH']);
+const LEAVE_TYPE_LABELS = { PL: 'Paid Leave', CO: 'Comp Off', P: 'Present', WFH: 'Work From Home' };
+
+function isRealDateKey(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const dt = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(dt.getTime()) && dt.toISOString().slice(0, 10) === value;
+}
+
+function isWeeklyOffDateKey(dateKey) {
+  const dt = new Date(`${dateKey}T00:00:00.000Z`);
+  const dow = dt.getUTCDay();
+  if (dow === 0) return true;
+  if (dow === 6) {
+    const occ = Math.floor((dt.getUTCDate() - 1) / 7) + 1;
+    if (occ === 1 || occ === 3) return true;
+  }
+  return false;
+}
+
+function expandLeaveDateRange(startKey, endKey, skipOffDays = false) {
+  const startMs = Date.parse(`${startKey}T00:00:00.000Z`);
+  const endMs = Date.parse(`${endKey}T00:00:00.000Z`);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return { error: 'End date must be on or after start date.' };
+  const days = [];
+  for (let ms = startMs; ms <= endMs; ms += 86400000) {
+    if (days.length >= 62) return { error: 'You can mark up to 62 days at once.' };
+    const dt = new Date(ms);
+    const key = dt.toISOString().slice(0, 10);
+    if (skipOffDays && isWeeklyOffDateKey(key)) continue;
+    days.push(key);
+  }
+  if (!days.length) return { error: 'Selected range contains no eligible dates (weekly off days skipped).' };
+  return { days };
+}
+
+const SELF_SERVICE_LEAVE_TYPES = new Set(['PL', 'CO']);
+
+app.post('/api/leaves', requireAuth, asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const requestedUserId = typeof body.userId === 'string' ? body.userId.trim() : '';
+  const startDate = typeof body.startDate === 'string' ? body.startDate.trim() : (typeof body.date === 'string' ? body.date.trim() : '');
+  const endDate = typeof body.endDate === 'string' && body.endDate.trim() ? body.endDate.trim() : startDate;
+  const type = typeof body.type === 'string' ? body.type.trim().toUpperCase() : '';
+  const note = typeof body.note === 'string' ? body.note.replace(/\r\n/g, ' ').trim().slice(0, 300) : '';
+  const skipOffDays = body.skipOffDays !== undefined ? Boolean(body.skipOffDays) : Boolean(body.skipSundays);
+
+  if (!VALID_LEAVE_TYPES.has(type)) return res.status(400).json({ ok: false, error: 'Please select a valid leave or attendance type.' });
+  if (!isRealDateKey(startDate) || !isRealDateKey(endDate)) return res.status(400).json({ ok: false, error: 'Provide valid start and end dates (YYYY-MM-DD).' });
+
+  const range = expandLeaveDateRange(startDate, endDate, skipOffDays);
+  if (range.error) return res.status(400).json({ ok: false, error: range.error });
+
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Authentication required.' };
+    const isManager = ['Admin', 'Moderator'].includes(actor.role);
+    const targetUserId = isManager ? requestedUserId : (requestedUserId || actor.id);
+
+    if (!targetUserId) return { skipWrite: true, status: 400, error: 'Please select an employee.' };
+    if (!isManager && targetUserId !== actor.id) {
+      return { skipWrite: true, status: 403, error: 'You can only mark leave for your own account.' };
+    }
+    if (!isManager && !SELF_SERVICE_LEAVE_TYPES.has(type)) {
+      return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can mark Present or Work From Home attendance.' };
+    }
+
+    const targetUser = (latest.users || []).find(u => u && u.id === targetUserId);
+    if (!targetUser) return { skipWrite: true, status: 404, error: 'Employee account not found.' };
+
+    if (!Array.isArray(latest.leaveRecords)) latest.leaveRecords = [];
+    if (!isManager) {
+      const blocked = range.days.find(dateKey => {
+        const existing = latest.leaveRecords.find(r => r && r.userId === targetUser.id && r.date === dateKey);
+        return existing && !SELF_SERVICE_LEAVE_TYPES.has(existing.type);
+      });
+      if (blocked) {
+        return { skipWrite: true, status: 403, error: `Only Admin or Moderator can change attendance marked on ${blocked}.` };
+      }
+    }
+
+    const now = new Date().toISOString();
+    let added = 0;
+    let updated = 0;
+    for (const dateKey of range.days) {
+      const existing = latest.leaveRecords.find(r => r && r.userId === targetUser.id && r.date === dateKey);
+      if (existing) {
+        existing.type = type;
+        existing.note = note;
+        existing.userName = targetUser.name;
+        existing.markedBy = actor.id;
+        existing.markedByName = actor.name;
+        existing.updatedAt = now;
+        updated += 1;
+      } else {
+        latest.leaveRecords.push({
+          id: `lv_${crypto.randomUUID()}`,
+          userId: targetUser.id,
+          userName: targetUser.name,
+          date: dateKey,
+          type,
+          note,
+          markedBy: actor.id,
+          markedByName: actor.name,
+          createdAt: now,
+          updatedAt: now
+        });
+        added += 1;
+      }
+    }
+    const label = LEAVE_TYPE_LABELS[type] || type;
+    const spanText = range.days.length === 1 ? range.days[0] : `${range.days[0]} to ${range.days[range.days.length - 1]} (${range.days.length} days)`;
+    appendActivity(latest, actor, 'Leave Marked', 'Attendance', `${targetUser.name} (${spanText})`, '', label, '', note || `${label} marked`);
+    return { actor, targetName: targetUser.name, count: range.days.length, added, updated };
+  }, { keys: ['leaveRecords', 'activityLogs'] });
+
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitStateSync(db);
+  res.status(201).json({
+    ok: true,
+    count: outcome.count,
+    added: outcome.added,
+    updated: outcome.updated,
+    state: publicState(db, outcome.actor),
+    message: `Marked ${LEAVE_TYPE_LABELS[type] || type} for ${outcome.targetName} (${outcome.count} day${outcome.count === 1 ? '' : 's'}).`
+  });
+}));
+
+app.delete('/api/leaves/:id', requireAuth, asyncRoute(async (req, res) => {
+  const leaveId = String(req.params.id || '').trim();
+  if (!leaveId) return res.status(400).json({ ok: false, error: 'Leave record ID is required.' });
+
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Authentication required.' };
+    const isManager = ['Admin', 'Moderator'].includes(actor.role);
+    const list = Array.isArray(latest.leaveRecords) ? latest.leaveRecords : [];
+    const idx = list.findIndex(item => item && item.id === leaveId);
+    if (idx === -1) return { skipWrite: true, status: 404, error: 'Leave record not found.' };
+    const target = list[idx];
+    if (!isManager && target.userId !== actor.id) {
+      return { skipWrite: true, status: 403, error: 'You can only remove your own leave entries.' };
+    }
+    if (!isManager && !SELF_SERVICE_LEAVE_TYPES.has(target.type)) {
+      return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can remove attendance entries.' };
+    }
+    const [removed] = list.splice(idx, 1);
+    latest.leaveRecords = list;
+    appendActivity(latest, actor, 'Leave Removed', 'Attendance', `${removed.userName} (${removed.date})`, LEAVE_TYPE_LABELS[removed.type] || removed.type, '', '', 'Leave entry removed');
+    return { actor, removed };
+  }, { keys: ['leaveRecords', 'activityLogs'] });
+
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitStateSync(db);
+  res.json({
+    ok: true,
+    state: publicState(db, outcome.actor),
+    message: `Removed ${outcome.removed.type} for ${outcome.removed.userName} on ${outcome.removed.date}.`
+  });
 }));
 
 function computeClosedAttendanceFields(record, punchOutIso) {
@@ -3930,6 +4093,7 @@ app.get('/api/state/sync', requireAuth, asyncRoute(async (req, res) => {
     'jobs',
     'activityLogs',
     'attendanceLogs',
+    'leaveRecords',
     'forecastPlans',
     'personalTasks',
     'guidelines',

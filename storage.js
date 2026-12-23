@@ -18,6 +18,7 @@ function emptyDB() {
     activityLogs: [],
     adminAuditLogs: [],
     attendanceLogs: [],
+    leaveRecords: [],
     assignmentNotifications: [],
     notifications: [],
     pushSubscriptions: [],
@@ -37,7 +38,7 @@ function emptyDB() {
 
 function normalizeDB(value) {
   const db = { ...emptyDB(), ...(value && typeof value === 'object' ? value : {}) };
-  for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'assignmentNotifications', 'notifications', 'pushSubscriptions', 'shiftReminderSnoozes', 'forecastPlans', 'personalTasks', 'guidelines', 'helpPosts', 'chatMessages', 'sessions']) {
+  for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'leaveRecords', 'assignmentNotifications', 'notifications', 'pushSubscriptions', 'shiftReminderSnoozes', 'forecastPlans', 'personalTasks', 'guidelines', 'helpPosts', 'chatMessages', 'sessions']) {
     if (!Array.isArray(db[key])) db[key] = [];
   }
   if (!db.chatReads || typeof db.chatReads !== 'object' || Array.isArray(db.chatReads)) db.chatReads = {};

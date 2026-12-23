@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { attendanceForViewer, activityLogsForViewer, mergeAttendanceForEmployee } = require('../state-security');
+const { attendanceForViewer, leavesForViewer, activityLogsForViewer, mergeAttendanceForEmployee } = require('../state-security');
 
 const team = [
   { id: 'a1', userId: 'u1', userName: 'One' },
@@ -42,4 +42,21 @@ test('regular employees do not receive attendance events through the activity fe
   assert.deepEqual(activityLogsForViewer(logs, { id: 'user-1', role: 'User' }).map(item => item.id), ['a']);
   assert.equal(activityLogsForViewer(logs, { id: 'admin-1', role: 'Admin' }).length, 4);
   assert.equal(activityLogsForViewer(logs, null).length, 0);
+});
+
+test('regular employees can see teammates PL/CO leave dates without private notes, but not teammates P/WFH attendance', () => {
+  const sampleLeaves = [
+    { id: 'l1', userId: 'u1', userName: 'One', date: '2026-12-10', type: 'PL', note: 'My own note' },
+    { id: 'l2', userId: 'u2', userName: 'Two', date: '2026-12-11', type: 'PL', note: 'Private medical note' },
+    { id: 'l3', userId: 'u2', userName: 'Two', date: '2026-12-12', type: 'CO', note: 'Private reason' },
+    { id: 'l4', userId: 'u2', userName: 'Two', date: '2026-12-13', type: 'P', note: 'Shift attendance' },
+    { id: 'l5', userId: 'u2', userName: 'Two', date: '2026-12-14', type: 'WFH', note: 'Remote work' }
+  ];
+  const forU1 = leavesForViewer(sampleLeaves, { id: 'u1', role: 'User' });
+  assert.deepEqual(forU1.map(r => r.id), ['l1', 'l2', 'l3']);
+  assert.equal(forU1[0].note, 'My own note');
+  assert.equal(forU1[1].note, '');
+  assert.equal(forU1[2].note, '');
+  assert.equal(leavesForViewer(sampleLeaves, { id: 'admin', role: 'Admin' }).length, 5);
+  assert.equal(leavesForViewer(sampleLeaves, null).length, 0);
 });
