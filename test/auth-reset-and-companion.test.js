@@ -133,21 +133,32 @@ test('backup-validation accepts 20 accent themes and companion prefs including f
 
 test('Service Worker, IndexedDB cache, delta sync, 20 themes, search bar fix, and Companion wiring are intact', () => {
   // Service worker caching (must guard JS MIME types and precache three.core.js)
-  assert.match(swJs, /fiberops-shell-v2\.4\.6\.44/);
-  assert.match(swJs, /fiberops-assets-v2\.4\.6\.44/);
+  assert.match(swJs, /fiberops-shell-v2\.4\.6\.46/);
+  assert.match(swJs, /fiberops-assets-v2\.4\.6\.46/);
   assert.match(swJs, /\/vendor\/three\/three\.core\.js/);
   assert.match(swJs, /isValidAssetResponse/);
-  assert.match(swJs, /\/companion-3d\.js\?v=2\.4\.6\.44/);
-  assert.match(swJs, /\/app\.js\?v=2\.4\.6\.44/);
+  assert.match(swJs, /\/companion-3d\.js\?v=2\.4\.6\.46/);
+  assert.match(swJs, /\/app\.js\?v=2\.4\.6\.46/);
 
-  // 3D Companion models: Win98 Clippy + realistic quadruped legs/tails + facial expressions
+  // 3D Companion models: Win98 Clippy + realistic quadruped legs/tails + procedural iris/tabby textures + expressions + spring poses
   assert.match(companionJs, /function createRuledNoteTexture\(/);
+  assert.match(companionJs, /function createIrisTexture\(/);
+  assert.match(companionJs, /function createTabbyTexture\(/);
   assert.match(companionJs, /function buildOfficePin\(/);
   assert.match(companionJs, /function buildArticulatedLeg\(/);
+  assert.match(companionJs, /spineArch/);
   assert.match(companionJs, /setKinematics\(/);
   assert.match(companionJs, /currentExpression/);
   assert.match(companionJs, /blushMat/);
   assert.match(companionJs, /tailSegs/);
+  assert.match(companionJs, /groom/);
+  assert.match(companionJs, /head_tilt/);
+  assert.match(companionJs, /prowl/);
+  assert.match(companionJs, /zoomies/);
+  assert.match(companionJs, /think/);
+  assert.match(companionJs, /look_around/);
+  assert.match(companionJs, /yawn/);
+  assert.match(companionJs, /lookX/);
   assert.match(companionJs, /setType\(/);
   assert.match(companionJs, /doghouse|Doghouse/i);
   assert.match(companionJs, /cathouse|Cathouse/i);
@@ -157,16 +168,26 @@ test('Service Worker, IndexedDB cache, delta sync, 20 themes, search bar fix, an
   assert.match(indexHtml, /#global-search-btn\.hidden/);
   assert.match(indexHtml, /\.fiber-win98-note/);
   assert.match(indexHtml, /#companion-toggle-btn\.is-active/);
+  assert.match(indexHtml, /\.fiber-companion-fx-pop/);
   assert.match(indexHtml, /width:\s*124px;\s*height:\s*104px;/);
   assert.equal(/\.fiber-companion-stage\s*\{[^}]*transition:\s*transform/s.test(indexHtml), false, 'Companion stage must use rAF steering rather than rigid CSS transform transitions');
-  assert.match(indexHtml, /\/companion-3d\.js\?v=2\.4\.6\.44/);
+  assert.match(indexHtml, /\/companion-3d\.js\?v=2\.4\.6\.46/);
   for (const themeId of ACCENT_THEME_IDS) {
     assert.ok(indexHtml.includes(`html[data-accent="${themeId}"]`), `Missing CSS theme block for ${themeId}`);
   }
 
-  // App JS autonomous steering & realistic behavior & zero emoji head-only fallback
+  // App JS autonomous steering & distinct species AI & ambient gaze & zero emoji head-only fallback & clean exit on Turn OFF
   assert.match(appJs, /function stepCompanionAi\(/);
+  assert.match(appJs, /const isExiting = companionRuntime\.behavior === 'exit';/);
+  assert.match(appJs, /scheduleSeqTimer\(finishExit, estMs\);/);
   assert.match(appJs, /function pickOrganicCompanionBehavior\(/);
+  assert.match(appJs, /function notifyCompanionUserAction\(/);
+  assert.match(appJs, /function spawnCompanionFx\(/);
+  assert.match(appJs, /'prowl'/);
+  assert.match(appJs, /'groom'/);
+  assert.match(appJs, /'zoomies'/);
+  assert.match(appJs, /'head_tilt'/);
+  assert.match(appJs, /'yawn'/);
   assert.match(appJs, /function getCompanionFloorY\(/);
   assert.equal(appJs.includes("? '🐶' :"), false, 'Must not fall back to head-only dog/cat emojis');
 

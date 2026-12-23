@@ -763,7 +763,9 @@
       onArrive: null,
       allowUnclamped: false,
       activityBound: false,
-      mountRetryTimer: null
+      mountRetryTimer: null,
+      attentionBoostUntil: 0,
+      yawnTimer: null
     };
 
     function companionStorageKey(userId) {
@@ -838,6 +840,7 @@
       clearInterval(companionRuntime.breakTimer);
       clearTimeout(companionRuntime.bubbleTimer);
       clearTimeout(companionRuntime.mountRetryTimer);
+      clearTimeout(companionRuntime.yawnTimer);
       while (companionRuntime.seqTimers.length) {
         clearTimeout(companionRuntime.seqTimers.pop());
       }
@@ -846,6 +849,7 @@
       companionRuntime.breakTimer = null;
       companionRuntime.bubbleTimer = null;
       companionRuntime.mountRetryTimer = null;
+      companionRuntime.yawnTimer = null;
       companionRuntime.onArrive = null;
     }
 
@@ -972,6 +976,7 @@
         const hitBtn = stageEl.querySelector('#fiber-companion-hit');
         hitBtn?.addEventListener('pointerenter', () => {
           companionRuntime.hovering = true;
+          companionRuntime.stage?.triggerNudge?.();
         });
         hitBtn?.addEventListener('pointerleave', () => {
           companionRuntime.hovering = false;
@@ -982,14 +987,25 @@
           if (companionRuntime.isSleeping) {
             wakeCompanion({ silent: false });
           } else {
-            // Gentle happy wiggle / sit-and-wag attention instead of jarring jumps
-            companionRuntime.behavior = 'sit';
-            companionRuntime.behaviorUntil = performance.now() + 3400;
-            companionRuntime.vx *= 0.25;
-            if (companionRuntime.prefs.type !== 'pin') {
-              companionRuntime.stage?.setPose('sit', { facingX: companionRuntime.posX < window.innerWidth * 0.5 ? 0.65 : -0.65 });
+            // Species-authentic joyful pet reaction + tiny floating heart/sparkle FX
+            companionRuntime.attentionBoostUntil = performance.now() + 2800;
+            companionRuntime.vx *= 0.2;
+            const kind = companionRuntime.prefs.type;
+            if (kind === 'dog') {
+              companionRuntime.behavior = 'happy_wig';
+              companionRuntime.behaviorUntil = performance.now() + 2200;
+              companionRuntime.stage?.triggerNudge?.();
+              spawnCompanionFx('♥', '#fb7185');
+            } else if (kind === 'cat') {
+              companionRuntime.behavior = 'sit';
+              companionRuntime.behaviorUntil = performance.now() + 3400;
+              companionRuntime.stage?.triggerNudge?.();
+              spawnCompanionFx('♥', '#f472b6');
             } else {
+              companionRuntime.behavior = Math.random() < 0.5 ? 'wave' : 'think';
+              companionRuntime.behaviorUntil = performance.now() + 2000;
               companionRuntime.stage?.triggerJump();
+              spawnCompanionFx('✦', '#38bdf8');
             }
           }
           toggleCompanionPopover();
@@ -1076,82 +1092,152 @@
       }
     }
 
+    function spawnCompanionFx(symbol = '♥', color = '#fb7185') {
+      const fxHost = companionRuntime.stageEl?.querySelector('#fiber-companion-fx');
+      if (!fxHost) return;
+      const el = document.createElement('span');
+      el.className = 'fiber-companion-fx-pop';
+      el.textContent = symbol;
+      el.style.color = color;
+      el.style.setProperty('--fx-drift', `${Math.round((Math.random() - 0.5) * 28)}px`);
+      fxHost.appendChild(el);
+      setTimeout(() => el.remove(), 980);
+    }
+
+    function notifyCompanionUserAction() {
+      if (!currentSessionUser || !companionRuntime.prefs.enabled || companionRuntime.isSleeping || companionRuntime.isTransitioning) return;
+      companionRuntime.attentionBoostUntil = performance.now() + 1800;
+      if (companionRuntime.prefs.type === 'pin' && companionRuntime.behavior === 'idle') {
+        companionRuntime.behavior = 'look_around';
+        companionRuntime.behaviorUntil = performance.now() + 1400;
+      } else {
+        companionRuntime.stage?.triggerNudge?.();
+      }
+    }
+
     function pickOrganicCompanionBehavior(now) {
-      const isPin = companionRuntime.prefs.type === 'pin';
+      const kind = companionRuntime.prefs.type;
+      const isPin = kind === 'pin';
+      const isCat = kind === 'cat';
       const dims = getCompanionDims();
       const floorY = getCompanionFloorY();
       const minX = 16;
       const maxX = Math.max(minX, window.innerWidth - dims.w - 16);
 
-      if (isPin) {
-        // Classic gentle floating assistant near lower edge
-        const r = Math.random();
-        if (r < 0.45) {
-          const span = Math.min(340, (maxX - minX) * 0.55);
-          const candidate = companionRuntime.posX + (Math.random() - 0.5) * span * 2;
-          companionRuntime.targetX = Math.max(minX, Math.min(maxX, candidate));
-          companionRuntime.targetY = floorY - Math.random() * 24;
-          companionRuntime.moveSpeed = 36 + Math.random() * 24;
-          companionRuntime.behavior = 'walk';
-          companionRuntime.behaviorUntil = now + 7000;
-        } else {
-          companionRuntime.targetX = companionRuntime.posX;
-          companionRuntime.targetY = floorY - Math.random() * 14;
-          companionRuntime.behavior = 'idle';
-          companionRuntime.behaviorUntil = now + 3800 + Math.random() * 4800;
-        }
-        return;
-      }
-
-      // Weighted realistic quadruped pet AI (Puppy & Kitty) — stays grounded on floor!
-      const roll = Math.random();
-      if (roll < 0.46) {
-        // Natural walk along the floor (short stroll OR longer curious patrol)
-        const isLongWalk = Math.random() < 0.35;
-        const delta = isLongWalk
-          ? (Math.random() < 0.5 ? -1 : 1) * (160 + Math.random() * Math.min(420, (maxX - minX) * 0.6))
-          : (Math.random() - 0.5) * 260;
+      const chooseWalkTarget = (minStep = 75, maxSpan = 360) => {
+        const delta = (Math.random() < 0.5 ? -1 : 1) * (minStep + Math.random() * Math.min(maxSpan, (maxX - minX) * 0.65));
         let nextX = companionRuntime.posX + delta;
         if (nextX < minX || nextX > maxX) {
           nextX = minX + Math.random() * (maxX - minX);
         }
-        // Avoid tiny twitch moves
         if (Math.abs(nextX - companionRuntime.posX) < 55) {
           nextX = companionRuntime.posX < (minX + maxX) * 0.5
-            ? Math.min(maxX, companionRuntime.posX + 120 + Math.random() * 110)
-            : Math.max(minX, companionRuntime.posX - 120 - Math.random() * 110);
+            ? Math.min(maxX, companionRuntime.posX + 125 + Math.random() * 110)
+            : Math.max(minX, companionRuntime.posX - 125 - Math.random() * 110);
         }
-        companionRuntime.targetX = Math.max(minX, Math.min(maxX, nextX));
+        return Math.max(minX, Math.min(maxX, nextX));
+      };
+
+      if (isPin) {
+        // Expressive Win98 Clippy personality: gentle float, skeptical think, pupil scan, playful wave
+        const r = Math.random();
+        if (r < 0.34) {
+          companionRuntime.targetX = chooseWalkTarget(60, 280);
+          companionRuntime.targetY = floorY - Math.random() * 26;
+          companionRuntime.moveSpeed = 38 + Math.random() * 24;
+          companionRuntime.behavior = 'walk';
+          companionRuntime.behaviorUntil = now + 7000;
+        } else if (r < 0.58) {
+          companionRuntime.behavior = 'think';
+          companionRuntime.behaviorUntil = now + 2600 + Math.random() * 2400;
+        } else if (r < 0.78) {
+          companionRuntime.behavior = 'look_around';
+          companionRuntime.behaviorUntil = now + 2600 + Math.random() * 2200;
+        } else if (r < 0.90) {
+          companionRuntime.behavior = 'wave';
+          companionRuntime.behaviorUntil = now + 1800 + Math.random() * 1200;
+        } else {
+          companionRuntime.behavior = 'idle';
+          companionRuntime.behaviorUntil = now + 3200 + Math.random() * 3600;
+        }
+        companionRuntime.targetX = companionRuntime.behavior === 'walk' ? companionRuntime.targetX : companionRuntime.posX;
+        return;
+      }
+
+      if (isCat) {
+        // Graceful Kitty personality: slow stealth prowl, calm stroll, paw grooming, arched stretch, upright sit
+        const r = Math.random();
+        if (r < 0.24) {
+          companionRuntime.targetX = chooseWalkTarget(95, 360);
+          companionRuntime.targetY = floorY;
+          companionRuntime.moveSpeed = 34 + Math.random() * 18;
+          companionRuntime.behavior = 'prowl';
+          companionRuntime.behaviorUntil = now + 9500;
+          companionRuntime.onArrive = null;
+        } else if (r < 0.44) {
+          companionRuntime.targetX = chooseWalkTarget(75, 300);
+          companionRuntime.targetY = floorY;
+          companionRuntime.moveSpeed = 58 + Math.random() * 26;
+          companionRuntime.behavior = 'walk';
+          companionRuntime.behaviorUntil = now + 9000;
+          companionRuntime.onArrive = null;
+        } else if (r < 0.62) {
+          companionRuntime.behavior = 'groom';
+          companionRuntime.behaviorUntil = now + 3200 + Math.random() * 2400;
+        } else if (r < 0.78) {
+          companionRuntime.behavior = 'sit';
+          companionRuntime.behaviorUntil = now + 4200 + Math.random() * 4800;
+        } else if (r < 0.89) {
+          companionRuntime.behavior = 'stretch';
+          companionRuntime.behaviorUntil = now + 2200 + Math.random() * 1400;
+        } else if (r < 0.95) {
+          companionRuntime.behavior = 'sniff';
+          companionRuntime.behaviorUntil = now + 2200 + Math.random() * 2000;
+        } else {
+          companionRuntime.behavior = 'idle';
+          companionRuntime.behaviorUntil = now + 2400 + Math.random() * 2600;
+        }
+        return;
+      }
+
+      // Eager Puppy personality: joyful trots, occasional zoomies burst, curious head_tilt, play-bow, sniff, happy_wig
+      const roll = Math.random();
+      if (roll < 0.36) {
+        companionRuntime.targetX = chooseWalkTarget(80, 340);
         companionRuntime.targetY = floorY;
-        const isCat = companionRuntime.prefs.type === 'cat';
-        // Variable natural speed: calm stroll vs brisk trot
-        companionRuntime.moveSpeed = Math.random() < 0.3
-          ? (isCat ? 98 + Math.random() * 28 : 112 + Math.random() * 32)
-          : (isCat ? 48 + Math.random() * 24 : 58 + Math.random() * 26);
+        companionRuntime.moveSpeed = 62 + Math.random() * 34;
         companionRuntime.behavior = 'walk';
         companionRuntime.behaviorUntil = now + 9000;
         companionRuntime.onArrive = null;
-      } else if (roll < 0.66) {
-        // Sit down nicely and watch the workspace
+      } else if (roll < 0.47) {
+        companionRuntime.targetX = chooseWalkTarget(180, 480);
+        companionRuntime.targetY = floorY;
+        companionRuntime.moveSpeed = 148 + Math.random() * 36;
+        companionRuntime.behavior = 'zoomies';
+        companionRuntime.behaviorUntil = now + 6500;
+        companionRuntime.onArrive = null;
+        companionRuntime.stage?.triggerJump?.();
+      } else if (roll < 0.61) {
         companionRuntime.behavior = 'sit';
-        companionRuntime.behaviorUntil = now + 3800 + Math.random() * 4800;
-      } else if (roll < 0.80) {
-        // Stand calmly breathing & glancing around
-        companionRuntime.behavior = 'idle';
-        companionRuntime.behaviorUntil = now + 2400 + Math.random() * 3400;
-      } else if (roll < 0.92) {
-        // Sniff the floor curiously
+        companionRuntime.behaviorUntil = now + 3400 + Math.random() * 3800;
+      } else if (roll < 0.73) {
+        companionRuntime.behavior = 'head_tilt';
+        companionRuntime.behaviorUntil = now + 2400 + Math.random() * 1800;
+      } else if (roll < 0.84) {
         companionRuntime.behavior = 'sniff';
-        companionRuntime.behaviorUntil = now + 2200 + Math.random() * 2200;
-      } else {
-        // Playful stretch / bow
+        companionRuntime.behaviorUntil = now + 2200 + Math.random() * 2000;
+      } else if (roll < 0.92) {
         companionRuntime.behavior = 'stretch';
-        companionRuntime.behaviorUntil = now + 1800 + Math.random() * 1400;
+        companionRuntime.behaviorUntil = now + 1900 + Math.random() * 1300;
+      } else {
+        companionRuntime.behavior = 'happy_wig';
+        companionRuntime.behaviorUntil = now + 1800 + Math.random() * 1000;
       }
     }
 
     function stepCompanionAi(ts) {
-      if (!currentSessionUser || !companionRuntime.prefs.enabled || !companionRuntime.stageEl) {
+      const isExiting = companionRuntime.behavior === 'exit';
+      if (!companionRuntime.stageEl || (!isExiting && (!currentSessionUser || !companionRuntime.prefs.enabled))) {
         companionRuntime.aiRafId = 0;
         return;
       }
@@ -1163,7 +1249,7 @@
       const isPin = companionRuntime.prefs.type === 'pin';
       const modalOpen = Boolean(document.querySelector('#modal-root:not(.hidden)'));
 
-      // Follow cursor naturally along the ground plane when enabled (no teleporting!)
+      // Follow cursor naturally along the ground plane when enabled
       const followActive = Boolean(
         companionRuntime.prefs.followCursor &&
         !companionRuntime.isSleeping &&
@@ -1182,7 +1268,7 @@
         if (Math.abs(dist) > 26) {
           companionRuntime.targetX = desiredX;
           companionRuntime.targetY = isPin ? Math.max(90, Math.min(floorY, companionRuntime.cursorY - dims.h * 0.5)) : floorY;
-          companionRuntime.moveSpeed = Math.min(165, 62 + Math.abs(dist) * 0.42);
+          companionRuntime.moveSpeed = Math.min(170, 64 + Math.abs(dist) * 0.44);
           companionRuntime.behavior = 'walk';
           companionRuntime.behaviorUntil = now + 2000;
         } else if (companionRuntime.behavior === 'walk') {
@@ -1190,23 +1276,30 @@
           companionRuntime.behaviorUntil = now + 2500;
         }
       } else if (!companionRuntime.isTransitioning && !companionRuntime.isSleeping && !companionRuntime.popoverOpen && !companionRuntime.onArrive) {
-        if (now >= companionRuntime.behaviorUntil && companionRuntime.behavior !== 'walk') {
+        const isLocomotion = companionRuntime.behavior === 'walk' || companionRuntime.behavior === 'prowl' || companionRuntime.behavior === 'zoomies';
+        if (now >= companionRuntime.behaviorUntil && !isLocomotion) {
           pickOrganicCompanionBehavior(now);
         }
       }
 
-      // Compute smooth velocity & position with real acceleration/deceleration (inertia!)
+      // Compute smooth velocity & position with inertia
       const dx = companionRuntime.targetX - companionRuntime.posX;
       const dy = companionRuntime.targetY - companionRuntime.posY;
       const dist = Math.hypot(dx, dy);
-      const moving = (companionRuntime.behavior === 'walk' || companionRuntime.behavior === 'enter' || companionRuntime.behavior === 'exit') && !companionRuntime.isSleeping;
+      const moving = (
+        companionRuntime.behavior === 'walk' ||
+        companionRuntime.behavior === 'prowl' ||
+        companionRuntime.behavior === 'zoomies' ||
+        companionRuntime.behavior === 'enter' ||
+        companionRuntime.behavior === 'exit'
+      ) && !companionRuntime.isSleeping;
 
       if (moving && dist > 3) {
-        const decelFactor = dist < 52 ? Math.max(0.28, dist / 52) : 1;
+        const decelFactor = dist < 56 ? Math.max(0.28, dist / 56) : 1;
         const maxV = companionRuntime.moveSpeed * decelFactor;
         const wantVx = (dx / dist) * maxV;
         const wantVy = (dy / dist) * maxV;
-        const accel = 1 - Math.exp(-7.5 * dt);
+        const accel = 1 - Math.exp(-(companionRuntime.behavior === 'zoomies' ? 9.5 : 7.5) * dt);
         companionRuntime.vx += (wantVx - companionRuntime.vx) * accel;
         companionRuntime.vy += (wantVy - companionRuntime.vy) * accel;
       } else {
@@ -1214,6 +1307,7 @@
         companionRuntime.vx += (0 - companionRuntime.vx) * brake;
         companionRuntime.vy += (0 - companionRuntime.vy) * brake;
         if (moving && dist <= 3) {
+          const arrivedFrom = companionRuntime.behavior;
           companionRuntime.posX = companionRuntime.targetX;
           companionRuntime.posY = companionRuntime.targetY;
           companionRuntime.vx = 0;
@@ -1223,10 +1317,17 @@
           if (cb) {
             cb();
           } else if (!companionRuntime.isTransitioning && !companionRuntime.isSleeping) {
-            // Pause naturally after arriving (sit, sniff, or idle stand)
             const r = Math.random();
-            companionRuntime.behavior = isPin ? 'idle' : (r < 0.42 ? 'sit' : (r < 0.72 ? 'sniff' : 'idle'));
-            companionRuntime.behaviorUntil = now + 2600 + Math.random() * 4400;
+            if (isPin) {
+              companionRuntime.behavior = r < 0.45 ? 'think' : (r < 0.78 ? 'look_around' : 'idle');
+            } else if (arrivedFrom === 'zoomies') {
+              companionRuntime.behavior = 'sit';
+            } else if (companionRuntime.prefs.type === 'cat') {
+              companionRuntime.behavior = r < 0.35 ? 'groom' : (r < 0.72 ? 'sit' : 'idle');
+            } else {
+              companionRuntime.behavior = r < 0.4 ? 'sit' : (r < 0.68 ? 'sniff' : (r < 0.85 ? 'head_tilt' : 'idle'));
+            }
+            companionRuntime.behaviorUntil = now + 2600 + Math.random() * 4000;
           }
         }
       }
@@ -1242,35 +1343,46 @@
 
       applyCompanionTransform();
 
-      // Calculate natural facing yaw & head tracking
+      // Natural facing yaw + AMBIENT cursor gaze tracking (even when followCursor is OFF!)
       const speedPx = Math.hypot(companionRuntime.vx, companionRuntime.vy);
       let headYaw = 0;
       let headPitch = 0;
-      let attention = companionRuntime.hovering ? 1 : 0;
+      let lookX = 0;
+      let lookY = 0;
+      const recentCursor = companionRuntime.cursorX !== null && (Date.now() - companionRuntime.lastCursorMoveAt < 5000);
+      let attention = companionRuntime.hovering ? 1 : (now < companionRuntime.attentionBoostUntil ? 0.78 : 0);
 
-      if (companionRuntime.prefs.followCursor && companionRuntime.cursorX !== null && !companionRuntime.isSleeping) {
-        attention = Math.max(attention, 0.55);
+      if (recentCursor && !companionRuntime.isSleeping) {
+        const cx = companionRuntime.posX + dims.w * 0.5;
+        const cy = companionRuntime.posY + dims.h * 0.42;
+        const lookDx = companionRuntime.cursorX - cx;
+        const lookDy = companionRuntime.cursorY - cy;
+        const cDist = Math.hypot(lookDx, lookDy);
+        if (cDist < 380 || companionRuntime.prefs.followCursor) {
+          attention = Math.max(attention, companionRuntime.prefs.followCursor ? 0.65 : Math.max(0.25, 0.72 - cDist / 560));
+        }
+        lookX = Math.max(-1, Math.min(1, lookDx / 260));
+        lookY = Math.max(-1, Math.min(1, -lookDy / 220));
       }
 
       if (isPin) {
-        companionRuntime.facingYaw = speedPx > 14 ? (companionRuntime.vx > 0 ? 0.36 : -0.36) : 0.20;
+        companionRuntime.facingYaw = speedPx > 14 ? (companionRuntime.vx > 0 ? 0.36 : -0.36) : 0.18 + lookX * 0.16;
       } else if (speedPx > 12) {
-        // Side profile when walking so ALL 4 legs, knees, neck, snout & tail are clearly visible!
+        // Side profile when walking/prowling/zooming so all 4 articulated legs & tail read cleanly
         companionRuntime.facingYaw = companionRuntime.vx >= 0 ? 1.38 : -1.38;
       } else if (companionRuntime.isSleeping) {
         companionRuntime.facingYaw = companionRuntime.posX > window.innerWidth * 0.5 ? -1.15 : 1.15;
       } else {
-        // Natural 3/4 stance angled gently toward center of screen (never dead-front flat)
-        const faceRight = companionRuntime.cursorX !== null && attention > 0.3
+        const faceRight = recentCursor && attention > 0.35
           ? (companionRuntime.cursorX >= companionRuntime.posX + dims.w * 0.5)
           : (companionRuntime.posX < window.innerWidth * 0.5);
         companionRuntime.facingYaw = faceRight ? 0.96 : -0.96;
-        if (companionRuntime.cursorX !== null && attention > 0.25) {
+        if (recentCursor && attention > 0.2) {
           const cx = companionRuntime.posX + dims.w * 0.5;
           const cy = companionRuntime.posY + dims.h * 0.4;
           const lookDx = companionRuntime.cursorX - cx;
           const lookDy = companionRuntime.cursorY - cy;
-          headYaw = Math.max(-0.42, Math.min(0.42, (lookDx / 420) * (faceRight ? 0.5 : -0.5)));
+          headYaw = Math.max(-0.46, Math.min(0.46, (lookDx / 400) * (faceRight ? 0.52 : -0.52)));
           headPitch = Math.max(-0.32, Math.min(0.28, lookDy / 420));
         }
       }
@@ -1278,14 +1390,16 @@
       if (companionRuntime.stage && typeof companionRuntime.stage.setKinematics === 'function') {
         const poseMode = companionRuntime.isSleeping
           ? 'sleep'
-          : (speedPx > 10 ? 'walk' : (companionRuntime.behavior === 'enter' || companionRuntime.behavior === 'exit' ? 'walk' : companionRuntime.behavior));
-        const expression = companionRuntime.isSleeping
+          : (speedPx > 10
+            ? (companionRuntime.behavior === 'prowl' ? 'prowl' : (companionRuntime.behavior === 'zoomies' ? 'zoomies' : 'walk'))
+            : (companionRuntime.behavior === 'enter' || companionRuntime.behavior === 'exit' ? 'walk' : companionRuntime.behavior));
+        const expression = companionRuntime.isSleeping || poseMode === 'yawn'
           ? 'sleepy'
-          : (companionRuntime.hovering || companionRuntime.popoverOpen || poseMode === 'wave' || poseMode === 'sit' && attention > 0.3
+          : (companionRuntime.hovering || companionRuntime.popoverOpen || poseMode === 'wave' || poseMode === 'happy_wig' || (poseMode === 'sit' && attention > 0.32)
             ? 'happy'
-            : (poseMode === 'sniff' || attention > 0.25
+            : (poseMode === 'sniff' || poseMode === 'head_tilt' || poseMode === 'think' || attention > 0.32
               ? 'curious'
-              : (poseMode === 'stretch' || speedPx > 105 ? 'excited' : 'idle')));
+              : (poseMode === 'stretch' || poseMode === 'zoomies' || speedPx > 110 ? 'excited' : 'idle')));
         companionRuntime.stage.setKinematics({
           mode: poseMode,
           expression,
@@ -1293,6 +1407,8 @@
           facingYaw: companionRuntime.facingYaw,
           headYaw,
           headPitch,
+          lookX,
+          lookY,
           attention
         });
       }
@@ -1359,15 +1475,25 @@
     }
 
     function putCompanionToSleep(reason = 'late') {
-      if (!companionRuntime.prefs.enabled || companionRuntime.isTransitioning) return;
-      companionRuntime.isSleeping = true;
-      updateCompanionSleepVisuals();
-      showCompanionBubble(
-        reason === 'late'
-          ? `It's getting late… ${companionRuntime.prefs.name} is curling up for a nap. Tap me anytime!`
-          : `Taking a cozy nap… tap me to wake up!`,
-        { durationMs: 4200 }
-      );
+      if (!companionRuntime.prefs.enabled || companionRuntime.isTransitioning || companionRuntime.isSleeping) return;
+      clearTimeout(companionRuntime.yawnTimer);
+      companionRuntime.behavior = 'yawn';
+      companionRuntime.behaviorUntil = performance.now() + 1400;
+      companionRuntime.vx = 0;
+      companionRuntime.vy = 0;
+      companionRuntime.targetX = companionRuntime.posX;
+      companionRuntime.targetY = companionRuntime.posY;
+      companionRuntime.yawnTimer = setTimeout(() => {
+        if (!companionRuntime.prefs.enabled || companionRuntime.isTransitioning) return;
+        companionRuntime.isSleeping = true;
+        updateCompanionSleepVisuals();
+        showCompanionBubble(
+          reason === 'late'
+            ? `It's getting late… ${companionRuntime.prefs.name} is curling up for a nap. Tap me anytime!`
+            : `Taking a cozy nap… tap me to wake up!`,
+          { durationMs: 4200 }
+        );
+      }, 1300);
     }
 
     function wakeCompanion({ silent = false } = {}) {
@@ -1618,22 +1744,34 @@
         onDone?.();
         return;
       }
+      if (companionRuntime.houseCleanup) {
+        companionRuntime.houseCleanup();
+        companionRuntime.houseCleanup = null;
+      }
       companionRuntime.isTransitioning = true;
       companionRuntime.isSleeping = false;
       companionRuntime.allowUnclamped = true;
       const floorY = getCompanionFloorY();
+      let finished = false;
+      const finishExit = () => {
+        if (finished) return;
+        finished = true;
+        unmountCompanionStage();
+        companionRuntime.isTransitioning = false;
+        companionRuntime.allowUnclamped = false;
+        companionRuntime.behavior = 'idle';
+        onDone?.();
+      };
 
       // Turning OFF: Clippy, Kitty, and Puppy ALL walk smoothly off the right edge of the window!
       companionRuntime.targetX = window.innerWidth + 40;
       companionRuntime.targetY = floorY;
-      companionRuntime.moveSpeed = companionRuntime.prefs.type === 'pin' ? 240 : 185;
+      companionRuntime.moveSpeed = companionRuntime.prefs.type === 'pin' ? 280 : 220;
       companionRuntime.behavior = 'exit';
-      companionRuntime.onArrive = () => {
-        unmountCompanionStage();
-        companionRuntime.isTransitioning = false;
-        companionRuntime.allowUnclamped = false;
-        onDone?.();
-      };
+      companionRuntime.onArrive = finishExit;
+      // Guarantee removal even if browser throttles rAF (e.g. background tab or reduced motion)
+      const estMs = Math.max(900, Math.min(4800, Math.round((Math.abs(companionRuntime.targetX - companionRuntime.posX) / companionRuntime.moveSpeed) * 1000) + 1200));
+      scheduleSeqTimer(finishExit, estMs);
       startCompanionAiLoop();
     }
 
@@ -1664,13 +1802,15 @@
       const next = Boolean(enabled);
       if (next === companionRuntime.prefs.enabled) return;
       companionRuntime.prefs.enabled = next;
-      await persistCompanionPrefs();
-      if (state.activeTab === 'profile') render();
+      updateHeaderCompanionButton();
       if (next) {
         spawnCompanionWithChoreography({ isFreshLogin: false, silentGreeting: false });
       } else {
         dismissCompanionWithChoreography();
       }
+      const savePromise = persistCompanionPrefs();
+      if (state.activeTab === 'profile') render();
+      await savePromise;
     }
 
     async function setCompanionType(nextType) {
@@ -10318,6 +10458,7 @@ function openGuidelineForm(id = null) {
           closeMobileNavigation();
           if (state.activeTab === b.dataset.tab) return;
           state.activeTab = b.dataset.tab;
+          notifyCompanionUserAction();
           saveState(false);
           render({ fromTabSwitch: true });
         };
