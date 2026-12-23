@@ -508,6 +508,1542 @@
     let serverMaintenanceMeta = { updatedAt: '', updatedBy: '' };
     const MAINTENANCE_ERROR_TEXT = '409 - Server maintenance is in the way.';
     let isRenderingMaintenanceLogout = false;
+
+    const DEFAULT_COMPANION_NAMES = { pin: 'Clippy', dog: 'Puppy', cat: 'Kitty' };
+
+    const ACCENT_THEMES = [
+      { id: 'ocean-blue', label: 'Ocean Blue', color: '#2563eb' },
+      { id: 'indigo-royal', label: 'Indigo Royal', color: '#4f46e5' },
+      { id: 'violet-pulse', label: 'Violet Pulse', color: '#7c3aed' },
+      { id: 'plum-berry', label: 'Plum Berry', color: '#9333ea' },
+      { id: 'orchid-bloom', label: 'Orchid Bloom', color: '#c026d3' },
+      { id: 'rose-crimson', label: 'Rose Crimson', color: '#e11d48' },
+      { id: 'ruby-velvet', label: 'Ruby Velvet', color: '#dc2626' },
+      { id: 'coral-sunset', label: 'Coral Sunset', color: '#ea580c' },
+      { id: 'copper-bronze', label: 'Copper Bronze', color: '#b45309' },
+      { id: 'amber-gold', label: 'Amber Gold', color: '#d97706' },
+      { id: 'lime-spark', label: 'Lime Spark', color: '#65a30d' },
+      { id: 'emerald-jade', label: 'Emerald Jade', color: '#059669' },
+      { id: 'forest-pine', label: 'Forest Pine', color: '#15803d' },
+      { id: 'mint-fresh', label: 'Mint Fresh', color: '#10b981' },
+      { id: 'teal-lagoon', label: 'Teal Lagoon', color: '#0d9488' },
+      { id: 'cyan-sky', label: 'Cyan Sky', color: '#0284c7' },
+      { id: 'sapphire-ice', label: 'Sapphire Ice', color: '#0891b2' },
+      { id: 'midnight-cobalt', label: 'Midnight Cobalt', color: '#1d4ed8' },
+      { id: 'slate-steel', label: 'Slate Steel', color: '#475569' },
+      { id: 'graphite-mono', label: 'Graphite Mono', color: '#27272a' }
+    ];
+    const ACCENT_THEME_IDS = new Set(ACCENT_THEMES.map(t => t.id));
+
+    function getAccentTheme() {
+      const serverVal = state?.viewPreferences?.accentTheme;
+      if (typeof serverVal === 'string' && ACCENT_THEME_IDS.has(serverVal)) return serverVal;
+      try {
+        const stored = localStorage.getItem('fiberops-accent-theme');
+        if (stored && ACCENT_THEME_IDS.has(stored)) return stored;
+      } catch (_) {}
+      return 'ocean-blue';
+    }
+
+    function applyAccentTheme(themeId, persist = false) {
+      const selected = ACCENT_THEME_IDS.has(themeId) ? themeId : 'ocean-blue';
+      document.documentElement.dataset.accent = selected;
+      try { localStorage.setItem('fiberops-accent-theme', selected); } catch (_) {}
+      if (persist && currentSessionUser) {
+        saveWorkspacePreferences({ accentTheme: selected });
+      }
+      document.querySelectorAll('[data-accent-pick]').forEach(btn => {
+        const active = btn.dataset.accentPick === selected;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    }
+
+    // Persistent Browser Storage (IndexedDB with localStorage fallback) + Section Delta Sync
+    const STATE_CACHE_DB_NAME = 'fiberops-cache-v1';
+    const STATE_CACHE_STORE = 'workspace';
+    let cachedSectionHashes = {};
+    let stateCacheDbPromise = null;
+
+    function openStateCacheDb() {
+      if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+      if (stateCacheDbPromise) return stateCacheDbPromise;
+      stateCacheDbPromise = new Promise(resolve => {
+        try {
+          const req = indexedDB.open(STATE_CACHE_DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(STATE_CACHE_STORE)) {
+              db.createObjectStore(STATE_CACHE_STORE);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch (_) {
+          resolve(null);
+        }
+      });
+      return stateCacheDbPromise;
+    }
+
+    async function writeBrowserStateCache(userId, serverStateSnapshot, hashes = null) {
+      if (!userId || !serverStateSnapshot) return;
+      const payload = {
+        userId: String(userId),
+        revision: Number(serverStateSnapshot.revision || 0),
+        savedAt: Date.now(),
+        hashes: hashes && typeof hashes === 'object' ? hashes : cachedSectionHashes,
+        state: {
+          revision: serverStateSnapshot.revision,
+          users: serverStateSnapshot.users || [],
+          viewPreferences: serverStateSnapshot.viewPreferences || {},
+          jobs: serverStateSnapshot.jobs || [],
+          activityLogs: (serverStateSnapshot.activityLogs || []).slice(0, 500),
+          adminAuditLogs: (serverStateSnapshot.adminAuditLogs || []).slice(0, 300),
+          attendanceLogs: serverStateSnapshot.attendanceLogs || [],
+          forecastPlans: serverStateSnapshot.forecastPlans || [],
+          personalTasks: serverStateSnapshot.personalTasks || [],
+          guidelines: serverStateSnapshot.guidelines || [],
+          notifications: serverStateSnapshot.notifications || [],
+          appTimeZone: serverStateSnapshot.appTimeZone || 'Asia/Kolkata'
+        }
+      };
+      const db = await openStateCacheDb();
+      if (db) {
+        await new Promise(resolve => {
+          try {
+            const tx = db.transaction(STATE_CACHE_STORE, 'readwrite');
+            tx.objectStore(STATE_CACHE_STORE).put(payload, `state:${userId}`);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          } catch (_) { resolve(); }
+        });
+      } else {
+        try {
+          localStorage.setItem(`fiberops_state_cache_v1_${userId}`, JSON.stringify(payload));
+        } catch (_) {}
+      }
+    }
+
+    async function readBrowserStateCache(userId) {
+      if (!userId) return null;
+      const db = await openStateCacheDb();
+      if (db) {
+        const result = await new Promise(resolve => {
+          try {
+            const tx = db.transaction(STATE_CACHE_STORE, 'readonly');
+            const req = tx.objectStore(STATE_CACHE_STORE).get(`state:${userId}`);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+          } catch (_) { resolve(null); }
+        });
+        if (result && result.state) return result;
+      }
+      try {
+        const raw = localStorage.getItem(`fiberops_state_cache_v1_${userId}`);
+        return raw ? JSON.parse(raw) : null;
+      } catch (_) { return null; }
+    }
+
+    async function syncWorkspaceDelta() {
+      if (!currentSessionUser) return false;
+      const sinceRev = Number(state.revision || 0);
+      const params = new URLSearchParams({ sinceRevision: String(sinceRev) });
+      if (cachedSectionHashes && Object.keys(cachedSectionHashes).length) {
+        params.set('hashes', JSON.stringify(cachedSectionHashes));
+      }
+      try {
+        const res = await apiRequest(`/api/state/sync?${params.toString()}`);
+        if (!res || !res.ok) return false;
+        if (res.unchanged) return true;
+        if (res.sectionHashes && typeof res.sectionHashes === 'object') {
+          cachedSectionHashes = res.sectionHashes;
+        }
+        const merged = { ...state, revision: res.revision, ...(res.meta || {}), ...(res.sections || {}) };
+        applyServerState(merged, true);
+        void writeBrowserStateCache(currentSessionUser.id, merged, cachedSectionHashes);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    // Shift-based randomized break reminder messages (friendly tone)
+    const SHIFT_BREAK_SCHEDULES = {
+      General: { hour: 13, minute: 0, label: '1:00 PM Lunch Break' },
+      Morning: { hour: 9, minute: 0, label: '9:00 AM Break' },
+      Evening: { hour: 18, minute: 30, label: '6:30 PM Break' },
+      Night: { hour: 2, minute: 0, label: '2:00 AM Break' }
+    };
+
+    const SHIFT_BREAK_MESSAGES = {
+      General: [
+        "Hey! It's lunch break — let's go grab lunch and we'll continue once you're back.",
+        "1:00 PM already! Step away for a nice lunch, I'll guard your workspace.",
+        "Lunch o'clock! Refuel and relax for a bit — your tasks will be right here when you return."
+      ],
+      Morning: [
+        "Hey! It's 9:00 AM morning break — grab a coffee or stretch, we'll pick right back up!",
+        "Morning break time! Take a breather and sip some water — I'll keep an eye on your tasks.",
+        "Great start to the shift! Time for your 9 AM break — go recharge!"
+      ],
+      Evening: [
+        "Hey! It's 6:30 PM break time — grab a snack and unwind for a few minutes!",
+        "Evening break check-in! Step away from the screen for a bit, we'll finish strong after.",
+        "6:30 PM already — time for a quick break! I'll keep your seat warm."
+      ],
+      Night: [
+        "Hey night owl! It's 2:00 AM break time — stretch your legs and grab a quick snack!",
+        "2 AM break reminder! Take a short pause to refresh, you're doing awesome tonight.",
+        "Halfway hustle! It's your 2 AM break — blink, stretch, and hydrate before we jump back in."
+      ]
+    };
+
+    function maybeTriggerShiftBreakReminder() {
+      const user = getCurrentUser();
+      if (!user || !currentSessionUser) return;
+      const shiftName = SHIFT_BREAK_SCHEDULES[user.shift] ? user.shift : 'General';
+      const schedule = SHIFT_BREAK_SCHEDULES[shiftName];
+      const now = new Date();
+      const targetMin = schedule.hour * 60 + schedule.minute;
+      const currentMin = now.getHours() * 60 + now.getMinutes();
+      if (currentMin < targetMin || currentMin > targetMin + 12) return;
+      const dateKey = isoDaysOffset(0);
+      const dedupeKey = `fiberops-break-reminder:${user.id}:${dateKey}:${shiftName}`;
+      try {
+        if (localStorage.getItem(dedupeKey) === 'sent') return;
+        localStorage.setItem(dedupeKey, 'sent');
+      } catch (_) {}
+      const pool = SHIFT_BREAK_MESSAGES[shiftName] || SHIFT_BREAK_MESSAGES.General;
+      const msg = pool[Math.floor(Math.random() * pool.length)];
+      showToast(msg, 'info');
+      if (companionRuntime.prefs.enabled && companionRuntime.stageEl) {
+        wakeCompanion({ silent: true });
+        companionRuntime.stage?.triggerJump();
+        showCompanionBubble(msg, { durationMs: 9000 });
+      }
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+          new Notification(`FiberOps · ${schedule.label}`, { body: msg, icon: '/assets/pwa-192.png' });
+        } catch (_) {}
+      }
+    }
+
+    const companionRuntime = {
+      prefs: { enabled: true, type: 'pin', name: 'Clippy', followCursor: false, xp: 0, level: 1, tasksCompleted: 0 },
+      stage: null,
+      stageEl: null,
+      popoverEl: null,
+      houseCleanup: null,
+      aiRafId: 0,
+      aiLastTs: 0,
+      roamTimer: null,
+      sleepTimer: null,
+      breakTimer: null,
+      bubbleTimer: null,
+      seqTimers: [],
+      lastActivityAt: Date.now(),
+      lastCursorMoveAt: 0,
+      cursorX: null,
+      cursorY: null,
+      hovering: false,
+      isSleeping: false,
+      isTransitioning: false,
+      popoverOpen: false,
+      posX: 160,
+      posY: 420,
+      vx: 0,
+      vy: 0,
+      targetX: 160,
+      targetY: 420,
+      moveSpeed: 72,
+      facingYaw: 1.25,
+      behavior: 'idle',
+      behaviorUntil: 0,
+      onArrive: null,
+      allowUnclamped: false,
+      activityBound: false,
+      mountRetryTimer: null
+    };
+
+    function companionStorageKey(userId) {
+      return `fiberops_companion_v1_${String(userId || 'anon')}`;
+    }
+
+    function normalizeCompanionPrefs(raw, fallbackType = 'pin') {
+      const base = raw && typeof raw === 'object' ? raw : {};
+      const type = ['pin', 'dog', 'cat'].includes(base.type) ? base.type : fallbackType;
+      const defaultName = DEFAULT_COMPANION_NAMES[type] || 'Clippy';
+      const cleanName = typeof base.name === 'string' && base.name.trim()
+        ? base.name.trim().replace(/[\r\n<>]/g, '').slice(0, 24)
+        : defaultName;
+      const xp = Number.isFinite(Number(base.xp)) ? Math.max(0, Math.min(1000000, Math.trunc(Number(base.xp)))) : 0;
+      const level = Math.max(1, 1 + Math.floor(xp / 100));
+      const tasksCompleted = Number.isFinite(Number(base.tasksCompleted)) ? Math.max(0, Math.min(1000000, Math.trunc(Number(base.tasksCompleted)))) : 0;
+      return {
+        enabled: base.enabled !== false,
+        type,
+        name: cleanName,
+        followCursor: Boolean(base.followCursor),
+        xp,
+        level,
+        tasksCompleted
+      };
+    }
+
+    function syncCompanionPrefsFromState() {
+      const userId = currentSessionUser ? currentSessionUser.id : null;
+      const serverComp = state.viewPreferences && state.viewPreferences.companion;
+      let chosen = serverComp;
+      if (!chosen && userId) {
+        try {
+          chosen = JSON.parse(localStorage.getItem(companionStorageKey(userId)) || 'null');
+        } catch (_) {}
+      }
+      companionRuntime.prefs = normalizeCompanionPrefs(chosen, 'pin');
+      if (userId) {
+        try {
+          localStorage.setItem(companionStorageKey(userId), JSON.stringify(companionRuntime.prefs));
+        } catch (_) {}
+      }
+      return companionRuntime.prefs;
+    }
+
+    function persistCompanionPrefs() {
+      const userId = currentSessionUser ? currentSessionUser.id : null;
+      companionRuntime.prefs = normalizeCompanionPrefs(companionRuntime.prefs, companionRuntime.prefs.type);
+      if (userId) {
+        try {
+          localStorage.setItem(companionStorageKey(userId), JSON.stringify(companionRuntime.prefs));
+        } catch (_) {}
+      }
+      updateCompanionTagUI();
+      updateHeaderCompanionButton();
+      if (companionRuntime.popoverOpen) renderCompanionPopover();
+      return saveWorkspacePreferences({ companion: companionRuntime.prefs });
+    }
+
+    function stopCompanionAiLoop() {
+      if (companionRuntime.aiRafId) {
+        cancelAnimationFrame(companionRuntime.aiRafId);
+        companionRuntime.aiRafId = 0;
+      }
+      companionRuntime.aiLastTs = 0;
+    }
+
+    function clearCompanionTimers() {
+      stopCompanionAiLoop();
+      clearTimeout(companionRuntime.roamTimer);
+      clearTimeout(companionRuntime.sleepTimer);
+      clearInterval(companionRuntime.breakTimer);
+      clearTimeout(companionRuntime.bubbleTimer);
+      clearTimeout(companionRuntime.mountRetryTimer);
+      while (companionRuntime.seqTimers.length) {
+        clearTimeout(companionRuntime.seqTimers.pop());
+      }
+      companionRuntime.roamTimer = null;
+      companionRuntime.sleepTimer = null;
+      companionRuntime.breakTimer = null;
+      companionRuntime.bubbleTimer = null;
+      companionRuntime.mountRetryTimer = null;
+      companionRuntime.onArrive = null;
+    }
+
+    function scheduleSeqTimer(fn, ms) {
+      const id = setTimeout(fn, ms);
+      companionRuntime.seqTimers.push(id);
+      return id;
+    }
+
+    function recordCompanionActivity() {
+      companionRuntime.lastActivityAt = Date.now();
+      if (companionRuntime.isSleeping && currentSessionUser && companionRuntime.prefs.enabled) {
+        const hour = new Date().getHours();
+        if (hour >= 6 && hour < 22) {
+          wakeCompanion({ silent: true });
+        }
+      }
+    }
+
+    function bindCompanionGlobalActivity() {
+      if (companionRuntime.activityBound) return;
+      companionRuntime.activityBound = true;
+      ['pointerdown', 'keydown', 'scroll'].forEach(evt => {
+        window.addEventListener(evt, recordCompanionActivity, { passive: true });
+      });
+      // Smooth cursor tracking: simply update cursor coordinates; the rAF pet engine steers naturally toward it!
+      window.addEventListener('pointermove', event => {
+        companionRuntime.cursorX = event.clientX;
+        companionRuntime.cursorY = event.clientY;
+        companionRuntime.lastCursorMoveAt = Date.now();
+      }, { passive: true });
+      window.addEventListener('resize', () => {
+        if (!companionRuntime.stageEl || !companionRuntime.prefs.enabled) return;
+        const dims = getCompanionDims();
+        companionRuntime.stage?.resize(dims.w, dims.h);
+        if (!companionRuntime.allowUnclamped && !companionRuntime.isTransitioning) {
+          const floorY = getCompanionFloorY();
+          companionRuntime.targetY = floorY;
+          companionRuntime.posY = Math.min(floorY, companionRuntime.posY);
+          const maxX = Math.max(8, window.innerWidth - dims.w - 8);
+          companionRuntime.posX = Math.max(8, Math.min(maxX, companionRuntime.posX));
+          companionRuntime.targetX = Math.max(8, Math.min(maxX, companionRuntime.targetX));
+        }
+      }, { passive: true });
+      document.addEventListener('click', event => {
+        if (!companionRuntime.popoverOpen) return;
+        if (event.target?.closest?.('#fiber-companion-popover, #fiber-companion-stage')) return;
+        companionRuntime.popoverOpen = false;
+        companionRuntime.popoverEl?.classList.add('hidden');
+      });
+    }
+
+    function getCompanionDims() {
+      return window.innerWidth <= 640 ? { w: 102, h: 86 } : { w: 124, h: 104 };
+    }
+
+    function getCompanionSize() {
+      return getCompanionDims().w;
+    }
+
+    function getCompanionFloorY() {
+      const dims = getCompanionDims();
+      const mobileBar = document.getElementById('fiber-mobile-tabbar');
+      const bottomOffset = mobileBar && window.getComputedStyle(mobileBar).display !== 'none'
+        ? (mobileBar.offsetHeight || 64) + 16
+        : 22;
+      return Math.max(78, Math.round(window.innerHeight - bottomOffset - dims.h));
+    }
+
+    function clampCompanionPosition(x, y) {
+      const dims = getCompanionDims();
+      const floorY = getCompanionFloorY();
+      const topMin = window.innerWidth <= 900 ? 108 : 74;
+      const minX = 8;
+      const maxX = Math.max(minX, window.innerWidth - dims.w - 8);
+      return {
+        x: Math.round(Math.max(minX, Math.min(maxX, x))),
+        y: Math.round(Math.max(topMin, Math.min(floorY, y)))
+      };
+    }
+
+    function getSearchOriginPoint() {
+      const searchEl = document.getElementById('global-search-btn')
+        || document.getElementById('fiber-header-search-slot')
+        || document.querySelector('#app > .fiber-app-header');
+      if (searchEl) {
+        const rect = searchEl.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        }
+      }
+      return { x: window.innerWidth * 0.5, y: 36 };
+    }
+
+    function getTaskbarTargetPoint() {
+      const dims = getCompanionDims();
+      const floorY = getCompanionFloorY();
+      const targetCenterX = window.innerWidth <= 640
+        ? Math.max(dims.w * 0.72, window.innerWidth * 0.28)
+        : Math.max(dims.w * 0.85, Math.min(window.innerWidth - dims.w, 290));
+      return { x: targetCenterX, y: floorY + dims.h * 0.5 };
+    }
+
+    function ensureCompanionDOM() {
+      bindCompanionGlobalActivity();
+      if (!companionRuntime.stageEl || !document.body.contains(companionRuntime.stageEl)) {
+        const stageEl = document.createElement('div');
+        stageEl.id = 'fiber-companion-stage';
+        stageEl.className = 'fiber-companion-stage is-hidden';
+        stageEl.innerHTML = `
+          <div id="fiber-companion-bubble" class="fiber-companion-bubble hidden" role="status" aria-live="polite"></div>
+          <div id="fiber-companion-zzz" class="fiber-companion-zzz hidden" aria-hidden="true">Zzz</div>
+          <div id="fiber-companion-fx" aria-hidden="true"></div>
+          <button type="button" id="fiber-companion-hit" class="fiber-companion-actor-hit" aria-label="Workspace companion controls">
+            <div id="fiber-companion-canvas-wrap" class="fiber-companion-canvas-wrap"></div>
+            <span class="fiber-companion-tag">
+              <span id="fiber-companion-tag-name"></span>
+              <span id="fiber-companion-tag-lv" class="fiber-companion-tag-lv"></span>
+            </span>
+          </button>
+        `;
+        document.body.appendChild(stageEl);
+        companionRuntime.stageEl = stageEl;
+        const hitBtn = stageEl.querySelector('#fiber-companion-hit');
+        hitBtn?.addEventListener('pointerenter', () => {
+          companionRuntime.hovering = true;
+        });
+        hitBtn?.addEventListener('pointerleave', () => {
+          companionRuntime.hovering = false;
+        });
+        hitBtn?.addEventListener('click', event => {
+          event.stopPropagation();
+          recordCompanionActivity();
+          if (companionRuntime.isSleeping) {
+            wakeCompanion({ silent: false });
+          } else {
+            // Gentle happy wiggle / sit-and-wag attention instead of jarring jumps
+            companionRuntime.behavior = 'sit';
+            companionRuntime.behaviorUntil = performance.now() + 3400;
+            companionRuntime.vx *= 0.25;
+            if (companionRuntime.prefs.type !== 'pin') {
+              companionRuntime.stage?.setPose('sit', { facingX: companionRuntime.posX < window.innerWidth * 0.5 ? 0.65 : -0.65 });
+            } else {
+              companionRuntime.stage?.triggerJump();
+            }
+          }
+          toggleCompanionPopover();
+        });
+      }
+      if (!companionRuntime.popoverEl || !document.body.contains(companionRuntime.popoverEl)) {
+        const pop = document.createElement('section');
+        pop.id = 'fiber-companion-popover';
+        pop.className = 'fiber-companion-popover hidden';
+        pop.setAttribute('role', 'dialog');
+        pop.setAttribute('aria-label', 'Workspace companion settings');
+        document.body.appendChild(pop);
+        companionRuntime.popoverEl = pop;
+      }
+      updateCompanionTagUI();
+    }
+
+    function updateCompanionTagUI() {
+      const stageEl = companionRuntime.stageEl;
+      if (!stageEl) return;
+      const nameEl = stageEl.querySelector('#fiber-companion-tag-name');
+      const lvEl = stageEl.querySelector('#fiber-companion-tag-lv');
+      if (nameEl) nameEl.textContent = companionRuntime.prefs.name || DEFAULT_COMPANION_NAMES[companionRuntime.prefs.type] || 'Clippy';
+      if (lvEl) lvEl.textContent = `Lv.${companionRuntime.prefs.level || 1}`;
+    }
+
+    function mountCompanionWebGL() {
+      ensureCompanionDOM();
+      const wrap = companionRuntime.stageEl?.querySelector('#fiber-companion-canvas-wrap');
+      if (!wrap) return;
+      if (companionRuntime.stage) {
+        companionRuntime.stage.setType(companionRuntime.prefs.type);
+        const dims = getCompanionDims();
+        companionRuntime.stage.resize(dims.w, dims.h);
+        return;
+      }
+      if (!window.FiberCompanion3D || typeof window.FiberCompanion3D.createActorStage !== 'function') {
+        wrap.innerHTML = '';
+        clearTimeout(companionRuntime.mountRetryTimer);
+        companionRuntime.mountRetryTimer = setTimeout(() => {
+          if (currentSessionUser && companionRuntime.prefs.enabled && !companionRuntime.stage) {
+            mountCompanionWebGL();
+          }
+        }, 160);
+        return;
+      }
+      companionRuntime.stage = window.FiberCompanion3D.createActorStage(wrap, companionRuntime.prefs.type);
+    }
+
+    function applyCompanionTransform() {
+      const stageEl = companionRuntime.stageEl;
+      if (!stageEl) return;
+      stageEl.style.transform = `translate3d(${companionRuntime.posX.toFixed(1)}px, ${companionRuntime.posY.toFixed(1)}px, 0)`;
+      if (companionRuntime.popoverOpen) positionCompanionPopover();
+    }
+
+    function placeCompanionStageAt(x, y, options = {}) {
+      ensureCompanionDOM();
+      const pos = options.unclamped ? { x, y } : clampCompanionPosition(x, y);
+      if (options.instant) {
+        companionRuntime.posX = pos.x;
+        companionRuntime.posY = pos.y;
+        companionRuntime.targetX = pos.x;
+        companionRuntime.targetY = pos.y;
+        companionRuntime.vx = 0;
+        companionRuntime.vy = 0;
+        companionRuntime.allowUnclamped = Boolean(options.unclamped);
+        if (typeof options.facingX === 'number') companionRuntime.facingYaw = options.facingX;
+        applyCompanionTransform();
+        if (companionRuntime.stage && options.pose) {
+          companionRuntime.stage.setPose(options.pose, { facingX: companionRuntime.facingYaw });
+        }
+      } else {
+        companionRuntime.allowUnclamped = Boolean(options.unclamped);
+        companionRuntime.targetX = pos.x;
+        companionRuntime.targetY = pos.y;
+        companionRuntime.moveSpeed = options.speed || (companionRuntime.prefs.type === 'cat' ? 78 : 88);
+        companionRuntime.behavior = options.behavior || 'walk';
+        companionRuntime.behaviorUntil = performance.now() + 9000;
+        companionRuntime.onArrive = typeof options.onArrive === 'function' ? options.onArrive : null;
+      }
+      if (options.jump && companionRuntime.stage) {
+        companionRuntime.stage.triggerJump();
+      }
+    }
+
+    function pickOrganicCompanionBehavior(now) {
+      const isPin = companionRuntime.prefs.type === 'pin';
+      const dims = getCompanionDims();
+      const floorY = getCompanionFloorY();
+      const minX = 16;
+      const maxX = Math.max(minX, window.innerWidth - dims.w - 16);
+
+      if (isPin) {
+        // Classic gentle floating assistant near lower edge
+        const r = Math.random();
+        if (r < 0.45) {
+          const span = Math.min(340, (maxX - minX) * 0.55);
+          const candidate = companionRuntime.posX + (Math.random() - 0.5) * span * 2;
+          companionRuntime.targetX = Math.max(minX, Math.min(maxX, candidate));
+          companionRuntime.targetY = floorY - Math.random() * 24;
+          companionRuntime.moveSpeed = 36 + Math.random() * 24;
+          companionRuntime.behavior = 'walk';
+          companionRuntime.behaviorUntil = now + 7000;
+        } else {
+          companionRuntime.targetX = companionRuntime.posX;
+          companionRuntime.targetY = floorY - Math.random() * 14;
+          companionRuntime.behavior = 'idle';
+          companionRuntime.behaviorUntil = now + 3800 + Math.random() * 4800;
+        }
+        return;
+      }
+
+      // Weighted realistic quadruped pet AI (Puppy & Kitty) — stays grounded on floor!
+      const roll = Math.random();
+      if (roll < 0.46) {
+        // Natural walk along the floor (short stroll OR longer curious patrol)
+        const isLongWalk = Math.random() < 0.35;
+        const delta = isLongWalk
+          ? (Math.random() < 0.5 ? -1 : 1) * (160 + Math.random() * Math.min(420, (maxX - minX) * 0.6))
+          : (Math.random() - 0.5) * 260;
+        let nextX = companionRuntime.posX + delta;
+        if (nextX < minX || nextX > maxX) {
+          nextX = minX + Math.random() * (maxX - minX);
+        }
+        // Avoid tiny twitch moves
+        if (Math.abs(nextX - companionRuntime.posX) < 55) {
+          nextX = companionRuntime.posX < (minX + maxX) * 0.5
+            ? Math.min(maxX, companionRuntime.posX + 120 + Math.random() * 110)
+            : Math.max(minX, companionRuntime.posX - 120 - Math.random() * 110);
+        }
+        companionRuntime.targetX = Math.max(minX, Math.min(maxX, nextX));
+        companionRuntime.targetY = floorY;
+        const isCat = companionRuntime.prefs.type === 'cat';
+        // Variable natural speed: calm stroll vs brisk trot
+        companionRuntime.moveSpeed = Math.random() < 0.3
+          ? (isCat ? 98 + Math.random() * 28 : 112 + Math.random() * 32)
+          : (isCat ? 48 + Math.random() * 24 : 58 + Math.random() * 26);
+        companionRuntime.behavior = 'walk';
+        companionRuntime.behaviorUntil = now + 9000;
+        companionRuntime.onArrive = null;
+      } else if (roll < 0.66) {
+        // Sit down nicely and watch the workspace
+        companionRuntime.behavior = 'sit';
+        companionRuntime.behaviorUntil = now + 3800 + Math.random() * 4800;
+      } else if (roll < 0.80) {
+        // Stand calmly breathing & glancing around
+        companionRuntime.behavior = 'idle';
+        companionRuntime.behaviorUntil = now + 2400 + Math.random() * 3400;
+      } else if (roll < 0.92) {
+        // Sniff the floor curiously
+        companionRuntime.behavior = 'sniff';
+        companionRuntime.behaviorUntil = now + 2200 + Math.random() * 2200;
+      } else {
+        // Playful stretch / bow
+        companionRuntime.behavior = 'stretch';
+        companionRuntime.behaviorUntil = now + 1800 + Math.random() * 1400;
+      }
+    }
+
+    function stepCompanionAi(ts) {
+      if (!currentSessionUser || !companionRuntime.prefs.enabled || !companionRuntime.stageEl) {
+        companionRuntime.aiRafId = 0;
+        return;
+      }
+      const prevTs = companionRuntime.aiLastTs || ts;
+      companionRuntime.aiLastTs = ts;
+      const dt = Math.min(0.05, Math.max(0.004, (ts - prevTs) / 1000));
+      const now = performance.now();
+      const dims = getCompanionDims();
+      const isPin = companionRuntime.prefs.type === 'pin';
+      const modalOpen = Boolean(document.querySelector('#modal-root:not(.hidden)'));
+
+      // Follow cursor naturally along the ground plane when enabled (no teleporting!)
+      const followActive = Boolean(
+        companionRuntime.prefs.followCursor &&
+        !companionRuntime.isSleeping &&
+        !companionRuntime.isTransitioning &&
+        !companionRuntime.popoverOpen &&
+        !modalOpen &&
+        companionRuntime.cursorX !== null &&
+        (Date.now() - companionRuntime.lastCursorMoveAt < 3500)
+      );
+
+      if (followActive) {
+        const floorY = getCompanionFloorY();
+        const standOff = companionRuntime.posX < companionRuntime.cursorX ? -68 : 18;
+        const desiredX = Math.max(12, Math.min(window.innerWidth - dims.w - 12, companionRuntime.cursorX + standOff));
+        const dist = desiredX - companionRuntime.posX;
+        if (Math.abs(dist) > 26) {
+          companionRuntime.targetX = desiredX;
+          companionRuntime.targetY = isPin ? Math.max(90, Math.min(floorY, companionRuntime.cursorY - dims.h * 0.5)) : floorY;
+          companionRuntime.moveSpeed = Math.min(165, 62 + Math.abs(dist) * 0.42);
+          companionRuntime.behavior = 'walk';
+          companionRuntime.behaviorUntil = now + 2000;
+        } else if (companionRuntime.behavior === 'walk') {
+          companionRuntime.behavior = isPin ? 'idle' : 'sit';
+          companionRuntime.behaviorUntil = now + 2500;
+        }
+      } else if (!companionRuntime.isTransitioning && !companionRuntime.isSleeping && !companionRuntime.popoverOpen && !companionRuntime.onArrive) {
+        if (now >= companionRuntime.behaviorUntil && companionRuntime.behavior !== 'walk') {
+          pickOrganicCompanionBehavior(now);
+        }
+      }
+
+      // Compute smooth velocity & position with real acceleration/deceleration (inertia!)
+      const dx = companionRuntime.targetX - companionRuntime.posX;
+      const dy = companionRuntime.targetY - companionRuntime.posY;
+      const dist = Math.hypot(dx, dy);
+      const moving = (companionRuntime.behavior === 'walk' || companionRuntime.behavior === 'enter' || companionRuntime.behavior === 'exit') && !companionRuntime.isSleeping;
+
+      if (moving && dist > 3) {
+        const decelFactor = dist < 52 ? Math.max(0.28, dist / 52) : 1;
+        const maxV = companionRuntime.moveSpeed * decelFactor;
+        const wantVx = (dx / dist) * maxV;
+        const wantVy = (dy / dist) * maxV;
+        const accel = 1 - Math.exp(-7.5 * dt);
+        companionRuntime.vx += (wantVx - companionRuntime.vx) * accel;
+        companionRuntime.vy += (wantVy - companionRuntime.vy) * accel;
+      } else {
+        const brake = 1 - Math.exp(-10 * dt);
+        companionRuntime.vx += (0 - companionRuntime.vx) * brake;
+        companionRuntime.vy += (0 - companionRuntime.vy) * brake;
+        if (moving && dist <= 3) {
+          companionRuntime.posX = companionRuntime.targetX;
+          companionRuntime.posY = companionRuntime.targetY;
+          companionRuntime.vx = 0;
+          companionRuntime.vy = 0;
+          const cb = companionRuntime.onArrive;
+          companionRuntime.onArrive = null;
+          if (cb) {
+            cb();
+          } else if (!companionRuntime.isTransitioning && !companionRuntime.isSleeping) {
+            // Pause naturally after arriving (sit, sniff, or idle stand)
+            const r = Math.random();
+            companionRuntime.behavior = isPin ? 'idle' : (r < 0.42 ? 'sit' : (r < 0.72 ? 'sniff' : 'idle'));
+            companionRuntime.behaviorUntil = now + 2600 + Math.random() * 4400;
+          }
+        }
+      }
+
+      companionRuntime.posX += companionRuntime.vx * dt;
+      companionRuntime.posY += companionRuntime.vy * dt;
+
+      if (!companionRuntime.allowUnclamped) {
+        const clamped = clampCompanionPosition(companionRuntime.posX, companionRuntime.posY);
+        companionRuntime.posX = clamped.x;
+        companionRuntime.posY = clamped.y;
+      }
+
+      applyCompanionTransform();
+
+      // Calculate natural facing yaw & head tracking
+      const speedPx = Math.hypot(companionRuntime.vx, companionRuntime.vy);
+      let headYaw = 0;
+      let headPitch = 0;
+      let attention = companionRuntime.hovering ? 1 : 0;
+
+      if (companionRuntime.prefs.followCursor && companionRuntime.cursorX !== null && !companionRuntime.isSleeping) {
+        attention = Math.max(attention, 0.55);
+      }
+
+      if (isPin) {
+        companionRuntime.facingYaw = speedPx > 14 ? (companionRuntime.vx > 0 ? 0.36 : -0.36) : 0.20;
+      } else if (speedPx > 12) {
+        // Side profile when walking so ALL 4 legs, knees, neck, snout & tail are clearly visible!
+        companionRuntime.facingYaw = companionRuntime.vx >= 0 ? 1.38 : -1.38;
+      } else if (companionRuntime.isSleeping) {
+        companionRuntime.facingYaw = companionRuntime.posX > window.innerWidth * 0.5 ? -1.15 : 1.15;
+      } else {
+        // Natural 3/4 stance angled gently toward center of screen (never dead-front flat)
+        const faceRight = companionRuntime.cursorX !== null && attention > 0.3
+          ? (companionRuntime.cursorX >= companionRuntime.posX + dims.w * 0.5)
+          : (companionRuntime.posX < window.innerWidth * 0.5);
+        companionRuntime.facingYaw = faceRight ? 0.96 : -0.96;
+        if (companionRuntime.cursorX !== null && attention > 0.25) {
+          const cx = companionRuntime.posX + dims.w * 0.5;
+          const cy = companionRuntime.posY + dims.h * 0.4;
+          const lookDx = companionRuntime.cursorX - cx;
+          const lookDy = companionRuntime.cursorY - cy;
+          headYaw = Math.max(-0.42, Math.min(0.42, (lookDx / 420) * (faceRight ? 0.5 : -0.5)));
+          headPitch = Math.max(-0.32, Math.min(0.28, lookDy / 420));
+        }
+      }
+
+      if (companionRuntime.stage && typeof companionRuntime.stage.setKinematics === 'function') {
+        const poseMode = companionRuntime.isSleeping
+          ? 'sleep'
+          : (speedPx > 10 ? 'walk' : (companionRuntime.behavior === 'enter' || companionRuntime.behavior === 'exit' ? 'walk' : companionRuntime.behavior));
+        const expression = companionRuntime.isSleeping
+          ? 'sleepy'
+          : (companionRuntime.hovering || companionRuntime.popoverOpen || poseMode === 'wave' || poseMode === 'sit' && attention > 0.3
+            ? 'happy'
+            : (poseMode === 'sniff' || attention > 0.25
+              ? 'curious'
+              : (poseMode === 'stretch' || speedPx > 105 ? 'excited' : 'idle')));
+        companionRuntime.stage.setKinematics({
+          mode: poseMode,
+          expression,
+          vxRatio: speedPx / 78,
+          facingYaw: companionRuntime.facingYaw,
+          headYaw,
+          headPitch,
+          attention
+        });
+      }
+
+      companionRuntime.aiRafId = requestAnimationFrame(stepCompanionAi);
+    }
+
+    function startCompanionAiLoop() {
+      if (companionRuntime.aiRafId) return;
+      companionRuntime.aiLastTs = 0;
+      companionRuntime.aiRafId = requestAnimationFrame(stepCompanionAi);
+    }
+
+    function highlightTargetEl(el, durationMs = 1500) {
+      if (!el || !el.classList) return;
+      el.classList.add('fiber-companion-target-ring');
+      scheduleSeqTimer(() => el.classList.remove('fiber-companion-target-ring'), durationMs);
+    }
+
+    function showCompanionBubble(text, opts = {}) {
+      ensureCompanionDOM();
+      const bubble = companionRuntime.stageEl?.querySelector('#fiber-companion-bubble');
+      if (!bubble) return;
+      clearTimeout(companionRuntime.bubbleTimer);
+      const actions = Array.isArray(opts.actions) ? opts.actions : [];
+      bubble.innerHTML = `
+        <p style="margin:0;font-weight:600;">${esc(text)}</p>
+        ${actions.length ? `<div class="fiber-companion-bubble-actions">${actions.map((act, idx) => `<button type="button" data-companion-act="${idx}" class="fiber-companion-bubble-btn ${act.variant === 'primary' ? 'is-primary' : act.variant === 'blue' ? 'is-blue' : ''}">${esc(act.label)}</button>`).join('')}</div>` : ''}
+      `;
+      bubble.classList.remove('hidden');
+      bubble.querySelectorAll('[data-companion-act]').forEach(btn => {
+        btn.onclick = event => {
+          event.stopPropagation();
+          const act = actions[Number(btn.dataset.companionAct)];
+          if (act && typeof act.onClick === 'function') act.onClick();
+        };
+      });
+      const durationMs = opts.durationMs === 0 ? 0 : (opts.durationMs || 5200);
+      if (durationMs > 0) {
+        companionRuntime.bubbleTimer = setTimeout(() => {
+          bubble.classList.add('hidden');
+        }, durationMs);
+      }
+    }
+
+    function hideCompanionBubble() {
+      clearTimeout(companionRuntime.bubbleTimer);
+      companionRuntime.stageEl?.querySelector('#fiber-companion-bubble')?.classList.add('hidden');
+    }
+
+    function updateCompanionSleepVisuals() {
+      const zzz = companionRuntime.stageEl?.querySelector('#fiber-companion-zzz');
+      if (zzz) zzz.classList.toggle('hidden', !companionRuntime.isSleeping);
+      if (companionRuntime.isSleeping) {
+        companionRuntime.behavior = 'sleep';
+        companionRuntime.vx = 0;
+        companionRuntime.vy = 0;
+        companionRuntime.targetX = companionRuntime.posX;
+        companionRuntime.targetY = companionRuntime.posY;
+      } else {
+        companionRuntime.behavior = 'idle';
+        companionRuntime.behaviorUntil = performance.now() + 2600;
+      }
+    }
+
+    function putCompanionToSleep(reason = 'late') {
+      if (!companionRuntime.prefs.enabled || companionRuntime.isTransitioning) return;
+      companionRuntime.isSleeping = true;
+      updateCompanionSleepVisuals();
+      showCompanionBubble(
+        reason === 'late'
+          ? `It's getting late… ${companionRuntime.prefs.name} is curling up for a nap. Tap me anytime!`
+          : `Taking a cozy nap… tap me to wake up!`,
+        { durationMs: 4200 }
+      );
+    }
+
+    function wakeCompanion({ silent = false } = {}) {
+      companionRuntime.lastActivityAt = Date.now();
+      if (!companionRuntime.isSleeping && silent) return;
+      companionRuntime.isSleeping = false;
+      updateCompanionSleepVisuals();
+      if (!silent) {
+        companionRuntime.behavior = 'stretch';
+        companionRuntime.behaviorUntil = performance.now() + 1800;
+        showCompanionBubble(`Wide awake! Ready to help you crush your tasks.`, { durationMs: 3600 });
+      }
+    }
+
+    function evaluateCompanionSleep() {
+      if (!currentSessionUser || !companionRuntime.prefs.enabled || companionRuntime.isTransitioning) return;
+      const hour = new Date().getHours();
+      const isLateNight = hour >= 22 || hour < 6;
+      const isIdle = (Date.now() - companionRuntime.lastActivityAt) > 120000;
+      if ((isLateNight || isIdle) && !companionRuntime.isSleeping && !companionRuntime.popoverOpen) {
+        putCompanionToSleep(isLateNight ? 'late' : 'idle');
+      }
+      companionRuntime.sleepTimer = setTimeout(evaluateCompanionSleep, 25000);
+    }
+
+    function scheduleCompanionRoam() {
+      // Autonomous behavior is now driven continuously by stepCompanionAi() rAF loop
+      companionRuntime.behaviorUntil = performance.now() + 2400 + Math.random() * 2600;
+      startCompanionAiLoop();
+    }
+
+    function navigateCompanionToAssignedTasks(u) {
+      if (!currentSessionUser || !companionRuntime.prefs.enabled || companionRuntime.isSleeping) return;
+      const todoBtn = document.querySelector('#fiber-mobile-tabbar [data-tab="todo"]')
+        || document.querySelector('.fiber-sidebar [data-tab="todo"]')
+        || document.querySelector('[data-tab="todo"]');
+      const dims = getCompanionDims();
+      const floorY = getCompanionFloorY();
+      const destX = todoBtn
+        ? Math.max(12, Math.min(window.innerWidth - dims.w - 12, todoBtn.getBoundingClientRect().right + 4))
+        : 24;
+
+      placeCompanionStageAt(destX, floorY, {
+        speed: 135,
+        behavior: 'walk',
+        onArrive: () => {
+          if (todoBtn) highlightTargetEl(todoBtn, 1600);
+          companionRuntime.behavior = 'sit';
+          companionRuntime.behaviorUntil = performance.now() + 4500;
+          if (state.activeTab !== 'todo') {
+            state.activeTab = 'todo';
+            saveState(false);
+            render({ fromTabSwitch: true });
+          }
+          const pendingCount = getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
+          showCompanionBubble(
+            pendingCount > 0
+              ? `Opened your Assigned Tasks! You have ${pendingCount} task${pendingCount === 1 ? '' : 's'} ready.`
+              : `Here are your Assigned Tasks! Check in whenever a task arrives.`,
+            { durationMs: 5200 }
+          );
+        }
+      });
+      startCompanionAiLoop();
+    }
+
+    function buildCompanionOldTypeTodoCard() {
+      const teamTasks = getMyTodoTasks().filter(item => item.task.status !== 'Completed');
+      const personal = (state.personalTasks || []).filter(item => item.createdBy === currentSessionUser?.id && item.status !== 'Complete');
+      const total = teamTasks.length + personal.length;
+      const preview = [
+        ...teamTasks.slice(0, 3).map(item => `${item.job.projectNumber}: ${item.task.name}`),
+        ...personal.slice(0, Math.max(0, 3 - teamTasks.length)).map(item => item.task)
+      ];
+      return { total, preview };
+    }
+
+    function showCompanionWin98TodoMessage() {
+      const info = buildCompanionOldTypeTodoCard();
+      ensureCompanionDOM();
+      const bubble = companionRuntime.stageEl?.querySelector('#fiber-companion-bubble');
+      if (!bubble) return;
+      clearTimeout(companionRuntime.bubbleTimer);
+      const listHtml = info.preview.length
+        ? `<ul class="fiber-win98-note-list">${info.preview.map(line => `<li>${esc(String(line).slice(0, 52))}</li>`).join('')}</ul>`
+        : `<p style="margin:0;">All caught up! Click to open My To-Do List.</p>`;
+      bubble.innerHTML = `
+        <p style="margin:0;font-weight:700;">Great work! Let me get anything you have to work on today:</p>
+        <button type="button" id="companion-win98-note-btn" class="fiber-win98-note">
+          <div class="fiber-win98-note-title">
+            <span>My To-Do Memo</span>
+            <span>${info.total} open</span>
+          </div>
+          ${listHtml}
+          <div style="margin-top:5px;font-size:10px;font-weight:700;color:#1d4ed8;text-align:right;">Click to open My To-Do →</div>
+        </button>
+      `;
+      bubble.classList.remove('hidden');
+      bubble.querySelector('#companion-win98-note-btn')?.addEventListener('click', event => {
+        event.stopPropagation();
+        navigateCompanionToAssignedTasks(getCurrentUser());
+        hideCompanionBubble();
+      });
+      companionRuntime.bubbleTimer = setTimeout(() => bubble.classList.add('hidden'), 14000);
+    }
+
+    function notifyCompanionAfterPunchIn(user) {
+      if (!user || !companionRuntime.prefs.enabled) return;
+      wakeCompanion({ silent: true });
+      companionRuntime.stage?.triggerCelebrate(1100);
+      showCompanionWin98TodoMessage();
+    }
+
+    function runCompanionGreetingAndOnboarding(user, isFreshLogin = false) {
+      if (!user || !companionRuntime.prefs.enabled) return;
+      const firstName = String(user.name || 'teammate').trim().split(/\s+/)[0] || 'teammate';
+      const openPunch = getOpenPunch(user.id);
+      companionRuntime.behavior = companionRuntime.prefs.type === 'pin' ? 'wave' : 'sit';
+      companionRuntime.behaviorUntil = performance.now() + 5000;
+
+      if (!openPunch) {
+        showCompanionBubble(
+          `Hi ${firstName}! Welcome back! Let's get you started today — first Punch yourself in.`,
+          {
+            durationMs: 11000,
+            actions: [
+              {
+                label: 'Punch In Now',
+                variant: 'primary',
+                onClick: () => {
+                  togglePunch();
+                }
+              },
+              {
+                label: 'View My To-Do',
+                variant: 'blue',
+                onClick: () => showCompanionWin98TodoMessage()
+              }
+            ]
+          }
+        );
+        const punchBtn = document.getElementById('punch-btn');
+        if (punchBtn) highlightTargetEl(punchBtn, 2600);
+      } else {
+        showCompanionWin98TodoMessage();
+      }
+      if (isFreshLogin && !companionRuntime.breakTimer) {
+        companionRuntime.breakTimer = setInterval(maybeTriggerShiftBreakReminder, 30000);
+        scheduleSeqTimer(maybeTriggerShiftBreakReminder, 4000);
+      }
+    }
+
+    function spawnCompanionWithChoreography({ isFreshLogin = false, silentGreeting = false } = {}) {
+      if (!currentSessionUser || !companionRuntime.prefs.enabled) return;
+      clearCompanionTimers();
+      companionRuntime.isSleeping = false;
+      companionRuntime.isTransitioning = true;
+      companionRuntime.allowUnclamped = false;
+      if (companionRuntime.houseCleanup) {
+        companionRuntime.houseCleanup();
+        companionRuntime.houseCleanup = null;
+      }
+
+      ensureCompanionDOM();
+      mountCompanionWebGL();
+      const stageEl = companionRuntime.stageEl;
+      const dims = getCompanionDims();
+      const floorY = getCompanionFloorY();
+      const targetPt = getTaskbarTargetPoint();
+      const finalPos = clampCompanionPosition(targetPt.x - dims.w / 2, floorY);
+      const user = getCurrentUser();
+
+      const finishSpawn = () => {
+        companionRuntime.isTransitioning = false;
+        companionRuntime.allowUnclamped = false;
+        if (!silentGreeting && user) {
+          runCompanionGreetingAndOnboarding(user, isFreshLogin);
+        }
+        scheduleCompanionRoam();
+        evaluateCompanionSleep();
+        if (!companionRuntime.breakTimer) {
+          companionRuntime.breakTimer = setInterval(maybeTriggerShiftBreakReminder, 30000);
+        }
+      };
+
+      // OG Win98 Office Pin ("Clippy"): NO doghouse/cathouse — glides in smoothly from the window edge
+      if (companionRuntime.prefs.type === 'pin') {
+        const startEdgeX = window.innerWidth + 28;
+        placeCompanionStageAt(startEdgeX, finalPos.y, { instant: true, unclamped: true, pose: 'walk', facingX: -0.35 });
+        stageEl?.classList.remove('is-hidden');
+        companionRuntime.behavior = 'enter';
+        companionRuntime.targetX = finalPos.x;
+        companionRuntime.targetY = finalPos.y;
+        companionRuntime.moveSpeed = 240;
+        companionRuntime.onArrive = () => {
+          companionRuntime.behavior = 'wave';
+          companionRuntime.behaviorUntil = performance.now() + 2200;
+          finishSpawn();
+        };
+        startCompanionAiLoop();
+        return;
+      }
+
+      // 3D Puppy / Kitty: Doghouse / Cathouse drops out of the Search Bar onto the taskbar, pet steps out, house vanishes!
+      stageEl?.classList.add('is-hidden');
+      const origin = getSearchOriginPoint();
+      const landPoint = { x: finalPos.x + dims.w / 2, y: floorY + dims.h * 0.42 };
+
+      if (window.FiberCompanion3D && typeof window.FiberCompanion3D.playHouseDropSequence === 'function') {
+        companionRuntime.houseCleanup = window.FiberCompanion3D.playHouseDropSequence({
+          houseType: companionRuntime.prefs.type,
+          startX: origin.x,
+          startY: origin.y,
+          targetX: landPoint.x,
+          targetY: landPoint.y,
+          mode: 'enter',
+          onHouseLanded: () => {
+            placeCompanionStageAt(finalPos.x, floorY, { instant: true, pose: 'walk', facingX: 1.38 });
+            stageEl?.classList.remove('is-hidden');
+            // Step naturally out from the doorway!
+            companionRuntime.targetX = Math.min(window.innerWidth - dims.w - 18, finalPos.x + 76);
+            companionRuntime.targetY = floorY;
+            companionRuntime.moveSpeed = 95;
+            companionRuntime.behavior = 'enter';
+            startCompanionAiLoop();
+          },
+          onComplete: () => {
+            companionRuntime.houseCleanup = null;
+            companionRuntime.behavior = 'sit';
+            companionRuntime.behaviorUntil = performance.now() + 2600;
+            finishSpawn();
+          }
+        });
+      } else {
+        placeCompanionStageAt(finalPos.x, floorY, { instant: true, pose: 'idle' });
+        stageEl?.classList.remove('is-hidden');
+        startCompanionAiLoop();
+        finishSpawn();
+      }
+    }
+
+    function dismissCompanionWithChoreography(onDone) {
+      clearCompanionTimers();
+      companionRuntime.popoverOpen = false;
+      companionRuntime.popoverEl?.classList.add('hidden');
+      hideCompanionBubble();
+      if (!companionRuntime.stageEl) {
+        onDone?.();
+        return;
+      }
+      companionRuntime.isTransitioning = true;
+      companionRuntime.isSleeping = false;
+      companionRuntime.allowUnclamped = true;
+      const floorY = getCompanionFloorY();
+
+      // Turning OFF: Clippy, Kitty, and Puppy ALL walk smoothly off the right edge of the window!
+      companionRuntime.targetX = window.innerWidth + 40;
+      companionRuntime.targetY = floorY;
+      companionRuntime.moveSpeed = companionRuntime.prefs.type === 'pin' ? 240 : 185;
+      companionRuntime.behavior = 'exit';
+      companionRuntime.onArrive = () => {
+        unmountCompanionStage();
+        companionRuntime.isTransitioning = false;
+        companionRuntime.allowUnclamped = false;
+        onDone?.();
+      };
+      startCompanionAiLoop();
+    }
+
+    function unmountCompanionStage() {
+      clearCompanionTimers();
+      if (companionRuntime.houseCleanup) {
+        companionRuntime.houseCleanup();
+        companionRuntime.houseCleanup = null;
+      }
+      if (companionRuntime.stage) {
+        companionRuntime.stage.dispose();
+        companionRuntime.stage = null;
+      }
+      if (companionRuntime.stageEl) {
+        companionRuntime.stageEl.remove();
+        companionRuntime.stageEl = null;
+      }
+      if (companionRuntime.popoverEl) {
+        companionRuntime.popoverEl.remove();
+        companionRuntime.popoverEl = null;
+      }
+      companionRuntime.popoverOpen = false;
+      companionRuntime.isSleeping = false;
+      companionRuntime.isTransitioning = false;
+    }
+
+    async function setCompanionEnabled(enabled) {
+      const next = Boolean(enabled);
+      if (next === companionRuntime.prefs.enabled) return;
+      companionRuntime.prefs.enabled = next;
+      await persistCompanionPrefs();
+      if (state.activeTab === 'profile') render();
+      if (next) {
+        spawnCompanionWithChoreography({ isFreshLogin: false, silentGreeting: false });
+      } else {
+        dismissCompanionWithChoreography();
+      }
+    }
+
+    async function setCompanionType(nextType) {
+      if (!['pin', 'dog', 'cat'].includes(nextType)) return;
+      const oldType = companionRuntime.prefs.type;
+      if (oldType === nextType) return;
+      const oldDefault = DEFAULT_COMPANION_NAMES[oldType];
+      if (!companionRuntime.prefs.name || companionRuntime.prefs.name === oldDefault) {
+        companionRuntime.prefs.name = DEFAULT_COMPANION_NAMES[nextType];
+      }
+      companionRuntime.prefs.type = nextType;
+      await persistCompanionPrefs();
+      if (state.activeTab === 'profile') render();
+      if (companionRuntime.prefs.enabled) {
+        spawnCompanionWithChoreography({ isFreshLogin: false, silentGreeting: false });
+      }
+    }
+
+    async function renameCompanion(newName) {
+      const clean = String(newName || '').trim().replace(/[\r\n<>]/g, '').slice(0, 24);
+      if (!clean) {
+        showToast('Enter a companion name.', 'error');
+        return;
+      }
+      companionRuntime.prefs.name = clean;
+      await persistCompanionPrefs();
+      if (state.activeTab === 'profile') render();
+      showCompanionBubble(`Nice! Call me ${clean} from now on.`, { durationMs: 3600 });
+    }
+
+    function awardCompanionTaskXp(xpAmount = 25, taskLabel = '') {
+      if (!currentSessionUser) return;
+      const prevLevel = companionRuntime.prefs.level || 1;
+      companionRuntime.prefs.xp = (companionRuntime.prefs.xp || 0) + xpAmount;
+      companionRuntime.prefs.tasksCompleted = (companionRuntime.prefs.tasksCompleted || 0) + 1;
+      const newLevel = 1 + Math.floor(companionRuntime.prefs.xp / 100);
+      companionRuntime.prefs.level = newLevel;
+      const leveledUp = newLevel > prevLevel;
+      void persistCompanionPrefs();
+
+      if (companionRuntime.prefs.enabled && companionRuntime.stageEl) {
+        wakeCompanion({ silent: true });
+        companionRuntime.stage?.triggerCelebrate(leveledUp ? 2200 : 1500);
+        const fxHost = companionRuntime.stageEl.querySelector('#fiber-companion-fx');
+        if (fxHost) {
+          const pill = document.createElement('div');
+          pill.className = 'fiber-companion-xp-toast';
+          pill.textContent = leveledUp ? `LEVEL UP! Lv.${newLevel}` : `+${xpAmount} XP`;
+          fxHost.appendChild(pill);
+          setTimeout(() => pill.remove(), 1950);
+        }
+        showCompanionBubble(
+          leveledUp
+            ? `Woohoo! ${companionRuntime.prefs.name} reached Level ${newLevel}!${taskLabel ? ` (${taskLabel})` : ''}`
+            : `Awesome job completing "${taskLabel || 'task'}"! +${xpAmount} XP`,
+          { durationMs: 4200 }
+        );
+      } else if (leveledUp) {
+        showToast(`${companionRuntime.prefs.name} reached Level ${newLevel}!`, 'success');
+      }
+    }
+
+    function updateHeaderCompanionButton() {
+      const btn = document.getElementById('companion-toggle-btn');
+      if (!btn) return;
+      const active = Boolean(companionRuntime.prefs.enabled);
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      const label = companionRuntime.prefs.type === 'dog' ? '3D Dog' : companionRuntime.prefs.type === 'cat' ? '3D Cat' : 'Office Pin';
+      btn.title = `${companionRuntime.prefs.name} (${label}) · Lv.${companionRuntime.prefs.level} · Click to toggle`;
+    }
+
+    function positionCompanionPopover() {
+      const pop = companionRuntime.popoverEl;
+      if (!pop || !companionRuntime.popoverOpen) return;
+      const size = getCompanionSize();
+      const popW = Math.min(320, window.innerWidth - 24);
+      const popH = pop.offsetHeight || 280;
+      const left = Math.max(12, Math.min(window.innerWidth - popW - 12, companionRuntime.posX + size / 2 - popW / 2));
+      const top = Math.max(76, Math.min(window.innerHeight - popH - 16, companionRuntime.posY - popH - 12));
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    }
+
+    function renderCompanionPopover() {
+      ensureCompanionDOM();
+      const pop = companionRuntime.popoverEl;
+      if (!pop) return;
+      const prefs = companionRuntime.prefs;
+      const xpInLevel = (prefs.xp || 0) % 100;
+      pop.innerHTML = `
+        <div class="flex items-center justify-between gap-2 mb-2.5">
+          <div class="min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-blue-600">Workspace Companion</p>
+            <h4 class="text-sm font-extrabold truncate">${esc(prefs.name)} · Level ${prefs.level}</h4>
+          </div>
+          <button type="button" id="companion-pop-close" class="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-400" aria-label="Close companion menu">×</button>
+        </div>
+        <div class="mb-3">
+          <div class="flex items-center justify-between text-[11px] font-semibold opacity-80 mb-1">
+            <span>XP ${prefs.xp} (${xpInLevel}/100 to next level)</span>
+            <span>${prefs.tasksCompleted} tasks</span>
+          </div>
+          <div class="fiber-companion-xp-track"><div class="fiber-companion-xp-fill" style="width:${xpInLevel}%"></div></div>
+        </div>
+        <form id="companion-pop-rename" class="flex gap-1.5 mb-3">
+          <input name="companionName" value="${esc(prefs.name)}" maxlength="24" placeholder="Rename companion…" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-xs font-semibold" />
+          <button type="submit" class="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold">Rename</button>
+        </form>
+        <p class="text-[10px] font-bold uppercase tracking-wider opacity-65 mb-1.5">Choose Assistant</p>
+        <div class="fiber-companion-type-grid mb-3">
+          <button type="button" data-comp-type="pin" class="fiber-companion-type-btn ${prefs.type === 'pin' ? 'is-active' : ''}"><span>📎</span><span>Clippy</span></button>
+          <button type="button" data-comp-type="dog" class="fiber-companion-type-btn ${prefs.type === 'dog' ? 'is-active' : ''}"><span>🐶</span><span>Puppy</span></button>
+          <button type="button" data-comp-type="cat" class="fiber-companion-type-btn ${prefs.type === 'cat' ? 'is-active' : ''}"><span>🐱</span><span>Kitty</span></button>
+        </div>
+        <label class="flex items-center justify-between gap-2 text-xs font-semibold mb-3 cursor-pointer">
+          <span>Follow mouse cursor</span>
+          <input type="checkbox" id="companion-pop-follow" ${prefs.followCursor ? 'checked' : ''} class="rounded" />
+        </label>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" id="companion-pop-todo" class="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold">My To-Do Note</button>
+          <button type="button" id="companion-pop-sleep" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold">${companionRuntime.isSleeping ? 'Wake Up' : 'Sleep'}</button>
+          <button type="button" id="companion-pop-jump" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold">Jump / Roam</button>
+          <button type="button" id="companion-pop-toggle" class="px-2.5 py-1.5 rounded-lg border border-rose-300 text-rose-600 text-xs font-bold">Turn Off</button>
+        </div>
+      `;
+      pop.querySelector('#companion-pop-close').onclick = () => {
+        companionRuntime.popoverOpen = false;
+        pop.classList.add('hidden');
+      };
+      pop.querySelector('#companion-pop-rename').onsubmit = event => {
+        event.preventDefault();
+        renameCompanion(new FormData(event.currentTarget).get('companionName'));
+      };
+      pop.querySelector('#companion-pop-follow')?.addEventListener('change', event => {
+        companionRuntime.prefs.followCursor = Boolean(event.currentTarget.checked);
+        void persistCompanionPrefs();
+        if (state.activeTab === 'profile') render();
+      });
+      pop.querySelectorAll('[data-comp-type]').forEach(btn => {
+        btn.onclick = () => {
+          companionRuntime.popoverOpen = false;
+          pop.classList.add('hidden');
+          setCompanionType(btn.dataset.compType);
+        };
+      });
+      pop.querySelector('#companion-pop-todo').onclick = () => {
+        companionRuntime.popoverOpen = false;
+        pop.classList.add('hidden');
+        showCompanionWin98TodoMessage();
+      };
+      pop.querySelector('#companion-pop-sleep').onclick = () => {
+        if (companionRuntime.isSleeping) wakeCompanion({ silent: false });
+        else putCompanionToSleep('manual');
+        renderCompanionPopover();
+      };
+      pop.querySelector('#companion-pop-jump').onclick = () => {
+        const target = pickCompanionRoamTarget();
+        placeCompanionStageAt(target.x, target.y, { pose: 'walk', jump: true });
+        companionRuntime.stage?.triggerJump();
+      };
+      pop.querySelector('#companion-pop-toggle').onclick = () => {
+        companionRuntime.popoverOpen = false;
+        pop.classList.add('hidden');
+        setCompanionEnabled(false);
+      };
+      positionCompanionPopover();
+    }
+
+    function toggleCompanionPopover() {
+      ensureCompanionDOM();
+      companionRuntime.popoverOpen = !companionRuntime.popoverOpen;
+      if (!companionRuntime.popoverOpen) {
+        companionRuntime.popoverEl?.classList.add('hidden');
+        return;
+      }
+      companionRuntime.popoverEl?.classList.remove('hidden');
+      renderCompanionPopover();
+    }
+
+    function renderPersonalizationCard() {
+      const prefs = companionRuntime.prefs;
+      const xpInLevel = (prefs.xp || 0) % 100;
+      const activeAccent = getAccentTheme();
+      const user = getCurrentUser();
+      const shiftCfg = SHIFT_BREAK_SCHEDULES[user?.shift] || SHIFT_BREAK_SCHEDULES.General;
+      return `
+        <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 class="font-bold text-slate-900 text-base">Personalization</h3>
+              <p class="text-xs text-slate-500 mt-1">Choose from 20 app-wide color themes, customize your workspace companion, and manage shift break reminders.</p>
+            </div>
+            <button type="button" id="profile-companion-toggle" class="px-3.5 py-2 rounded-lg text-xs font-bold ${prefs.enabled ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'bg-blue-600 hover:bg-blue-700 text-white'}">${prefs.enabled ? 'Turn Companion Off' : 'Turn Companion On'}</button>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">App Color Theme (20 Options)</label>
+              <span class="text-[11px] font-semibold text-slate-500">Applies across the whole app</span>
+            </div>
+            <div class="fiber-accent-grid">
+              ${ACCENT_THEMES.map(theme => `
+                <button type="button" data-accent-pick="${theme.id}" aria-pressed="${activeAccent === theme.id ? 'true' : 'false'}" class="fiber-accent-swatch ${activeAccent === theme.id ? 'is-active' : ''}">
+                  <span class="fiber-accent-dot" style="background:${theme.color};"></span>
+                  <span class="truncate">${esc(theme.label)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="border-t border-slate-200 pt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <label class="block text-xs font-semibold text-slate-600">Companion Assistant</label>
+                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${prefs.enabled ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}">${prefs.enabled ? `ON · LV.${prefs.level}` : 'OFF'}</span>
+              </div>
+              <div class="fiber-companion-type-grid">
+                <button type="button" data-profile-comp-type="pin" class="fiber-companion-type-btn ${prefs.type === 'pin' ? 'is-active' : ''}"><span>📎</span><span>Clippy (OG)</span></button>
+                <button type="button" data-profile-comp-type="dog" class="fiber-companion-type-btn ${prefs.type === 'dog' ? 'is-active' : ''}"><span>🐶</span><span>Puppy + House</span></button>
+                <button type="button" data-profile-comp-type="cat" class="fiber-companion-type-btn ${prefs.type === 'cat' ? 'is-active' : ''}"><span>🐱</span><span>Kitty + House</span></button>
+              </div>
+              <label class="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 mt-3 cursor-pointer">
+                <span>Follow my mouse cursor while roaming</span>
+                <input type="checkbox" id="profile-companion-follow" ${prefs.followCursor ? 'checked' : ''} class="rounded" />
+              </label>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1.5">Rename &amp; Level Up Progress</label>
+              <form id="profile-companion-rename" class="flex gap-2 mb-2">
+                <input name="companionName" value="${esc(prefs.name)}" maxlength="24" placeholder="Companion name" class="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-300 text-sm font-semibold" />
+                <button type="submit" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">Save Name</button>
+              </form>
+              <div class="flex items-center justify-between text-[11px] font-semibold text-slate-500 mb-1">
+                <span>Level ${prefs.level} · ${prefs.xp} XP</span>
+                <span>${prefs.tasksCompleted} job tasks completed</span>
+              </div>
+              <div class="fiber-companion-xp-track"><div class="fiber-companion-xp-fill" style="width:${xpInLevel}%"></div></div>
+              <p class="text-[11px] text-slate-500 mt-2">Break reminder for your <strong>${esc(user?.shift || 'General')} Shift</strong>: <strong>${esc(shiftCfg.label)}</strong> (randomized friendly reminders).</p>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function openForgotPasswordModal(prefillEmployeeId = '') {
+      const cleanPrefill = String(prefillEmployeeId || '').trim();
+      openModal(`
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
+          <div class="flex items-start justify-between gap-3 mb-4">
+            <div>
+              <p class="text-xs font-bold uppercase tracking-wider text-blue-600">Password Recovery</p>
+              <h3 class="text-xl font-bold text-slate-900 mt-1">Reset Password</h3>
+              <p class="text-xs text-slate-500 mt-1">Use your bound Microsoft Authenticator code to reset your password.</p>
+            </div>
+            <button type="button" id="close-forgot-modal" class="p-2 rounded-lg hover:bg-slate-100" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <div id="forgot-password-body"></div>
+        </div>
+      `);
+      document.getElementById('close-forgot-modal').onclick = closeModal;
+      const bodyEl = document.getElementById('forgot-password-body');
+
+      const renderStepCheck = (initialId = '', noticeHtml = '') => {
+        bodyEl.innerHTML = `
+          ${noticeHtml}
+          <form id="forgot-check-form" class="space-y-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Employee ID</label>
+              <input name="employeeId" value="${esc(initialId)}" required autocomplete="username" placeholder="Enter your Employee ID" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase" />
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" id="forgot-cancel-btn" class="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold">Cancel</button>
+              <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Continue</button>
+            </div>
+          </form>
+        `;
+        bodyEl.querySelector('#forgot-cancel-btn').onclick = closeModal;
+        bodyEl.querySelector('#forgot-check-form').onsubmit = async event => {
+          event.preventDefault();
+          const empId = String(new FormData(event.currentTarget).get('employeeId') || '').trim();
+          if (!empId) return;
+          const btn = event.currentTarget.querySelector('button[type="submit"]');
+          if (btn) btn.disabled = true;
+          try {
+            const res = await apiRequest('/api/auth/forgot-password/check', {
+              method: 'POST',
+              body: JSON.stringify({ employeeId: empId })
+            });
+            if (!res.authenticatorBound) {
+              renderStepUnbound(empId, res.message || 'Authenticator is not bound to this Employee ID. Please contact your FiberOps Administrator to reset your password.');
+              return;
+            }
+            renderStepReset(res.employeeId || empId);
+          } catch (error) {
+            showToast(error.message || 'Could not verify Employee ID.', 'error');
+            if (btn) btn.disabled = false;
+          }
+        };
+      };
+
+      const renderStepUnbound = (empId, message) => {
+        bodyEl.innerHTML = `
+          <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 space-y-2">
+            <p class="font-bold">Authenticator Not Bound</p>
+            <p class="text-xs leading-relaxed">${esc(message)}</p>
+          </div>
+          <div class="flex justify-between gap-2 pt-4">
+            <button type="button" id="forgot-try-another" class="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Try Another Employee ID</button>
+            <button type="button" id="forgot-close-unbound" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">Got It</button>
+          </div>
+        `;
+        bodyEl.querySelector('#forgot-try-another').onclick = () => renderStepCheck(empId);
+        bodyEl.querySelector('#forgot-close-unbound').onclick = closeModal;
+      };
+
+      const renderStepReset = empId => {
+        bodyEl.innerHTML = `
+          <div class="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 mb-3">
+            Resetting password for <span class="font-mono uppercase">${esc(empId)}</span> using Microsoft Authenticator
+          </div>
+          <form id="forgot-reset-form" class="space-y-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">6-Digit Authenticator Code</label>
+              <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code" placeholder="000000" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-base font-mono tracking-[0.25em] text-center" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">New Password</label>
+              <input name="newPassword" type="password" required autocomplete="new-password" placeholder="Enter new password" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" />
+              <p class="text-[11px] text-slate-500 mt-1">Cannot be empty or consist only of consecutive numbers.</p>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Confirm New Password</label>
+              <input name="confirmPassword" type="password" required autocomplete="new-password" placeholder="Re-enter new password" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" />
+            </div>
+            <div class="flex justify-between gap-2 pt-2">
+              <button type="button" id="forgot-back-btn" class="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Back</button>
+              <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Reset Password &amp; Sign In</button>
+            </div>
+          </form>
+        `;
+        bodyEl.querySelector('#forgot-back-btn').onclick = () => renderStepCheck(empId);
+        bodyEl.querySelector('input[name="code"]')?.focus();
+        bodyEl.querySelector('#forgot-reset-form').onsubmit = async event => {
+          event.preventDefault();
+          const fd = new FormData(event.currentTarget);
+          const code = String(fd.get('code') || '').replace(/\s+/g, '');
+          const newPassword = String(fd.get('newPassword') || '');
+          const confirmPassword = String(fd.get('confirmPassword') || '');
+          if (!/^\d{6}$/.test(code)) return showToast('Enter the 6-digit code from your Authenticator app.', 'error');
+          if (passwordValidationMessage(newPassword)) return showToast(passwordValidationMessage(newPassword), 'error');
+          if (newPassword !== confirmPassword) return showToast('New passwords do not match.', 'error');
+          const btn = event.currentTarget.querySelector('button[type="submit"]');
+          if (btn) btn.disabled = true;
+          try {
+            const data = await apiRequest('/api/auth/forgot-password/reset', {
+              method: 'POST',
+              body: JSON.stringify({ employeeId: empId, code, newPassword })
+            });
+            closeModal();
+            setAuthenticated(data);
+            render();
+            showToast(data.message || `Password reset. Signed in as ${data.user.name}.`, 'success');
+          } catch (error) {
+            showToast(error.message || 'Password reset failed.', 'error');
+            if (btn) btn.disabled = false;
+          }
+        };
+      };
+
+      renderStepCheck(cleanPrefill);
+    }
+
     function setMaintenanceMeta(source) {
       if (!source || typeof source !== 'object') return;
       if (typeof source.maintenanceMode === 'boolean') serverMaintenanceMode = source.maintenanceMode;
@@ -1075,6 +2611,20 @@
       startShiftReminderMonitor();
       ensureChatShellMounted();
       void fetchChatMessages({ silent: true });
+      applyAccentTheme(getAccentTheme(), false);
+      if (data.state && data.user && data.user.id) {
+        void writeBrowserStateCache(data.user.id, data.state);
+      }
+      syncCompanionPrefsFromState();
+      updateHeaderCompanionButton();
+      if (companionRuntime.prefs.enabled) {
+        const isFresh = !options.restoreView;
+        setTimeout(() => {
+          if (currentSessionUser && companionRuntime.prefs.enabled) {
+            spawnCompanionWithChoreography({ isFreshLogin: isFresh, silentGreeting: false });
+          }
+        }, isFresh ? 480 : 320);
+      }
     }
 
     async function saveState(broadcast = true) {
@@ -1133,8 +2683,13 @@
           });
         }
         if (session.authenticated) {
+          const cached = session.user?.id ? await readBrowserStateCache(session.user.id) : null;
+          if (cached && cached.hashes) cachedSectionHashes = cached.hashes;
           setAuthenticated(session, { restoreView: true });
           render();
+          if (cached && Number(cached.revision || 0) !== Number(session.state?.revision || 0)) {
+            void syncWorkspaceDelta();
+          }
           promptInstallOrRebindOnPhone();
           const pushNotificationId = new URLSearchParams(location.search).get('notificationId');
           if (pushNotificationId) { history.replaceState({}, '', location.pathname); setTimeout(openNotificationCenter, 450); }
@@ -1644,11 +3199,18 @@
           <form id="login-form" class="space-y-3">
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Employee ID</label><input name="employeeId" required autocomplete="username" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase" /></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Password</label><input name="password" type="password" required autocomplete="current-password" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>
+            <div class="flex justify-end">
+              <button type="button" id="login-modal-forgot-btn" class="text-xs font-semibold text-blue-600 hover:underline">Forgot password? Reset with Authenticator</button>
+            </div>
             <button type="submit" class="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold">Sign In</button>
           </form>
         </div>
       `);
       document.getElementById('close-modal-btn').onclick = closeModal;
+      document.getElementById('login-modal-forgot-btn')?.addEventListener('click', () => {
+        const emp = document.querySelector('#login-form input[name="employeeId"]')?.value || '';
+        openForgotPasswordModal(emp);
+      });
       document.getElementById('login-form').onsubmit = async e => {
         e.preventDefault();
         const fd = new FormData(e.target);
@@ -2021,6 +3583,7 @@
           if (newStatus === 'Completed') logActivity('Task Completed', job.projectNumber, task.name, oldStatus, 'Completed', task.filePath, 'Query resolved: ' + resolution);
           const saved = await saveState();
           if (!saved) return;
+          if (newStatus === 'Completed' && oldStatus !== 'Completed') awardCompanionTaskXp(25, task.name);
           closeModal(); refreshAfterTaskMutation(jobId, taskId); showToast(`Resolved query for "${task.name}"`);
         };
         return;
@@ -2093,6 +3656,7 @@
           logActivity('Task Completed', job.projectNumber, task.name, oldStatus, 'Completed', fp, '');
           const saved = await saveState();
           if (!saved) return;
+          if (oldStatus !== 'Completed') awardCompanionTaskXp(25, task.name);
           closeModal();
           refreshAfterTaskMutation(jobId, taskId);
           showToast(`Completed "${task.name}"`);
@@ -2256,6 +3820,7 @@
         saveState();
         render();
         showToast(`Punched In (${u.shift} Shift — ${shiftCfg.hours}h scheduled)`);
+        notifyCompanionAfterPunchIn(u);
       } else {
         const now = new Date();
         const inTime = new Date(open.punchIn);
@@ -2695,6 +4260,7 @@
       closeInlineHeaderSearch?.({ clear: true });
       document.getElementById('fiber-help-drawer')?.classList.add('hidden');
       document.getElementById('fiber-help-backdrop')?.classList.add('hidden');
+      unmountCompanionStage();
       return app;
     }
 
@@ -3205,6 +4771,7 @@
                 </form>
                 <div class="fiber-aurora-footer">
                   <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-open-signup>New user? Apply / Sign up</button>
+                  <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" id="login-forgot-password-btn">Forgot password?</button>
                   <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-orbis-swap="access">Need help? →</button>
                 </div>
               </div>
@@ -3283,6 +4850,10 @@
       syncLoginThemeLabel();
       document.getElementById('fiber-login-install-btn')?.addEventListener('click', openPwaInstallCenter);
       document.getElementById('login-qr-btn')?.addEventListener('click', openQrLoginModal);
+      document.getElementById('login-forgot-password-btn')?.addEventListener('click', () => {
+        const emp = document.getElementById('fiber-login-employee')?.value || '';
+        openForgotPasswordModal(emp);
+      });
       const passwordInput = document.getElementById('fiber-login-password');
       const passwordToggle = document.getElementById('fiber-login-password-toggle');
       if (passwordToggle && passwordInput) passwordToggle.onclick = () => {
@@ -4381,6 +5952,7 @@
       return workspacePrefQueue;
     }
     applyTheme(getTheme(), false);
+    applyAccentTheme(getAccentTheme(), false);
     applyTableDensity(getTableDensity());
 
     function openSelfPasswordModal() {
@@ -4390,11 +5962,15 @@
           <div><label class="block text-xs font-semibold text-slate-700 mb-1">Current password</label><input name="currentPassword" type="password" autocomplete="current-password" required class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm"></div>
           <div><label class="block text-xs font-semibold text-slate-700 mb-1">New password</label><input name="newPassword" type="password" autocomplete="new-password" required class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm"><p class="text-[11px] text-slate-500 mt-1">Cannot be empty or consist only of consecutive numbers.</p></div>
           <div><label class="block text-xs font-semibold text-slate-700 mb-1">Confirm new password</label><input name="confirmPassword" type="password" autocomplete="new-password" required class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm"></div>
-          <div class="flex justify-end gap-2 pt-2"><button type="button" id="cancel-self-password" class="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold">Cancel</button><button class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Update password</button></div>
+          <div class="flex items-center justify-between gap-2 pt-2"><button type="button" id="self-forgot-auth-btn" class="text-xs font-semibold text-blue-600 hover:underline">Forgot current password?</button><div class="flex gap-2"><button type="button" id="cancel-self-password" class="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold">Cancel</button><button class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Update password</button></div></div>
         </form></div>`);
       const close = () => closeModal();
       document.getElementById('close-self-password').onclick = close;
       document.getElementById('cancel-self-password').onclick = close;
+      document.getElementById('self-forgot-auth-btn')?.addEventListener('click', () => {
+        const u = getCurrentUser();
+        openForgotPasswordModal(u ? u.employeeId : '');
+      });
       document.getElementById('self-password-form').onsubmit = async event => {
         event.preventDefault();
         const fd = new FormData(event.currentTarget);
@@ -5084,6 +6660,7 @@
             </div>
 
             <div class="fiber-header-actions flex items-center gap-2 min-w-0">
+              <button type="button" id="companion-toggle-btn" title="Workspace Companion" class="fiber-header-icon-control ${companionRuntime.prefs.enabled ? 'is-active' : ''}" aria-label="Toggle Workspace Companion" aria-pressed="${companionRuntime.prefs.enabled ? 'true' : 'false'}"><i data-lucide="sparkles" class="w-4 h-4"></i></button>
               <button type="button" id="fiber-install-center-btn" title="Install FiberOps & bind this device" class="fiber-header-icon-control" aria-label="Install FiberOps and manage devices"><i data-lucide="smartphone" class="w-4 h-4"></i></button>
               <button type="button" id="help-drawer-btn" title="Help Guide & Community" class="fiber-header-icon-control relative" aria-label="Open Help Guide and Community"><i data-lucide="circle-help" class="w-4 h-4"></i><span id="help-open-badge" class="fiber-help-open-dot ${(helpState.posts || []).some(p => p && p.status === 'open') ? '' : 'hidden'}" aria-hidden="true"></span></button>
               <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="bell" class="w-4 h-4"></i>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
@@ -5848,7 +7425,10 @@ function openGuidelineForm(id = null) {
               logActivity('Query Resolved', job.projectNumber, task.name, oldStatus, targetStatus, task.filePath, reason);
             } else if (oldStatus === 'Completed' && targetStatus !== 'Completed') {
               logActivity('Task Reverted', job.projectNumber, task.name, oldStatus, targetStatus, task.filePath, reason);
-            } else logActivity(targetStatus === 'Completed' ? 'Task Completed' : 'Task Status Updated', job.projectNumber, task.name, oldStatus, targetStatus, task.filePath, 'Bulk status update');
+            } else {
+              logActivity(targetStatus === 'Completed' ? 'Task Completed' : 'Task Status Updated', job.projectNumber, task.name, oldStatus, targetStatus, task.filePath, 'Bulk status update');
+              if (targetStatus === 'Completed' && oldStatus !== 'Completed') awardCompanionTaskXp(25, task.name);
+            }
           } else if (action === 'priority') {
             const priority = String(form.get('priority') || 'Normal');
             if ((task.priority || 'Normal') === priority) continue;
@@ -8124,7 +9704,7 @@ function openGuidelineForm(id = null) {
       return `
         <section class="max-w-5xl mx-auto space-y-5">
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-            <div class="h-32 sm:h-40 bg-gradient-to-r from-blue-800 via-blue-600 to-cyan-500"></div>
+            <div class="fiber-profile-hero-banner h-32 sm:h-40 bg-gradient-to-r from-blue-800 via-blue-600 to-cyan-500"></div>
             <div class="px-5 sm:px-8 pb-7 -mt-12 relative">
               <div class="w-24 h-24 rounded-2xl bg-white border-4 border-white text-3xl font-black flex items-center justify-center shadow-xl overflow-hidden">${avatarMarkup(u, 'w-full h-full text-5xl')}</div>
               <div class="mt-4 flex flex-wrap items-start justify-between gap-3"><div><h2 class="text-2xl font-bold text-slate-900">${esc(u.name)}</h2><p class="text-sm text-slate-500 mt-1">${esc(u.employeeId)} · ${esc(u.role)}</p></div><span class="px-3 py-1.5 rounded-full text-xs font-bold ${openPunch ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${openPunch ? 'Currently punched in' : 'Not punched in'}</span></div>
@@ -8137,6 +9717,7 @@ function openGuidelineForm(id = null) {
               <div class="flex flex-wrap gap-2 mt-6"><button id="profile-avatar-action" class="px-4 py-2.5 rounded-xl border border-blue-200 text-blue-700 text-sm font-semibold"><i data-lucide="user-round" class="w-4 h-4 inline mr-1"></i>Choose Avatar</button><button id="profile-password-action" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"><i data-lucide="key-round" class="w-4 h-4 inline mr-1"></i>Change Password</button><button id="profile-todo-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold"><i data-lucide="list-checks" class="w-4 h-4 inline mr-1"></i>Open My To-Do</button></div>
             </div>
           </div>
+          ${renderPersonalizationCard()}
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><h3 class="font-bold text-slate-900">Account information</h3><dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm"><div><dt class="text-xs text-slate-500">Employee name</dt><dd class="font-semibold mt-1">${esc(u.name)}</dd></div><div><dt class="text-xs text-slate-500">Employee ID</dt><dd class="font-semibold font-mono mt-1">${esc(u.employeeId)}</dd></div><div><dt class="text-xs text-slate-500">Account role</dt><dd class="font-semibold mt-1">${esc(u.role)}</dd></div><div><dt class="text-xs text-slate-500">Assigned shift</dt><dd class="font-semibold mt-1">${esc(u.shift || 'Not set')}</dd></div></dl></div>
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -8655,12 +10236,31 @@ function openGuidelineForm(id = null) {
       bindShellOnce('global-search-btn', handleHeaderSearchTrigger);
       bindInlineHeaderSearchEvents();
       bindShellOnce('notification-center-btn', openNotificationCenter);
+      bindShellOnce('companion-toggle-btn', () => setCompanionEnabled(!companionRuntime.prefs.enabled));
       bindShellOnce('fiber-install-center-btn', openPwaInstallCenter);
       bindShellOnce('fiber-brand-quicklinks-btn', event => {
         if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
         toggleFiberQuickLinks();
       });
       document.getElementById('profile-push-manage')?.addEventListener('click', openPwaInstallCenter);
+      document.getElementById('profile-companion-toggle')?.addEventListener('click', () => setCompanionEnabled(!companionRuntime.prefs.enabled));
+      document.querySelectorAll('[data-accent-pick]').forEach(btn => {
+        btn.onclick = () => {
+          applyAccentTheme(btn.dataset.accentPick, true);
+          showToast(`Theme changed to ${btn.textContent.trim()}.`, 'success');
+        };
+      });
+      document.querySelectorAll('[data-profile-comp-type]').forEach(btn => {
+        btn.onclick = () => setCompanionType(btn.dataset.profileCompType);
+      });
+      document.getElementById('profile-companion-follow')?.addEventListener('change', event => {
+        companionRuntime.prefs.followCursor = Boolean(event.currentTarget.checked);
+        void persistCompanionPrefs();
+      });
+      document.getElementById('profile-companion-rename')?.addEventListener('submit', event => {
+        event.preventDefault();
+        renameCompanion(new FormData(event.currentTarget).get('companionName'));
+      });
       document.getElementById('profile-msauth-setup')?.addEventListener('click', () => openMsAuthSetupModal());
       document.getElementById('profile-msauth-disconnect')?.addEventListener('click', async () => {
         if (!confirm('Disconnect Microsoft Authenticator from your account?')) return;
@@ -8934,7 +10534,7 @@ function openGuidelineForm(id = null) {
       });
       const addPersonal = document.getElementById('add-personal-todo');
       if (addPersonal) addPersonal.onclick = () => openPersonalTaskModal();
-      document.querySelectorAll('[data-personal-status]').forEach(select => select.onchange = async () => { const item=(state.personalTasks||[]).find(x=>x.id===select.dataset.personalStatus); if(!item)return; item.status=select.value; await saveState(); render(); });
+      document.querySelectorAll('[data-personal-status]').forEach(select => select.onchange = async () => { const item=(state.personalTasks||[]).find(x=>x.id===select.dataset.personalStatus); if(!item)return; const prev=item.status; item.status=select.value; await saveState(); if(select.value==='Complete'&&prev!=='Complete') awardCompanionTaskXp(20, item.task); render(); });
       document.querySelectorAll('[data-edit-personal]').forEach(button => button.onclick = () => openPersonalTaskModal(button.dataset.editPersonal));
       document.querySelectorAll('[data-delete-personal]').forEach(button => button.onclick = async () => { if(!confirm('Delete this personal task?'))return; state.personalTasks=(state.personalTasks||[]).filter(x=>x.id!==button.dataset.deletePersonal); await saveState(); render(); });
       const todoSearch = document.getElementById('todo-search-input');
@@ -10142,6 +11742,10 @@ function openGuidelineForm(id = null) {
             <i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4 ${openPunch ? 'text-rose-500' : 'text-emerald-500'}"></i>
             <span>${openPunch ? 'Punch Out Shift' : 'Punch In Shift'}</span>
           </button>
+          <button type="button" role="menuitem" data-ql-action="companion" class="fiber-ql-action">
+            <i data-lucide="sparkles" class="w-4 h-4 text-blue-500"></i>
+            <span>${companionRuntime.prefs.enabled ? 'Turn Companion Off' : 'Turn Companion On'}</span>
+          </button>
           <button type="button" role="menuitem" data-ql-action="theme" class="fiber-ql-action">
             <i data-lucide="${isDark ? 'sun' : 'moon'}" class="w-4 h-4 text-amber-500"></i>
             <span>Switch to ${isDark ? 'Day' : 'Night'} Mode</span>
@@ -10188,6 +11792,7 @@ function openGuidelineForm(id = null) {
           else if (action === 'search') openGlobalSearch();
           else if (action === 'notifications') openNotificationCenter();
           else if (action === 'punch') togglePunch();
+          else if (action === 'companion') setCompanionEnabled(!companionRuntime.prefs.enabled);
           else if (action === 'theme') applyTheme(getTheme() === 'dark' ? 'light' : 'dark');
         };
       });

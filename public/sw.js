@@ -1,17 +1,120 @@
 'use strict';
 
-const CACHE_VERSION = 'fiberops-shell-v2.4.5.0';
+const CACHE_VERSION = 'fiberops-shell-v2.4.6.44';
+const ASSET_CACHE_NAME = 'fiberops-assets-v2.4.6.44';
+const PRECACHE_URLS = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/assets/fiberops-logo.png',
+  '/assets/pwa-192.png',
+  '/vendor/three/three.module.js',
+  '/vendor/three/three.core.js',
+  '/output-path.js?v=2.4.6.0',
+  '/calendar-utils.js?v=2.4.6.0',
+  '/processing-indicator.js?v=2.4.6.1',
+  '/companion-3d.js?v=2.4.6.44',
+  '/app.js?v=2.4.6.44'
+];
+
+function isCacheableStaticAsset(url) {
+  if (url.origin !== self.location.origin) return false;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/socket.io/')) return false;
+  return (
+    url.pathname.startsWith('/assets/') ||
+    url.pathname.startsWith('/vendor/') ||
+    /\.(?:js|mjs|css|png|jpg|jpeg|webp|svg|gif|ico|woff2?|json|webmanifest)$/i.test(url.pathname)
+  );
+}
+
+function isValidAssetResponse(url, res) {
+  if (!res || !res.ok || res.type !== 'basic') return false;
+  const ct = String(res.headers.get('content-type') || '').toLowerCase();
+  if (url.pathname.startsWith('/vendor/') || /\.(?:js|mjs)$/i.test(url.pathname)) {
+    return ct.includes('javascript') || ct.includes('ecmascript');
+  }
+  return true;
+}
 
 self.addEventListener('install', event => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil((async () => {
+    try {
+      const cache = await caches.open(ASSET_CACHE_NAME);
+      await Promise.allSettled(PRECACHE_URLS.map(async u => {
+        const res = await fetch(u, { credentials: 'same-origin' });
+        const parsed = new URL(u, self.location.origin);
+        if (isValidAssetResponse(parsed, res)) await cache.put(u, res);
+      }));
+    } catch (_) {}
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key.startsWith('fiberops-shell-') && key !== CACHE_VERSION).map(key => caches.delete(key)));
+    await Promise.all(
+      keys
+        .filter(key =>
+          (key.startsWith('fiberops-shell-') && key !== CACHE_VERSION) ||
+          (key.startsWith('fiberops-assets-') && key !== ASSET_CACHE_NAME)
+        )
+        .map(key => caches.delete(key))
+    );
     await self.clients.claim();
   })());
+});
+
+// Persistent static asset caching in browser CacheStorage (Stale-While-Revalidate).
+// API calls remain live network requests so delta sync stays authoritative.
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  let url;
+  try { url = new URL(req.url); } catch (_) { return; }
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/socket.io/') || url.pathname === '/healthz') return;
+
+  if (isCacheableStaticAsset(url)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(ASSET_CACHE_NAME);
+      const cached = await cache.match(req);
+      const validCached = cached && isValidAssetResponse(url, cached) ? cached : null;
+      if (cached && !validCached) {
+        cache.delete(req).catch(() => {});
+      }
+      const networkFetch = fetch(req).then(res => {
+        if (isValidAssetResponse(url, res)) {
+          cache.put(req, res.clone()).catch(() => {});
+        }
+        return res;
+      }).catch(() => null);
+      if (validCached) {
+        event.waitUntil(networkFetch);
+        return validCached;
+      }
+      const fresh = await networkFetch;
+      if (fresh) return fresh;
+      return new Response('', { status: 504, statusText: 'Offline' });
+    })());
+    return;
+  }
+
+  if (req.mode === 'navigate') {
+    event.respondWith((async () => {
+      try {
+        const fresh = await fetch(req);
+        if (fresh && fresh.ok) {
+          const cache = await caches.open(ASSET_CACHE_NAME);
+          cache.put('/', fresh.clone()).catch(() => {});
+        }
+        return fresh;
+      } catch (_) {
+        const cache = await caches.open(ASSET_CACHE_NAME);
+        return (await cache.match('/')) || (await cache.match('/index.html')) || new Response('Offline', { status: 503 });
+      }
+    })());
+  }
 });
 
 self.addEventListener('push', event => {

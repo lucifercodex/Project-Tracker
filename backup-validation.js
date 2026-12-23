@@ -56,6 +56,29 @@ function validateBackupData(db, currentAdminId) {
     const allowedJobColumns = new Set(['project','location','hub','infinium','clli','dueDate','priority','status','progress','team','actions']);
     for (const [userId, preferences] of Object.entries(db.userPreferences)) {
       if (!/^[A-Za-z0-9_-]{1,100}$/.test(userId) || !preferences || typeof preferences !== 'object' || Array.isArray(preferences)) return 'Backup contains invalid user view preferences.';
+      if (preferences.accentTheme !== undefined) {
+        const validThemes = new Set([
+          'ocean-blue','indigo-royal','violet-pulse','plum-berry','rose-crimson',
+          'coral-sunset','amber-gold','emerald-jade','teal-lagoon','cyan-sky',
+          'slate-steel','midnight-cobalt','mint-fresh','lime-spark','copper-bronze',
+          'graphite-mono','orchid-bloom','ruby-velvet','sapphire-ice','forest-pine'
+        ]);
+        if (typeof preferences.accentTheme !== 'string' || !validThemes.has(preferences.accentTheme)) {
+          return 'Backup contains invalid accent theme preference.';
+        }
+      }
+      if (preferences.companion !== undefined) {
+        const comp = preferences.companion;
+        if (!comp || typeof comp !== 'object' || Array.isArray(comp)
+          || typeof comp.enabled !== 'boolean'
+          || !['pin', 'dog', 'cat'].includes(comp.type)
+          || !text(comp.name || '', 32, true)
+          || (comp.followCursor !== undefined && typeof comp.followCursor !== 'boolean')
+          || !Number.isInteger(Number(comp.xp ?? 0)) || Number(comp.xp ?? 0) < 0
+          || !Number.isInteger(Number(comp.level ?? 1)) || Number(comp.level ?? 1) < 1) {
+          return 'Backup contains invalid companion preferences.';
+        }
+      }
       const columns = preferences.jobsListColumns;
       if (columns === undefined) continue;
       if (!columns || columns.version !== 1 || !Array.isArray(columns.order) || columns.order.length !== allowedJobColumns.size || new Set(columns.order).size !== allowedJobColumns.size || columns.order.some(id => !allowedJobColumns.has(id)) || !Array.isArray(columns.visible) || columns.visible.length < 2 || new Set(columns.visible).size !== columns.visible.length || columns.visible.some(id => !allowedJobColumns.has(id)) || !columns.visible.includes('project') || !columns.visible.includes('actions') || (columns.updatedAt && !validDate(columns.updatedAt))) return 'Backup contains invalid Jobs & Tasks column preferences.';

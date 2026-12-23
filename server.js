@@ -1713,6 +1713,94 @@ app.post('/api/auth/ms-auth/login', rateLimit(12, 15 * 60 * 1000), asyncRoute(as
   return res.json({ ok: true, user: publicUser(outcome.currentUser), state: publicState(latestDb, outcome.currentUser) });
 }));
 
+// Self-service password reset using bound Microsoft Authenticator (TOTP).
+app.post('/api/auth/forgot-password/check', rateLimit(15, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const employeeId = typeof body.employeeId === 'string' ? body.employeeId.trim() : '';
+  if (!employeeId) {
+    return res.status(400).json({ ok: false, error: 'Enter your Employee ID first.' });
+  }
+  await syncDBIfStale();
+  const dbSnapshot = readDB();
+  const target = (dbSnapshot.users || []).find(u => u && String(u.employeeId || '').trim().toLowerCase() === employeeId.toLowerCase());
+  if (!target || target.enabled === false || !target.totpSecretEnc) {
+    const message = target && target.enabled === false
+      ? (target.pendingApproval
+        ? 'Your account is pending administrator approval. Please contact your FiberOps Administrator.'
+        : 'Login access for this account is disabled. Please contact your FiberOps Administrator.')
+      : 'Authenticator is not bound to this Employee ID. Please contact your FiberOps Administrator to reset your password.';
+    return res.json({ ok: true, authenticatorBound: false, message });
+  }
+  return res.json({ ok: true, authenticatorBound: true, employeeId: target.employeeId });
+}));
+
+app.post('/api/auth/forgot-password/reset', rateLimit(8, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const employeeId = typeof body.employeeId === 'string' ? body.employeeId.trim() : '';
+  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
+  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+  if (!employeeId) {
+    return res.status(400).json({ ok: false, error: 'Enter your Employee ID.' });
+  }
+  if (!/^\d{6}$/.test(code)) {
+    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code from your Authenticator app.' });
+  }
+  const passwordError = passwordValidationError(newPassword);
+  if (passwordError) {
+    return res.status(400).json({ ok: false, error: `New ${passwordError[0].toLowerCase()}${passwordError.slice(1)}` });
+  }
+
+  const sessionToken = crypto.randomBytes(32).toString('base64url');
+  const sessionTokenHash = hashToken(sessionToken);
+  const { db, outcome } = await mutateDB(async latest => {
+    const user = (latest.users || []).find(u => u && String(u.employeeId || '').trim().toLowerCase() === employeeId.toLowerCase());
+    if (!user || !user.totpSecretEnc) {
+      return { skipWrite: true, status: 400, error: 'Authenticator is not bound to this Employee ID. Please contact your FiberOps Administrator to reset your password.' };
+    }
+    if (user.enabled === false) {
+      return {
+        skipWrite: true,
+        status: 403,
+        error: user.pendingApproval
+          ? 'Your account is pending administrator approval. Please contact your FiberOps Administrator.'
+          : 'Your login access has been revoked. Please contact your FiberOps Administrator.'
+      };
+    }
+    if (isMaintenanceMode(latest) && user.role !== 'Admin') {
+      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
+    }
+    const secret = decryptTotpSecret(user.totpSecretEnc);
+    if (!secret) {
+      return { skipWrite: true, status: 400, error: 'Authenticator secret is unavailable. Please contact your FiberOps Administrator.' };
+    }
+    const verified = verifyTotpCode(secret, code, user.totpLastStep ?? -1);
+    if (!verified.valid) {
+      return { skipWrite: true, status: 401, error: 'Invalid or already-used 6-digit Authenticator code. Wait for the next code and try again.' };
+    }
+    const hashes = await makePasswordHash(newPassword);
+    user.totpLastStep = verified.step;
+    Object.assign(user, hashes);
+    user.mustChangePassword = false;
+    latest.sessions = (latest.sessions || []).filter(s => s.userId !== user.id && Date.parse(s.expiresAt) > Date.now());
+    prunePushSubscriptions(latest, Date.now());
+    latest.sessions.push({
+      tokenHash: sessionTokenHash,
+      userId: user.id,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
+    });
+    const retainedPushSessions = new Set(latest.sessions.map(session => session.tokenHash));
+    latest.pushSubscriptions = (latest.pushSubscriptions || []).filter(subscription => retainedPushSessions.has(subscription.sessionTokenHash));
+    appendActivity(latest, user, 'Password Reset via Authenticator', 'Security', `${user.name} (${user.employeeId})`, 'Authenticator Verified', 'Password Updated', '', 'User reset password using bound Authenticator code.');
+    return { user };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  disconnectUserSockets(outcome.user.id, sessionTokenHash);
+  setSessionCookie(res, sessionToken);
+  emitStateSync(db);
+  return res.json({ ok: true, user: publicUser(outcome.user), state: publicState(db, outcome.user), message: 'Password reset via Authenticator. You are now signed in.' });
+}));
+
 // QR Scan-to-Login powered by Microsoft Authenticator (no ID or password required).
 app.post('/api/auth/qr/create', rateLimit(20, 15 * 60 * 1000), asyncRoute(async (req, res) => {
   pruneQrChallenges();
@@ -2151,6 +2239,40 @@ app.put('/api/me/preferences/workspace', requireAuth, asyncRoute(async (req, res
       return res.status(400).json({ ok: false, error: 'todoFilter must be active, completed, or all.' });
     }
     patch.todoFilter = body.todoFilter;
+  }
+  if ('accentTheme' in body) {
+    const allowedThemes = new Set([
+      'ocean-blue','indigo-royal','violet-pulse','plum-berry','rose-crimson',
+      'coral-sunset','amber-gold','emerald-jade','teal-lagoon','cyan-sky',
+      'slate-steel','midnight-cobalt','mint-fresh','lime-spark','copper-bronze',
+      'graphite-mono','orchid-bloom','ruby-velvet','sapphire-ice','forest-pine'
+    ]);
+    if (typeof body.accentTheme !== 'string' || !allowedThemes.has(body.accentTheme)) {
+      return res.status(400).json({ ok: false, error: 'Invalid accent theme selection.' });
+    }
+    patch.accentTheme = body.accentTheme;
+  }
+  if ('companion' in body) {
+    const rawComp = body.companion;
+    if (!rawComp || typeof rawComp !== 'object' || Array.isArray(rawComp)) {
+      return res.status(400).json({ ok: false, error: 'companion preference must be an object.' });
+    }
+    const cleanType = ['pin', 'dog', 'cat'].includes(rawComp.type) ? rawComp.type : 'pin';
+    const cleanName = typeof rawComp.name === 'string' && rawComp.name.trim()
+      ? rawComp.name.trim().replace(/[\r\n<>]/g, '').slice(0, 24)
+      : (cleanType === 'dog' ? 'Puppy' : cleanType === 'cat' ? 'Kitty' : 'Clippy');
+    const cleanXp = Number.isFinite(Number(rawComp.xp)) ? Math.max(0, Math.min(1000000, Math.trunc(Number(rawComp.xp)))) : 0;
+    const cleanLevel = Number.isFinite(Number(rawComp.level)) ? Math.max(1, Math.min(999, Math.trunc(Number(rawComp.level)))) : 1;
+    const cleanTasks = Number.isFinite(Number(rawComp.tasksCompleted)) ? Math.max(0, Math.min(1000000, Math.trunc(Number(rawComp.tasksCompleted)))) : 0;
+    patch.companion = {
+      enabled: rawComp.enabled !== false,
+      type: cleanType,
+      name: cleanName,
+      followCursor: Boolean(rawComp.followCursor),
+      xp: cleanXp,
+      level: cleanLevel,
+      tasksCompleted: cleanTasks
+    };
   }
   if (!Object.keys(patch).length) {
     return res.status(400).json({ ok: false, error: 'No valid workspace preferences provided.' });
@@ -3777,6 +3899,71 @@ app.delete('/api/help/posts/:id/replies/:replyId', requireAuth, asyncRoute(async
   res.json({ ok: true, post: outcome.post });
 }));
 
+function computeStateSectionHash(value) {
+  try {
+    return crypto.createHash('sha1').update(JSON.stringify(value)).digest('hex').slice(0, 12);
+  } catch (_) {
+    return String(Date.now());
+  }
+}
+
+app.get('/api/state/sync', requireAuth, asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  const actor = activeSessionUser(db, req.auth.session.tokenHash);
+  if (!actor) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
+  const sinceRevision = Number(req.query.sinceRevision);
+  if (Number.isFinite(sinceRevision) && sinceRevision === Number(db.revision)) {
+    return res.json({ ok: true, unchanged: true, revision: db.revision });
+  }
+  const full = publicState(db, actor);
+  let clientHashes = {};
+  if (typeof req.query.hashes === 'string' && req.query.hashes.trim()) {
+    try {
+      const parsed = JSON.parse(req.query.hashes);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) clientHashes = parsed;
+    } catch (_) {}
+  }
+  const sectionKeys = [
+    'users',
+    'viewPreferences',
+    'jobs',
+    'activityLogs',
+    'attendanceLogs',
+    'forecastPlans',
+    'personalTasks',
+    'guidelines',
+    'notifications'
+  ];
+  if (actor.role === 'Admin') sectionKeys.push('adminAuditLogs');
+  const sectionHashes = {};
+  const changedSections = {};
+  const changedKeys = [];
+  for (const key of sectionKeys) {
+    const val = full[key] !== undefined ? full[key] : [];
+    const h = computeStateSectionHash(val);
+    sectionHashes[key] = h;
+    if (clientHashes[key] !== h) {
+      changedSections[key] = val;
+      changedKeys.push(key);
+    }
+  }
+  res.json({
+    ok: true,
+    unchanged: false,
+    revision: full.revision,
+    sectionHashes,
+    changedKeys,
+    sections: changedSections,
+    meta: {
+      maintenanceMode: full.maintenanceMode,
+      maintenanceUpdatedAt: full.maintenanceUpdatedAt,
+      maintenanceUpdatedBy: full.maintenanceUpdatedBy,
+      appTimeZone: full.appTimeZone
+    }
+  });
+}));
+
 app.get('/api/state', requireAuth, asyncRoute(async (req, res) => {
   await syncDBIfStale();
   const db = readDB();
@@ -3959,6 +4146,13 @@ io.on('connection', socket => {
       socket.disconnect(true);
     }
   })();
+});
+
+app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules/three/build'), {
+  etag: true,
+  maxAge: '7d'
+}), (_req, res) => {
+  res.status(404).type('text/plain').send('Three.js asset not found');
 });
 
 app.use(express.static(path.join(__dirname, 'public'), {
