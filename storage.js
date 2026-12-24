@@ -3,6 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 const { postgresPoolOptions, elapsedMilliseconds } = require('./connectivity');
+const { emptyTeamEngagement, normalizeTeamEngagement } = require('./engagement');
+const { ensureProjectsState } = require('./projects');
 
 const MAX_BACKUPS = 10;
 const POSTGRES_LOCK_KEY = '731948205114';
@@ -14,6 +16,7 @@ function emptyDB() {
     revision: 0,
     users: [],
     userPreferences: {},
+    projects: [],
     jobs: [],
     activityLogs: [],
     adminAuditLogs: [],
@@ -29,6 +32,7 @@ function emptyDB() {
     helpPosts: [],
     chatMessages: [],
     chatReads: {},
+    teamEngagement: emptyTeamEngagement(),
     sessions: [],
     settings: { maintenanceMode: false },
     createdAt: now,
@@ -38,10 +42,12 @@ function emptyDB() {
 
 function normalizeDB(value) {
   const db = { ...emptyDB(), ...(value && typeof value === 'object' ? value : {}) };
-  for (const key of ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'leaveRecords', 'assignmentNotifications', 'notifications', 'pushSubscriptions', 'shiftReminderSnoozes', 'forecastPlans', 'personalTasks', 'guidelines', 'helpPosts', 'chatMessages', 'sessions']) {
+  for (const key of ['users', 'projects', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'leaveRecords', 'assignmentNotifications', 'notifications', 'pushSubscriptions', 'shiftReminderSnoozes', 'forecastPlans', 'personalTasks', 'guidelines', 'helpPosts', 'chatMessages', 'sessions']) {
     if (!Array.isArray(db[key])) db[key] = [];
   }
   if (!db.chatReads || typeof db.chatReads !== 'object' || Array.isArray(db.chatReads)) db.chatReads = {};
+  db.teamEngagement = normalizeTeamEngagement(db.teamEngagement);
+  ensureProjectsState(db);
   if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) db.userPreferences = {};
   if (!db.settings || typeof db.settings !== 'object' || Array.isArray(db.settings)) db.settings = { maintenanceMode: false };
   db.settings.maintenanceMode = Boolean(db.settings.maintenanceMode);

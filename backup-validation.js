@@ -7,6 +7,8 @@ const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Pr
 const JOB_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
 const { validateForecastPlans } = require('./forecast-planning');
+const { validateEngagementBackup } = require('./engagement');
+const { DEFAULT_PROJECT_ID, validateProjectsBackup } = require('./projects');
 const text = (v, max = 4000, required = false) => typeof v === 'string' && v.length <= max && (!required || Boolean(v.trim()));
 const uniqueBy = (items, key) => new Set(items.map(item => item && item[key])).size === items.length;
 const validId = v => text(v, 100, true) && /^[A-Za-z0-9_-]+$/.test(v);
@@ -126,10 +128,13 @@ function validateBackupData(db, currentAdminId) {
   if (!db.users.some(user => user.role === 'Admin' && user.enabled !== false)) return 'Backup must contain at least one enabled Admin account.';
   if (!db.users.some(user => user.id === currentAdminId && user.role === 'Admin' && user.enabled !== false)) return 'Backup must contain the currently signed-in Admin account.';
 
+  const projectsError = validateProjectsBackup(db.projects);
+  if (projectsError) return projectsError;
   const projectNumbers = new Set();
   for (const job of db.jobs) {
     if (!job || !validId(job.id) || !text(job.projectNumber, 100, true) || !JOB_STATUSES.has(job.status) || !JOB_PRIORITIES.has(job.priority === undefined ? 'Normal' : job.priority) || !Array.isArray(job.tasks) || job.tasks.length > 200) return 'Backup contains an invalid job record.';
-    const project = job.projectNumber.trim().toLowerCase();
+    const scopeId = job.projectId && validId(job.projectId) ? job.projectId : DEFAULT_PROJECT_ID;
+    const project = `${scopeId}::${job.projectNumber.trim().toLowerCase()}`;
     if (projectNumbers.has(project)) return `Backup contains duplicate project number ${job.projectNumber}.`;
     projectNumbers.add(project);
     if (job.archivedAt != null && !validDate(job.archivedAt)) return `Backup contains an invalid archive date for ${job.projectNumber}.`;
@@ -224,6 +229,8 @@ function validateBackupData(db, currentAdminId) {
       }
     }
   }
+  const engagementError = validateEngagementBackup(db.teamEngagement);
+  if (engagementError) return engagementError;
   return null;
 }
 

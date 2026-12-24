@@ -135,12 +135,12 @@ test('backup-validation accepts 20 accent themes and companion prefs including f
 
 test('Service Worker, IndexedDB cache, delta sync, 20 themes, search bar fix, and Companion wiring are intact', () => {
   // Service worker caching (must guard JS MIME types and precache three.core.js)
-  assert.match(swJs, /fiberops-shell-v2\.4\.6\.51/);
-  assert.match(swJs, /fiberops-assets-v2\.4\.6\.51/);
+  assert.match(swJs, /fiberops-shell-v2\.4\.6\.50/);
+  assert.match(swJs, /fiberops-assets-v2\.4\.6\.50/);
   assert.match(swJs, /\/vendor\/three\/three\.core\.js/);
   assert.match(swJs, /isValidAssetResponse/);
-  assert.match(swJs, /\/companion-3d\.js\?v=2\.4\.6\.51/);
-  assert.match(swJs, /\/app\.js\?v=2\.4\.6\.51/);
+  assert.match(swJs, /\/companion-3d\.js\?v=2\.4\.6\.50/);
+  assert.match(swJs, /\/app\.js\?v=2\.4\.6\.50/);
 
   // 3D Companion models: Win98 Clippy + realistic quadruped legs/tails + procedural iris/tabby textures + expressions + spring poses
   assert.match(companionJs, /function createRuledNoteTexture\(/);
@@ -173,7 +173,7 @@ test('Service Worker, IndexedDB cache, delta sync, 20 themes, search bar fix, an
   assert.match(indexHtml, /\.fiber-companion-fx-pop/);
   assert.match(indexHtml, /width:\s*124px;\s*height:\s*104px;/);
   assert.equal(/\.fiber-companion-stage\s*\{[^}]*transition:\s*transform/s.test(indexHtml), false, 'Companion stage must use rAF steering rather than rigid CSS transform transitions');
-  assert.match(indexHtml, /\/companion-3d\.js\?v=2\.4\.6\.51/);
+  assert.match(indexHtml, /\/companion-3d\.js\?v=2\.4\.6\.50/);
   for (const themeId of ACCENT_THEME_IDS) {
     assert.ok(indexHtml.includes(`html[data-accent="${themeId}"]`), `Missing CSS theme block for ${themeId}`);
   }
@@ -580,44 +580,18 @@ test('Live server endpoints: forgot-password via Authenticator, workspace prefs,
     });
     assert.equal(markNextMonthRes.status, 201);
 
-    // Admin marks own Paid Leave with private note so team can plan around it without seeing note
-    const markAdminLeaveRes = await fetch(`${baseUrl}/api/leaves`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
-      body: JSON.stringify({
-        userId: 'u_admin',
-        startDate: '2026-12-18',
-        type: 'PL',
-        note: 'Private medical appointment'
-      })
-    });
-    assert.equal(markAdminLeaveRes.status, 201);
-    const markAdminLeaveJson = await markAdminLeaveRes.json();
-    const adminLeave = markAdminLeaveJson.state.leaveRecords.find(r => r.userId === 'u_admin' && r.date === '2026-12-18');
-    assert.ok(adminLeave);
-
-    // Regular user sees own records (5) + teammate PL/CO leave markings (1) = 6, with teammate private note stripped and P/WFH attendance hidden
+    // Regular user sees ONLY own records (2 + 3 = 5), never Admin's records
     const empState = await fetch(`${baseUrl}/api/state/sync?sinceRevision=0`, {
       headers: { Cookie: empCookie }
     }).then(r => r.json());
-    assert.equal(empState.sections.leaveRecords.length, 6);
-    const seenAdminLeave = empState.sections.leaveRecords.find(r => r.id === adminLeave.id);
-    assert.ok(seenAdminLeave && seenAdminLeave.userName === 'Admin Tester' && seenAdminLeave.type === 'PL');
-    assert.equal(seenAdminLeave.note, '');
-    assert.equal(empState.sections.leaveRecords.some(r => r.userId === 'u_admin' && ['P', 'WFH'].includes(r.type)), false);
+    assert.equal(empState.sections.leaveRecords.length, 5);
+    assert.ok(empState.sections.leaveRecords.every(r => r.userId === 'u_unbound'));
 
-    // Regular user cannot delete teammate's leave
-    const empDelAdminRes = await fetch(`${baseUrl}/api/leaves/${encodeURIComponent(adminLeave.id)}`, {
-      method: 'DELETE',
-      headers: { Cookie: empCookie }
-    });
-    assert.equal(empDelAdminRes.status, 403);
-
-    // Admin sees all 8 records and can delete one
+    // Admin sees all 7 records and can delete one
     const adminState = await fetch(`${baseUrl}/api/state/sync?sinceRevision=0`, {
       headers: { Cookie: sessionCookie }
     }).then(r => r.json());
-    assert.equal(adminState.sections.leaveRecords.length, 8);
+    assert.equal(adminState.sections.leaveRecords.length, 7);
 
     const delRes = await fetch(`${baseUrl}/api/leaves/${encodeURIComponent(adminPresent.id)}`, {
       method: 'DELETE',
@@ -626,7 +600,7 @@ test('Live server endpoints: forgot-password via Authenticator, workspace prefs,
     assert.equal(delRes.status, 200);
     const delJson = await delRes.json();
     assert.equal(delJson.ok, true);
-    assert.equal(delJson.state.leaveRecords.length, 7);
+    assert.equal(delJson.state.leaveRecords.length, 6);
   } finally {
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));

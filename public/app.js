@@ -415,9 +415,12 @@
     function buildTasksForJob(jobId, presets = {}) {
       const list = [];
       let idx = 1;
-      TASK_TEMPLATE.forEach(cat => {
-        cat.subgroups.forEach(sg => {
-          sg.tasks.forEach(tName => {
+      const templateCats = (window.FiberOpsProjects && typeof window.FiberOpsProjects.getProjectTaskCategories === 'function')
+        ? window.FiberOpsProjects.getProjectTaskCategories()
+        : TASK_TEMPLATE;
+      (Array.isArray(templateCats) ? templateCats : TASK_TEMPLATE).forEach(cat => {
+        (Array.isArray(cat.subgroups) ? cat.subgroups : []).forEach(sg => {
+          (Array.isArray(sg.tasks) ? sg.tasks : []).forEach(tName => {
             const p = presets[tName] || {};
             list.push({
               id: `${jobId}-t-${idx++}`,
@@ -2380,7 +2383,7 @@
         marketFilterCity: viewSource.marketFilterCity || 'All',
         marketTrendGranularity: viewSource.marketTrendGranularity === 'weekly' ? 'weekly' : 'monthly',
         guidelineGroupBy: ['none','city','county','state'].includes(viewSource.guidelineGroupBy) ? viewSource.guidelineGroupBy : 'none',
-        adminSubTab: ['users','backups','audit'].includes(viewSource.adminSubTab) ? viewSource.adminSubTab : 'users',
+        adminSubTab: ['users','projects','backups','audit'].includes(viewSource.adminSubTab) ? viewSource.adminSubTab : 'users',
         adminUserSearch: typeof viewSource.adminUserSearch === 'string' ? viewSource.adminUserSearch : '',
         adminRoleFilter: viewSource.adminRoleFilter || 'All',
         adminLocationFilter: viewSource.adminLocationFilter || 'All',
@@ -2430,7 +2433,7 @@
         marketFilterCity: state.marketFilterCity || 'All',
         marketTrendGranularity: state.marketTrendGranularity === 'weekly' ? 'weekly' : 'monthly',
         guidelineGroupBy: ['none','city','county','state'].includes(state.guidelineGroupBy) ? state.guidelineGroupBy : 'none',
-        adminSubTab: ['users','backups','audit'].includes(state.adminSubTab) ? state.adminSubTab : 'users',
+        adminSubTab: ['users','projects','backups','audit'].includes(state.adminSubTab) ? state.adminSubTab : 'users',
         sidebarCollapsed: Boolean(state.sidebarCollapsed),
         tableDensity: state.tableDensity === 'compact' ? 'compact' : 'comfortable',
         // While a refresh is restoring a saved position, keep the original value
@@ -2474,7 +2477,10 @@
       state.calendarMonthKey = validMonthKey(saved.calendarMonthKey) ? saved.calendarMonthKey : currentMonthKey();
       state.searchQuery = typeof saved.searchQuery === 'string' ? saved.searchQuery.slice(0, 250) : '';
       state.statusFilter = TASK_STATUSES.includes(saved.statusFilter) || saved.statusFilter === 'All' ? saved.statusFilter : 'All';
-      state.categoryFilter = TASK_TEMPLATE.some(item => item.category === saved.categoryFilter) || saved.categoryFilter === 'All' ? saved.categoryFilter : 'All';
+      const activeCats = (window.FiberOpsProjects && typeof window.FiberOpsProjects.getProjectTaskCategories === 'function')
+        ? window.FiberOpsProjects.getProjectTaskCategories()
+        : TASK_TEMPLATE;
+      state.categoryFilter = (activeCats || []).some(item => item.category === saved.categoryFilter) || saved.categoryFilter === 'All' ? saved.categoryFilter : 'All';
       if (!['active', 'completed', 'all'].includes(prefs.todoFilter)) {
         state.todoFilter = ['active', 'completed', 'all'].includes(saved.todoFilter) ? saved.todoFilter : 'active';
       }
@@ -2483,7 +2489,7 @@
       state.marketFilterCity = typeof saved.marketFilterCity === 'string' ? saved.marketFilterCity : 'All';
       state.marketTrendGranularity = saved.marketTrendGranularity === 'weekly' ? 'weekly' : 'monthly';
       state.guidelineGroupBy = ['none','city','county','state'].includes(saved.guidelineGroupBy) ? saved.guidelineGroupBy : 'none';
-      state.adminSubTab = currentSessionUser.role === 'Admin' && ['users','backups','audit'].includes(saved.adminSubTab) ? saved.adminSubTab : 'users';
+      state.adminSubTab = currentSessionUser.role === 'Admin' && ['users','projects','backups','audit'].includes(saved.adminSubTab) ? saved.adminSubTab : 'users';
       pendingViewScrollRestore = Number.isFinite(Number(saved.scrollY)) ? Math.max(0, Number(saved.scrollY)) : 0;
       return true;
     }
@@ -2647,6 +2653,11 @@
       socket.on('help:post:created', payload => handleHelpPostCreated(payload));
       socket.on('help:post:updated', payload => handleHelpPostUpdated(payload));
       socket.on('help:post:deleted', payload => handleHelpPostDeleted(payload));
+      socket.on('engagement:updated', () => {
+        if (window.FiberOpsEngagement && typeof window.FiberOpsEngagement.handleSocketUpdate === 'function') {
+          window.FiberOpsEngagement.handleSocketUpdate();
+        }
+      });
       socket.on('notifications:sync', payload => {
         if (!payload || !Array.isArray(payload.notifications)) return;
         if (Number(payload.revision || 0) > Number(state.revision || 0)) state.revision = Number(payload.revision);
@@ -2734,7 +2745,7 @@
     function tabCacheKey(tabId, canCreateJob, canManageUsers, canManageShifts) {
       const rev = Number(state.revision || 0);
       const u = getCurrentUser();
-      const base = `${rev}:${u ? u.id : ''}:${u ? u.avatar || '' : ''}`;
+      const base = `${rev}:${state.activeProjectId || ''}:${u ? u.id : ''}:${u ? u.avatar || '' : ''}`;
       if (tabId === 'jobs') {
         const collapsedSig = Object.keys(state.collapsedTaskCategories || {}).filter(k => state.collapsedTaskCategories[k]).sort().join(',');
         return `${base}:${canCreateJob}:${state.jobViewMode}:${state.jobListDisplayMode}:${state.selectedJobId || ''}:${state.jobSearchQuery}:${state.jobStatusFilter}:${state.jobAssigneeFilter}:${state.jobPriorityFilter}:${state.jobDueFilter}:${state.jobTaskCategoryFilter}:${state.showArchivedJobs}:${state.showArchivedTasks}:${state.searchQuery}:${state.statusFilter}:${state.categoryFilter}:${state.taskAssigneeFilter}:${state.taskPriorityFilter}:${state.taskDueFilter}:${collapsedSig}:${JSON.stringify(state.jobListColumnPreferences || null)}:${getTableDensity()}`;
@@ -2748,6 +2759,7 @@
 
     function setAuthenticated(data, options = {}) {
       if (socket) { socket.disconnect(); socket = null; }
+      destroyCharts();
       clearTabPanelCache();
       currentSessionUser = data.user;
       assignmentNotificationQueue = [];
@@ -3347,6 +3359,7 @@
             <button id="close-modal-btn" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
           </div>
           <form id="login-form" class="space-y-3">
+            <div><label class="block text-xs font-semibold text-slate-600 mb-1" for="modal-login-project">Project</label><select id="modal-login-project" name="projectId" required class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"><option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option></select></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Employee ID</label><input name="employeeId" required autocomplete="username" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase" /></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Password</label><input name="password" type="password" required autocomplete="current-password" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>
             <div class="flex justify-end">
@@ -3357,6 +3370,7 @@
         </div>
       `);
       document.getElementById('close-modal-btn').onclick = closeModal;
+      if (window.FiberOpsProjects) void window.FiberOpsProjects.populateLoginProjectSelect('modal-login-project');
       document.getElementById('login-modal-forgot-btn')?.addEventListener('click', () => {
         const emp = document.querySelector('#login-form input[name="employeeId"]')?.value || '';
         openForgotPasswordModal(emp);
@@ -3365,7 +3379,7 @@
         e.preventDefault();
         const fd = new FormData(e.target);
         try {
-          const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ employeeId: String(fd.get('employeeId')).trim(), password: fd.get('password') }) });
+          const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ employeeId: String(fd.get('employeeId')).trim(), password: fd.get('password'), projectId: String(fd.get('projectId') || '') }) });
           setAuthenticated(data);
           closeModal();
           render();
@@ -3380,71 +3394,54 @@
         showToast('Only Admin or Moderator can create jobs', 'error');
         return;
       }
+      const activeProject = window.FiberOpsProjects?.getActiveProject?.() || null;
+      const projectCats = window.FiberOpsProjects?.getProjectTaskCategories?.() || TASK_TEMPLATE;
+      const taskCount = window.FiberOpsProjects?.countTasks?.(projectCats) ?? 48;
+      const catCount = Array.isArray(projectCats) ? projectCats.length : 0;
+      const jobFields = (window.FiberOpsProjects?.getProjectJobFields?.() || []).filter(f => f && f.visible !== false);
+      const customFieldDefs = jobFields.filter(f => !f.builtIn);
+      const fullWidthKeys = new Set(['inputDataPath', 'outputFilePath']);
+      const renderFieldInput = f => {
+        const reqAttr = f.required ? 'required' : '';
+        const star = f.required ? ' *' : '';
+        const ph = f.placeholder ? `placeholder="${esc(f.placeholder)}"` : '';
+        const inputName = f.builtIn ? esc(f.key) : `cf::${esc(f.key)}`;
+        const spanClass = fullWidthKeys.has(f.key) ? 'sm:col-span-2' : '';
+        if (f.type === 'status') {
+          return `<div class="${spanClass}"><label class="block text-xs font-semibold text-slate-600 mb-1">${esc(f.label)}${star}</label><select name="${inputName}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">${JOB_STATUSES.filter(s => !['Completed', 'Delivered'].includes(s)).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select></div>`;
+        }
+        if (f.type === 'priority') {
+          return `<div class="${spanClass}"><label class="block text-xs font-semibold text-slate-600 mb-1">${esc(f.label)}${star}</label><select name="${inputName}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">${JOB_PRIORITIES.map(value => `<option value="${esc(value)}" ${value === 'Normal' ? 'selected' : ''}>${esc(value)}</option>`).join('')}</select></div>`;
+        }
+        if (f.type === 'select') {
+          const opts = Array.isArray(f.options) ? f.options : [];
+          return `<div class="${spanClass}"><label class="block text-xs font-semibold text-slate-600 mb-1">${esc(f.label)}${star}</label><select name="${inputName}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"><option value="">Select…</option>${opts.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></div>`;
+        }
+        if (f.type === 'date') {
+          const defaultVal = f.key === 'receivedDate' ? isoDaysOffset(0) : f.key === 'dueDate' ? isoDaysOffset(5) : '';
+          return `<div class="${spanClass}"><label class="block text-xs font-semibold text-slate-600 mb-1">${esc(f.label)}${star}</label><input name="${inputName}" type="date" ${reqAttr} value="${esc(defaultVal)}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>`;
+        }
+        if (f.type === 'number') {
+          return `<div class="${spanClass}"><label class="block text-xs font-semibold text-slate-600 mb-1">${esc(f.label)}${star}</label><input name="${inputName}" type="number" step="any" ${reqAttr} ${ph} class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>`;
+        }
+        const monoClass = fullWidthKeys.has(f.key) ? 'font-mono' : '';
+        return `<div class="${spanClass}"><label class="block text-xs font-semibold text-slate-600 mb-1">${esc(f.label)}${star}</label><input name="${inputName}" type="text" ${reqAttr} ${ph} class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm ${monoClass}" /></div>`;
+      };
+      const createBtnLabel = `Create Job (${taskCount} Task${taskCount === 1 ? '' : 's'})`;
       openModal(`
         <div class="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
           <div class="flex items-center justify-between mb-4">
             <div>
               <h3 class="text-lg font-bold text-slate-900">Create New Job</h3>
-              <p class="text-xs text-slate-500">All 48 tasks across 6 categories will be automatically added.</p>
+              <p class="text-xs text-slate-500">${activeProject ? `${esc(activeProject.name)} · ` : ''}${taskCount} task${taskCount === 1 ? '' : 's'} across ${catCount} categor${catCount === 1 ? 'y' : 'ies'} will be automatically added.</p>
             </div>
             <button id="close-modal-btn" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
           </div>
           <form id="create-job-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">State *</label>
-              <input name="state" required placeholder="e.g. Texas" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">City Name *</label>
-              <input name="cityName" required placeholder="e.g. Austin" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Project Number *</label>
-              <input name="projectNumber" required placeholder="e.g. PRJ-2026-6001" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">HUB ID *</label>
-              <input name="hubId" required placeholder="e.g. HUB-AUS-11" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Infinium ID *</label>
-              <input name="infiniumId" required placeholder="e.g. INF-55210" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">CLLI Code *</label>
-              <input name="clliCode" required placeholder="e.g. AUSTTX02DS0" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Received Date *</label>
-              <input name="receivedDate" type="date" required value="${isoDaysOffset(0)}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Due Date *</label>
-              <input name="dueDate" type="date" required value="${isoDaysOffset(5)}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
-            <div class="sm:col-span-2">
-              <label class="block text-xs font-semibold text-slate-600 mb-1">INPUT Data Path *</label>
-              <input name="inputDataPath" required placeholder="\\\\NAS01\\Input\\State-City\\PRJ_Raw" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono" />
-            </div>
-            <div class="sm:col-span-2">
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Job Output File Path (Optional)</label>
-              <input name="outputFilePath" placeholder="\\\\NAS01\\Projects\\State-City\\PRJ_Output" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Initial Job Status</label>
-              <select name="status" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                ${JOB_STATUSES.filter(s => !['Completed', 'Delivered'].includes(s)).map(s => `<option value="${s}">${s}</option>`).join('')}
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Job Priority</label>
-              <select name="priority" required class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                ${JOB_PRIORITIES.map(value => `<option value="${value}" ${value === 'Normal' ? 'selected' : ''}>${value}</option>`).join('')}
-              </select>
-            </div>
+            ${jobFields.map(renderFieldInput).join('')}
             <div class="sm:col-span-2 flex justify-end gap-2 pt-2">
               <button type="button" id="cancel-job-btn" class="px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50">Cancel</button>
-              <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold">Create Job (48 Tasks)</button>
+              <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold">${esc(createBtnLabel)}</button>
             </div>
           </form>
         </div>
@@ -3459,20 +3456,27 @@
         if (submitButton) { submitButton.disabled = true; submitButton.textContent = 'Saving job…'; }
         const fd = new FormData(createJobForm);
         const newId = 'job-' + Date.now();
+        const customFields = {};
+        customFieldDefs.forEach(cf => {
+          const val = String(fd.get(`cf::${cf.key}`) || '').trim();
+          if (val) customFields[cf.key] = val.slice(0, 500);
+        });
         const job = {
           id: newId,
+          projectId: state.activeProjectId || activeProject?.id || 'proj-ziply-permit',
           state: String(fd.get('state') || '').trim(),
           cityName: String(fd.get('cityName') || '').trim(),
           projectNumber: String(fd.get('projectNumber') || '').trim(),
           hubId: String(fd.get('hubId') || '').trim(),
           infiniumId: String(fd.get('infiniumId') || '').trim(),
           clliCode: String(fd.get('clliCode') || '').trim(),
-          receivedDate: String(fd.get('receivedDate') || ''),
-          dueDate: String(fd.get('dueDate') || ''),
+          receivedDate: String(fd.get('receivedDate') || isoDaysOffset(0)),
+          dueDate: String(fd.get('dueDate') || isoDaysOffset(5)),
           inputDataPath: String(fd.get('inputDataPath') || '').trim(),
           outputFilePath: String(fd.get('outputFilePath') || '').trim(),
           status: String(fd.get('status') || 'Not Started'),
           priority: String(fd.get('priority') || 'Normal'),
+          ...(Object.keys(customFields).length ? { customFields } : {}),
           archivedAt: null,
           createdBy: u.name,
           createdAt: new Date().toISOString(),
@@ -3481,18 +3485,18 @@
         state.jobs.unshift(job);
         state.selectedJobId = newId;
         state.jobViewMode = 'detail';
-        logActivity('Job Created', job.projectNumber, 'All 48 Tasks', '—', job.status, job.inputDataPath, `Created by ${u.name}`);
+        logActivity('Job Created', job.projectNumber, `All ${job.tasks.length} Tasks`, '—', job.status, job.inputDataPath, `Created by ${u.name}`);
         const saved = await saveState();
         if (!saved) {
           if (submitButton?.isConnected) {
             submitButton.disabled = false;
-            submitButton.textContent = 'Create Job (48 Tasks)';
+            submitButton.textContent = createBtnLabel;
           }
           return;
         }
         closeModal();
         render();
-        showToast(`Created ${job.projectNumber} with 48 tasks`);
+        showToast(`Created ${job.projectNumber} with ${job.tasks.length} tasks`);
       };
     }
 
@@ -3505,7 +3509,8 @@
       const jobs = (state.jobs || []).filter(job => !job.archivedAt).sort((a,b)=>String(a.projectNumber).localeCompare(String(b.projectNumber)));
       if (!jobs.length) return showToast('Create a job before adding a task.', 'info');
       const people = usersSortedByName((state.users || []).filter(user => user.enabled !== false));
-      const categoriesFor = job => [...new Set((job?.tasks || []).map(task => task.category).filter(Boolean))].sort();
+      const projectTplCats = (window.FiberOpsProjects?.getProjectTaskCategories?.() || []).map(c => c.category).filter(Boolean);
+      const categoriesFor = job => [...new Set([...(job?.tasks || []).map(task => task.category).filter(Boolean), ...projectTplCats])].sort();
       const initialCategories = categoriesFor(jobs[0]);
       openModal(`<section class="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-white rounded-2xl shadow-2xl p-5 sm:p-6"><div class="flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-wider font-bold text-blue-600">Task management</p><h3 class="text-lg font-bold text-slate-900">Create Custom Task</h3><p class="text-xs text-slate-500 mt-1">Add an audited task to an existing job. Standard template tasks remain unchanged.</p></div><button type="button" id="create-task-close" class="text-slate-400 text-xl" aria-label="Close">×</button></div><form id="create-task-form" class="space-y-3 mt-5"><label class="block text-xs font-semibold text-slate-600">Job<select name="jobId" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm">${jobs.map(job=>`<option value="${esc(job.id)}">${esc(job.projectNumber)} · ${esc(job.cityName)}, ${esc(job.state)}</option>`).join('')}</select></label><label class="block text-xs font-semibold text-slate-600">Category<select name="category" required id="create-task-category" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm">${initialCategories.map(category=>`<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></label><label class="block text-xs font-semibold text-slate-600">Subgroup<input name="subgroup" required maxlength="160" placeholder="e.g. Additional Design Work" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"></label><label class="block text-xs font-semibold text-slate-600">Task Name<input name="name" required maxlength="200" placeholder="Enter custom task name" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"></label><div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><label class="block text-xs font-semibold text-slate-600">Task Due Date (optional)<input name="dueDate" type="date" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"></label><label class="block text-xs font-semibold text-slate-600">Assign To (optional)<select name="assignedTo" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><option value="">Unassigned</option>${people.map(user=>`<option value="${esc(user.id)}">${esc(user.name)} (${esc(user.employeeId)})</option>`).join('')}</select></label></div><p class="text-[11px] text-slate-500">New tasks start as Not Started with Normal priority. You can set dependencies and adjust planning after creation.</p><div class="flex justify-end gap-2 pt-2"><button type="button" id="create-task-cancel" class="px-4 py-2 rounded-lg border text-sm">Cancel</button><button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">Create Task</button></div></form></section>`);
       const form = document.getElementById('create-task-form');
@@ -4389,13 +4394,45 @@
     // 5. RENDERING
     // =========================================================================
     let chartInstances = [];
+    function ensureSafeChartJs() {
+      const ChartCtor = window.Chart;
+      if (!ChartCtor || !ChartCtor.prototype || ChartCtor.prototype.__fiberSafeResizeGuarded) return;
+      ChartCtor.prototype.__fiberSafeResizeGuarded = true;
+      const hasLiveCanvas = chart => Boolean(chart && chart.canvas && chart.canvas.isConnected && chart.ctx && !chart.__fiberDestroyed && !chart.destroyed);
+      for (const method of ['_doResize', 'update', '_checkEventBindings', 'bindEvents', 'bindUserEvents']) {
+        const original = ChartCtor.prototype[method];
+        if (typeof original !== 'function') continue;
+        ChartCtor.prototype[method] = function (...args) {
+          if (!hasLiveCanvas(this)) {
+            if (method === '_doResize' && this && typeof this.stop === 'function') {
+              try { this.stop(); } catch (_) {}
+            }
+            return;
+          }
+          return original.apply(this, args);
+        };
+      }
+    }
     function destroyCharts() {
-      chartInstances.forEach(c => { try { c.destroy(); } catch (e) {} });
+      const list = Array.isArray(chartInstances) ? chartInstances : [];
       chartInstances = [];
+      const seen = new Set();
+      const destroyOne = c => {
+        if (!c || seen.has(c)) return;
+        seen.add(c);
+        try { c.__fiberDestroyed = true; } catch (_) {}
+        try { if (typeof c.stop === 'function') c.stop(); } catch (_) {}
+        try { if (typeof c.destroy === 'function') c.destroy(); } catch (_) {}
+      };
+      list.forEach(destroyOne);
+      if (window.Chart && window.Chart.instances && typeof window.Chart.instances === 'object') {
+        Object.values(window.Chart.instances).forEach(destroyOne);
+      }
     }
 
 
     function preparePublicAppLayout() {
+      destroyCharts();
       const app = document.getElementById('app');
       // The Horizon workspace turns #app into a two-column CSS grid. Public/auth
       // screens must explicitly opt out of that shell so login/setup content uses
@@ -4908,6 +4945,10 @@
                 ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
                 <form id="page-login-form" class="fiber-aurora-form" novalidate>
                   <div class="fiber-aurora-field">
+                    <label for="fiber-login-project">Project Workspace</label>
+                    <div class="fiber-aurora-input-wrap"><i data-lucide="folder-git-2" aria-hidden="true"></i><select id="fiber-login-project" name="projectId" required aria-label="Choose project workspace"><option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option></select></div>
+                  </div>
+                  <div class="fiber-aurora-field">
                     <label for="fiber-login-employee">Employee ID</label>
                     <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" /></div>
                   </div>
@@ -4953,6 +4994,7 @@
         </section>`;
       applyTheme(getTheme(), false);
       if (window.lucide) lucide.createIcons({ nodes: [app] });
+      if (window.FiberOpsProjects) void window.FiberOpsProjects.populateLoginProjectSelect('fiber-login-project');
 
       const orbisCard = document.getElementById('fiber-orbis-card');
       const accessPane = orbisCard?.querySelector('.fiber-orbis-pane--access');
@@ -5033,7 +5075,7 @@
           if (label) label.textContent = progress < 45 ? 'Verifying credentials…' : progress < 75 ? 'Opening secure session…' : 'Preparing your workspace…';
         }, 180);
         try {
-          const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ employeeId: String(fd.get('employeeId')).trim(), password: fd.get('password') }) });
+          const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ employeeId: String(fd.get('employeeId')).trim(), password: fd.get('password'), projectId: String(fd.get('projectId') || '') }) });
           clearInterval(progressTimer);
           fill.style.width = '100%';
           if (label) label.textContent = 'Workspace ready';
@@ -6640,7 +6682,8 @@
       app.classList.toggle('fiber-sidebar-collapsed', sidebarCollapsed);
       app.classList.remove('fiber-mobile-open');
       const todoCount = getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
-      const shellSignature = `${u.id}:${canManageUsers ? 1 : 0}:${canManageShifts ? 1 : 0}`;
+      const projectsSig = Array.isArray(state.projects) ? state.projects.map(p => `${p.id}:${p.name}:${p.status}`).join(',') : '';
+      const shellSignature = `${u.id}:${canManageUsers ? 1 : 0}:${canManageShifts ? 1 : 0}:${state.activeProjectId || ''}:${projectsSig}`;
       const existingMain = document.getElementById('fiber-main-content');
       const shellMounted = Boolean(existingMain && app.dataset.shellSignature === shellSignature);
       if (shellMounted) {
@@ -6700,8 +6743,8 @@
           nextMain.innerHTML = mainMarkup;
           const activeCharts = [];
           for (const chart of chartInstances) {
-            if (!chart || !chart.canvas || !chart.canvas.id || !chart.ctx) {
-              try { if (chart && typeof chart.destroy === 'function') chart.destroy(); } catch (_) {}
+            if (!chart || !chart.canvas || !chart.canvas.id || !chart.canvas.isConnected || !chart.ctx || chart.__fiberDestroyed || chart.destroyed) {
+              try { if (chart && typeof chart.destroy === 'function') { chart.__fiberDestroyed = true; chart.destroy(); } } catch (_) {}
               continue;
             }
             const currentPanel = chart.canvas.closest('.fiber-chart-panel');
@@ -6711,7 +6754,7 @@
               nextPanel.replaceWith(currentPanel);
               activeCharts.push(chart);
             } else {
-              try { chart.destroy(); } catch (_) {}
+              try { chart.__fiberDestroyed = true; chart.destroy(); } catch (_) {}
             }
           }
           chartInstances = activeCharts;
@@ -6726,7 +6769,10 @@
           tabPanelCache.set(activeTab, { key: nextCacheKey, nodes: Array.from(existingMain.childNodes) });
         }
         lastRenderedTab = activeTab;
-        if (activeTab === 'dashboard') initDashboardCharts({ animate: !preserveDashboardCharts });
+        if (activeTab === 'dashboard') {
+          initDashboardCharts({ animate: !preserveDashboardCharts });
+          if (window.FiberOpsEngagement) window.FiberOpsEngagement.mountDashboardStrip();
+        }
         if (!switchingTab) {
           if (savedContainerScrolls.length) restoreScrollPositions(existingMain, savedContainerScrolls);
           if (pendingViewScrollRestore === null && (savedWindowScrollY > 0 || savedWindowScrollX > 0)) {
@@ -6813,6 +6859,7 @@
             </div>
 
             <div class="fiber-header-actions flex items-center gap-2 min-w-0">
+              ${window.FiberOpsProjects ? window.FiberOpsProjects.renderHeaderProjectBadge(u) : ''}
               <button type="button" id="companion-toggle-btn" title="Workspace Companion" class="fiber-header-icon-control ${companionRuntime.prefs.enabled ? 'is-active' : ''}" aria-label="Toggle Workspace Companion" aria-pressed="${companionRuntime.prefs.enabled ? 'true' : 'false'}"><i data-lucide="sparkles" class="w-4 h-4"></i></button>
               <button type="button" id="fiber-install-center-btn" title="Install FiberOps & bind this device" class="fiber-header-icon-control" aria-label="Install FiberOps and manage devices"><i data-lucide="smartphone" class="w-4 h-4"></i></button>
               <button type="button" id="help-drawer-btn" title="Help Guide & Community" class="fiber-header-icon-control relative" aria-label="Open Help Guide and Community"><i data-lucide="circle-help" class="w-4 h-4"></i><span id="help-open-badge" class="fiber-help-open-dot ${(helpState.posts || []).some(p => p && p.status === 'open') ? '' : 'hidden'}" aria-hidden="true"></span></button>
@@ -6952,7 +6999,10 @@
           nodes: Array.from(mountedMain.childNodes)
         });
       }
-      if (state.activeTab === 'dashboard') initDashboardCharts({ animate: true });
+      if (state.activeTab === 'dashboard') {
+        initDashboardCharts({ animate: true });
+        if (window.FiberOpsEngagement) window.FiberOpsEngagement.mountDashboardStrip();
+      }
       if (savedAppScrolls.length) restoreScrollPositions(app, savedAppScrolls);
       persistViewState();
       if (pendingViewScrollRestore !== null) {
@@ -7859,6 +7909,15 @@ function openGuidelineForm(id = null) {
               <div><span class="text-slate-500 block">Infinium ID</span><span class="font-semibold text-slate-800">${esc(selectedJob.infiniumId)}</span></div>
               <div><span class="text-slate-500 block">CLLI Code</span><span class="font-semibold text-slate-800">${esc(selectedJob.clliCode)}</span></div>
               <div><span class="text-slate-500 block">Input Data Path</span><span class="font-mono text-[11px] text-blue-700 break-all">${esc(selectedJob.inputDataPath)}</span></div>
+              ${(() => {
+                const cf = selectedJob.customFields && typeof selectedJob.customFields === 'object' ? selectedJob.customFields : {};
+                const defs = window.FiberOpsProjects?.getProjectJobFields?.() || [];
+                const entries = Object.entries(cf).filter(([, val]) => val !== '' && val != null);
+                return entries.map(([k, val]) => {
+                  const label = defs.find(d => d.key === k)?.label || k.replace(/^cf_/, '').replace(/_/g, ' ');
+                  return `<div><span class="text-slate-500 block">${esc(label)}</span><span class="font-semibold text-slate-800 break-words">${esc(String(val))}</span></div>`;
+                }).join('');
+              })()}
             </div>
 
             <div class="rounded-lg border border-blue-100 bg-blue-50/60 p-3 space-y-2">
@@ -7882,7 +7941,12 @@ function openGuidelineForm(id = null) {
             </div>
             <select id="cat-filter-select" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white">
               <option value="All">All Categories</option>
-              ${TASK_TEMPLATE.map(c => `<option value="${c.category}" ${state.categoryFilter === c.category ? 'selected' : ''}>${c.category}</option>`).join('')}
+              ${(() => {
+                const tplCats = (window.FiberOpsProjects?.getProjectTaskCategories?.() || TASK_TEMPLATE).map(c => c.category);
+                const jobCats = (selectedJob.tasks || []).map(t => t.category);
+                const allCats = [...new Set([...tplCats, ...jobCats].filter(Boolean))];
+                return allCats.map(cat => `<option value="${esc(cat)}" ${state.categoryFilter === cat ? 'selected' : ''}>${esc(cat)}</option>`).join('');
+              })()}
             </select>
             <select id="status-filter-select" class="fiber-task-filter-select border border-slate-300 rounded-lg text-sm bg-white">
               <option value="All">All Statuses</option>
@@ -8425,6 +8489,7 @@ function openGuidelineForm(id = null) {
       return `
         <div class="fiber-monitoring space-y-5 sm:space-y-6 min-w-0">
           ${greetingPanelHtml}
+          <div id="fiber-team-pulse-slot"></div>
           <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
             <div><div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-500"></span><span class="text-[10px] font-bold uppercase tracking-[.16em] text-emerald-700">Live analytics</span></div><h2 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-950 mt-1">Monitoring & Performance</h2><p class="text-xs sm:text-sm text-slate-500 mt-1">Operational overview across jobs, delivery, task execution and employee activity.</p></div>
             <button id="export-dashboard-csv" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-sm"><i data-lucide="download" class="w-4 h-4"></i> Export ${selectedMode.label} CSV</button>
@@ -8457,6 +8522,7 @@ function openGuidelineForm(id = null) {
         });
         return;
       }
+      ensureSafeChartJs();
       const isDark = getTheme() === 'dark';
       Chart.defaults.font.family = "Inter, system-ui, -apple-system, sans-serif";
       Chart.defaults.color = isDark ? '#b7c6da' : '#64748b';
@@ -10156,7 +10222,7 @@ function openGuidelineForm(id = null) {
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">Leave Calendar</h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${manager ? 'Click any date to manage team leave or attendance.' : 'See team leaves to plan ahead, or click any date to mark your Paid Leave / Comp Off.'}</p>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${manager ? 'Click any date to manage team leave or attendance.' : 'Click any date to mark or update your Paid Leave / Comp Off.'}</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <div class="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
@@ -10172,10 +10238,10 @@ function openGuidelineForm(id = null) {
         </div>
 
         <div class="fiber-leave-kpi-strip">
-          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">${manager ? 'Paid Leaves' : 'Your Paid Leaves'}</span><p class="text-lg font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">${totalPaidLeave}</p></div>
-          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">${manager ? 'Comp Offs' : 'Your Comp Offs'}</span><p class="text-lg font-bold text-amber-600 dark:text-amber-400 tabular-nums">${totalCompOff}</p></div>
-          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">${manager ? 'Present' : 'Your Present'}</span><p class="text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">${totalPresentDays}</p></div>
-          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">${manager ? 'Work From Home' : 'Your WFH'}</span><p class="text-lg font-bold text-sky-600 dark:text-sky-400 tabular-nums">${totalWfhDays}</p></div>
+          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Paid Leaves</span><p class="text-lg font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">${totalPaidLeave}</p></div>
+          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Comp Offs</span><p class="text-lg font-bold text-amber-600 dark:text-amber-400 tabular-nums">${totalCompOff}</p></div>
+          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Present</span><p class="text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">${totalPresentDays}</p></div>
+          <div class="flex items-baseline justify-between sm:block"><span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Work From Home</span><p class="text-lg font-bold text-sky-600 dark:text-sky-400 tabular-nums">${totalWfhDays}</p></div>
         </div>
 
         <section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl p-3 sm:p-4">
@@ -10193,8 +10259,9 @@ function openGuidelineForm(id = null) {
                 ].filter(Boolean).join(' ');
                 const limit = 2;
                 const rowsHtml = dayEntries.slice(0, limit).map(r => {
-                  const firstName = String(r.userName || '').trim().split(/\s+/)[0] || r.userName;
-                  const label = `${firstName} · ${r.type}`;
+                  const label = manager
+                    ? `${String(r.userName || '').trim().split(/\s+/)[0] || r.userName} · ${r.type}`
+                    : (LEAVE_TYPE_META[r.type]?.label || r.type);
                   return `<span class="fiber-leave-row fiber-leave-${esc(r.type)}"><span class="fiber-leave-dot fiber-leave-dot-${esc(r.type)}"></span><span>${esc(label)}</span></span>`;
                 }).join('');
                 const moreCount = Math.max(0, dayEntries.length - limit);
@@ -10605,7 +10672,7 @@ function openGuidelineForm(id = null) {
       const pendingCount = allUsers.filter(u => u.enabled === false && u.pendingApproval).length;
       const revokedCount = allUsers.filter(u => u.enabled === false && !u.pendingApproval).length;
       const activeCount = allUsers.filter(u => u.enabled !== false).length;
-      const activeSubTab = canManageUsers && ['users', 'backups', 'audit'].includes(state.adminSubTab) ? state.adminSubTab : 'users';
+      const activeSubTab = canManageUsers && ['users', 'projects', 'backups', 'audit'].includes(state.adminSubTab) ? state.adminSubTab : 'users';
       const searchVal = String(state.adminUserSearch || '').trim();
       const searchNeedle = searchVal.toLowerCase();
       const roleFilter = state.adminRoleFilter || 'All';
@@ -10661,6 +10728,9 @@ function openGuidelineForm(id = null) {
               <button type="button" role="tab" aria-selected="${activeSubTab === 'users'}" data-admin-subtab="users" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition ${activeSubTab === 'users' ? 'is-active' : ''}">
                 <i data-lucide="users" class="w-3.5 h-3.5"></i><span>Users</span><span class="opacity-75 tabular-nums">(${allUsers.length})</span>
               </button>
+              <button type="button" role="tab" aria-selected="${activeSubTab === 'projects'}" data-admin-subtab="projects" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition ${activeSubTab === 'projects' ? 'is-active' : ''}">
+                <i data-lucide="folder-git-2" class="w-3.5 h-3.5"></i><span>Projects</span><span class="opacity-75 tabular-nums">(${(state.projects || []).length})</span>
+              </button>
               <button type="button" role="tab" aria-selected="${activeSubTab === 'backups'}" data-admin-subtab="backups" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition ${activeSubTab === 'backups' ? 'is-active' : ''}">
                 <i data-lucide="hard-drive-download" class="w-3.5 h-3.5"></i><span>Backups</span>
               </button>
@@ -10668,6 +10738,12 @@ function openGuidelineForm(id = null) {
                 <i data-lucide="scroll-text" class="w-3.5 h-3.5"></i><span>Audit Logs</span><span class="opacity-75 tabular-nums">(${(state.adminAuditLogs || []).length})</span>
               </button>
             </div>
+          ` : ''}
+
+          ${canManageUsers ? `
+            <section id="admin-projects-panel" class="${activeSubTab === 'projects' ? 'space-y-4' : 'hidden space-y-4'}" aria-label="Projects, task templates, and Create Job fields">
+              ${activeSubTab === 'projects' && window.FiberOpsProjects ? window.FiberOpsProjects.renderAdminProjectsSection() : ''}
+            </section>
           ` : ''}
 
           <section class="${activeSubTab === 'users' ? 'space-y-4' : 'hidden space-y-4'}" aria-label="Users and shift assignments">
@@ -10944,6 +11020,12 @@ function openGuidelineForm(id = null) {
       bindShellOnce('global-search-btn', handleHeaderSearchTrigger);
       bindInlineHeaderSearchEvents();
       bindShellOnce('notification-center-btn', openNotificationCenter);
+      if (window.FiberOpsProjects) {
+        window.FiberOpsProjects.bindHeaderProjectSwitcher();
+        if (state.activeTab === 'admin' && state.adminSubTab === 'projects') {
+          window.FiberOpsProjects.bindAdminProjectsEvents();
+        }
+      }
       bindShellOnce('companion-toggle-btn', () => setCompanionEnabled(!companionRuntime.prefs.enabled));
       bindShellOnce('fiber-install-center-btn', openPwaInstallCenter);
       bindShellOnce('fiber-brand-quicklinks-btn', event => {
