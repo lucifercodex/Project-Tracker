@@ -81,6 +81,29 @@ function validateBackupData(db, currentAdminId) {
           return 'Backup contains invalid companion preferences.';
         }
       }
+      if (preferences.profileBanner !== undefined) {
+        const banner = preferences.profileBanner;
+        const validPresets = new Set([
+          'aurora-midnight', 'sunset-horizon', 'emerald-matrix', 'obsidian-mesh',
+          'electric-violet', 'golden-dusk', 'cyber-grid', 'ocean-wave'
+        ]);
+        if (!banner || typeof banner !== 'object' || Array.isArray(banner)) {
+          return 'Backup contains invalid profile banner preferences.';
+        }
+        if (banner.mode === 'accent') {
+          // Valid default theme banner
+        } else if (banner.mode === 'preset') {
+          if (typeof banner.presetId !== 'string' || !validPresets.has(banner.presetId)) {
+            return 'Backup contains an invalid profile banner preset.';
+          }
+        } else if (banner.mode === 'image') {
+          if (typeof banner.imageData !== 'string' || !/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(banner.imageData) || banner.imageData.length > 950000) {
+            return 'Backup contains an invalid custom profile banner image.';
+          }
+        } else {
+          return 'Backup contains an invalid profile banner mode.';
+        }
+      }
       const columns = preferences.jobsListColumns;
       if (columns === undefined) continue;
       if (!columns || columns.version !== 1 || !Array.isArray(columns.order) || columns.order.length !== allowedJobColumns.size || new Set(columns.order).size !== allowedJobColumns.size || columns.order.some(id => !allowedJobColumns.has(id)) || !Array.isArray(columns.visible) || columns.visible.length < 2 || new Set(columns.visible).size !== columns.visible.length || columns.visible.some(id => !allowedJobColumns.has(id)) || !columns.visible.includes('project') || !columns.visible.includes('actions') || (columns.updatedAt && !validDate(columns.updatedAt))) return 'Backup contains invalid Jobs & Tasks column preferences.';

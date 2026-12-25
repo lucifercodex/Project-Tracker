@@ -71,6 +71,7 @@ const {
   DEFAULT_PROJECT_ID,
   DEFAULT_TASK_CATEGORIES,
   DEFAULT_JOB_FIELDS,
+  createBlankJobFields,
   slugifyProjectId,
   normalizeTaskCategories,
   normalizeJobFields,
@@ -797,6 +798,7 @@ function emitEngagementEvent(db = readDB()) {
 }
 
 function revalidateConnectedSockets() {
+  if (!storage) return;
   try {
     const db = readDB();
     for (const socket of io.sockets.sockets.values()) getActiveSocketUser(socket, db);
@@ -886,7 +888,10 @@ function validateIncomingState(db, incoming, actor) {
       const addedTasks = job.tasks.filter(task => !oldTasks.has(task.id));
       if (addedTasks.length && !manager) return 'Only Admin or Moderator can add tasks to an existing job.';
       for (const task of addedTasks) {
-        if (!task || Object.keys(task).some(k => !taskFields.has(k)) || !safeString(task.id, 100) || !/^custom-[A-Za-z0-9_-]+$/.test(task.id) || !safeString(task.category, 120, true) || !old.tasks.some(item => item.category === task.category) || !safeString(task.subgroup, 160) || !task.subgroup.trim() || !safeString(task.name, 200) || !task.name.trim() || !TASK_STATUSES.has(task.status) || task.status !== 'Not Started' || task.locked !== false || !TASK_PRIORITIES.has(task.priority || 'Normal') || (task.priority || 'Normal') !== 'Normal' || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) || !safeString(task.assignedTo || '', 100) || (task.dueDate !== undefined && task.dueDate !== '' && !validIsoDateOnly(task.dueDate)) || (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length)) || (task.archivedAt !== null && task.archivedAt !== undefined)) return 'A new task must use an existing category, a valid name and subgroup, and a clean initial state.';
+        const jobProject = (db.projects || []).find(p => p && p.id === jobProjectScope);
+        const tplCategoryMatch = Boolean(jobProject && Array.isArray(jobProject.taskCategories) && jobProject.taskCategories.some(c => c && c.category === task.category));
+        const categoryAllowed = old.tasks.some(item => item.category === task.category) || tplCategoryMatch || (old.tasks.length === 0 && task.category === 'General');
+        if (!task || Object.keys(task).some(k => !taskFields.has(k)) || !safeString(task.id, 100) || !/^custom-[A-Za-z0-9_-]+$/.test(task.id) || !safeString(task.category, 120, true) || !categoryAllowed || !safeString(task.subgroup, 160) || !task.subgroup.trim() || !safeString(task.name, 200) || !task.name.trim() || !TASK_STATUSES.has(task.status) || task.status !== 'Not Started' || task.locked !== false || !TASK_PRIORITIES.has(task.priority || 'Normal') || (task.priority || 'Normal') !== 'Normal' || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) || !safeString(task.assignedTo || '', 100) || (task.dueDate !== undefined && task.dueDate !== '' && !validIsoDateOnly(task.dueDate)) || (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length)) || (task.archivedAt !== null && task.archivedAt !== undefined)) return 'A new task must use an existing category, a valid name and subgroup, and a clean initial state.';
         if (old.tasks.some(item => String(item.name || '').trim().toLowerCase() === task.name.trim().toLowerCase()) || addedTasks.some(item => item !== task && String(item.name || '').trim().toLowerCase() === task.name.trim().toLowerCase())) return 'A task with this name already exists in this job.';
         if (task.assignedTo && !db.users.some(user => user.id === task.assignedTo && user.enabled !== false)) return 'New task assignment must reference an active employee account.';
         if (!incoming.activityLogs.some(log => log && log.action === 'Task Created' && log.projectNumber === old.projectNumber && log.taskName === task.name && log.userName === actor.name && log.userRole === actor.role)) return 'Adding a task requires a Task Created activity log.';
@@ -1150,6 +1155,15 @@ app.use(compression({
 }));
 app.use(express.json({ limit: '25mb' }));
 app.use('/api', checkSameOrigin);
+app.use('/api', (req, res, next) => {
+  if (storage || req.path === '/push/config') return next();
+  res.setHeader('Retry-After', '5');
+  return res.status(503).json({
+    ok: false,
+    code: 'STORAGE_UNAVAILABLE',
+    error: 'Database is temporarily unavailable. Reconnecting — please try again shortly.'
+  });
+});
 
 app.get('/healthz', asyncRoute(async (req, res) => {
   if (!storage) {
@@ -1468,6 +1482,14 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
     setSessionCookie(res, token);
     return res.json({ ok: true, user: publicUser(outcome.currentUser), state: publicState(latestDb, outcome.currentUser, outcome.activeProjectId) });
   } catch (error) {
+    if (error && /Storage is not ready/i.test(String(error.message || ''))) {
+      res.setHeader('Retry-After', '5');
+      return res.status(503).json({
+        ok: false,
+        code: 'STORAGE_UNAVAILABLE',
+        error: 'Database is temporarily unavailable. Reconnecting — please try again shortly.'
+      });
+    }
     console.error('Login error:', error);
     return res.status(500).json({ ok: false, error: 'Unable to sign in.' });
   }
@@ -2377,6 +2399,39 @@ app.put('/api/me/preferences/workspace', requireAuth, asyncRoute(async (req, res
       level: cleanLevel,
       tasksCompleted: cleanTasks
     };
+  }
+  if ('profileBanner' in body) {
+    const rawBanner = body.profileBanner;
+    const allowedBannerPresets = new Set([
+      'aurora-midnight',
+      'sunset-horizon',
+      'emerald-matrix',
+      'obsidian-mesh',
+      'electric-violet',
+      'golden-dusk',
+      'cyber-grid',
+      'ocean-wave'
+    ]);
+    if (rawBanner === null) {
+      patch.profileBanner = { mode: 'accent' };
+    } else if (!rawBanner || typeof rawBanner !== 'object' || Array.isArray(rawBanner)) {
+      return res.status(400).json({ ok: false, error: 'profileBanner preference must be an object or null.' });
+    } else if (rawBanner.mode === 'accent') {
+      patch.profileBanner = { mode: 'accent' };
+    } else if (rawBanner.mode === 'preset') {
+      if (typeof rawBanner.presetId !== 'string' || !allowedBannerPresets.has(rawBanner.presetId)) {
+        return res.status(400).json({ ok: false, error: 'Invalid profile banner preset.' });
+      }
+      patch.profileBanner = { mode: 'preset', presetId: rawBanner.presetId };
+    } else if (rawBanner.mode === 'image') {
+      const imageData = typeof rawBanner.imageData === 'string' ? rawBanner.imageData.trim() : '';
+      if (!/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(imageData) || imageData.length > 950000) {
+        return res.status(400).json({ ok: false, error: 'Custom banner image must be a valid PNG, JPG, WebP, or GIF image under 700 KB.' });
+      }
+      patch.profileBanner = { mode: 'image', imageData };
+    } else {
+      return res.status(400).json({ ok: false, error: 'Invalid profile banner mode.' });
+    }
   }
   if (!Object.keys(patch).length) {
     return res.status(400).json({ ok: false, error: 'No valid workspace preferences provided.' });
@@ -4198,7 +4253,10 @@ app.post('/api/admin/projects', requireAuth, asyncRoute(async (req, res) => {
   const name = cleanSingleLine(body.name, 100);
   const code = cleanSingleLine(body.code || '', 16).toUpperCase();
   const description = cleanSingleLine(body.description || '', 300);
-  const cloneFromId = cleanSingleLine(body.cloneFromProjectId || '', 100);
+  const rawCloneFromId = cleanSingleLine(body.cloneFromProjectId || '', 100);
+  const rawTemplateMode = cleanSingleLine(body.templateMode || '', 20).toLowerCase();
+  const useBlankTemplate = rawTemplateMode === 'blank' || rawCloneFromId === '__blank__';
+  const cloneFromId = useBlankTemplate ? '' : rawCloneFromId;
   if (name.length < 2) return res.status(400).json({ ok: false, error: 'Project name must be at least 2 characters.' });
 
   const { db, outcome } = await mutateDB(latest => {
@@ -4209,7 +4267,10 @@ app.post('/api/admin/projects', requireAuth, asyncRoute(async (req, res) => {
     if (latest.projects.some(p => p.name.toLowerCase() === name.toLowerCase())) {
       return { skipWrite: true, status: 409, error: `A project named "${name}" already exists.` };
     }
-    const sourceProj = cloneFromId ? latest.projects.find(p => p.id === cloneFromId) : null;
+    const sourceProj = !useBlankTemplate && cloneFromId ? latest.projects.find(p => p.id === cloneFromId) : null;
+    if (!useBlankTemplate && cloneFromId && !sourceProj) {
+      return { skipWrite: true, status: 400, error: 'Selected source project was not found.' };
+    }
     const now = new Date().toISOString();
     const project = {
       id: slugifyProjectId(name),
@@ -4219,13 +4280,18 @@ app.post('/api/admin/projects', requireAuth, asyncRoute(async (req, res) => {
       status: 'active',
       isDefault: false,
       memberUserIds: Array.isArray(body.memberUserIds) ? [...new Set(body.memberUserIds.map(v => cleanSingleLine(v, 100)).filter(Boolean))] : [],
-      taskCategories: sourceProj ? JSON.parse(JSON.stringify(sourceProj.taskCategories)) : JSON.parse(JSON.stringify(DEFAULT_TASK_CATEGORIES)),
-      jobFields: sourceProj ? JSON.parse(JSON.stringify(sourceProj.jobFields)) : JSON.parse(JSON.stringify(DEFAULT_JOB_FIELDS)),
+      taskCategories: useBlankTemplate
+        ? []
+        : (sourceProj ? JSON.parse(JSON.stringify(sourceProj.taskCategories)) : JSON.parse(JSON.stringify(DEFAULT_TASK_CATEGORIES))),
+      jobFields: useBlankTemplate
+        ? createBlankJobFields()
+        : (sourceProj ? JSON.parse(JSON.stringify(sourceProj.jobFields)) : JSON.parse(JSON.stringify(DEFAULT_JOB_FIELDS))),
       createdAt: now,
       updatedAt: now
     };
     latest.projects.push(project);
-    appendAdminAudit(latest, actor, 'Project Created', project.name, `Code: ${project.code}${sourceProj ? ` (cloned from ${sourceProj.name})` : ''}`);
+    const originNote = useBlankTemplate ? ' (blank template)' : (sourceProj ? ` (cloned from ${sourceProj.name})` : '');
+    appendAdminAudit(latest, actor, 'Project Created', project.name, `Code: ${project.code}${originNote}`);
     return { actor, project };
   }, { keys: ['projects', 'adminAuditLogs'] });
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
@@ -4877,6 +4943,7 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
 }));
 
 io.use((socket, next) => {
+  if (!storage) return next(new Error('storage_unavailable'));
   try {
     const req = socket.request;
     const auth = getSession(req);
@@ -5104,6 +5171,9 @@ async function initializeStorageWithRetry(attempt = 1) {
     }
     const delayMs = Math.min(30000, 2000 * (2 ** Math.min(attempt - 1, 4)));
     console.error(`FiberOps database initialization failed (attempt ${attempt}): ${error.message}. Retrying in ${delayMs}ms...`);
+    if (attempt === 1 && /upstream database|prisma/i.test(String(error.message || ''))) {
+      console.error('Hint: Verify the configured DATABASE_URL database service is running and reachable from this deployment.');
+    }
     storageRetryTimer = setTimeout(() => {
       storageRetryTimer = null;
       void initializeStorageWithRetry(attempt + 1);

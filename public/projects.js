@@ -43,7 +43,7 @@
 
   function getProjectTaskCategories() {
     const p = getActiveProject();
-    if (p && Array.isArray(p.taskCategories) && p.taskCategories.length) return p.taskCategories;
+    if (p && Array.isArray(p.taskCategories)) return p.taskCategories;
     return typeof TASK_TEMPLATE !== 'undefined' && Array.isArray(TASK_TEMPLATE) ? TASK_TEMPLATE : [];
   }
 
@@ -334,7 +334,7 @@
                         </div>
                       `).join('')}
                     </div>
-                  `).join('') || '<p class="text-xs text-slate-500 py-4 text-center">No categories yet. Add one above and click Save Changes.</p>'}
+                  `).join('') || '<p class="text-xs text-slate-500 py-4 text-center">No task categories yet (blank template). Add your first category above and click Save Changes.</p>'}
                 </div>
               </div>
             ` : ''}
@@ -419,9 +419,28 @@
             <label class="block text-xs font-semibold text-slate-600 mb-1">Description</label>
             <input name="description" maxlength="300" placeholder="Optional short summary" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
           </div>
-          <div>
+          <div class="space-y-2">
+            <label class="block text-xs font-semibold text-slate-600">Starting Template</label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label class="flex items-start gap-2 rounded-lg border border-slate-300 p-2.5 cursor-pointer hover:bg-slate-50">
+                <input type="radio" name="templateMode" value="blank" class="mt-0.5" checked />
+                <span class="min-w-0">
+                  <span class="block text-xs font-bold text-slate-900">Blank Template</span>
+                  <span class="block text-[11px] text-slate-500">0 tasks &amp; minimal job fields. Build from scratch.</span>
+                </span>
+              </label>
+              <label class="flex items-start gap-2 rounded-lg border border-slate-300 p-2.5 cursor-pointer hover:bg-slate-50">
+                <input type="radio" name="templateMode" value="clone" class="mt-0.5" />
+                <span class="min-w-0">
+                  <span class="block text-xs font-bold text-slate-900">Copy Existing</span>
+                  <span class="block text-[11px] text-slate-500">Duplicate tasks &amp; job fields from another project.</span>
+                </span>
+              </label>
+            </div>
+          </div>
+          <div id="proj-clone-source-wrap" class="hidden">
             <label class="block text-xs font-semibold text-slate-600 mb-1">Copy Tasks &amp; Job Fields From</label>
-            <select name="cloneFromProjectId" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+            <select name="cloneFromProjectId" id="proj-clone-source-select" disabled class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
               ${projects.map(p => `<option value="${safeEsc(p.id)}">${safeEsc(p.name)} (${safeEsc(p.code)})</option>`).join('')}
             </select>
           </div>
@@ -434,9 +453,23 @@
     `);
     document.getElementById('proj-create-close').onclick = closeModal;
     document.getElementById('proj-create-cancel').onclick = closeModal;
-    document.getElementById('proj-create-form').onsubmit = async e => {
+    const createForm = document.getElementById('proj-create-form');
+    const cloneWrap = document.getElementById('proj-clone-source-wrap');
+    const cloneSelect = document.getElementById('proj-clone-source-select');
+    const syncTemplateModeUi = () => {
+      const mode = createForm.elements.templateMode?.value || 'blank';
+      const isClone = mode === 'clone';
+      if (cloneWrap) cloneWrap.classList.toggle('hidden', !isClone);
+      if (cloneSelect) cloneSelect.disabled = !isClone;
+    };
+    createForm.querySelectorAll('input[name="templateMode"]').forEach(radio => {
+      radio.addEventListener('change', syncTemplateModeUi);
+    });
+    syncTemplateModeUi();
+    createForm.onsubmit = async e => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const templateMode = fd.get('templateMode') === 'clone' ? 'clone' : 'blank';
       try {
         const res = await apiRequest('/api/admin/projects', {
           method: 'POST',
@@ -444,16 +477,20 @@
             name: fd.get('name'),
             code: fd.get('code'),
             description: fd.get('description'),
-            cloneFromProjectId: fd.get('cloneFromProjectId')
+            templateMode,
+            cloneFromProjectId: templateMode === 'clone' ? fd.get('cloneFromProjectId') : ''
           })
         });
         if (res && res.state) {
           applyServerState(res.state, true);
           projState.selectedProjectId = res.project?.id || projState.selectedProjectId;
           projState.draftProjectId = '';
+          projState.innerTab = templateMode === 'blank' ? 'tasks' : 'members';
           closeModal();
           render();
-          safeToast(`Created project "${res.project?.name || ''}".`);
+          safeToast(templateMode === 'blank'
+            ? `Created blank project "${res.project?.name || ''}". Add your task categories & fields anytime.`
+            : `Created project "${res.project?.name || ''}".`);
         }
       } catch (err) {
         safeToast(err.message || 'Could not create project.', 'error');

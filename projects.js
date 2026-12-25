@@ -221,6 +221,17 @@ function normalizeJobFields(raw) {
   return fields.slice(0, 40);
 }
 
+function createBlankJobFields() {
+  const keepVisible = new Set(['projectNumber', 'status', 'priority']);
+  return DEFAULT_JOB_FIELDS.map(f => {
+    const item = deepClone(f);
+    const isCore = keepVisible.has(item.key);
+    item.visible = isCore;
+    item.required = isCore;
+    return item;
+  });
+}
+
 function createDefaultProject(memberUserIds = []) {
   const now = new Date().toISOString();
   return {
@@ -434,6 +445,7 @@ module.exports = {
   normalizeTaskCategories,
   normalizeJobFields,
   countTemplateTasks,
+  createBlankJobFields,
   createDefaultProject,
   normalizeProject,
   ensureProjectsState,

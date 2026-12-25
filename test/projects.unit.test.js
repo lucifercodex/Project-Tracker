@@ -10,6 +10,8 @@ const {
   DEFAULT_TASK_CATEGORIES,
   DEFAULT_JOB_FIELDS,
   countTemplateTasks,
+  createBlankJobFields,
+  normalizeProject,
   normalizeTaskCategories,
   normalizeJobFields,
   ensureProjectsState,
@@ -225,4 +227,23 @@ test('backup validation validates projects and scopes duplicate projectNumbers p
   const dupSameProject = JSON.parse(JSON.stringify(sameNumberDifferentProjects));
   dupSameProject.jobs[1].projectId = 'proj-a';
   assert.match(String(validateBackupData(dupSameProject, 'u1') || ''), /duplicate/i);
+});
+
+test('createBlankJobFields keeps only core fields visible and normalizeProject preserves empty taskCategories', () => {
+  const fields = createBlankJobFields();
+  assert.equal(fields.length, DEFAULT_JOB_FIELDS.length);
+  const visibleKeys = fields.filter(f => f.visible).map(f => f.key).sort();
+  assert.deepEqual(visibleKeys, ['priority', 'projectNumber', 'status']);
+  const requiredKeys = fields.filter(f => f.required).map(f => f.key).sort();
+  assert.deepEqual(requiredKeys, ['priority', 'projectNumber', 'status']);
+
+  const blankProj = normalizeProject({
+    id: 'proj-blank-1',
+    name: 'Blank Demo',
+    code: 'BLNK',
+    taskCategories: [],
+    jobFields: fields
+  });
+  assert.deepEqual(blankProj.taskCategories, []);
+  assert.equal(countTemplateTasks(blankProj.taskCategories), 0);
 });

@@ -169,14 +169,15 @@ class PostgresStorage {
 
   async init() {
     const Pool = this.PoolClass || require('pg').Pool;
-    this.pool = new Pool({
+    const pool = new Pool({
       connectionString: this.connectionString,
       ...postgresPoolOptions()
     });
-    this.pool.on('error', error => this.logger.error('Neon PostgreSQL idle client error:', error.message));
+    pool.on('error', error => this.logger.error('Neon PostgreSQL idle client error:', error.message));
 
-    const client = await this.pool.connect();
+    let client = null;
     try {
+      client = await pool.connect();
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [POSTGRES_LOCK_KEY]);
       if (process.env.NODE_ENV === 'test' && process.env.FIBEROPS_TEST_RESET_DB === '1') {
@@ -220,12 +221,20 @@ class PostgresStorage {
         if (legacy) this.logger.info('Imported existing DATA_DIR/db.json into Neon PostgreSQL.');
       }
       await client.query('COMMIT');
+      this.pool = pool;
     } catch (error) {
-      try { await client.query('ROLLBACK'); } catch (_) {}
+      if (client) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+      }
       this.pool = null;
+      if (client) {
+        try { client.release(true); } catch (_) {}
+        client = null;
+      }
+      try { await pool.end(); } catch (_) {}
       throw error;
     } finally {
-      client.release();
+      if (client) client.release();
     }
     return this;
   }

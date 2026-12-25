@@ -26,9 +26,11 @@
       return head + OFFICE_LOCATIONS.map(loc => `<option value="${esc(loc)}" ${selected === loc ? 'selected' : ''}>${esc(loc)}</option>`).join('');
     }
 
+    const MALE_AVATAR_NAMES = ['Lucas', 'Mateo', 'Arjun', 'Liam', 'Kai', 'Noah', 'Rohan', 'Ethan', 'Zayd', 'Soren'];
+    const FEMALE_AVATAR_NAMES = ['Maya', 'Aria', 'Nadia', 'Chloe', 'Zara', 'Elena', 'Kira', 'Sana', 'Iris', 'Nora'];
     const AVATAR_PRESETS = [
-      ...Array.from({ length: 10 }, (_, index) => ({ id: `male-${index + 1}`, group: 'Male', label: `Male ${index + 1}`, image: `/assets/avatars/male-${index + 1}.webp` })),
-      ...Array.from({ length: 10 }, (_, index) => ({ id: `female-${index + 1}`, group: 'Female', label: `Female ${index + 1}`, image: `/assets/avatars/female-${index + 1}.webp` }))
+      ...Array.from({ length: 10 }, (_, index) => ({ id: `male-${index + 1}`, group: 'Male', label: MALE_AVATAR_NAMES[index], image: `/assets/avatars/male-${index + 1}.webp` })),
+      ...Array.from({ length: 10 }, (_, index) => ({ id: `female-${index + 1}`, group: 'Female', label: FEMALE_AVATAR_NAMES[index], image: `/assets/avatars/female-${index + 1}.webp` }))
     ];
     const AVATAR_PRESET_MAP = new Map(AVATAR_PRESETS.map(item => [item.id, item]));
     let cachedUsersSource = null;
@@ -564,6 +566,181 @@
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-pressed', String(active));
       });
+      syncOpenPersonalizationModalUI();
+    }
+
+    const PROFILE_BANNER_PRESETS = [
+      {
+        id: 'aurora-midnight',
+        label: 'Aurora Midnight',
+        background: 'radial-gradient(circle at 18% 20%, rgba(56, 189, 248, 0.42), transparent 44%), radial-gradient(circle at 82% 76%, rgba(168, 85, 247, 0.36), transparent 48%), linear-gradient(135deg, #0b132b 0%, #1d2d50 52%, #133b5c 100%)',
+        size: 'cover'
+      },
+      {
+        id: 'sunset-horizon',
+        label: 'Sunset Horizon',
+        background: 'radial-gradient(circle at 75% 25%, rgba(253, 224, 71, 0.35), transparent 45%), linear-gradient(135deg, #7c2d12 0%, #db2777 52%, #f59e0b 100%)',
+        size: 'cover'
+      },
+      {
+        id: 'emerald-matrix',
+        label: 'Emerald Fiber',
+        background: 'radial-gradient(circle at 20% 75%, rgba(52, 211, 153, 0.38), transparent 44%), linear-gradient(135deg, #022c22 0%, #065f46 50%, #0d9488 100%)',
+        size: 'cover'
+      },
+      {
+        id: 'obsidian-mesh',
+        label: 'Obsidian Carbon',
+        background: 'radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px), linear-gradient(135deg, #090d16 0%, #1e293b 58%, #0f172a 100%)',
+        size: '16px 16px, cover'
+      },
+      {
+        id: 'electric-violet',
+        label: 'Electric Violet',
+        background: 'radial-gradient(circle at 85% 20%, rgba(244, 114, 182, 0.42), transparent 42%), linear-gradient(135deg, #2e1065 0%, #6d28d9 52%, #2563eb 100%)',
+        size: 'cover'
+      },
+      {
+        id: 'golden-dusk',
+        label: 'Golden Dusk',
+        background: 'radial-gradient(circle at 25% 25%, rgba(251, 191, 36, 0.34), transparent 46%), linear-gradient(135deg, #451a03 0%, #92400e 52%, #d97706 100%)',
+        size: 'cover'
+      },
+      {
+        id: 'cyber-grid',
+        label: 'Fiber Optic Grid',
+        background: 'linear-gradient(90deg, rgba(56, 189, 248, 0.14) 1px, transparent 1px), linear-gradient(rgba(56, 189, 248, 0.14) 1px, transparent 1px), linear-gradient(135deg, #082f49 0%, #0369a1 55%, #1d4ed8 100%)',
+        size: '26px 26px, 26px 26px, cover'
+      },
+      {
+        id: 'ocean-wave',
+        label: 'Deep Ocean',
+        background: 'radial-gradient(circle at 22% 30%, rgba(45, 212, 191, 0.38), transparent 44%), linear-gradient(135deg, #0f172a 0%, #0e7490 54%, #38bdf8 100%)',
+        size: 'cover'
+      }
+    ];
+    const PROFILE_BANNER_PRESET_MAP = new Map(PROFILE_BANNER_PRESETS.map(p => [p.id, p]));
+    const SAFE_BANNER_IMAGE_REGEX = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
+    function normalizeProfileBannerPref(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { mode: 'accent' };
+      if (raw.mode === 'preset' && PROFILE_BANNER_PRESET_MAP.has(raw.presetId)) {
+        return { mode: 'preset', presetId: raw.presetId };
+      }
+      if (raw.mode === 'image' && typeof raw.imageData === 'string') {
+        const cleaned = raw.imageData.trim();
+        if (SAFE_BANNER_IMAGE_REGEX.test(cleaned) && cleaned.length <= 950000) {
+          return { mode: 'image', imageData: cleaned };
+        }
+      }
+      return { mode: 'accent' };
+    }
+
+    function getProfileBannerPref() {
+      const serverVal = state?.viewPreferences?.profileBanner;
+      if (serverVal && typeof serverVal === 'object') {
+        return normalizeProfileBannerPref(serverVal);
+      }
+      const userId = currentSessionUser ? currentSessionUser.id : '';
+      if (userId) {
+        try {
+          const cached = JSON.parse(localStorage.getItem(`fiberops-profile-banner:${userId}`) || 'null');
+          if (cached) return normalizeProfileBannerPref(cached);
+        } catch (_) {}
+      }
+      return { mode: 'accent' };
+    }
+
+    function getProfileBannerVisual(pref = getProfileBannerPref()) {
+      const clean = normalizeProfileBannerPref(pref);
+      if (clean.mode === 'preset') {
+        const preset = PROFILE_BANNER_PRESET_MAP.get(clean.presetId);
+        if (preset) {
+          return {
+            isCustom: true,
+            mode: 'preset',
+            presetId: preset.id,
+            label: preset.label,
+            inlineStyle: `background-image:${preset.background};background-size:${preset.size || 'cover'};background-position:center;`
+          };
+        }
+      }
+      if (clean.mode === 'image') {
+        return {
+          isCustom: true,
+          mode: 'image',
+          imageData: clean.imageData,
+          label: 'Custom Image',
+          inlineStyle: `background-image:url('${esc(clean.imageData)}');background-size:cover;background-position:center;`
+        };
+      }
+      return {
+        isCustom: false,
+        mode: 'accent',
+        label: 'Match App Theme',
+        inlineStyle: 'background:var(--fiber-accent-grad);'
+      };
+    }
+
+    async function saveProfileBannerPref(nextPref) {
+      const normalized = normalizeProfileBannerPref(nextPref);
+      const userId = currentSessionUser ? currentSessionUser.id : '';
+      if (userId) {
+        try { localStorage.setItem(`fiberops-profile-banner:${userId}`, JSON.stringify(normalized)); } catch (_) {}
+      }
+      state.viewPreferences = { ...(state.viewPreferences || {}), profileBanner: normalized };
+      const ok = await saveWorkspacePreferences({ profileBanner: normalized });
+      if (state.activeTab === 'profile') render();
+      syncOpenPersonalizationModalUI();
+      modalHasUnsavedChanges = false;
+      return ok;
+    }
+
+    async function compressBannerImageFile(file) {
+      if (!file || !/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type || '')) {
+        throw new Error('Please choose a PNG, JPG, WebP, or GIF image.');
+      }
+      if (file.size > 12 * 1024 * 1024) {
+        throw new Error('Banner image must be 12 MB or smaller.');
+      }
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not read the selected image.'));
+        reader.readAsDataURL(file);
+      });
+      // Keep crisp small animated GIFs intact when under limit
+      if (file.type === 'image/gif' && SAFE_BANNER_IMAGE_REGEX.test(dataUrl) && dataUrl.length <= 900000) {
+        return dataUrl;
+      }
+      const img = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error('Unsupported or corrupted image file.'));
+        image.src = dataUrl;
+      });
+      const maxWidth = 1400;
+      const maxHeight = 460;
+      const scale = Math.min(1, maxWidth / Math.max(1, img.width), maxHeight / Math.max(1, img.height));
+      const targetW = Math.max(1, Math.round(img.width * scale));
+      const targetH = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Image processing is not supported in this browser.');
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      let output = canvas.toDataURL('image/webp', 0.86);
+      if (!output.startsWith('data:image/webp') || output.length > 750000) {
+        output = canvas.toDataURL('image/jpeg', 0.82);
+      }
+      if (output.length > 900000) {
+        output = canvas.toDataURL('image/jpeg', 0.65);
+      }
+      if (!SAFE_BANNER_IMAGE_REGEX.test(output) || output.length > 950000) {
+        throw new Error('Banner image is too large even after compression. Try a smaller image.');
+      }
+      return output;
     }
 
     // Persistent Browser Storage (IndexedDB with localStorage fallback) + Section Delta Sync
@@ -1817,6 +1994,7 @@
       }
       const savePromise = persistCompanionPrefs();
       if (state.activeTab === 'profile') render();
+      syncOpenPersonalizationModalUI();
       await savePromise;
     }
 
@@ -1831,6 +2009,7 @@
       companionRuntime.prefs.type = nextType;
       await persistCompanionPrefs();
       if (state.activeTab === 'profile') render();
+      syncOpenPersonalizationModalUI();
       if (companionRuntime.prefs.enabled) {
         spawnCompanionWithChoreography({ isFreshLogin: false, silentGreeting: false });
       }
@@ -1845,6 +2024,8 @@
       companionRuntime.prefs.name = clean;
       await persistCompanionPrefs();
       if (state.activeTab === 'profile') render();
+      syncOpenPersonalizationModalUI();
+      modalHasUnsavedChanges = false;
       showCompanionBubble(`Nice! Call me ${clean} from now on.`, { durationMs: 3600 });
     }
 
@@ -1998,23 +2179,117 @@
       renderCompanionPopover();
     }
 
-    function renderPersonalizationCard() {
+    function syncOpenPersonalizationModalUI() {
+      const modalCard = document.getElementById('personalization-modal-card');
+      if (!modalCard) return;
+      const prefs = companionRuntime.prefs;
+      const activeAccent = getAccentTheme();
+      const bannerPref = getProfileBannerPref();
+      const bannerVisual = getProfileBannerVisual(bannerPref);
+
+      const compBtn = modalCard.querySelector('#profile-companion-toggle');
+      if (compBtn) {
+        compBtn.textContent = prefs.enabled ? 'Turn Companion Off' : 'Turn Companion On';
+        compBtn.className = `px-3.5 py-2 rounded-lg text-xs font-bold ${prefs.enabled ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'bg-blue-600 hover:bg-blue-700 text-white'}`;
+      }
+      const badge = modalCard.querySelector('#personalization-comp-badge');
+      if (badge) {
+        badge.textContent = prefs.enabled ? `ON · LV.${prefs.level}` : 'OFF';
+        badge.className = `px-2 py-0.5 rounded-md text-[10px] font-bold ${prefs.enabled ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}`;
+      }
+      modalCard.querySelectorAll('[data-accent-pick]').forEach(btn => {
+        const active = btn.dataset.accentPick === activeAccent;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+      modalCard.querySelectorAll('[data-profile-comp-type]').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.profileCompType === prefs.type);
+      });
+      const followEl = modalCard.querySelector('#profile-companion-follow');
+      if (followEl) followEl.checked = Boolean(prefs.followCursor);
+      const nameInput = modalCard.querySelector('#profile-companion-rename input[name="companionName"]');
+      if (nameInput && document.activeElement !== nameInput) nameInput.value = prefs.name;
+
+      const previewEl = modalCard.querySelector('#personalization-banner-preview');
+      if (previewEl) {
+        previewEl.setAttribute('style', bannerVisual.inlineStyle);
+      }
+      const previewLabelEl = modalCard.querySelector('#personalization-banner-active-label');
+      if (previewLabelEl) {
+        previewLabelEl.textContent = bannerVisual.label;
+      }
+      const accentBannerChip = modalCard.querySelector('[data-banner-mode="accent"]');
+      if (accentBannerChip) {
+        accentBannerChip.classList.toggle('is-active', bannerPref.mode === 'accent');
+      }
+      modalCard.querySelectorAll('[data-banner-preset]').forEach(chip => {
+        chip.classList.toggle('is-active', bannerPref.mode === 'preset' && bannerPref.presetId === chip.dataset.bannerPreset);
+      });
+      const resetBannerBtn = modalCard.querySelector('#profile-banner-reset-btn');
+      if (resetBannerBtn) {
+        resetBannerBtn.classList.toggle('hidden', bannerPref.mode === 'accent');
+      }
+    }
+
+    function openPersonalizationModal(focusSection = '') {
       const prefs = companionRuntime.prefs;
       const xpInLevel = (prefs.xp || 0) % 100;
       const activeAccent = getAccentTheme();
       const user = getCurrentUser();
       const shiftCfg = SHIFT_BREAK_SCHEDULES[user?.shift] || SHIFT_BREAK_SCHEDULES.General;
-      return `
-        <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-          <div class="flex flex-wrap items-start justify-between gap-3">
+      const bannerPref = getProfileBannerPref();
+      const bannerVisual = getProfileBannerVisual(bannerPref);
+      openModal(`
+        <div id="personalization-modal-card" class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200">
             <div>
-              <h3 class="font-bold text-slate-900 text-base">Personalization</h3>
-              <p class="text-xs text-slate-500 mt-1">Choose from 20 app-wide color themes, customize your workspace companion, and manage shift break reminders.</p>
+              <p class="text-xs font-bold uppercase tracking-wider text-blue-600">Workspace &amp; Profile Style</p>
+              <h3 class="font-bold text-slate-900 text-lg mt-0.5">Personalization</h3>
+              <p class="text-xs text-slate-500 mt-0.5">Choose your app color theme, customize your profile hero banner, and configure your companion.</p>
             </div>
-            <button type="button" id="profile-companion-toggle" class="px-3.5 py-2 rounded-lg text-xs font-bold ${prefs.enabled ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'bg-blue-600 hover:bg-blue-700 text-white'}">${prefs.enabled ? 'Turn Companion Off' : 'Turn Companion On'}</button>
+            <div class="flex items-center gap-2">
+              <button type="button" id="profile-companion-toggle" class="px-3.5 py-2 rounded-lg text-xs font-bold ${prefs.enabled ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'bg-blue-600 hover:bg-blue-700 text-white'}">${prefs.enabled ? 'Turn Companion Off' : 'Turn Companion On'}</button>
+              <button type="button" id="close-personalization-modal" class="p-2 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
           </div>
 
-          <div>
+          <div id="personalization-banner-section" class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">Custom Profile Banner</label>
+                <p class="text-[11px] text-slate-500 mt-0.5">Pick a theme gradient, curated backdrop, or upload your own banner photo.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <input type="file" id="profile-banner-file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+                <button type="button" id="profile-banner-upload-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+                  <i data-lucide="upload" class="w-3.5 h-3.5"></i><span>Upload Image</span>
+                </button>
+                <button type="button" id="profile-banner-reset-btn" class="${bannerPref.mode === 'accent' ? 'hidden ' : ''}inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700">
+                  Reset Default
+                </button>
+              </div>
+            </div>
+            <div id="personalization-banner-preview" class="relative h-24 rounded-xl overflow-hidden border border-slate-200 shadow-inner" style="${bannerVisual.inlineStyle}">
+              <div class="absolute inset-x-0 bottom-0 px-3 py-2 bg-gradient-to-t from-slate-950/65 to-transparent flex items-center justify-between text-white">
+                <span class="text-[11px] font-semibold">Live Banner Preview</span>
+                <span id="personalization-banner-active-label" class="text-[11px] font-bold px-2 py-0.5 rounded bg-white/20 backdrop-blur-xs">${esc(bannerVisual.label)}</span>
+              </div>
+            </div>
+            <div class="fiber-banner-grid">
+              <button type="button" data-banner-mode="accent" class="fiber-banner-chip ${bannerPref.mode === 'accent' ? 'is-active' : ''}">
+                <span class="fiber-banner-chip-preview" style="background:var(--fiber-accent-grad);"></span>
+                <span class="text-[11px] font-bold truncate">Match App Theme</span>
+              </button>
+              ${PROFILE_BANNER_PRESETS.map(preset => `
+                <button type="button" data-banner-preset="${preset.id}" class="fiber-banner-chip ${bannerPref.mode === 'preset' && bannerPref.presetId === preset.id ? 'is-active' : ''}">
+                  <span class="fiber-banner-chip-preview" style="background-image:${preset.background};background-size:${preset.size || 'cover'};"></span>
+                  <span class="text-[11px] font-bold truncate">${esc(preset.label)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="border-t border-slate-200 pt-4">
             <div class="flex items-center justify-between mb-2">
               <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">App Color Theme (20 Options)</label>
               <span class="text-[11px] font-semibold text-slate-500">Applies across the whole app</span>
@@ -2033,7 +2308,7 @@
             <div>
               <div class="flex items-center justify-between mb-1.5">
                 <label class="block text-xs font-semibold text-slate-600">Companion Assistant</label>
-                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${prefs.enabled ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}">${prefs.enabled ? `ON · LV.${prefs.level}` : 'OFF'}</span>
+                <span id="personalization-comp-badge" class="px-2 py-0.5 rounded-md text-[10px] font-bold ${prefs.enabled ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}">${prefs.enabled ? `ON · LV.${prefs.level}` : 'OFF'}</span>
               </div>
               <div class="fiber-companion-type-grid">
                 <button type="button" data-profile-comp-type="pin" class="fiber-companion-type-btn ${prefs.type === 'pin' ? 'is-active' : ''}"><span>📎</span><span>Clippy (OG)</span></button>
@@ -2059,8 +2334,76 @@
               <p class="text-[11px] text-slate-500 mt-2">Break reminder for your <strong>${esc(user?.shift || 'General')} Shift</strong>: <strong>${esc(shiftCfg.label)}</strong> (randomized friendly reminders).</p>
             </div>
           </div>
+
+          <div class="flex justify-end pt-2 border-t border-slate-200">
+            <button type="button" id="done-personalization-modal" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">Done</button>
+          </div>
         </div>
-      `;
+      `);
+
+      document.getElementById('close-personalization-modal')?.addEventListener('click', () => closeModal(true));
+      document.getElementById('done-personalization-modal')?.addEventListener('click', () => closeModal(true));
+      document.getElementById('profile-companion-toggle')?.addEventListener('click', () => setCompanionEnabled(!companionRuntime.prefs.enabled));
+      document.querySelectorAll('#modal-root [data-accent-pick]').forEach(btn => {
+        btn.onclick = () => {
+          applyAccentTheme(btn.dataset.accentPick, true);
+          showToast(`Theme changed to ${btn.textContent.trim()}.`, 'success');
+        };
+      });
+      document.querySelectorAll('#modal-root [data-profile-comp-type]').forEach(btn => {
+        btn.onclick = () => setCompanionType(btn.dataset.profileCompType);
+      });
+      document.getElementById('profile-companion-follow')?.addEventListener('change', event => {
+        companionRuntime.prefs.followCursor = Boolean(event.currentTarget.checked);
+        modalHasUnsavedChanges = false;
+        void persistCompanionPrefs();
+      });
+      document.getElementById('profile-companion-rename')?.addEventListener('submit', event => {
+        event.preventDefault();
+        renameCompanion(new FormData(event.currentTarget).get('companionName'));
+      });
+      document.querySelector('#modal-root [data-banner-mode="accent"]')?.addEventListener('click', async () => {
+        await saveProfileBannerPref({ mode: 'accent' });
+        showToast('Profile banner set to match your app theme.', 'success');
+      });
+      document.querySelectorAll('#modal-root [data-banner-preset]').forEach(btn => {
+        btn.onclick = async () => {
+          const preset = PROFILE_BANNER_PRESET_MAP.get(btn.dataset.bannerPreset);
+          await saveProfileBannerPref({ mode: 'preset', presetId: btn.dataset.bannerPreset });
+          showToast(`Banner updated to ${preset ? preset.label : 'preset'}.`, 'success');
+        };
+      });
+      document.getElementById('profile-banner-reset-btn')?.addEventListener('click', async () => {
+        await saveProfileBannerPref({ mode: 'accent' });
+        showToast('Profile banner reset to app theme.', 'success');
+      });
+      const bannerUploadBtn = document.getElementById('profile-banner-upload-btn');
+      const bannerFileInput = document.getElementById('profile-banner-file');
+      bannerUploadBtn?.addEventListener('click', () => bannerFileInput?.click());
+      bannerFileInput?.addEventListener('change', async () => {
+        const file = bannerFileInput.files?.[0];
+        if (!file) return;
+        const originalText = bannerUploadBtn.innerHTML;
+        bannerUploadBtn.disabled = true;
+        bannerUploadBtn.textContent = 'Processing…';
+        try {
+          const imageData = await compressBannerImageFile(file);
+          const ok = await saveProfileBannerPref({ mode: 'image', imageData });
+          showToast(ok ? 'Custom profile banner saved.' : 'Banner applied locally.', ok ? 'success' : 'info');
+        } catch (err) {
+          showToast(err.message || 'Unable to process banner image.', 'error');
+        } finally {
+          bannerFileInput.value = '';
+          modalHasUnsavedChanges = false;
+          bannerUploadBtn.disabled = false;
+          bannerUploadBtn.innerHTML = originalText;
+          if (window.lucide) lucide.createIcons({ nodes: [bannerUploadBtn] });
+        }
+      });
+
+      if (focusSection === 'banner') {
+        document.getElementById('personalization-banner-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     }
 
     function openForgotPasswordModal(prefillEmployeeId = '') {
@@ -2833,7 +3176,18 @@
       loadPwaPushConfig().catch(() => { cachedPwaPushConfig = { enabled: false, publicKey: '' }; });
       try {
         const response = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
-        const session = await response.json();
+        const session = await response.json().catch(() => ({}));
+        if (response.status === 503 || session.code === 'STORAGE_UNAVAILABLE') {
+          const appEl = document.getElementById('app');
+          if (appEl) {
+            appEl.innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="max-w-md bg-white border border-amber-200 rounded-xl p-6 shadow-sm"><h1 class="font-bold text-slate-900">Reconnecting to database…</h1><p class="text-sm text-slate-600 mt-2">${esc(session.error || 'The database is temporarily unavailable. FiberOps will retry automatically in a few seconds.')}</p><button type="button" id="fiber-retry-connect-btn" class="mt-4 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Retry now</button></div></div>`;
+            document.getElementById('fiber-retry-connect-btn')?.addEventListener('click', () => initializeApp());
+          }
+          setTimeout(() => {
+            if (document.getElementById('fiber-retry-connect-btn')) void initializeApp();
+          }, 5000);
+          return;
+        }
         setMaintenanceMeta(session);
         if (session.setupRequired) return renderSetupPage();
         if (location.pathname === '/qr-login') return renderQrApprovePage();
@@ -3510,7 +3864,10 @@
       if (!jobs.length) return showToast('Create a job before adding a task.', 'info');
       const people = usersSortedByName((state.users || []).filter(user => user.enabled !== false));
       const projectTplCats = (window.FiberOpsProjects?.getProjectTaskCategories?.() || []).map(c => c.category).filter(Boolean);
-      const categoriesFor = job => [...new Set([...(job?.tasks || []).map(task => task.category).filter(Boolean), ...projectTplCats])].sort();
+      const categoriesFor = job => {
+        const cats = [...new Set([...(job?.tasks || []).map(task => task.category).filter(Boolean), ...projectTplCats])].sort();
+        return cats.length ? cats : ['General'];
+      };
       const initialCategories = categoriesFor(jobs[0]);
       openModal(`<section class="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-white rounded-2xl shadow-2xl p-5 sm:p-6"><div class="flex items-start justify-between gap-3"><div><p class="text-[10px] uppercase tracking-wider font-bold text-blue-600">Task management</p><h3 class="text-lg font-bold text-slate-900">Create Custom Task</h3><p class="text-xs text-slate-500 mt-1">Add an audited task to an existing job. Standard template tasks remain unchanged.</p></div><button type="button" id="create-task-close" class="text-slate-400 text-xl" aria-label="Close">×</button></div><form id="create-task-form" class="space-y-3 mt-5"><label class="block text-xs font-semibold text-slate-600">Job<select name="jobId" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm">${jobs.map(job=>`<option value="${esc(job.id)}">${esc(job.projectNumber)} · ${esc(job.cityName)}, ${esc(job.state)}</option>`).join('')}</select></label><label class="block text-xs font-semibold text-slate-600">Category<select name="category" required id="create-task-category" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm">${initialCategories.map(category=>`<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></label><label class="block text-xs font-semibold text-slate-600">Subgroup<input name="subgroup" required maxlength="160" placeholder="e.g. Additional Design Work" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"></label><label class="block text-xs font-semibold text-slate-600">Task Name<input name="name" required maxlength="200" placeholder="Enter custom task name" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"></label><div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><label class="block text-xs font-semibold text-slate-600">Task Due Date (optional)<input name="dueDate" type="date" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"></label><label class="block text-xs font-semibold text-slate-600">Assign To (optional)<select name="assignedTo" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><option value="">Unassigned</option>${people.map(user=>`<option value="${esc(user.id)}">${esc(user.name)} (${esc(user.employeeId)})</option>`).join('')}</select></label></div><p class="text-[11px] text-slate-500">New tasks start as Not Started with Normal priority. You can set dependencies and adjust planning after creation.</p><div class="flex justify-end gap-2 pt-2"><button type="button" id="create-task-cancel" class="px-4 py-2 rounded-lg border text-sm">Cancel</button><button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">Create Task</button></div></form></section>`);
       const form = document.getElementById('create-task-form');
@@ -4956,9 +5313,8 @@
                     <label for="fiber-login-password">Password</label>
                     <div class="fiber-aurora-input-wrap"><i data-lucide="lock-keyhole" aria-hidden="true"></i><input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" /><button type="button" id="fiber-login-password-toggle" class="fiber-aurora-eye" aria-label="Show password"><i data-lucide="eye" class="w-4 h-4"></i></button></div>
                   </div>
-                  <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                  <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
                   <button id="login-qr-btn" type="button" class="fiber-qr-login-btn"><i data-lucide="qr-code" class="w-4 h-4"></i><span>Scan QR / Microsoft Auth</span></button>
-                  <div id="login-progress-panel" class="fiber-aurora-progress-panel hidden" aria-live="polite"><div class="flex items-center justify-between gap-3"><span id="login-progress-label">Verifying credentials…</span><span class="fiber-aurora-progress-dots">● ● ●</span></div><div class="fiber-aurora-progress"><span id="login-progress-fill"></span></div></div>
                 </form>
                 <div class="fiber-aurora-footer">
                   <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-open-signup>New user? Apply / Sign up</button>
@@ -5003,12 +5359,18 @@
       const setOrbisSide = side => {
         if (!orbisCard) return;
         const showAccess = side === 'access';
-        orbisCard.classList.add('is-animating');
+        const currentlySwapped = orbisCard.classList.contains('is-swapped');
+        orbisCard.classList.add('fiber-no-enter-anim');
+        if (currentlySwapped !== showAccess) {
+          orbisCard.classList.remove('is-animating');
+          void orbisCard.offsetWidth;
+          orbisCard.classList.add('is-animating');
+          if (swapTimer) clearTimeout(swapTimer);
+          swapTimer = setTimeout(() => orbisCard.classList.remove('is-animating'), 760);
+        }
         orbisCard.classList.toggle('is-swapped', showAccess);
         if (accessPane) accessPane.setAttribute('aria-hidden', String(!showAccess));
         if (signinPane) signinPane.setAttribute('aria-hidden', String(showAccess));
-        if (swapTimer) clearTimeout(swapTimer);
-        swapTimer = setTimeout(() => orbisCard.classList.remove('is-animating'), 740);
         if (!showAccess) {
           setTimeout(() => document.getElementById('fiber-login-employee')?.focus({ preventScroll: true }), 260);
         }
@@ -5060,26 +5422,25 @@
         const form = e.currentTarget;
         const fd = new FormData(form);
         const button = document.getElementById('login-submit-btn');
-        const panel = document.getElementById('login-progress-panel');
         const fill = document.getElementById('login-progress-fill');
-        const label = document.getElementById('login-progress-label');
         const buttonLabel = button.querySelector('.login-btn-label');
-        let progress = 10;
+        let progress = 14;
         button.disabled = true;
-        buttonLabel.textContent = 'Connecting…';
-        panel.classList.remove('hidden');
-        fill.style.width = `${progress}%`;
+        button.classList.add('is-loading');
+        if (buttonLabel) buttonLabel.textContent = 'Verifying credentials…';
+        if (fill) fill.style.width = `${progress}%`;
         const progressTimer = setInterval(() => {
           progress = Math.min(91, progress + Math.max(2, (92 - progress) * .14));
-          fill.style.width = `${progress}%`;
-          if (label) label.textContent = progress < 45 ? 'Verifying credentials…' : progress < 75 ? 'Opening secure session…' : 'Preparing your workspace…';
+          if (fill) fill.style.width = `${progress}%`;
+          if (buttonLabel) {
+            buttonLabel.textContent = progress < 45 ? 'Verifying credentials…' : progress < 75 ? 'Opening session…' : 'Preparing workspace…';
+          }
         }, 180);
         try {
           const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ employeeId: String(fd.get('employeeId')).trim(), password: fd.get('password'), projectId: String(fd.get('projectId') || '') }) });
           clearInterval(progressTimer);
-          fill.style.width = '100%';
-          if (label) label.textContent = 'Workspace ready';
-          buttonLabel.textContent = 'Welcome';
+          if (fill) fill.style.width = '100%';
+          if (buttonLabel) buttonLabel.textContent = 'Welcome';
           const welcomeMsg = getRandomLoginMessage(data.user);
           await triggerDustSwitch(() => {
             setAuthenticated(data);
@@ -5096,9 +5457,10 @@
           showToast(welcomeMsg);
         } catch (error) {
           clearInterval(progressTimer);
-          panel.classList.add('hidden');
+          button.classList.remove('is-loading');
+          if (fill) fill.style.width = '0%';
           button.disabled = false;
-          buttonLabel.textContent = 'Sign in securely';
+          if (buttonLabel) buttonLabel.textContent = 'Sign in securely';
           if (isMaintenancePayload(error.status, error.data, error.message)) {
             setMaintenanceMeta({ ...(error.data || {}), maintenanceMode: true });
             renderMaintenancePage({
@@ -10476,12 +10838,15 @@ function openGuidelineForm(id = null) {
       const mine = state.jobs.flatMap(job => (job.tasks || []).filter(task => task.assignedTo === u.id).map(task => ({ job, task })));
       const done = mine.filter(item => item.task.status === 'Completed').length;
       const openPunch = getOpenPunch(u.id);
+      const bannerVisual = getProfileBannerVisual();
       return `
         <section class="max-w-5xl mx-auto space-y-5">
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-            <div class="fiber-profile-hero-banner h-32 sm:h-40 bg-gradient-to-r from-blue-800 via-blue-600 to-cyan-500"></div>
+            <div class="fiber-profile-hero-banner relative h-32 sm:h-40 bg-gradient-to-r from-blue-800 via-blue-600 to-cyan-500 ${bannerVisual.isCustom ? 'has-custom-banner' : ''}"${bannerVisual.isCustom ? ` style="${bannerVisual.inlineStyle}"` : ''}>
+              <button type="button" id="profile-banner-customize" class="absolute top-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950/45 hover:bg-slate-950/65 text-white text-xs font-semibold backdrop-blur-sm border border-white/20 transition shadow-sm"><i data-lucide="image" class="w-3.5 h-3.5"></i><span>Customize Banner</span></button>
+            </div>
             <div class="px-5 sm:px-8 pb-7 -mt-12 relative">
-              <div class="w-24 h-24 rounded-2xl bg-white border-4 border-white text-3xl font-black flex items-center justify-center shadow-xl overflow-hidden">${avatarMarkup(u, 'w-full h-full text-5xl')}</div>
+              <div class="w-24 h-24 rounded-full overflow-hidden shadow-xl ring-4 ring-white fiber-profile-avatar-wrap bg-slate-100">${avatarMarkup(u, 'w-full h-full text-4xl font-black')}</div>
               <div class="mt-4 flex flex-wrap items-start justify-between gap-3"><div><h2 class="text-2xl font-bold text-slate-900">${esc(u.name)}</h2><p class="text-sm text-slate-500 mt-1">${esc(u.employeeId)} · ${esc(u.role)}</p></div><span class="px-3 py-1.5 rounded-full text-xs font-bold ${openPunch ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${openPunch ? 'Currently punched in' : 'Not punched in'}</span></div>
               <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6">
                 <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs text-slate-500">Assigned tasks</p><p data-profile-assigned-count class="text-2xl font-bold text-slate-900 mt-1">${mine.length}</p></div>
@@ -10489,10 +10854,9 @@ function openGuidelineForm(id = null) {
                 <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs text-slate-500">Completion</p><p data-profile-completion-pct class="text-2xl font-bold text-slate-900 mt-1">${mine.length ? Math.round(done / mine.length * 100) : 0}%</p></div>
                 <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs text-slate-500">Shift</p><p class="text-lg font-bold text-slate-900 mt-2">${esc(u.shift || 'Not set')}</p></div>
               </div>
-              <div class="flex flex-wrap gap-2 mt-6"><button id="profile-avatar-action" class="px-4 py-2.5 rounded-xl border border-blue-200 text-blue-700 text-sm font-semibold"><i data-lucide="user-round" class="w-4 h-4 inline mr-1"></i>Choose Avatar</button><button id="profile-password-action" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"><i data-lucide="key-round" class="w-4 h-4 inline mr-1"></i>Change Password</button><button id="profile-todo-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold"><i data-lucide="list-checks" class="w-4 h-4 inline mr-1"></i>Open My To-Do</button></div>
+              <div class="flex flex-wrap gap-2 mt-6"><button id="profile-avatar-action" class="px-4 py-2.5 rounded-xl border border-blue-200 text-blue-700 text-sm font-semibold"><i data-lucide="user-round" class="w-4 h-4 inline mr-1"></i>Choose Avatar</button><button id="profile-password-action" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"><i data-lucide="key-round" class="w-4 h-4 inline mr-1"></i>Change Password</button><button type="button" id="profile-personalization-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-sm font-semibold"><i data-lucide="palette" class="w-4 h-4 inline mr-1"></i>Personalization</button><button id="profile-todo-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold"><i data-lucide="list-checks" class="w-4 h-4 inline mr-1"></i>Open My To-Do</button></div>
             </div>
           </div>
-          ${renderPersonalizationCard()}
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><h3 class="font-bold text-slate-900">Account information</h3><dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm"><div><dt class="text-xs text-slate-500">Employee name</dt><dd class="font-semibold mt-1">${esc(u.name)}</dd></div><div><dt class="text-xs text-slate-500">Employee ID</dt><dd class="font-semibold font-mono mt-1">${esc(u.employeeId)}</dd></div><div><dt class="text-xs text-slate-500">Account role</dt><dd class="font-semibold mt-1">${esc(u.role)}</dd></div><div><dt class="text-xs text-slate-500">Assigned shift</dt><dd class="font-semibold mt-1">${esc(u.shift || 'Not set')}</dd></div></dl></div>
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -11033,24 +11397,8 @@ function openGuidelineForm(id = null) {
         toggleFiberQuickLinks();
       });
       document.getElementById('profile-push-manage')?.addEventListener('click', openPwaInstallCenter);
-      document.getElementById('profile-companion-toggle')?.addEventListener('click', () => setCompanionEnabled(!companionRuntime.prefs.enabled));
-      document.querySelectorAll('[data-accent-pick]').forEach(btn => {
-        btn.onclick = () => {
-          applyAccentTheme(btn.dataset.accentPick, true);
-          showToast(`Theme changed to ${btn.textContent.trim()}.`, 'success');
-        };
-      });
-      document.querySelectorAll('[data-profile-comp-type]').forEach(btn => {
-        btn.onclick = () => setCompanionType(btn.dataset.profileCompType);
-      });
-      document.getElementById('profile-companion-follow')?.addEventListener('change', event => {
-        companionRuntime.prefs.followCursor = Boolean(event.currentTarget.checked);
-        void persistCompanionPrefs();
-      });
-      document.getElementById('profile-companion-rename')?.addEventListener('submit', event => {
-        event.preventDefault();
-        renameCompanion(new FormData(event.currentTarget).get('companionName'));
-      });
+      document.getElementById('profile-personalization-action')?.addEventListener('click', () => openPersonalizationModal());
+      document.getElementById('profile-banner-customize')?.addEventListener('click', () => openPersonalizationModal('banner'));
       document.getElementById('profile-msauth-setup')?.addEventListener('click', () => openMsAuthSetupModal());
       document.getElementById('profile-msauth-disconnect')?.addEventListener('click', async () => {
         if (!confirm('Disconnect Microsoft Authenticator from your account?')) return;
@@ -12878,6 +13226,11 @@ function openGuidelineForm(id = null) {
         const enterRect = enterEl && typeof enterEl.getBoundingClientRect === 'function' ? enterEl.getBoundingClientRect() : null;
         if (enterEl) {
           applyOriginVars(enterEl, originPoint);
+          enterEl.classList.add('fiber-no-enter-anim');
+          if (enterEl.id === 'app') {
+            enterEl.querySelector('.fiber-app-header')?.classList.add('fiber-no-enter-anim');
+            enterEl.querySelector('.fiber-app-main')?.classList.add('fiber-no-enter-anim');
+          }
           enterEl.classList.remove('fiber-dust-disintegrate');
           enterEl.classList.add('fiber-dust-reform');
         }
@@ -12888,11 +13241,16 @@ function openGuidelineForm(id = null) {
         await playDustCanvas(canvas, 'in', enterRect, originPoint, inDuration);
         if (enterEl) {
           enterEl.classList.remove('fiber-dust-reform');
+          if (enterEl.id === 'app') enterEl.classList.remove('fiber-no-enter-anim');
           clearOriginVars(enterEl);
         }
       } finally {
         if (exitEl) { exitEl.classList.remove('fiber-dust-disintegrate'); clearOriginVars(exitEl); }
-        if (enterEl) { enterEl.classList.remove('fiber-dust-reform'); clearOriginVars(enterEl); }
+        if (enterEl) {
+          enterEl.classList.remove('fiber-dust-reform');
+          if (enterEl.id === 'app') enterEl.classList.remove('fiber-no-enter-anim');
+          clearOriginVars(enterEl);
+        }
         overlay.remove();
         isDustTransitionRunning = false;
       }

@@ -1,7 +1,7 @@
 'use strict';
 
-const CACHE_VERSION = 'fiberops-shell-v2.4.7.1';
-const ASSET_CACHE_NAME = 'fiberops-assets-v2.4.7.1';
+const CACHE_VERSION = 'fiberops-shell-v2.4.7.6';
+const ASSET_CACHE_NAME = 'fiberops-assets-v2.4.7.6';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -13,10 +13,10 @@ const PRECACHE_URLS = [
   '/output-path.js?v=2.4.6.0',
   '/calendar-utils.js?v=2.4.6.0',
   '/processing-indicator.js?v=2.4.6.1',
-  '/engagement.js?v=2.4.7.1',
-  '/projects.js?v=2.4.7.1',
+  '/engagement.js?v=2.4.7.2',
+  '/projects.js?v=2.4.7.3',
   '/companion-3d.js?v=2.4.6.50',
-  '/app.js?v=2.4.7.1'
+  '/app.js?v=2.4.7.6'
 ];
 
 function isCacheableStaticAsset(url) {
