@@ -5,7 +5,7 @@ const ASSET_CACHE_NAME = 'fiberops-assets-v2.4.7.6';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
-  '/manifest.webmanifest',
+  '/site.webmanifest',
   '/assets/fiberops-logo.png',
   '/assets/pwa-192.png',
   '/vendor/three/three.module.js',

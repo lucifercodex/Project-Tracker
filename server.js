@@ -2976,7 +2976,7 @@ app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async 
     return res.status(conflict ? 409 : 503).json({
       ok: false,
       error: conflict ? error.message : 'Unable to delete this job because storage is temporarily unavailable.',
-      ...(conflict ? { state: publicState(readDB(), req.auth.user) } : {})
+      ...(conflict ? (() => { const latest = readDB(); return { state: publicState(latest, req.auth.user, sessionProjectIdFor(latest, req.auth.session.tokenHash, req.auth.user)) }; })() : {})
     });
   }
   const { db, outcome } = result;
@@ -3070,7 +3070,7 @@ app.patch('/api/jobs/:id/otp-remark', requireAuth, requireRole('Admin', 'Moderat
     return res.status(conflict ? 409 : 503).json({
       ok: false,
       error: conflict ? error.message : 'Unable to save OTP miss remark because storage is temporarily unavailable.',
-      ...(conflict ? { state: publicState(readDB(), req.auth.user) } : {})
+      ...(conflict ? (() => { const latest = readDB(); return { state: publicState(latest, req.auth.user, sessionProjectIdFor(latest, req.auth.session.tokenHash, req.auth.user)) }; })() : {})
     });
   }
   const { db, outcome } = result;
@@ -4344,7 +4344,8 @@ app.patch('/api/admin/projects/:id', requireAuth, asyncRoute(async (req, res) =>
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
   emitStateSync(db);
   const pid = sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor);
-  res.json({ ok: true, project: publicProjectSummary(outcome.project, 0, true), state: publicState(db, outcome.actor, pid) });
+  const jobCount = Array.isArray(db.jobs) ? db.jobs.filter(j => j && (j.projectId || DEFAULT_PROJECT_ID) === outcome.project.id).length : 0;
+  res.json({ ok: true, project: publicProjectSummary(outcome.project, jobCount, true), state: publicState(db, outcome.actor, pid) });
 }));
 
 app.post('/api/admin/projects/:id/sync-tasks', requireAuth, asyncRoute(async (req, res) => {
@@ -4937,7 +4938,7 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     res.status(conflict ? 409 : 503).json({
       ok: false,
       error: conflict ? error.message : 'Unable to save changes because storage is temporarily unavailable.',
-      ...(conflict ? { state: publicState(readDB(), req.auth.user) } : {})
+      ...(conflict ? (() => { const latest = readDB(); return { state: publicState(latest, req.auth.user, sessionProjectIdFor(latest, req.auth.session.tokenHash, req.auth.user)) }; })() : {})
     });
   }
 }));

@@ -685,11 +685,28 @@
     async function saveProfileBannerPref(nextPref) {
       const normalized = normalizeProfileBannerPref(nextPref);
       const userId = currentSessionUser ? currentSessionUser.id : '';
-      if (userId) {
-        try { localStorage.setItem(`fiberops-profile-banner:${userId}`, JSON.stringify(normalized)); } catch (_) {}
+      const storageKey = userId ? `fiberops-profile-banner:${userId}` : '';
+      const hadPrevPref = Boolean(state.viewPreferences && Object.prototype.hasOwnProperty.call(state.viewPreferences, 'profileBanner'));
+      const prevPref = hadPrevPref ? state.viewPreferences.profileBanner : undefined;
+      let prevCached = null;
+      if (storageKey) {
+        try { prevCached = localStorage.getItem(storageKey); } catch (_) {}
+        try { localStorage.setItem(storageKey, JSON.stringify(normalized)); } catch (_) {}
       }
       state.viewPreferences = { ...(state.viewPreferences || {}), profileBanner: normalized };
       const ok = await saveWorkspacePreferences({ profileBanner: normalized });
+      if (!ok) {
+        const nextViewPrefs = { ...(state.viewPreferences || {}) };
+        if (hadPrevPref) nextViewPrefs.profileBanner = prevPref;
+        else delete nextViewPrefs.profileBanner;
+        state.viewPreferences = nextViewPrefs;
+        if (storageKey) {
+          try {
+            if (prevCached === null) localStorage.removeItem(storageKey);
+            else localStorage.setItem(storageKey, prevCached);
+          } catch (_) {}
+        }
+      }
       if (state.activeTab === 'profile') render();
       syncOpenPersonalizationModalUI();
       modalHasUnsavedChanges = false;
