@@ -2278,7 +2278,7 @@
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <input type="file" id="profile-banner-file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
-                <button type="button" id="profile-banner-upload-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+                <button type="button" id="profile-banner-upload-btn" title="Recommended: 1400 × 220 px (PNG, JPG, WebP, or GIF · Max 12 MB)" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
                   <i data-lucide="upload" class="w-3.5 h-3.5"></i><span>Upload Image</span>
                 </button>
                 <button type="button" id="profile-banner-reset-btn" class="${bannerPref.mode === 'accent' ? 'hidden ' : ''}inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700">
@@ -2286,8 +2286,18 @@
                 </button>
               </div>
             </div>
+            <div id="personalization-banner-specs" class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 flex flex-wrap items-start gap-2">
+              <i data-lucide="info" class="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5"></i>
+              <div class="leading-relaxed">
+                <span class="font-semibold text-slate-800">Recommended:</span> 1400 × 220 px (or 1200 × 200 px) · Displayed at 1024 × 160 px on desktop (128 px tall on mobile)
+                <span class="block text-slate-500 mt-0.5">PNG, JPG, WebP, or GIF · Max 12 MB (auto-resized to fit 1400 × 460 px). Cropped from center — keep text or logos away from the bottom-left avatar area.</span>
+              </div>
+            </div>
             <div id="personalization-banner-preview" class="relative h-24 rounded-xl overflow-hidden border border-slate-200 shadow-inner" style="${bannerVisual.inlineStyle}">
-              <div class="absolute inset-x-0 bottom-0 px-3 py-2 bg-gradient-to-t from-slate-950/65 to-transparent flex items-center justify-between text-white">
+              <div aria-hidden="true" class="pointer-events-none z-10 absolute left-3 bottom-0 w-10 h-5 rounded-t-full border border-b-0 border-dashed border-white/80 bg-slate-950/35 backdrop-blur-[1px] flex items-end justify-center pb-0.5">
+                <span class="text-[8px] font-semibold uppercase tracking-wide text-white/90">Avatar</span>
+              </div>
+              <div class="absolute inset-x-0 bottom-0 pl-16 pr-3 py-2 bg-gradient-to-t from-slate-950/65 to-transparent flex items-center justify-between text-white">
                 <span class="text-[11px] font-semibold">Live Banner Preview</span>
                 <span id="personalization-banner-active-label" class="text-[11px] font-bold px-2 py-0.5 rounded bg-white/20 backdrop-blur-xs">${esc(bannerVisual.label)}</span>
               </div>
@@ -5342,6 +5352,7 @@
                   <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
                   <button id="login-qr-btn" type="button" class="fiber-qr-login-btn"><i data-lucide="qr-code" class="w-4 h-4"></i><span>Scan QR / Microsoft Auth</span></button>
                 </form>
+                ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
                 <div class="fiber-aurora-footer">
                   <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-open-signup>New user? Apply / Sign up</button>
                   <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" id="login-forgot-password-btn">Forgot password?</button>
@@ -5434,6 +5445,25 @@
         const emp = document.getElementById('fiber-login-employee')?.value || '';
         openForgotPasswordModal(emp);
       });
+      if (window.FiberOpsOAuth) {
+        window.FiberOpsOAuth.bindButtons(app, {
+          showToast,
+          onResult: async payload => {
+            if (payload && payload.status === 'signed_in') {
+              try {
+                const session = await apiRequest('/api/auth/session');
+                if (session && session.authenticated) {
+                  setAuthenticated(session);
+                  render();
+                  showToast(getRandomLoginMessage(session.user));
+                }
+              } catch (err) {
+                showToast(err.message || 'Could not complete sign-in.', 'error');
+              }
+            }
+          }
+        });
+      }
       const passwordInput = document.getElementById('fiber-login-password');
       const passwordToggle = document.getElementById('fiber-login-password-toggle');
       if (passwordToggle && passwordInput) passwordToggle.onclick = () => {
@@ -6113,6 +6143,60 @@
       };
     }
 
+    function suggestInitialsFromName(rawName) {
+      const cleaned = String(rawName || '').trim().replace(/\s+/g, ' ');
+      if (!cleaned) return '';
+      const parts = cleaned
+        .split(' ')
+        .map(p => p.replace(/[^A-Za-z0-9]/g, ''))
+        .filter(Boolean);
+      if (!parts.length) return '';
+      if (parts.length >= 2) {
+        return `${parts[0][0]}.${parts[parts.length - 1][0]}`.toUpperCase();
+      }
+      return parts[0].slice(0, 2).toUpperCase();
+    }
+
+    function bindInitialsSuggestion(nameInput, initialsInput, hintBtn) {
+      if (!nameInput || !initialsInput) return;
+      let userEdited = Boolean(initialsInput.value.trim());
+      const refreshHint = suggested => {
+        if (!hintBtn) return;
+        const current = initialsInput.value.trim().toUpperCase();
+        if (suggested && current !== suggested) {
+          hintBtn.textContent = `Use ${suggested}`;
+          hintBtn.classList.remove('hidden');
+          hintBtn.onclick = () => {
+            initialsInput.value = suggested;
+            userEdited = false;
+            hintBtn.classList.add('hidden');
+            initialsInput.dispatchEvent(new Event('input', { bubbles: true }));
+          };
+        } else {
+          hintBtn.classList.add('hidden');
+        }
+      };
+      nameInput.addEventListener('input', () => {
+        const suggested = suggestInitialsFromName(nameInput.value);
+        if (!userEdited || !initialsInput.value.trim()) {
+          initialsInput.value = suggested;
+          userEdited = false;
+        }
+        refreshHint(suggested);
+      });
+      initialsInput.addEventListener('input', () => {
+        const suggested = suggestInitialsFromName(nameInput.value);
+        const val = initialsInput.value.trim().toUpperCase();
+        userEdited = Boolean(val && val !== suggested);
+        refreshHint(suggested);
+      });
+      if (nameInput.value.trim()) {
+        const initialSuggested = suggestInitialsFromName(nameInput.value);
+        if (!initialsInput.value.trim()) initialsInput.value = initialSuggested;
+        refreshHint(initialSuggested);
+      }
+    }
+
     function renderSignupPage() {
       if (location.pathname !== '/signup') {
         try { history.replaceState({}, '', '/signup'); } catch (_) {}
@@ -6168,7 +6252,7 @@
                       <div class="fiber-aurora-input-wrap"><i data-lucide="id-card" aria-hidden="true"></i><input id="fiber-signup-employee" name="employeeId" required minlength="3" maxlength="40" pattern="[A-Za-z0-9_-]{3,40}" autocomplete="off" placeholder="e.g. EMP-106" style="text-transform:uppercase;" /></div>
                     </div>
                     <div class="fiber-aurora-field">
-                      <label for="fiber-signup-initials">Initials *</label>
+                      <label for="fiber-signup-initials">Initials * <button type="button" id="fiber-signup-initials-hint" class="hidden ml-1 text-[10.5px] font-bold text-blue-600 dark:text-sky-400 underline underline-offset-2 cursor-pointer"></button></label>
                       <div class="fiber-aurora-input-wrap"><input id="fiber-signup-initials" name="initials" required minlength="1" maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" autocomplete="off" placeholder="e.g. A.M" style="text-transform:uppercase;text-align:center;" /></div>
                     </div>
                   </div>
@@ -6182,6 +6266,7 @@
                   </div>
                   <button id="signup-submit-btn" type="submit" class="fiber-aurora-submit"><span class="signup-btn-label">Submit Application &amp; Get OTP</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
                 </form>
+                ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('signup') : ''}
                 <div class="fiber-aurora-footer" style="margin-top:16px;justify-content:center;">
                   <button type="button" id="signup-back-login" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i><span>Already have an account? Back to sign in</span></button>
                 </div>
@@ -6192,6 +6277,30 @@
         if (window.lucide) lucide.createIcons({ nodes: [app] });
         bindThemeToggle();
         document.getElementById('signup-back-login')?.addEventListener('click', goBackToLogin);
+        bindInitialsSuggestion(
+          document.getElementById('fiber-signup-name'),
+          document.getElementById('fiber-signup-initials'),
+          document.getElementById('fiber-signup-initials-hint')
+        );
+        if (window.FiberOpsOAuth) {
+          window.FiberOpsOAuth.bindButtons(app, {
+            showToast,
+            onResult: async payload => {
+              if (payload && payload.status === 'signed_in') {
+                try {
+                  const session = await apiRequest('/api/auth/session');
+                  if (session && session.authenticated) {
+                    setAuthenticated(session);
+                    render();
+                    showToast(getRandomLoginMessage(session.user));
+                  }
+                } catch (err) {
+                  showToast(err.message || 'Could not complete sign-in.', 'error');
+                }
+              }
+            }
+          });
+        }
         document.getElementById('page-signup-form').onsubmit = async e => {
           e.preventDefault();
           const form = e.currentTarget;
@@ -10883,7 +10992,7 @@ function openGuidelineForm(id = null) {
               <div class="flex flex-wrap gap-2 mt-6"><button id="profile-avatar-action" class="px-4 py-2.5 rounded-xl border border-blue-200 text-blue-700 text-sm font-semibold"><i data-lucide="user-round" class="w-4 h-4 inline mr-1"></i>Choose Avatar</button><button id="profile-password-action" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"><i data-lucide="key-round" class="w-4 h-4 inline mr-1"></i>Change Password</button><button type="button" id="profile-personalization-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-sm font-semibold"><i data-lucide="palette" class="w-4 h-4 inline mr-1"></i>Personalization</button><button id="profile-todo-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold"><i data-lucide="list-checks" class="w-4 h-4 inline mr-1"></i>Open My To-Do</button></div>
             </div>
           </div>
-          <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><h3 class="font-bold text-slate-900">Account information</h3><dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm"><div><dt class="text-xs text-slate-500">Employee name</dt><dd class="font-semibold mt-1">${esc(u.name)}</dd></div><div><dt class="text-xs text-slate-500">Employee ID</dt><dd class="font-semibold font-mono mt-1">${esc(u.employeeId)}</dd></div><div><dt class="text-xs text-slate-500">Account role</dt><dd class="font-semibold mt-1">${esc(u.role)}</dd></div><div><dt class="text-xs text-slate-500">Assigned shift</dt><dd class="font-semibold mt-1">${esc(u.shift || 'Not set')}</dd></div></dl></div>
+          <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><h3 class="font-bold text-slate-900">Account information</h3><dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm"><div><dt class="text-xs text-slate-500">Employee name</dt><dd class="font-semibold mt-1">${esc(u.name)}</dd></div><div><dt class="text-xs text-slate-500">Employee ID</dt><dd class="font-semibold font-mono mt-1">${esc(u.employeeId)}</dd></div><div><dt class="text-xs text-slate-500">Account role</dt><dd class="font-semibold mt-1">${esc(u.role)}</dd></div><div><dt class="text-xs text-slate-500">Assigned shift</dt><dd class="font-semibold mt-1">${esc(u.shift || 'Not set')}</dd></div><div><dt class="text-xs text-slate-500">LinkedIn ID</dt><dd class="font-semibold mt-1">${u.linkedinId ? `<span class="font-mono text-xs break-all">${esc(u.linkedinId)}</span>` : '<span class="text-slate-400 font-normal">Not linked</span>'}</dd></div>${u.email ? `<div><dt class="text-xs text-slate-500">Email</dt><dd class="font-semibold mt-1 break-all">${esc(u.email)}</dd></div>` : ''}</dl></div>
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -10898,6 +11007,13 @@ function openGuidelineForm(id = null) {
                 ${u.msAuthEnabled ? '<button id="profile-msauth-disconnect" type="button" class="px-3 py-2 rounded-lg border border-rose-200 text-rose-700 bg-rose-50 hover:bg-rose-100 text-xs font-semibold">Disconnect</button>' : ''}
               </div>
             </div>
+          </div>
+          <div id="profile-drive-card" class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+            <div class="flex items-center justify-between gap-3"><h3 class="font-bold text-slate-900">My Drive &amp; Personal Storage</h3><span class="text-xs text-slate-400">Loading…</span></div>
+          </div>
+          <div id="profile-oauth-card" class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+            <h3 class="font-bold text-slate-900">Connected Accounts</h3>
+            <p class="text-xs text-slate-500 mt-1">Loading LinkedIn connection…</p>
           </div>
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-bold text-slate-900">Install & Device Notifications</h3><p class="text-xs text-slate-500 mt-1">Bind this phone or computer after signing in on that same device. Signing out removes its binding.</p></div><button id="profile-push-manage" type="button" class="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"><i data-lucide="smartphone" class="w-4 h-4 inline mr-1"></i>Manage Devices</button></div></div>
         </section>`;
@@ -10948,7 +11064,7 @@ function openGuidelineForm(id = null) {
                 <input name="employeeId" required minlength="3" maxlength="40" placeholder="e.g. EMP-106" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase" />
               </div>
               <div>
-                <label class="block text-xs font-semibold text-slate-600 mb-1">Initials *</label>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Initials * <button type="button" id="create-user-initials-hint" class="hidden ml-1 text-[10.5px] font-bold text-blue-600 underline underline-offset-2 cursor-pointer"></button></label>
                 <input name="initials" required maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" placeholder="e.g. KR or A.M" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm uppercase" />
               </div>
             </div>
@@ -10986,6 +11102,11 @@ function openGuidelineForm(id = null) {
       document.getElementById('cancel-create-user')?.addEventListener('click', closeModal);
       const createUserForm = document.getElementById('create-user-form');
       if (createUserForm) {
+        bindInitialsSuggestion(
+          createUserForm.querySelector('input[name="name"]'),
+          createUserForm.querySelector('input[name="initials"]'),
+          document.getElementById('create-user-initials-hint')
+        );
         createUserForm.onsubmit = async e => {
           e.preventDefault();
           const submitBtn = createUserForm.querySelector('button[type="submit"]');
@@ -11435,6 +11556,20 @@ function openGuidelineForm(id = null) {
           showToast(res.message || 'Microsoft Authenticator disconnected.');
         } catch (error) { showToast(error.message, 'error'); }
       });
+      if (state.activeTab === 'profile') {
+        const curUser = getCurrentUser();
+        if (window.FiberOpsDrive) {
+          void window.FiberOpsDrive.loadProfileDriveSummary('profile-drive-card', {
+            apiRequest, showToast, openModal, closeModal, copyText,
+            users: state.users || [], currentUserId: curUser ? curUser.id : ''
+          });
+        }
+        if (window.FiberOpsOAuth) {
+          void window.FiberOpsOAuth.loadProfileConnectedAccounts('profile-oauth-card', {
+            apiRequest, showToast
+          });
+        }
+      }
       document.getElementById('guideline-add')?.addEventListener('click',()=>openGuidelineForm());
       document.getElementById('current-work-search')?.addEventListener('input', () => { const query = document.getElementById('current-work-search').value.trim().toLowerCase(); document.querySelectorAll('.current-work-employee-card').forEach(card => { const employeeMatch = (card.dataset.currentWorkSearch || '').toLowerCase().includes(query); let visibleTasks = 0; card.querySelectorAll('[data-current-work-row]').forEach(row => { const match = !query || (row.dataset.currentWorkSearch || '').toLowerCase().includes(query) || (card.querySelector('header')?.textContent || '').toLowerCase().includes(query); row.style.display = match ? '' : 'none'; if (match) visibleTasks += 1; }); card.style.display = !query || employeeMatch ? '' : 'none'; if (query && employeeMatch && card.querySelectorAll('[data-current-work-row]').length && !visibleTasks && !(card.querySelector('header')?.textContent || '').toLowerCase().includes(query)) card.style.display = 'none'; }); });
       document.querySelectorAll('[data-current-work-open-job]').forEach(button => button.addEventListener('click', () => { const job = state.jobs.find(item => item.id === button.dataset.currentWorkOpenJob); if (!job) return; state.activeTab = 'jobs'; state.jobViewMode = 'detail'; state.selectedJobId = job.id; state.jobSearchQuery = ''; state.showArchivedTasks = false; persistViewState(); render(); }));
@@ -13550,7 +13685,7 @@ function openGuidelineForm(id = null) {
     function getChatDraft(surface) {
       const key = surface === 'widget' ? 'widget' : surface === 'peek' ? 'peek' : 'page';
       if (!chatState.drafts[key]) {
-        chatState.drafts[key] = { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false };
+        chatState.drafts[key] = { text: '', imageData: '', imageName: '', fileAttachment: null, mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false };
       }
       return chatState.drafts[key];
     }
@@ -14468,6 +14603,7 @@ function openGuidelineForm(id = null) {
               <div class="fiber-chat-bubble">
                 ${msg.text ? `<div>${formatChatMessageHtml(msg)}</div>` : ''}
                 ${msg.imageData ? `<img src="${esc(msg.imageData)}" alt="${esc(msg.imageName || 'Shared image')}" class="fiber-chat-image" data-chat-lightbox-name="${esc(msg.imageName || '')}" loading="lazy" />` : ''}
+                ${msg.fileAttachment && window.FiberOpsDrive ? window.FiberOpsDrive.renderChatAttachmentCardHtml(msg.fileAttachment) : ''}
               </div>
               <div class="fiber-chat-meta">
                 <span title="${esc(chatDisposalLabel(msg.expiresAt))} · Automatically deleted after ${chatState.retentionDays} days">${esc(formatChatTime(msg.createdAt))}</span>
@@ -14597,17 +14733,31 @@ function openGuidelineForm(id = null) {
               <button type="button" class="fiber-chat-icon-btn" data-chat-remove-img="${surface}" title="Remove image" aria-label="Remove image"><i data-lucide="x" class="w-4 h-4"></i></button>
             </div>
           ` : ''}
+          ${draft.fileAttachment ? `
+            <div class="fiber-chat-preview-bar" id="chat-file-preview-${surface}">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0"><i data-lucide="${draft.fileAttachment.source === 'external_link' ? 'link-2' : 'paperclip'}" class="w-4 h-4"></i></span>
+                <div class="min-w-0">
+                  <div class="text-xs font-semibold truncate">${esc(draft.fileAttachment.name || 'File ready')}</div>
+                  <div class="text-[10px] text-slate-500">${draft.fileAttachment.source === 'external_link' ? esc(draft.fileAttachment.linkProvider || 'Drive Link') : (window.FiberOpsDrive ? window.FiberOpsDrive.formatBytes(draft.fileAttachment.size) : '')}</div>
+                </div>
+              </div>
+              <button type="button" class="fiber-chat-icon-btn" data-chat-remove-file="${surface}" title="Remove file" aria-label="Remove file"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+          ` : ''}
           <div class="fiber-chat-composer-dock">
             <button type="button" class="fiber-chat-icon-btn shrink-0 mb-0.5" data-chat-tool="emoji" data-chat-surface="${surface}" title="Insert emoji" aria-label="Insert emoji"><i data-lucide="smile" class="w-4 h-4"></i></button>
             <button type="button" class="fiber-chat-icon-btn shrink-0 mb-0.5" data-chat-tool="image" data-chat-surface="${surface}" title="Attach image (or Ctrl+V paste in box)" aria-label="Attach image"><i data-lucide="image-plus" class="w-4 h-4"></i></button>
+            <button type="button" class="fiber-chat-icon-btn shrink-0 mb-0.5" data-chat-tool="file" data-chat-surface="${surface}" title="Attach file or Drive link" aria-label="Attach file or Drive link"><i data-lucide="paperclip" class="w-4 h-4"></i></button>
             <input type="file" id="chat-file-${surface}" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+            <input type="file" id="chat-attach-${surface}" class="hidden" />
             <textarea id="chat-input-${surface}" class="fiber-chat-input" rows="1" maxlength="2000" placeholder="${esc(placeholder)}">${esc(draft.text)}</textarea>
             <button type="button" id="chat-send-${surface}" class="fiber-chat-send-btn" title="Send message (${chatState.retentionDays}d auto-dispose)" aria-label="Send message" ${chatState.sending ? 'disabled' : ''}>
               <i data-lucide="send-horizontal" class="w-4 h-4"></i>
             </button>
           </div>
           <div class="fiber-chat-composer-hint">
-            <span>@user · #job · !task · Ctrl+V image</span>
+            <span>@user · #job · !task · Files &amp; Drive links</span>
             <span>Enter to send</span>
           </div>
         </div>
@@ -14722,7 +14872,7 @@ function openGuidelineForm(id = null) {
       const draft = getChatDraft(surface);
       const input = document.getElementById(`chat-input-${surface}`);
       const text = (input ? input.value : draft.text).trim();
-      if (!text && !draft.imageData) return;
+      if (!text && !draft.imageData && !draft.fileAttachment) return;
 
       const isBoard = chatState.activeChannelId === CHAT_BOARDROOM_ID;
       const partner = isBoard ? null : getChatPartnerFromChannel(chatState.activeChannelId);
@@ -14743,6 +14893,7 @@ function openGuidelineForm(id = null) {
             text,
             imageData: draft.imageData,
             imageName: draft.imageName,
+            ...(draft.fileAttachment ? { fileAttachment: draft.fileAttachment } : {}),
             mentionEveryone: Boolean(isBoard && (draft.mentionEveryone || /(?:^|[\s(])@everyone(?![a-z0-9_])/i.test(text))),
             mentionIds: draft.mentionIds,
             jobMentionIds: draft.jobMentionIds,
@@ -14752,6 +14903,7 @@ function openGuidelineForm(id = null) {
         draft.text = '';
         draft.imageData = '';
         draft.imageName = '';
+        draft.fileAttachment = null;
         draft.mentionIds = [];
         draft.jobMentionIds = [];
         draft.taskMentions = [];
@@ -14825,6 +14977,9 @@ function openGuidelineForm(id = null) {
       container.querySelectorAll('.fiber-chat-image').forEach(img => {
         img.onclick = () => openChatLightbox(img.src, img.dataset.chatLightboxName || 'Shared image');
       });
+      if (window.FiberOpsDrive) {
+        window.FiberOpsDrive.bindChatAttachmentCards(container, { showToast });
+      }
       // Empty-state quick starters -> prefill composer & trigger mention popover for # or !
       container.querySelectorAll('[data-chat-starter]').forEach(btn => {
         btn.onclick = () => {
@@ -14966,10 +15121,45 @@ function openGuidelineForm(id = null) {
         };
       }
 
+      const attachInput = document.getElementById(`chat-attach-${surface}`);
+      const handleGeneralFile = async file => {
+        if (!file || !window.FiberOpsDrive) return;
+        try {
+          if (file.size > 5 * 1024 * 1024) {
+            showToast('Direct chat attachments must be under 5 MB. Upload larger files in My Drive first.', 'warn');
+            return;
+          }
+          const dataBase64 = await window.FiberOpsDrive.readFileAsBase64(file);
+          draft.fileAttachment = {
+            name: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            size: file.size,
+            source: 'chat_upload',
+            dataBase64
+          };
+          refreshOpenChatViews({ scrollBottom: false, focusSurface: surface });
+        } catch (err) {
+          showToast(err.message || 'Could not attach file.', 'error');
+        }
+      };
+      if (attachInput) {
+        attachInput.onchange = () => {
+          const file = attachInput.files && attachInput.files[0];
+          attachInput.value = '';
+          if (file) void handleGeneralFile(file);
+        };
+      }
+
       document.querySelectorAll(`[data-chat-remove-img="${surface}"]`).forEach(btn => {
         btn.onclick = () => {
           draft.imageData = '';
           draft.imageName = '';
+          refreshOpenChatViews({ scrollBottom: false, focusSurface: surface });
+        };
+      });
+      document.querySelectorAll(`[data-chat-remove-file="${surface}"]`).forEach(btn => {
+        btn.onclick = () => {
+          draft.fileAttachment = null;
           refreshOpenChatViews({ scrollBottom: false, focusSurface: surface });
         };
       });
@@ -14983,6 +15173,50 @@ function openGuidelineForm(id = null) {
             renderChatPopover(surface);
           } else if (tool === 'image') {
             fileInput?.click();
+          } else if (tool === 'file') {
+            const pop = document.getElementById(`chat-popover-${surface}`);
+            if (!pop) { attachInput?.click(); return; }
+            pop.innerHTML = `
+              <div class="p-1.5 space-y-1">
+                <button type="button" class="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2" data-attach-choice="device">
+                  <i data-lucide="upload" class="w-3.5 h-3.5 text-blue-600"></i>
+                  <span>Upload file from device (saved to My Drive)</span>
+                </button>
+                <button type="button" class="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2" data-attach-choice="drive">
+                  <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-blue-600"></i>
+                  <span>Choose from My Drive or add Drive link</span>
+                </button>
+              </div>
+            `;
+            pop.classList.remove('hidden');
+            if (window.lucide) lucide.createIcons({ nodes: [pop] });
+            pop.querySelector('[data-attach-choice="device"]')?.addEventListener('click', () => {
+              pop.classList.add('hidden');
+              attachInput?.click();
+            });
+            pop.querySelector('[data-attach-choice="drive"]')?.addEventListener('click', () => {
+              pop.classList.add('hidden');
+              if (!window.FiberOpsDrive) return;
+              const u = getCurrentUser();
+              void window.FiberOpsDrive.openDriveModal({
+                apiRequest, showToast, openModal, closeModal, copyText,
+                users: state.users || [], currentUserId: u ? u.id : ''
+              }, {
+                pickMode: true,
+                onPick: file => {
+                  draft.fileAttachment = {
+                    fileId: file.id,
+                    name: file.name,
+                    mimeType: file.mimeType,
+                    size: file.size,
+                    source: file.source,
+                    linkProvider: file.linkProvider || '',
+                    externalUrl: file.externalUrl || ''
+                  };
+                  refreshOpenChatViews({ scrollBottom: false, focusSurface: surface });
+                }
+              });
+            });
           }
         };
       });
