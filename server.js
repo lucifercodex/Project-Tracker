@@ -33,7 +33,8 @@ const {
   extractChatMentions,
   extractJobMentions,
   extractTaskMentions,
-  computeUnreadSummary
+  computeUnreadSummary,
+  collectPeerReceiptMaps
 } = require('./chat');
 const {
   HELP_CATEGORIES,
@@ -781,6 +782,180 @@ function emitChatPruned(db = readDB()) {
     const user = getActiveSocketUser(socket, db);
     if (user) socket.emit('chat:pruned', { cutoffIso, retentionDays: CHAT_RETENTION_DAYS });
   }
+}
+
+// =========================================================================
+// LIVE PRESENCE (ACTIVE / AWAY / OFFLINE), TYPING STATUS & DELIVERY RECEIPTS
+// =========================================================================
+const socketPresence = new Map(); // socketId -> { userId, visible }
+const userPresenceState = new Map(); // userId -> 'active' | 'away'
+const activeTypers = new Map(); // channelId -> Map<userId, { userName, socketIds: Set<string>, timer }>
+
+function computeUserPresenceStatus(userId) {
+  let hasAny = false;
+  for (const entry of socketPresence.values()) {
+    if (!entry || entry.userId !== userId) continue;
+    hasAny = true;
+    if (entry.visible !== false) return 'active';
+  }
+  return hasAny ? 'away' : 'offline';
+}
+
+function getPresenceSnapshot() {
+  const activeSet = new Set();
+  const awaySet = new Set();
+  for (const entry of socketPresence.values()) {
+    if (!entry || !entry.userId) continue;
+    if (entry.visible !== false) {
+      activeSet.add(entry.userId);
+      awaySet.delete(entry.userId);
+    } else if (!activeSet.has(entry.userId)) {
+      awaySet.add(entry.userId);
+    }
+  }
+  return {
+    activeIds: [...activeSet],
+    awayIds: [...awaySet],
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function emitChatPresenceSnapshot(targetSocket = null, db = readDB()) {
+  const snapshot = getPresenceSnapshot();
+  if (targetSocket) {
+    targetSocket.emit('chat:presence', snapshot);
+    return;
+  }
+  for (const socket of io.sockets.sockets.values()) {
+    const user = getActiveSocketUser(socket, db);
+    if (user) socket.emit('chat:presence', snapshot);
+  }
+}
+
+function syncPresenceForUser(userId, db = readDB()) {
+  if (!userId) return;
+  const next = computeUserPresenceStatus(userId);
+  const prev = userPresenceState.get(userId) || 'offline';
+  if (next === 'offline') userPresenceState.delete(userId);
+  else userPresenceState.set(userId, next);
+  if (prev !== next) {
+    emitChatPresenceSnapshot(null, db);
+  }
+}
+
+function emitChatReceipt(channelId, payload, db = readDB()) {
+  if (!channelId) return;
+  for (const socket of io.sockets.sockets.values()) {
+    const user = getActiveSocketUser(socket, db);
+    if (user && canUserAccessChannel(user, channelId)) {
+      socket.emit('chat:receipt', payload);
+    }
+  }
+}
+
+function emitChatTypingEvent(channelId, payload, excludeSocketId = '', db = readDB()) {
+  if (!channelId) return;
+  for (const socket of io.sockets.sockets.values()) {
+    if (excludeSocketId && socket.id === excludeSocketId) continue;
+    const user = getActiveSocketUser(socket, db);
+    if (user && user.id !== payload.userId && canUserAccessChannel(user, channelId)) {
+      socket.emit('chat:typing', payload);
+    }
+  }
+}
+
+function setUserTyping(socket, activeUser, channelId, isTyping) {
+  if (!socket || !activeUser || !channelId || !canUserAccessChannel(activeUser, channelId)) return;
+  let chMap = activeTypers.get(channelId);
+  if (!isTyping) {
+    if (!chMap) return;
+    const rec = chMap.get(activeUser.id);
+    if (!rec) return;
+    rec.socketIds.delete(socket.id);
+    if (rec.socketIds.size === 0) {
+      if (rec.timer) clearTimeout(rec.timer);
+      chMap.delete(activeUser.id);
+      if (chMap.size === 0) activeTypers.delete(channelId);
+      emitChatTypingEvent(channelId, { channelId, userId: activeUser.id, userName: activeUser.name, typing: false }, socket.id);
+    }
+    return;
+  }
+  if (!chMap) {
+    chMap = new Map();
+    activeTypers.set(channelId, chMap);
+  }
+  let rec = chMap.get(activeUser.id);
+  const wasTyping = Boolean(rec);
+  if (!rec) {
+    rec = { userName: activeUser.name, socketIds: new Set(), timer: null };
+    chMap.set(activeUser.id, rec);
+  }
+  rec.userName = activeUser.name;
+  rec.socketIds.add(socket.id);
+  if (rec.timer) clearTimeout(rec.timer);
+  rec.timer = setTimeout(() => {
+    const map = activeTypers.get(channelId);
+    const current = map && map.get(activeUser.id);
+    if (!current) return;
+    map.delete(activeUser.id);
+    if (map.size === 0) activeTypers.delete(channelId);
+    emitChatTypingEvent(channelId, { channelId, userId: activeUser.id, userName: activeUser.name, typing: false });
+  }, 5500);
+  if (!wasTyping || rec.socketIds.size > 0) {
+    emitChatTypingEvent(channelId, { channelId, userId: activeUser.id, userName: activeUser.name, typing: true }, socket.id);
+  }
+}
+
+function clearSocketTyping(socketId) {
+  if (!socketId) return;
+  for (const [channelId, chMap] of activeTypers.entries()) {
+    for (const [userId, rec] of chMap.entries()) {
+      if (!rec.socketIds.has(socketId)) continue;
+      rec.socketIds.delete(socketId);
+      if (rec.socketIds.size === 0) {
+        if (rec.timer) clearTimeout(rec.timer);
+        chMap.delete(userId);
+        emitChatTypingEvent(channelId, { channelId, userId, userName: rec.userName, typing: false }, socketId);
+      }
+    }
+    if (chMap.size === 0) activeTypers.delete(channelId);
+  }
+}
+
+function getTypingSnapshotForUser(user) {
+  const result = {};
+  if (!user) return result;
+  for (const [channelId, chMap] of activeTypers.entries()) {
+    if (!canUserAccessChannel(user, channelId)) continue;
+    const list = [];
+    for (const [userId, rec] of chMap.entries()) {
+      if (userId !== user.id) list.push({ userId, userName: rec.userName });
+    }
+    if (list.length) result[channelId] = list;
+  }
+  return result;
+}
+
+function computeUndeliveredChannels(latest, viewer) {
+  if (!latest || !viewer || !viewer.id) return [];
+  const delivMap = (latest.chatDelivered && latest.chatDelivered[viewer.id]) || {};
+  const newestByChannel = new Map();
+  for (const msg of Array.isArray(latest.chatMessages) ? latest.chatMessages : []) {
+    if (!msg || !msg.channelId || msg.senderId === viewer.id) continue;
+    if (!canUserAccessMessage(viewer, msg)) continue;
+    const ms = Date.parse(msg.createdAt || '');
+    if (!Number.isFinite(ms)) continue;
+    const prev = newestByChannel.get(msg.channelId) || 0;
+    if (ms > prev) newestByChannel.set(msg.channelId, ms);
+  }
+  const updates = [];
+  for (const [channelId, maxMsgMs] of newestByChannel.entries()) {
+    const existingMs = Date.parse(delivMap[channelId] || '');
+    if (!Number.isFinite(existingMs) || maxMsgMs > existingMs) {
+      updates.push(channelId);
+    }
+  }
+  return updates;
 }
 
 function emitHelpEvent(eventName, payload, db = readDB()) {
@@ -3759,24 +3934,46 @@ app.post('/api/my/notifications/read', requireAuth, asyncRoute(async (req, res) 
 // =========================================================================
 app.get('/api/chat/messages', requireAuth, asyncRoute(async (req, res) => {
   await syncDBIfStale();
-  const { db, written } = await mutateDB(latest => {
-    const pruned = pruneExpiredChatMessages(latest);
-    if (!pruned.changed) return { skipWrite: true };
-    return { pruned };
-  }, { keys: ['chatMessages'] });
-  if (written) emitChatPruned(db);
   const viewer = req.auth.user;
+  const now = new Date().toISOString();
+  const { db, outcome, written } = await mutateDB(latest => {
+    const pruned = pruneExpiredChatMessages(latest);
+    const undelivered = computeUndeliveredChannels(latest, viewer);
+    if (undelivered.length) {
+      if (!latest.chatDelivered || typeof latest.chatDelivered !== 'object') latest.chatDelivered = {};
+      if (!latest.chatDelivered[viewer.id] || typeof latest.chatDelivered[viewer.id] !== 'object') {
+        latest.chatDelivered[viewer.id] = {};
+      }
+      for (const chId of undelivered) {
+        latest.chatDelivered[viewer.id][chId] = now;
+      }
+    }
+    if (!pruned.changed && !undelivered.length) return { skipWrite: true, undelivered: [], pruned };
+    return { pruned, undelivered };
+  }, { keys: ['chatMessages', 'chatDelivered'] });
+  if (written) {
+    if (outcome.pruned && outcome.pruned.changed) emitChatPruned(db);
+    if (outcome.undelivered && outcome.undelivered.length) {
+      for (const chId of outcome.undelivered) {
+        emitChatReceipt(chId, { type: 'delivered', userId: viewer.id, channelId: chId, at: now }, db);
+      }
+    }
+  }
   const visible = (Array.isArray(db.chatMessages) ? db.chatMessages : [])
     .filter(msg => canUserAccessMessage(viewer, msg));
   const reads = db.chatReads && db.chatReads[viewer.id] && typeof db.chatReads[viewer.id] === 'object'
     ? db.chatReads[viewer.id]
     : {};
   const unread = computeUnreadSummary(visible, reads, viewer.id);
+  const { peerReads, peerDelivered } = collectPeerReceiptMaps(db, viewer);
   res.json({
     ok: true,
     retentionDays: CHAT_RETENTION_DAYS,
     messages: visible,
     reads,
+    peerReads,
+    peerDelivered,
+    presence: getPresenceSnapshot(),
     ...unread
   });
 }));
@@ -3861,6 +4058,24 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
     if (!latest.chatReads[sender.id] || typeof latest.chatReads[sender.id] !== 'object') latest.chatReads[sender.id] = {};
     latest.chatReads[sender.id][channelId] = now;
 
+    // Immediately mark delivered for any connected recipients (live tab/session open)
+    const deliveredUserIds = [];
+    const seenConnected = new Set();
+    for (const entry of socketPresence.values()) {
+      if (!entry || !entry.userId || entry.userId === sender.id || seenConnected.has(entry.userId)) continue;
+      if (channelType === 'boardroom' || (recipient && entry.userId === recipient.id)) {
+        seenConnected.add(entry.userId);
+        deliveredUserIds.push(entry.userId);
+      }
+    }
+    if (deliveredUserIds.length) {
+      if (!latest.chatDelivered || typeof latest.chatDelivered !== 'object') latest.chatDelivered = {};
+      for (const uid of deliveredUserIds) {
+        if (!latest.chatDelivered[uid] || typeof latest.chatDelivered[uid] !== 'object') latest.chatDelivered[uid] = {};
+        latest.chatDelivered[uid][channelId] = now;
+      }
+    }
+
     // Create mention notifications (for BoardRoom @Everyone/@mentions or DM direct alerts)
     const notifyTargets = new Map();
     for (const u of mentionedUsers) notifyTargets.set(u.id, { user: u, isMention: true });
@@ -3902,20 +4117,35 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
       }
     }
 
-    return { message, notificationsCreated, shouldPushNow };
-  }, { keys: ['chatMessages', 'chatReads', 'notifications'] });
+    return { message, deliveredUserIds, notificationsCreated, shouldPushNow };
+  }, { keys: ['chatMessages', 'chatReads', 'chatDelivered', 'notifications'] });
 
   if (outcome.skipWrite) {
     return res.status(outcome.status || 400).json({ ok: false, error: outcome.error || 'Could not send message.' });
   }
   if (written) {
     emitChatEvent('chat:message', { message: outcome.message, retentionDays: CHAT_RETENTION_DAYS }, outcome.message, db);
+    if (Array.isArray(outcome.deliveredUserIds) && outcome.deliveredUserIds.length) {
+      for (const uid of outcome.deliveredUserIds) {
+        emitChatReceipt(outcome.message.channelId, {
+          type: 'delivered',
+          userId: uid,
+          channelId: outcome.message.channelId,
+          at: outcome.message.createdAt
+        }, db);
+      }
+    }
     if (outcome.notificationsCreated) emitNotificationsSync(db);
     if (outcome.shouldPushNow) {
       setImmediate(() => { void runPushDeliveryCycle(); });
     }
   }
-  res.json({ ok: true, message: outcome.message, retentionDays: CHAT_RETENTION_DAYS });
+  res.json({
+    ok: true,
+    message: outcome.message,
+    deliveredUserIds: outcome.deliveredUserIds || [],
+    retentionDays: CHAT_RETENTION_DAYS
+  });
 }));
 
 app.post('/api/chat/read', requireAuth, asyncRoute(async (req, res) => {
@@ -3924,15 +4154,31 @@ app.post('/api/chat/read', requireAuth, asyncRoute(async (req, res) => {
     return res.status(403).json({ ok: false, error: 'You do not have access to this conversation.' });
   }
   const now = new Date().toISOString();
-  const { db } = await mutateDB(latest => {
+  const { db, written } = await mutateDB(latest => {
     if (!latest.chatReads || typeof latest.chatReads !== 'object') latest.chatReads = {};
     if (!latest.chatReads[req.auth.user.id] || typeof latest.chatReads[req.auth.user.id] !== 'object') {
       latest.chatReads[req.auth.user.id] = {};
     }
     latest.chatReads[req.auth.user.id][channelId] = now;
+    if (!latest.chatDelivered || typeof latest.chatDelivered !== 'object') latest.chatDelivered = {};
+    if (!latest.chatDelivered[req.auth.user.id] || typeof latest.chatDelivered[req.auth.user.id] !== 'object') {
+      latest.chatDelivered[req.auth.user.id] = {};
+    }
+    const prevDelivMs = Date.parse(latest.chatDelivered[req.auth.user.id][channelId] || '');
+    if (!Number.isFinite(prevDelivMs) || Date.parse(now) > prevDelivMs) {
+      latest.chatDelivered[req.auth.user.id][channelId] = now;
+    }
     return { channelId, readAt: now };
-  }, { keys: ['chatReads'] });
+  }, { keys: ['chatReads', 'chatDelivered'] });
 
+  if (written) {
+    emitChatReceipt(channelId, {
+      type: 'seen',
+      userId: req.auth.user.id,
+      channelId,
+      at: now
+    }, db);
+  }
   const visible = (Array.isArray(db.chatMessages) ? db.chatMessages : [])
     .filter(msg => canUserAccessMessage(req.auth.user, msg));
   const reads = db.chatReads && db.chatReads[req.auth.user.id] ? db.chatReads[req.auth.user.id] : {};
@@ -4966,22 +5212,100 @@ io.on('connection', socket => {
       next();
     } catch (_) { socket.disconnect(true); next(new Error('unauthorized')); }
   });
+
+  const initialUserId = socket.data && socket.data.user && socket.data.user.id;
+  if (initialUserId) {
+    const initialVisible = !(socket.handshake && socket.handshake.auth && socket.handshake.auth.tabVisible === false);
+    socketPresence.set(socket.id, { userId: initialUserId, visible: initialVisible });
+    syncPresenceForUser(initialUserId);
+    emitChatPresenceSnapshot(socket);
+  }
+
+  socket.on('chat:presence:visibility', payload => {
+    const entry = socketPresence.get(socket.id);
+    if (!entry) return;
+    const nextVisible = Boolean(payload && payload.visible);
+    if (entry.visible === nextVisible) return;
+    entry.visible = nextVisible;
+    syncPresenceForUser(entry.userId);
+  });
+
+  socket.on('chat:typing', payload => {
+    try {
+      const active = getActiveSocketUser(socket, readDB());
+      if (!active || !payload || typeof payload !== 'object') return;
+      const channelId = String(payload.channelId || '').trim();
+      if (!channelId || !canUserAccessChannel(active, channelId)) return;
+      setUserTyping(socket, active, channelId, Boolean(payload.typing));
+    } catch (_) { /* ignore malformed typing event */ }
+  });
+
+  socket.on('chat:delivered', payload => {
+    void (async () => {
+      try {
+        const active = getActiveSocketUser(socket, readDB());
+        if (!active || !payload || typeof payload !== 'object') return;
+        const channelId = String(payload.channelId || '').trim();
+        if (!channelId || !canUserAccessChannel(active, channelId)) return;
+        const now = new Date().toISOString();
+        const { db, written } = await mutateDB(latest => {
+          if (!latest.chatDelivered || typeof latest.chatDelivered !== 'object') latest.chatDelivered = {};
+          if (!latest.chatDelivered[active.id] || typeof latest.chatDelivered[active.id] !== 'object') {
+            latest.chatDelivered[active.id] = {};
+          }
+          const prevMs = Date.parse(latest.chatDelivered[active.id][channelId] || '');
+          const nextMs = Date.parse(now);
+          if (Number.isFinite(prevMs) && prevMs >= nextMs) return { skipWrite: true };
+          latest.chatDelivered[active.id][channelId] = now;
+          return { channelId, at: now };
+        }, { keys: ['chatDelivered'] });
+        if (written) {
+          emitChatReceipt(channelId, { type: 'delivered', userId: active.id, channelId, at: now }, db);
+        }
+      } catch (_) { /* non-fatal delivery ack */ }
+    })();
+  });
+
+  socket.on('disconnect', () => {
+    const entry = socketPresence.get(socket.id);
+    socketPresence.delete(socket.id);
+    clearSocketTyping(socket.id);
+    if (entry && entry.userId) syncPresenceForUser(entry.userId);
+  });
+
   (async () => {
     try {
       let db = readDB();
       const activeUser = getActiveSocketUser(socket, db);
       if (!activeUser) return;
+      socket.emit('chat:typing:snapshot', getTypingSnapshotForUser(activeUser));
       const knownRevision = Number(socket.handshake.auth && socket.handshake.auth.knownRevision);
       if (!Number.isFinite(knownRevision) || knownRevision < Number(db.revision || 0)) {
         const pid = sessionProjectIdFor(db, socket.data.sessionTokenHash, activeUser);
         socket.emit('state:sync', publicState(db, activeUser, pid));
       }
-      const { db: latestDb, written } = await mutateDB(latest => {
+      const now = new Date().toISOString();
+      const { db: latestDb, outcome: delivOutcome, written: delivWritten } = await mutateDB(latest => {
         const created = backfillExistingAssignments(latest, socket.data.user.id);
-        if (!created.length) return { skipWrite: true };
-        return { created };
-      }, { keys: ['assignmentNotifications'] });
-      if (written) emitStateSync(latestDb);
+        const undelivered = computeUndeliveredChannels(latest, activeUser);
+        if (undelivered.length) {
+          if (!latest.chatDelivered || typeof latest.chatDelivered !== 'object') latest.chatDelivered = {};
+          if (!latest.chatDelivered[activeUser.id] || typeof latest.chatDelivered[activeUser.id] !== 'object') {
+            latest.chatDelivered[activeUser.id] = {};
+          }
+          for (const chId of undelivered) latest.chatDelivered[activeUser.id][chId] = now;
+        }
+        if (!created.length && !undelivered.length) return { skipWrite: true, undelivered: [] };
+        return { created, undelivered };
+      }, { keys: ['assignmentNotifications', 'chatDelivered'] });
+      if (delivWritten) {
+        if (delivOutcome.created && delivOutcome.created.length) emitStateSync(latestDb);
+        if (delivOutcome.undelivered && delivOutcome.undelivered.length) {
+          for (const chId of delivOutcome.undelivered) {
+            emitChatReceipt(chId, { type: 'delivered', userId: activeUser.id, channelId: chId, at: now }, latestDb);
+          }
+        }
+      }
       socket.emit('assignment:notifications', pendingAssignmentNotifications(latestDb, socket.data.user.id));
     } catch (error) {
       console.error('Assignment notification delivery error:', error.message);

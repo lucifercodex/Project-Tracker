@@ -2993,12 +2993,17 @@
         reconnectionDelay: 750,
         reconnectionDelayMax: 5000,
         randomizationFactor: 0.5,
-        auth: { knownRevision: Number(state.revision || 0) }
+        auth: { knownRevision: Number(state.revision || 0), tabVisible: document.visibilityState !== 'hidden' }
       });
       socket.on('connect', () => {
         connectionState = 'connected';
-        if (socket.auth) socket.auth.knownRevision = Number(state.revision || 0);
+        if (socket.auth) {
+          socket.auth.knownRevision = Number(state.revision || 0);
+          socket.auth.tabVisible = document.visibilityState !== 'hidden';
+        }
         updateSyncIndicator();
+        ensurePresenceVisibilityListener();
+        try { socket.emit('chat:presence:visibility', { visible: document.visibilityState !== 'hidden' }); } catch (_) {}
         if (currentSessionUser && !currentSessionUser.mustChangePassword) {
           void fetchChatMessages({ silent: true });
           void fetchHelpPosts({ silent: true });
@@ -3010,6 +3015,10 @@
       socket.on('chat:message', payload => handleIncomingChatMessage(payload));
       socket.on('chat:message:deleted', payload => handleDeletedChatMessage(payload));
       socket.on('chat:pruned', payload => handlePrunedChatMessages(payload));
+      socket.on('chat:presence', payload => handleChatPresence(payload));
+      socket.on('chat:typing', payload => handleChatTyping(payload));
+      socket.on('chat:typing:snapshot', payload => handleChatTypingSnapshot(payload));
+      socket.on('chat:receipt', payload => handleChatReceipt(payload));
       socket.on('help:post:created', payload => handleHelpPostCreated(payload));
       socket.on('help:post:updated', payload => handleHelpPostUpdated(payload));
       socket.on('help:post:deleted', payload => handleHelpPostDeleted(payload));
@@ -13489,11 +13498,21 @@ function openGuidelineForm(id = null) {
       retentionDays: 15,
       messages: [],
       reads: {},
+      peerReads: {},
+      peerDelivered: {},
+      presence: { activeIds: [], awayIds: [] },
+      typingByChannel: {},
+      incomingHeads: {},
       unreadTotal: 0,
       unreadByChannel: {},
       activeChannelId: CHAT_BOARDROOM_ID,
       widgetOpen: false,
+      widgetSidebarCollapsed: (() => {
+        try { return localStorage.getItem('fiberops-chat-sidebar-collapsed') === '1'; } catch (_) { return false; }
+      })(),
+      widgetMobileListOpen: false,
       mobileThreadOpen: false,
+      channelFilter: 'all',
       searchQuery: '',
       widgetSearchQuery: '',
       widgetSearchOpen: false,
@@ -13508,6 +13527,10 @@ function openGuidelineForm(id = null) {
         peek: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false }
       }
     };
+    let chatVisibilityListenerBound = false;
+    let chatTypingIdleTimer = null;
+    let chatTypingActiveChannel = '';
+    let chatTypingLastSentAt = 0;
 
     function chatDmChannelId(userA, userB) {
       const a = String(userA || '').trim();
@@ -13571,13 +13594,23 @@ function openGuidelineForm(id = null) {
       chatState.loading = false;
       chatState.messages = [];
       chatState.reads = {};
+      chatState.peerReads = {};
+      chatState.peerDelivered = {};
+      chatState.presence = { activeIds: [], awayIds: [] };
+      chatState.typingByChannel = {};
+      chatState.incomingHeads = {};
       chatState.unreadTotal = 0;
       chatState.unreadByChannel = {};
       chatState.activeChannelId = CHAT_BOARDROOM_ID;
       chatState.widgetOpen = false;
+      chatState.widgetMobileListOpen = false;
       chatState.mobileThreadOpen = false;
+      chatState.channelFilter = 'all';
       chatState.widgetSearchQuery = '';
       chatState.widgetSearchOpen = false;
+      if (chatTypingIdleTimer) { clearTimeout(chatTypingIdleTimer); chatTypingIdleTimer = null; }
+      chatTypingActiveChannel = '';
+      chatTypingLastSentAt = 0;
       if (chatState.incomingPeekTimer) { clearTimeout(chatState.incomingPeekTimer); chatState.incomingPeekTimer = null; }
       chatState.incomingPeek = null;
       chatState.sending = false;
@@ -13589,11 +13622,14 @@ function openGuidelineForm(id = null) {
         peek: { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false }
       };
       const fab = document.getElementById('fiber-chat-fab');
+      const heads = document.getElementById('fiber-chat-heads');
       const widget = document.getElementById('fiber-chat-widget');
       const peek = document.getElementById('fiber-chat-incoming-peek');
       if (fab) fab.classList.add('hidden');
+      if (heads) { heads.innerHTML = ''; heads.classList.add('hidden'); }
       if (widget) widget.classList.add('hidden');
       if (peek) peek.classList.add('hidden');
+      document.body?.classList.remove('has-chat-heads');
       document.querySelector('.fiber-chat-lightbox')?.remove();
       updateChatUnreadBadges();
     }
@@ -13616,10 +13652,58 @@ function openGuidelineForm(id = null) {
     function formatChatTime(iso) {
       const d = new Date(iso || '');
       if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function formatChatDateDivider(iso) {
+      const d = new Date(iso || '');
+      if (Number.isNaN(d.getTime())) return '';
       const today = new Date();
-      const sameDay = d.toDateString() === today.toDateString();
-      const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      return sameDay ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${time}`;
+      if (d.toDateString() === today.toDateString()) return 'Today';
+      const yesterday = new Date(today);
+      yesterday.setDate(today.getDate() - 1);
+      if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+      const opts = d.getFullYear() === today.getFullYear()
+        ? { month: 'short', day: 'numeric' }
+        : { month: 'short', day: 'numeric', year: 'numeric' };
+      return d.toLocaleDateString([], opts);
+    }
+
+    function formatChatShortTime(iso) {
+      const ms = Date.parse(iso || '');
+      if (!Number.isFinite(ms)) return '';
+      const d = new Date(ms);
+      const diffMin = Math.floor((Date.now() - ms) / 60000);
+      if (diffMin >= 0 && diffMin < 1) return 'Now';
+      if (diffMin >= 1 && diffMin < 60) return `${diffMin}m`;
+      const today = new Date();
+      if (d.toDateString() === today.toDateString()) {
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+      return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    }
+
+    function getChannelLastMessage(channelId) {
+      let latest = null;
+      let latestMs = -1;
+      for (const msg of chatState.messages || []) {
+        if (!msg || msg.channelId !== channelId) continue;
+        const ms = Date.parse(msg.createdAt || '');
+        if (Number.isFinite(ms) ? ms >= latestMs : !latest) {
+          latest = msg;
+          latestMs = Number.isFinite(ms) ? ms : latestMs;
+        }
+      }
+      return latest;
+    }
+
+    function formatChatPreviewText(msg, fallback, myId) {
+      if (!msg) return String(fallback || '');
+      const prefix = msg.senderId === myId ? 'You: ' : '';
+      const cleanText = String(msg.text || '').replace(/\s+/g, ' ').trim();
+      if (cleanText) return `${prefix}${cleanText}`;
+      if (msg.imageData) return `${prefix}Image attachment`;
+      return String(fallback || '');
     }
 
     function isUserMentionedInMessage(msg, user) {
@@ -13707,6 +13791,440 @@ function openGuidelineForm(id = null) {
       return escaped;
     }
 
+    function ensurePresenceVisibilityListener() {
+      if (chatVisibilityListenerBound || typeof document === 'undefined') return;
+      chatVisibilityListenerBound = true;
+      const sendVisibility = () => {
+        if (!socket || !socket.connected) return;
+        const visible = document.visibilityState !== 'hidden';
+        if (socket.auth) socket.auth.tabVisible = visible;
+        try { socket.emit('chat:presence:visibility', { visible }); } catch (_) {}
+      };
+      document.addEventListener('visibilitychange', sendVisibility);
+      window.addEventListener('focus', sendVisibility);
+    }
+
+    function getUserPresenceStatus(userId) {
+      if (!userId) return 'offline';
+      const p = chatState.presence || { activeIds: [], awayIds: [] };
+      if (Array.isArray(p.activeIds) && p.activeIds.includes(userId)) return 'active';
+      if (Array.isArray(p.awayIds) && p.awayIds.includes(userId)) return 'away';
+      return 'offline';
+    }
+
+    function presenceDotMarkup(userId) {
+      const status = getUserPresenceStatus(userId);
+      const label = status === 'active' ? 'Active now' : status === 'away' ? 'Tab open in background' : 'Offline';
+      return `<span class="fiber-presence-dot is-${status}" data-presence-user="${esc(userId || '')}" title="${label}" aria-label="${label}"></span>`;
+    }
+
+    function avatarWithPresenceMarkup(user, sizeClass = 'w-8 h-8') {
+      const uid = user && user.id ? user.id : '';
+      return `<span class="fiber-presence-wrap">${avatarMarkup(user, sizeClass)}${uid ? presenceDotMarkup(uid) : ''}</span>`;
+    }
+
+    function getActiveMembersOnlineCount() {
+      const enabled = (state.users || []).filter(x => x && x.enabled !== false);
+      const p = chatState.presence || { activeIds: [] };
+      const activeSet = new Set(Array.isArray(p.activeIds) ? p.activeIds : []);
+      return enabled.filter(u => activeSet.has(u.id)).length;
+    }
+
+    function getChannelTypingUsers(channelId) {
+      const u = getCurrentUser();
+      const myId = u ? u.id : '';
+      const map = (chatState.typingByChannel && chatState.typingByChannel[channelId]) || {};
+      return Object.entries(map)
+        .filter(([uid]) => uid && uid !== myId)
+        .map(([uid, name]) => ({ userId: uid, userName: String(name || 'Teammate') }));
+    }
+
+    function getChannelTypingLabel(channelId) {
+      const list = getChannelTypingUsers(channelId);
+      if (!list.length) return '';
+      if (channelId !== CHAT_BOARDROOM_ID) return 'typing…';
+      if (list.length === 1) return `${list[0].userName.split(/\s+/)[0]} is typing…`;
+      if (list.length === 2) return `${list[0].userName.split(/\s+/)[0]} & ${list[1].userName.split(/\s+/)[0]} are typing…`;
+      return `${list.length} people are typing…`;
+    }
+
+    function getChannelHeaderSubtitleHtml(channelId, partner, isBoard) {
+      const typingLabel = getChannelTypingLabel(channelId);
+      if (typingLabel) {
+        return `<span class="fiber-chat-presence-text is-active">${esc(typingLabel)}</span>`;
+      }
+      if (isBoard) {
+        const total = (state.users || []).filter(x => x && x.enabled !== false).length;
+        const online = getActiveMembersOnlineCount();
+        return online > 0
+          ? `${total} members · <span class="fiber-chat-presence-text is-active">${online} active now</span>`
+          : `${total} active members`;
+      }
+      const status = partner ? getUserPresenceStatus(partner.id) : 'offline';
+      const statusHtml = status === 'active'
+        ? `<span class="fiber-chat-presence-text is-active">Active now</span>`
+        : status === 'away'
+          ? `<span class="fiber-chat-presence-text is-away">Away</span>`
+          : 'Offline';
+      const role = partner && partner.role ? esc(partner.role) : '';
+      return role ? `${statusHtml} · ${role}` : statusHtml;
+    }
+
+    function renderChatTypingBarHtml(surface) {
+      const label = getChannelTypingLabel(chatState.activeChannelId);
+      const text = label
+        ? (chatState.activeChannelId === CHAT_BOARDROOM_ID
+          ? label
+          : `${(getChatPartnerFromChannel(chatState.activeChannelId)?.name || 'Teammate').split(/\s+/)[0]} is typing…`)
+        : '';
+      return `
+        <div id="chat-typing-bar-${surface}" class="fiber-chat-typing-bar ${text ? '' : 'hidden'}" aria-live="polite">
+          <span class="fiber-chat-typing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span data-typing-text>${esc(text)}</span>
+        </div>
+      `;
+    }
+
+    function getChatMessageReceipt(msg) {
+      if (!msg || !msg.channelId || !msg.createdAt) {
+        return { status: 'sent', seenCount: 0, deliveredCount: 0, title: 'Sent' };
+      }
+      const msgMs = Date.parse(msg.createdAt);
+      if (!Number.isFinite(msgMs)) return { status: 'sent', seenCount: 0, deliveredCount: 0, title: 'Sent' };
+      const chReads = (chatState.peerReads && chatState.peerReads[msg.channelId]) || {};
+      const chDeliv = (chatState.peerDelivered && chatState.peerDelivered[msg.channelId]) || {};
+
+      if (msg.channelType === 'dm' && msg.recipientId) {
+        const readMs = Date.parse(chReads[msg.recipientId] || '');
+        const delivMs = Date.parse(chDeliv[msg.recipientId] || '');
+        if (Number.isFinite(readMs) && readMs >= msgMs) {
+          return { status: 'seen', seenCount: 1, deliveredCount: 1, title: 'Seen' };
+        }
+        if (Number.isFinite(delivMs) && delivMs >= msgMs) {
+          return { status: 'delivered', seenCount: 0, deliveredCount: 1, title: 'Delivered' };
+        }
+        return { status: 'sent', seenCount: 0, deliveredCount: 0, title: 'Sent' };
+      }
+
+      const otherIds = (state.users || [])
+        .filter(u => u && u.enabled !== false && u.id !== msg.senderId)
+        .map(u => u.id);
+      let seenCount = 0;
+      let deliveredCount = 0;
+      for (const uid of otherIds) {
+        const readMs = Date.parse(chReads[uid] || '');
+        const delivMs = Date.parse(chDeliv[uid] || '');
+        const isSeen = Number.isFinite(readMs) && readMs >= msgMs;
+        const isDeliv = isSeen || (Number.isFinite(delivMs) && delivMs >= msgMs);
+        if (isSeen) seenCount += 1;
+        if (isDeliv) deliveredCount += 1;
+      }
+      if (seenCount > 0) {
+        return {
+          status: 'seen',
+          seenCount,
+          deliveredCount,
+          title: `Seen by ${seenCount}${deliveredCount > seenCount ? ` · Delivered to ${deliveredCount}` : ''}`
+        };
+      }
+      if (deliveredCount > 0) {
+        return {
+          status: 'delivered',
+          seenCount: 0,
+          deliveredCount,
+          title: `Delivered to ${deliveredCount}`
+        };
+      }
+      return { status: 'sent', seenCount: 0, deliveredCount: 0, title: 'Sent' };
+    }
+
+    function renderChatReceiptMarkup(msg, showWord = false) {
+      const r = getChatMessageReceipt(msg);
+      const singleTick = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>`;
+      const doubleTick = `<svg viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6.5-6.5"/><path d="M6.8 8.5l3 3 6.7-6.7"/></svg>`;
+      const icon = r.status === 'sent' ? singleTick : doubleTick;
+      const word = showWord
+        ? (r.status === 'seen'
+          ? (msg.channelType === 'boardroom' ? `Seen · ${r.seenCount}` : 'Seen')
+          : r.status === 'delivered' ? 'Delivered' : 'Sent')
+        : '';
+      return `<span class="fiber-chat-receipt is-${r.status}" data-chat-receipt-for="${esc(msg.id)}" title="${esc(r.title)}" aria-label="${esc(r.title)}">${icon}${word ? `<span class="fiber-chat-receipt-label">${esc(word)}</span>` : ''}</span>`;
+    }
+
+    function emitChatTypingState(channelId, typing) {
+      if (!socket || !socket.connected || !channelId) return;
+      try { socket.emit('chat:typing', { channelId, typing: Boolean(typing) }); } catch (_) {}
+    }
+
+    function stopChatTyping(channelId = '') {
+      if (chatTypingIdleTimer) { clearTimeout(chatTypingIdleTimer); chatTypingIdleTimer = null; }
+      const target = channelId || chatTypingActiveChannel;
+      if (target && chatTypingActiveChannel === target) {
+        chatTypingActiveChannel = '';
+        chatTypingLastSentAt = 0;
+        emitChatTypingState(target, false);
+      } else if (channelId) {
+        emitChatTypingState(channelId, false);
+      }
+    }
+
+    function notifyChatTyping(channelId) {
+      if (!channelId || !socket || !socket.connected) return;
+      if (chatTypingActiveChannel && chatTypingActiveChannel !== channelId) {
+        emitChatTypingState(chatTypingActiveChannel, false);
+      }
+      const now = Date.now();
+      if (chatTypingActiveChannel !== channelId || now - chatTypingLastSentAt >= 2400) {
+        chatTypingActiveChannel = channelId;
+        chatTypingLastSentAt = now;
+        emitChatTypingState(channelId, true);
+      }
+      if (chatTypingIdleTimer) clearTimeout(chatTypingIdleTimer);
+      chatTypingIdleTimer = setTimeout(() => {
+        stopChatTyping(channelId);
+      }, 3000);
+    }
+
+    function updateChatPresenceDOM() {
+      document.querySelectorAll('[data-presence-user]').forEach(dot => {
+        const uid = dot.getAttribute('data-presence-user') || '';
+        const status = getUserPresenceStatus(uid);
+        dot.classList.remove('is-active', 'is-away', 'is-offline');
+        dot.classList.add(`is-${status}`);
+        const label = status === 'active' ? 'Active now' : status === 'away' ? 'Tab open in background' : 'Offline';
+        dot.setAttribute('title', label);
+        dot.setAttribute('aria-label', label);
+      });
+      updateChatSubtitlesAndTypingDOM();
+      renderChatHeads();
+    }
+
+    function updateChatSubtitlesAndTypingDOM() {
+      const isBoard = chatState.activeChannelId === CHAT_BOARDROOM_ID;
+      const partner = isBoard ? null : getChatPartnerFromChannel(chatState.activeChannelId);
+      const subtitleHtml = getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard);
+      document.querySelectorAll('[data-chat-header-subtitle]').forEach(el => {
+        el.innerHTML = subtitleHtml;
+      });
+      ['widget', 'page'].forEach(surface => {
+        const bar = document.getElementById(`chat-typing-bar-${surface}`);
+        if (!bar) return;
+        const label = getChannelTypingLabel(chatState.activeChannelId);
+        const text = label
+          ? (isBoard ? label : `${(partner?.name || 'Teammate').split(/\s+/)[0]} is typing…`)
+          : '';
+        bar.classList.toggle('hidden', !text);
+        const span = bar.querySelector('[data-typing-text]');
+        if (span) span.textContent = text;
+      });
+      document.querySelectorAll('[data-chat-preview-channel]').forEach(el => {
+        const cid = el.getAttribute('data-chat-preview-channel') || '';
+        const tLabel = getChannelTypingLabel(cid);
+        if (tLabel) {
+          el.textContent = tLabel;
+          el.classList.add('fiber-chat-typing-preview');
+        } else {
+          el.classList.remove('fiber-chat-typing-preview');
+          const base = el.getAttribute('data-chat-preview-base') || '';
+          el.textContent = base;
+        }
+      });
+    }
+
+    function updateChatReceiptsDOM() {
+      const lastSelfByChannel = new Map();
+      const u = getCurrentUser();
+      const myId = u ? u.id : '';
+      for (const msg of chatState.messages || []) {
+        if (msg && msg.senderId === myId) lastSelfByChannel.set(msg.channelId, msg.id);
+      }
+      document.querySelectorAll('[data-chat-receipt-for]').forEach(el => {
+        const msgId = el.getAttribute('data-chat-receipt-for') || '';
+        const msg = (chatState.messages || []).find(item => item && item.id === msgId);
+        if (!msg) return;
+        const showWord = lastSelfByChannel.get(msg.channelId) === msg.id;
+        const wrap = document.createElement('span');
+        wrap.innerHTML = renderChatReceiptMarkup(msg, showWord);
+        if (wrap.firstElementChild) el.replaceWith(wrap.firstElementChild);
+      });
+    }
+
+    function handleChatPresence(payload) {
+      if (!payload || typeof payload !== 'object') return;
+      chatState.presence = {
+        activeIds: Array.isArray(payload.activeIds) ? payload.activeIds : [],
+        awayIds: Array.isArray(payload.awayIds) ? payload.awayIds : []
+      };
+      updateChatPresenceDOM();
+    }
+
+    function handleChatTyping(payload) {
+      if (!payload || !payload.channelId || !payload.userId) return;
+      if (!chatState.typingByChannel[payload.channelId]) chatState.typingByChannel[payload.channelId] = {};
+      if (payload.typing) {
+        chatState.typingByChannel[payload.channelId][payload.userId] = payload.userName || 'Teammate';
+      } else {
+        delete chatState.typingByChannel[payload.channelId][payload.userId];
+        if (!Object.keys(chatState.typingByChannel[payload.channelId]).length) {
+          delete chatState.typingByChannel[payload.channelId];
+        }
+      }
+      updateChatSubtitlesAndTypingDOM();
+    }
+
+    function handleChatTypingSnapshot(payload) {
+      if (!payload || typeof payload !== 'object') return;
+      const next = {};
+      for (const [channelId, list] of Object.entries(payload)) {
+        if (!Array.isArray(list) || !list.length) continue;
+        next[channelId] = {};
+        for (const item of list) {
+          if (item && item.userId) next[channelId][item.userId] = item.userName || 'Teammate';
+        }
+      }
+      chatState.typingByChannel = next;
+      updateChatSubtitlesAndTypingDOM();
+    }
+
+    function handleChatReceipt(payload) {
+      if (!payload || !payload.channelId || !payload.userId || !payload.at) return;
+      const u = getCurrentUser();
+      if (u && payload.userId === u.id) return;
+      const apply = (store) => {
+        if (!store[payload.channelId]) store[payload.channelId] = {};
+        const prevMs = Date.parse(store[payload.channelId][payload.userId] || '');
+        const nextMs = Date.parse(payload.at);
+        if (!Number.isFinite(prevMs) || (Number.isFinite(nextMs) && nextMs >= prevMs)) {
+          store[payload.channelId][payload.userId] = payload.at;
+        }
+      };
+      if (payload.type === 'seen') {
+        apply(chatState.peerReads);
+        apply(chatState.peerDelivered);
+      } else if (payload.type === 'delivered') {
+        apply(chatState.peerDelivered);
+      }
+      updateChatReceiptsDOM();
+    }
+
+    function getChatHeadKey(msg) {
+      if (!msg) return '';
+      if (msg.channelType === 'boardroom' || msg.channelId === CHAT_BOARDROOM_ID) return CHAT_BOARDROOM_ID;
+      return String(msg.senderId || msg.channelId || '');
+    }
+
+    function upsertIncomingChatHead(msg) {
+      if (!msg || !msg.channelId) return;
+      const key = getChatHeadKey(msg);
+      if (!key) return;
+      const isBoard = key === CHAT_BOARDROOM_ID;
+      const prev = chatState.incomingHeads[key];
+      const unreadForChannel = Number(chatState.unreadByChannel[msg.channelId] || 0);
+      chatState.incomingHeads[key] = {
+        key,
+        channelId: msg.channelId,
+        channelType: isBoard ? 'boardroom' : 'dm',
+        senderId: msg.senderId || '',
+        senderName: isBoard ? 'BoardRoom' : (msg.senderName || 'Teammate'),
+        latestSenderName: msg.senderName || 'Teammate',
+        senderInitials: msg.senderInitials || '',
+        text: String(msg.text || '').replace(/\s+/g, ' ').trim(),
+        imageName: msg.imageName || '',
+        hasImage: Boolean(msg.imageData),
+        mentionEveryone: Boolean(msg.mentionEveryone || (prev && prev.mentionEveryone)),
+        count: Math.max(unreadForChannel, (prev ? prev.count : 0) + 1),
+        updatedAt: Date.now()
+      };
+      renderChatHeads();
+    }
+
+    function removeChatHeadsForChannel(channelId) {
+      if (!channelId) return;
+      let changed = false;
+      for (const [key, item] of Object.entries(chatState.incomingHeads || {})) {
+        if (item && item.channelId === channelId) {
+          delete chatState.incomingHeads[key];
+          changed = true;
+        }
+      }
+      if (changed) renderChatHeads();
+    }
+
+    function renderChatHeads() {
+      const container = document.getElementById('fiber-chat-heads');
+      if (!container) return;
+      const showArea = Boolean(
+        currentSessionUser
+        && !currentSessionUser.mustChangePassword
+        && state.activeTab !== 'messages'
+        && !chatState.widgetOpen
+      );
+      const entries = Object.values(chatState.incomingHeads || {})
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+        .slice(0, 5);
+      if (!showArea || !entries.length) {
+        container.innerHTML = '';
+        container.classList.add('hidden');
+        document.body?.classList.remove('has-chat-heads');
+        return;
+      }
+      document.body?.classList.add('has-chat-heads');
+      container.classList.remove('hidden');
+      container.innerHTML = entries.map(head => {
+        const isBoard = head.channelType === 'boardroom';
+        const userObj = (state.users || []).find(item => item.id === head.senderId) || {
+          id: head.senderId,
+          name: head.latestSenderName || head.senderName || 'U',
+          initials: head.senderInitials || ''
+        };
+        const preview = head.text
+          ? (isBoard ? `${(head.latestSenderName || '').split(/\s+/)[0]}: ${head.text}` : head.text)
+          : (head.hasImage ? `Sent an image${head.imageName ? `: ${head.imageName}` : ''}` : 'New message');
+        const pStatus = isBoard ? 'offline' : getUserPresenceStatus(head.senderId);
+        return `
+          <div class="fiber-chat-head-item ${head.mentionEveryone ? 'is-priority' : ''}" data-chat-head-key="${esc(head.key)}">
+            <button type="button" class="fiber-chat-head-pill" data-chat-head-open="${esc(head.channelId)}" title="Open ${esc(head.senderName)}">
+              <strong>${esc(head.senderName)}</strong>
+              <span>${esc(preview)}</span>
+            </button>
+            <button type="button" class="fiber-chat-head-btn" data-chat-head-open="${esc(head.channelId)}" aria-label="Open message from ${esc(head.senderName)}" title="${esc(head.senderName)}">
+              <span class="fiber-chat-head-avatar">
+                ${isBoard
+                  ? `<span class="w-full h-full flex items-center justify-center text-white" style="background:var(--fiber-accent-grad,linear-gradient(135deg,#2563eb,#0ea5e9))"><i data-lucide="megaphone" class="w-5 h-5"></i></span>`
+                  : avatarMarkup(userObj, 'w-full h-full')}
+              </span>
+              ${!isBoard ? `<span class="fiber-chat-head-presence is-${pStatus}" data-presence-user="${esc(head.senderId)}" title="${pStatus === 'active' ? 'Active now' : 'Away'}"></span>` : ''}
+              ${head.count > 0 ? `<span class="fiber-chat-head-badge">${head.count > 99 ? '99+' : head.count}</span>` : ''}
+            </button>
+            <button type="button" class="fiber-chat-head-close" data-chat-head-dismiss="${esc(head.key)}" title="Dismiss" aria-label="Dismiss ${esc(head.senderName)}">&times;</button>
+          </div>
+        `;
+      }).join('');
+      if (window.lucide) lucide.createIcons({ nodes: [container] });
+      container.querySelectorAll('[data-chat-head-open]').forEach(btn => {
+        btn.onclick = () => {
+          const chId = btn.dataset.chatHeadOpen || CHAT_BOARDROOM_ID;
+          chatState.activeChannelId = chId;
+          removeChatHeadsForChannel(chId);
+          hideIncomingChatPeek();
+          chatState.widgetOpen = true;
+          void markChatChannelRead(chId);
+          syncChatFloatingVisibility();
+          renderChatWidget({ scrollBottom: true });
+        };
+      });
+      container.querySelectorAll('[data-chat-head-dismiss]').forEach(btn => {
+        btn.onclick = e => {
+          e.stopPropagation();
+          const key = btn.dataset.chatHeadDismiss;
+          if (key && chatState.incomingHeads[key]) {
+            delete chatState.incomingHeads[key];
+            renderChatHeads();
+          }
+        };
+      });
+    }
+
     async function fetchChatMessages({ silent = false } = {}) {
       if (!currentSessionUser || chatState.loading) return;
       chatState.loading = true;
@@ -13715,9 +14233,18 @@ function openGuidelineForm(id = null) {
         chatState.retentionDays = Number(data.retentionDays || 15);
         chatState.messages = Array.isArray(data.messages) ? data.messages : [];
         chatState.reads = data.reads && typeof data.reads === 'object' ? data.reads : {};
+        if (data.peerReads && typeof data.peerReads === 'object') chatState.peerReads = data.peerReads;
+        if (data.peerDelivered && typeof data.peerDelivered === 'object') chatState.peerDelivered = data.peerDelivered;
+        if (data.presence && typeof data.presence === 'object') {
+          chatState.presence = {
+            activeIds: Array.isArray(data.presence.activeIds) ? data.presence.activeIds : [],
+            awayIds: Array.isArray(data.presence.awayIds) ? data.presence.awayIds : []
+          };
+        }
         chatState.loaded = true;
         recomputeChatUnread();
         refreshOpenChatViews({ scrollBottom: true });
+        renderChatHeads();
       } catch (error) {
         if (!silent) showToast(error.message || 'Unable to load messages.', 'error');
       } finally {
@@ -13729,6 +14256,7 @@ function openGuidelineForm(id = null) {
       if (!currentSessionUser || !channelId) return;
       const nowIso = new Date().toISOString();
       chatState.reads = { ...(chatState.reads || {}), [channelId]: nowIso };
+      removeChatHeadsForChannel(channelId);
       recomputeChatUnread();
       try {
         const res = await apiRequest('/api/chat/read', {
@@ -13749,6 +14277,13 @@ function openGuidelineForm(id = null) {
       chatState.messages.push(msg);
       if (chatState.messages.length > 1000) chatState.messages = chatState.messages.slice(chatState.messages.length - 1000);
       const u = getCurrentUser();
+      if (u && msg.senderId !== u.id && chatState.typingByChannel[msg.channelId]?.[msg.senderId]) {
+        delete chatState.typingByChannel[msg.channelId][msg.senderId];
+        if (!Object.keys(chatState.typingByChannel[msg.channelId]).length) delete chatState.typingByChannel[msg.channelId];
+      }
+      if (u && msg.senderId !== u.id && socket && socket.connected) {
+        try { socket.emit('chat:delivered', { channelId: msg.channelId }); } catch (_) {}
+      }
       const viewingChannel = (state.activeTab === 'messages' || chatState.widgetOpen) && chatState.activeChannelId === msg.channelId;
       if (viewingChannel && u && msg.senderId !== u.id) {
         void markChatChannelRead(msg.channelId);
@@ -13757,7 +14292,8 @@ function openGuidelineForm(id = null) {
         if (u && msg.senderId !== u.id) {
           const isMention = isUserMentionedInMessage(msg, u);
           if (!chatState.widgetOpen && state.activeTab !== 'messages') {
-            showIncomingChatPeek(msg);
+            upsertIncomingChatHead(msg);
+            if (msg.mentionEveryone) showIncomingChatPeek(msg);
           } else if (isMention || msg.channelType === 'dm') {
             showToast(
               msg.channelType === 'dm'
@@ -13867,38 +14403,75 @@ function openGuidelineForm(id = null) {
       const list = chatState.messages.filter(msg => msg && msg.channelId === channelId);
       if (!list.length) {
         const isBoard = channelId === CHAT_BOARDROOM_ID;
+        const partner = isBoard ? null : getChatPartnerFromChannel(channelId);
+        const firstName = partner ? String(partner.name || '').trim().split(/\s+/)[0] : '';
         return `
-          <div class="m-auto text-center px-6 py-10 max-w-xs">
-            <div class="w-12 h-12 mx-auto rounded-2xl bg-blue-500/10 text-blue-600 dark:text-sky-400 flex items-center justify-center mb-3">
-              <i data-lucide="${isBoard ? 'messages-square' : 'message-circle'}" class="w-6 h-6"></i>
+          <div class="fiber-chat-empty">
+            <div class="fiber-chat-empty-mark">
+              <i data-lucide="${isBoard ? 'messages-square' : 'message-circle'}" class="w-5 h-5"></i>
             </div>
-            <p class="text-sm font-bold text-slate-800 dark:text-slate-100">${isBoard ? 'Welcome to BoardRoom' : 'Start a conversation'}</p>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Type <strong>@</strong> for people, <strong>#</strong> for jobs, or <strong>!</strong> for tasks. Messages &amp; images auto-dispose after ${chatState.retentionDays} days.</p>
+            <p class="text-[15px] font-bold text-slate-900 dark:text-slate-100">${isBoard ? 'Welcome to BoardRoom' : `Message ${esc(firstName || 'teammate')}`}</p>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">${isBoard
+              ? 'Share live updates with the whole team. Reference jobs, tasks, or paste screenshots directly.'
+              : 'Send a direct message, link a job or task, or paste an image screenshot.'}</p>
+            <div class="fiber-chat-starters">
+              <button type="button" class="fiber-chat-starter-btn" data-chat-starter="Share an update: ">Share update</button>
+              <button type="button" class="fiber-chat-starter-btn" data-chat-starter="#">Link a job</button>
+              <button type="button" class="fiber-chat-starter-btn" data-chat-starter="!">Link a task</button>
+            </div>
           </div>
         `;
+      }
+      let lastDayKey = '';
+      let prevMsg = null;
+      let lastSelfMsgId = '';
+      for (const m of list) {
+        if (m && m.senderId === myId) lastSelfMsgId = m.id;
       }
       return list.map(msg => {
         const isSelf = msg.senderId === myId;
         const isMention = isUserMentionedInMessage(msg, u);
         const canDelete = isSelf || (u && u.role === 'Admin');
+        const msgDate = new Date(msg.createdAt || '');
+        const dayKey = Number.isNaN(msgDate.getTime()) ? '' : msgDate.toDateString();
+        const showDivider = Boolean(dayKey && dayKey !== lastDayKey);
+        if (dayKey) lastDayKey = dayKey;
+
+        const msgMs = msgDate.getTime();
+        const prevMs = prevMsg ? Date.parse(prevMsg.createdAt || '') : NaN;
+        const isGrouped = Boolean(
+          prevMsg
+          && !showDivider
+          && prevMsg.senderId === msg.senderId
+          && !msg.mentionEveryone
+          && !prevMsg.mentionEveryone
+          && Number.isFinite(msgMs)
+          && Number.isFinite(prevMs)
+          && Math.abs(msgMs - prevMs) < 5 * 60 * 1000
+        );
+        prevMsg = msg;
+
         const senderUser = (state.users || []).find(item => item.id === msg.senderId) || {
           id: msg.senderId,
           name: msg.senderName || 'User',
           initials: msg.senderInitials || ''
         };
+        const dividerHtml = showDivider
+          ? `<div class="fiber-chat-date-divider" role="separator"><span>${esc(formatChatDateDivider(msg.createdAt))}</span></div>`
+          : '';
         return `
-          <div class="fiber-chat-row ${isSelf ? 'is-self' : ''} ${isMention ? 'is-mention' : ''} ${msg.mentionEveryone ? 'is-everyone' : ''}" data-chat-msg-id="${esc(msg.id)}">
-            ${!isSelf ? `<span class="shrink-0">${avatarMarkup(senderUser, 'w-7 h-7')}</span>` : ''}
+          ${dividerHtml}
+          <div class="fiber-chat-row ${isSelf ? 'is-self' : ''} ${isGrouped ? 'is-grouped' : ''} ${isMention ? 'is-mention' : ''} ${msg.mentionEveryone ? 'is-everyone' : ''}" data-chat-msg-id="${esc(msg.id)}">
+            ${!isSelf ? `<span class="fiber-chat-avatar-slot">${isGrouped ? '' : avatarWithPresenceMarkup(senderUser, 'w-7 h-7')}</span>` : ''}
             <div class="min-w-0">
-              ${!isSelf ? `<p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1 px-1">${esc(msg.senderName || 'Teammate')} <span class="font-medium opacity-75">· ${esc(msg.senderRole || '')}</span>${msg.mentionEveryone ? ' <span class="text-rose-600 dark:text-rose-400 font-extrabold">· Priority</span>' : ''}</p>` : ''}
+              ${!isSelf && !isGrouped ? `<div class="fiber-chat-sender-line"><strong>${esc(msg.senderName || 'Teammate')}</strong>${msg.senderRole ? `<span class="opacity-75">${esc(msg.senderRole)}</span>` : ''}${msg.mentionEveryone ? ' <span class="text-rose-600 dark:text-rose-400 font-bold">Priority</span>' : ''}</div>` : ''}
               <div class="fiber-chat-bubble">
                 ${msg.text ? `<div>${formatChatMessageHtml(msg)}</div>` : ''}
                 ${msg.imageData ? `<img src="${esc(msg.imageData)}" alt="${esc(msg.imageName || 'Shared image')}" class="fiber-chat-image" data-chat-lightbox-name="${esc(msg.imageName || '')}" loading="lazy" />` : ''}
               </div>
               <div class="fiber-chat-meta">
-                <span>${esc(formatChatTime(msg.createdAt))}</span>
-                <span>·</span>
-                <span title="Automatically deleted after ${chatState.retentionDays} days">${esc(chatDisposalLabel(msg.expiresAt))}</span>
+                <span title="${esc(chatDisposalLabel(msg.expiresAt))} · Automatically deleted after ${chatState.retentionDays} days">${esc(formatChatTime(msg.createdAt))}</span>
+                ${isSelf ? renderChatReceiptMarkup(msg, msg.id === lastSelfMsgId) : ''}
                 ${canDelete ? `<button type="button" class="fiber-chat-delete-btn" data-chat-delete="${esc(msg.id)}">Delete</button>` : ''}
               </div>
             </div>
@@ -14010,8 +14583,8 @@ function openGuidelineForm(id = null) {
       const isBoard = chatState.activeChannelId === CHAT_BOARDROOM_ID;
       const partner = isBoard ? null : getChatPartnerFromChannel(chatState.activeChannelId);
       const placeholder = isBoard
-        ? 'Message BoardRoom… @user @Everyone #job !task or paste image'
-        : `Message ${partner ? partner.name : 'teammate'}… #job !task or paste image`;
+        ? 'Message BoardRoom…'
+        : `Message ${partner ? partner.name : 'teammate'}…`;
       return `
         <div class="fiber-chat-composer" data-chat-surface="${surface}">
           <div id="chat-popover-${surface}" class="fiber-chat-popover hidden"></div>
@@ -14024,14 +14597,18 @@ function openGuidelineForm(id = null) {
               <button type="button" class="fiber-chat-icon-btn" data-chat-remove-img="${surface}" title="Remove image" aria-label="Remove image"><i data-lucide="x" class="w-4 h-4"></i></button>
             </div>
           ` : ''}
-          <div class="flex items-end gap-1.5">
+          <div class="fiber-chat-composer-dock">
             <button type="button" class="fiber-chat-icon-btn shrink-0 mb-0.5" data-chat-tool="emoji" data-chat-surface="${surface}" title="Insert emoji" aria-label="Insert emoji"><i data-lucide="smile" class="w-4 h-4"></i></button>
             <button type="button" class="fiber-chat-icon-btn shrink-0 mb-0.5" data-chat-tool="image" data-chat-surface="${surface}" title="Attach image (or Ctrl+V paste in box)" aria-label="Attach image"><i data-lucide="image-plus" class="w-4 h-4"></i></button>
             <input type="file" id="chat-file-${surface}" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
             <textarea id="chat-input-${surface}" class="fiber-chat-input" rows="1" maxlength="2000" placeholder="${esc(placeholder)}">${esc(draft.text)}</textarea>
-            <button type="button" id="chat-send-${surface}" class="fiber-chat-send-btn" title="Send message (15d auto-dispose)" aria-label="Send message" ${chatState.sending ? 'disabled' : ''}>
+            <button type="button" id="chat-send-${surface}" class="fiber-chat-send-btn" title="Send message (${chatState.retentionDays}d auto-dispose)" aria-label="Send message" ${chatState.sending ? 'disabled' : ''}>
               <i data-lucide="send-horizontal" class="w-4 h-4"></i>
             </button>
+          </div>
+          <div class="fiber-chat-composer-hint">
+            <span>@user · #job · !task · Ctrl+V image</span>
+            <span>Enter to send</span>
           </div>
         </div>
       `;
@@ -14184,6 +14761,14 @@ function openGuidelineForm(id = null) {
         if (res && res.message && !chatState.messages.some(m => m.id === res.message.id)) {
           chatState.messages.push(res.message);
         }
+        if (res && Array.isArray(res.deliveredUserIds) && res.deliveredUserIds.length && res.message) {
+          const chId = res.message.channelId;
+          if (!chatState.peerDelivered[chId]) chatState.peerDelivered[chId] = {};
+          for (const uid of res.deliveredUserIds) {
+            chatState.peerDelivered[chId][uid] = res.message.createdAt;
+          }
+        }
+        stopChatTyping(chatState.activeChannelId);
         recomputeChatUnread();
         refreshOpenChatViews({ scrollBottom: true, focusSurface: surface });
       } catch (error) {
@@ -14240,6 +14825,30 @@ function openGuidelineForm(id = null) {
       container.querySelectorAll('.fiber-chat-image').forEach(img => {
         img.onclick = () => openChatLightbox(img.src, img.dataset.chatLightboxName || 'Shared image');
       });
+      // Empty-state quick starters -> prefill composer & trigger mention popover for # or !
+      container.querySelectorAll('[data-chat-starter]').forEach(btn => {
+        btn.onclick = () => {
+          const starter = btn.dataset.chatStarter || '';
+          const input = document.getElementById(`chat-input-${surface}`);
+          const draft = getChatDraft(surface);
+          if (!input) return;
+          const nextVal = input.value && !/\s$/.test(input.value)
+            ? `${input.value} ${starter}`
+            : `${input.value}${starter}`;
+          input.value = nextVal;
+          draft.text = nextVal;
+          input.style.height = 'auto';
+          const nextH = Math.min(112, Math.max(38, input.scrollHeight));
+          input.style.height = `${nextH}px`;
+          input.style.overflowY = input.scrollHeight > 112 ? 'auto' : 'hidden';
+          input.focus({ preventScroll: true });
+          input.setSelectionRange(nextVal.length, nextVal.length);
+          const detected = detectChatMentionToken(input.value, input.selectionStart);
+          chatState.mentionState[surface] = detected;
+          if (detected) chatState.pickerOpen[surface] = '';
+          renderChatPopover(surface);
+        };
+      });
       // Delete own (or Admin) message
       container.querySelectorAll('[data-chat-delete]').forEach(btn => {
         btn.onclick = async () => {
@@ -14276,14 +14885,25 @@ function openGuidelineForm(id = null) {
       };
 
       if (input) {
+        const syncComposerHeight = () => {
+          input.style.height = 'auto';
+          const nextH = Math.min(112, Math.max(38, input.scrollHeight));
+          input.style.height = `${nextH}px`;
+          input.style.overflowY = input.scrollHeight > 112 ? 'auto' : 'hidden';
+        };
+        if (input.value) syncComposerHeight();
         input.addEventListener('input', () => {
           draft.text = input.value;
-          input.style.height = 'auto';
-          input.style.height = `${Math.min(110, Math.max(38, input.scrollHeight))}px`;
+          syncComposerHeight();
+          if (input.value.trim()) notifyChatTyping(chatState.activeChannelId);
+          else stopChatTyping(chatState.activeChannelId);
           const detected = detectChatMentionToken(input.value, input.selectionStart);
           chatState.mentionState[surface] = detected;
           if (detected) chatState.pickerOpen[surface] = '';
           renderChatPopover(surface);
+        });
+        input.addEventListener('blur', () => {
+          stopChatTyping(chatState.activeChannelId);
         });
         input.addEventListener('keydown', event => {
           const pop = document.getElementById(`chat-popover-${surface}`);
@@ -14368,65 +14988,105 @@ function openGuidelineForm(id = null) {
       });
     }
 
-    function getSortedChatTeammates(currentUser, query = '') {
+    function getSortedChatTeammates(currentUser, query = '', filter = 'all') {
       if (!currentUser) return [];
       const q = String(query || '').trim().toLowerCase();
       return (state.users || [])
         .filter(item => item && item.enabled !== false && item.id !== currentUser.id)
-        .filter(item => !q
-          || String(item.name || '').toLowerCase().includes(q)
-          || String(item.role || '').toLowerCase().includes(q)
-          || String(item.employeeId || '').toLowerCase().includes(q))
+        .filter(item => {
+          if (filter === 'unread') {
+            const cid = chatDmChannelId(currentUser.id, item.id);
+            if (!(chatState.unreadByChannel[cid] > 0)) return false;
+          }
+          return !q
+            || String(item.name || '').toLowerCase().includes(q)
+            || String(item.role || '').toLowerCase().includes(q)
+            || String(item.employeeId || '').toLowerCase().includes(q);
+        })
         .sort((a, b) => {
           const cidA = chatDmChannelId(currentUser.id, a.id);
           const cidB = chatDmChannelId(currentUser.id, b.id);
           const unreadDiff = (chatState.unreadByChannel[cidB] || 0) - (chatState.unreadByChannel[cidA] || 0);
           if (unreadDiff !== 0) return unreadDiff;
+          const lastA = getChannelLastMessage(cidA);
+          const lastB = getChannelLastMessage(cidB);
+          const msA = lastA ? Date.parse(lastA.createdAt || '') || 0 : 0;
+          const msB = lastB ? Date.parse(lastB.createdAt || '') || 0 : 0;
+          if (msB !== msA) return msB - msA;
           return String(a.name || '').localeCompare(String(b.name || ''));
         });
     }
 
     function renderMessagesDmListHtml(u, query = '') {
-      const teammates = getSortedChatTeammates(u, query);
+      const filter = chatState.channelFilter || 'all';
+      const teammates = getSortedChatTeammates(u, query, filter);
+      const emptyLabel = filter === 'unread' && !String(query || '').trim()
+        ? 'No unread direct messages.'
+        : 'No matching teammates.';
       return `
-        <p class="px-2 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Direct Messages</p>
+        <p class="fiber-chat-section-label">Direct Messages</p>
         ${teammates.map(member => {
           const cid = chatDmChannelId(u.id, member.id);
           const unread = chatState.unreadByChannel[cid] || 0;
+          const lastMsg = getChannelLastMessage(cid);
+          const timeLabel = lastMsg ? formatChatShortTime(lastMsg.createdAt) : '';
+          const preview = formatChatPreviewText(lastMsg, member.role || member.employeeId || '', u.id);
+          const typingLabel = getChannelTypingLabel(cid);
           return `
-            <button type="button" data-chat-channel="${esc(cid)}" class="fiber-messages-channel-item ${chatState.activeChannelId === cid ? 'is-active' : ''}">
-              <span class="shrink-0">${avatarMarkup(member, 'w-8 h-8')}</span>
+            <button type="button" data-chat-channel="${esc(cid)}" class="fiber-messages-channel-item ${chatState.activeChannelId === cid ? 'is-active' : ''} ${unread > 0 ? 'has-unread' : ''}">
+              ${avatarWithPresenceMarkup(member, 'w-8 h-8')}
               <span class="min-w-0 flex-1">
-                <strong class="block text-xs font-bold truncate">${esc(member.name)}</strong>
-                <small class="block text-[10px] opacity-65 truncate">${esc(member.role || member.employeeId || '')}</small>
+                <span class="fiber-chat-row-meta-top">
+                  <span class="fiber-chat-row-name">${esc(member.name)}</span>
+                  ${timeLabel ? `<span class="fiber-chat-row-time">${esc(timeLabel)}</span>` : ''}
+                </span>
+                <span class="fiber-chat-row-meta-bottom">
+                  <span class="fiber-chat-row-preview ${typingLabel ? 'fiber-chat-typing-preview' : ''}" data-chat-preview-channel="${esc(cid)}" data-chat-preview-base="${esc(preview)}">${esc(typingLabel || preview)}</span>
+                  ${unread > 0 ? `<span class="fiber-chat-unread-dot">${unread > 99 ? '99+' : unread}</span>` : ''}
+                </span>
               </span>
-              ${unread > 0 ? `<span class="fiber-chat-unread-dot">${unread}</span>` : ''}
             </button>
           `;
         }).join('')}
-        ${teammates.length === 0 ? `<p class="px-3 py-4 text-xs text-slate-400 text-center">No matching teammates.</p>` : ''}
+        ${teammates.length === 0 ? `<p class="px-3 py-5 text-xs text-slate-400 text-center">${esc(emptyLabel)}</p>` : ''}
       `;
     }
 
     function renderChatWidgetUserDropdownHtml(u, query = '') {
-      const teammates = getSortedChatTeammates(u, query);
+      const filter = chatState.channelFilter || 'all';
+      const teammates = getSortedChatTeammates(u, query, filter);
       if (!teammates.length) {
-        return `<p class="px-3 py-3 text-xs text-slate-400 text-center">No matching teammates.</p>`;
+        const emptyLabel = filter === 'unread' && !String(query || '').trim()
+          ? 'No unread direct messages.'
+          : 'No matching teammates.';
+        return `<p class="fiber-chat-section-label">Direct Messages</p><p class="px-3 py-5 text-xs text-slate-400 text-center">${esc(emptyLabel)}</p>`;
       }
-      return teammates.map(member => {
-        const cid = chatDmChannelId(u.id, member.id);
-        const unread = chatState.unreadByChannel[cid] || 0;
-        return `
-          <button type="button" data-chat-wchannel="${esc(cid)}" class="fiber-chat-user-option ${chatState.activeChannelId === cid ? 'is-active' : ''}" role="option" aria-selected="${chatState.activeChannelId === cid ? 'true' : 'false'}">
-            <span class="shrink-0">${avatarMarkup(member, 'w-7 h-7')}</span>
-            <span class="min-w-0 flex-1">
-              <strong class="block text-xs font-bold truncate">${esc(member.name)}</strong>
-              <small class="block text-[10px] opacity-65 truncate">${esc(member.role || member.employeeId || '')}</small>
-            </span>
-            ${unread > 0 ? `<span class="fiber-chat-unread-dot">${unread}</span>` : ''}
-          </button>
-        `;
-      }).join('');
+      return `
+        <p class="fiber-chat-section-label">Direct Messages</p>
+        ${teammates.map(member => {
+          const cid = chatDmChannelId(u.id, member.id);
+          const unread = chatState.unreadByChannel[cid] || 0;
+          const lastMsg = getChannelLastMessage(cid);
+          const timeLabel = lastMsg ? formatChatShortTime(lastMsg.createdAt) : '';
+          const preview = formatChatPreviewText(lastMsg, member.role || member.employeeId || '', u.id);
+          const typingLabel = getChannelTypingLabel(cid);
+          return `
+            <button type="button" data-chat-wchannel="${esc(cid)}" class="fiber-chat-user-option ${chatState.activeChannelId === cid ? 'is-active' : ''} ${unread > 0 ? 'has-unread' : ''}" role="option" aria-selected="${chatState.activeChannelId === cid ? 'true' : 'false'}">
+              ${avatarWithPresenceMarkup(member, 'w-8 h-8')}
+              <span class="min-w-0 flex-1">
+                <span class="fiber-chat-row-meta-top">
+                  <span class="fiber-chat-row-name">${esc(member.name)}</span>
+                  ${timeLabel ? `<span class="fiber-chat-row-time">${esc(timeLabel)}</span>` : ''}
+                </span>
+                <span class="fiber-chat-row-meta-bottom">
+                  <span class="fiber-chat-row-preview ${typingLabel ? 'fiber-chat-typing-preview' : ''}" data-chat-preview-channel="${esc(cid)}" data-chat-preview-base="${esc(preview)}">${esc(typingLabel || preview)}</span>
+                  ${unread > 0 ? `<span class="fiber-chat-unread-dot">${unread > 99 ? '99+' : unread}</span>` : ''}
+                </span>
+              </span>
+            </button>
+          `;
+        }).join('')}
+      `;
     }
 
     function renderMessagesTab() {
@@ -14436,60 +15096,80 @@ function openGuidelineForm(id = null) {
       const isBoard = chatState.activeChannelId === CHAT_BOARDROOM_ID;
       const partner = isBoard ? null : getChatPartnerFromChannel(chatState.activeChannelId);
       const boardUnread = chatState.unreadByChannel[CHAT_BOARDROOM_ID] || 0;
+      const boardLast = getChannelLastMessage(CHAT_BOARDROOM_ID);
+      const boardTime = boardLast ? formatChatShortTime(boardLast.createdAt) : '';
+      const boardPreview = formatChatPreviewText(boardLast, 'Team-wide channel', u.id);
+      const activeMembersCount = (state.users || []).filter(x => x && x.enabled !== false).length;
+      const filter = chatState.channelFilter || 'all';
       return `
         <div class="fiber-messages-page space-y-3 min-w-0">
           <div class="fiber-messages-page-head flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
               <h2 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-950">Messages &amp; BoardRoom</h2>
-              <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Internal chat with <strong>@user</strong>, <strong>#job</strong> (opens tasks), <strong>!task</strong> mentions, images &amp; emojis.</p>
+              <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Direct chats and team-wide updates linked to jobs and tasks.</p>
             </div>
-            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-700/60 text-[11px] font-bold text-amber-800 dark:text-amber-300 self-start sm:self-auto shrink-0">
-              <i data-lucide="clock-alert" class="w-3.5 h-3.5"></i>
+            <span class="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-slate-500 dark:text-slate-400 self-start sm:self-auto shrink-0">
+              <i data-lucide="clock" class="w-3.5 h-3.5"></i>
               <span>${chatState.retentionDays}-Day Auto-Disposal Active</span>
             </span>
           </div>
 
           <section class="fiber-messages-shell ${chatState.mobileThreadOpen ? 'is-thread-open' : ''}" aria-label="FiberOps Messaging Workspace">
             <aside class="fiber-messages-sidebar">
-              <div class="p-3 border-b border-slate-200/80 dark:border-slate-800">
-                <button type="button" data-chat-channel="${CHAT_BOARDROOM_ID}" class="fiber-messages-channel-item ${isBoard ? 'is-active' : ''}">
-                  <span class="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-sky-500 text-white flex items-center justify-center shrink-0"><i data-lucide="megaphone" class="w-4 h-4"></i></span>
-                  <span class="min-w-0 flex-1">
-                    <strong class="block text-xs font-extrabold truncate">BoardRoom</strong>
-                    <small class="block text-[11px] opacity-70 truncate">All team members</small>
-                  </span>
-                  ${boardUnread > 0 ? `<span class="fiber-chat-unread-dot">${boardUnread}</span>` : ''}
-                </button>
-                <div class="mt-3 relative">
-                  <input type="search" id="chat-user-search" value="${esc(chatState.searchQuery)}" placeholder="Search teammates…" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs outline-none focus:border-blue-500" />
+              <div class="fiber-chat-nav-bar">
+                <div class="fiber-chat-sidebar-title-row">
+                  <span class="fiber-chat-sidebar-title">Conversations</span>
+                  <div class="fiber-chat-filter-tabs" role="tablist" aria-label="Filter conversations">
+                    <button type="button" class="fiber-chat-filter-tab ${filter === 'all' ? 'is-active' : ''}" data-chat-filter="all" role="tab" aria-selected="${filter === 'all' ? 'true' : 'false'}">All</button>
+                    <button type="button" class="fiber-chat-filter-tab ${filter === 'unread' ? 'is-active' : ''}" data-chat-filter="unread" role="tab" aria-selected="${filter === 'unread' ? 'true' : 'false'}">Unread</button>
+                  </div>
                 </div>
+                <div class="fiber-chat-search-wrap">
+                  <span class="fiber-chat-search-icon" aria-hidden="true"><i data-lucide="search" class="w-3.5 h-3.5"></i></span>
+                  <input type="search" id="chat-user-search" class="fiber-chat-search-input" value="${esc(chatState.searchQuery)}" placeholder="Search teammates…" autocomplete="off" aria-label="Search teammates" />
+                  <button type="button" id="chat-page-search-clear" class="fiber-chat-search-clear ${chatState.searchQuery ? '' : 'hidden'}" title="Clear search" aria-label="Clear search"><i data-lucide="x" class="w-3 h-3"></i></button>
+                </div>
+                <button type="button" data-chat-channel="${CHAT_BOARDROOM_ID}" class="fiber-messages-channel-item ${isBoard ? 'is-active' : ''} ${boardUnread > 0 ? 'has-unread' : ''}">
+                  <span class="fiber-chat-row-icon"><i data-lucide="megaphone" class="w-4 h-4"></i></span>
+                  <span class="min-w-0 flex-1">
+                    <span class="fiber-chat-row-meta-top">
+                      <span class="fiber-chat-row-name">BoardRoom</span>
+                      ${boardTime ? `<span class="fiber-chat-row-time">${esc(boardTime)}</span>` : ''}
+                    </span>
+                    <span class="fiber-chat-row-meta-bottom">
+                      <span class="fiber-chat-row-preview ${getChannelTypingLabel(CHAT_BOARDROOM_ID) ? 'fiber-chat-typing-preview' : ''}" data-chat-preview-channel="${CHAT_BOARDROOM_ID}" data-chat-preview-base="${esc(boardPreview)}">${esc(getChannelTypingLabel(CHAT_BOARDROOM_ID) || boardPreview)}</span>
+                      ${boardUnread > 0 ? `<span class="fiber-chat-unread-dot">${boardUnread > 99 ? '99+' : boardUnread}</span>` : ''}
+                    </span>
+                  </span>
+                </button>
               </div>
-              <div id="messages-dm-list" data-scroll-key="messages-dm-list" class="flex-1 overflow-y-auto custom-scroll p-2 space-y-1">
+              <div id="messages-dm-list" data-scroll-key="messages-dm-list" class="flex-1 overflow-y-auto custom-scroll p-2 flex flex-col gap-0.5">
                 ${renderMessagesDmListHtml(u, chatState.searchQuery)}
               </div>
             </aside>
 
             <div class="fiber-messages-thread flex flex-col min-h-0 min-w-0">
               <div class="fiber-chat-widget-head">
-                <div class="flex items-center gap-2 min-w-0">
+                <div class="flex items-center gap-2.5 min-w-0">
                   <button type="button" id="chat-mobile-back-btn" class="fiber-messages-back-btn fiber-chat-icon-btn shrink-0" title="All conversations" aria-label="Back to conversations"><i data-lucide="chevron-left" class="w-5 h-5"></i></button>
                   ${isBoard
-                    ? `<span class="w-9 h-9 rounded-xl bg-blue-600/15 text-blue-600 dark:text-sky-400 flex items-center justify-center shrink-0"><i data-lucide="megaphone" class="w-4 h-4"></i></span>`
-                    : `<span class="shrink-0">${avatarMarkup(partner || { name: '?', initials: '?' }, 'w-9 h-9')}</span>`}
+                    ? `<span class="fiber-chat-channel-badge-icon"><i data-lucide="megaphone" class="w-4 h-4"></i></span>`
+                    : avatarWithPresenceMarkup(partner || { name: '?', initials: '?' }, 'w-9 h-9')}
                   <div class="min-w-0">
-                    <h3 class="text-sm font-extrabold truncate">${isBoard ? 'BoardRoom' : esc(partner ? partner.name : 'Direct Chat')}</h3>
-                    <p class="text-[11px] opacity-70 truncate">${isBoard ? `Shared room for all ${state.users.filter(x => x.enabled !== false).length} team members` : `Private 1-to-1 chat · ${esc(partner ? partner.role : '')}`}</p>
+                    <h3 class="text-sm font-bold truncate">${isBoard ? 'BoardRoom' : esc(partner ? partner.name : 'Direct Chat')}</h3>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-chat-header-subtitle>${getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard)}</p>
                   </div>
                 </div>
                 <button type="button" id="chat-refresh-page" class="fiber-chat-icon-btn" title="Refresh messages" aria-label="Refresh messages"><i data-lucide="refresh-cw" class="w-4 h-4"></i></button>
               </div>
               <div class="fiber-chat-disposal-banner">
-                <i data-lucide="trash-2" class="w-3.5 h-3.5 shrink-0"></i>
-                <span>Heads up: All messages and images are automatically disposed after <strong>${chatState.retentionDays} days</strong>. Keep permanent notes inside Jobs.</span>
+                <i data-lucide="clock" class="w-3.5 h-3.5 shrink-0 opacity-75"></i>
+                <span>Messages &amp; images are auto-disposed after <strong>${chatState.retentionDays} days</strong>. Keep permanent notes inside Jobs.</span>
               </div>
               <div id="chat-stream-page" data-scroll-key="chat-stream-page" class="fiber-chat-stream custom-scroll">
                 ${renderChatMessagesStreamHtml(chatState.activeChannelId)}
               </div>
+              ${renderChatTypingBarHtml('page')}
               ${renderChatComposerHtml('page')}
             </div>
           </section>
@@ -14521,7 +15201,24 @@ function openGuidelineForm(id = null) {
       if ((chatState.unreadByChannel[chatState.activeChannelId] || 0) > 0) {
         void markChatChannelRead(chatState.activeChannelId);
       }
-      bindMessagesChannelButtons(document.getElementById('fiber-main-content'));
+      const mainScope = document.getElementById('fiber-main-content');
+      bindMessagesChannelButtons(mainScope);
+      mainScope?.querySelectorAll('[data-chat-filter]').forEach(tabBtn => {
+        tabBtn.onclick = () => {
+          chatState.channelFilter = tabBtn.dataset.chatFilter === 'unread' ? 'unread' : 'all';
+          mainScope.querySelectorAll('[data-chat-filter]').forEach(el => {
+            const active = el.dataset.chatFilter === chatState.channelFilter;
+            el.classList.toggle('is-active', active);
+            el.setAttribute('aria-selected', active ? 'true' : 'false');
+          });
+          const dmList = document.getElementById('messages-dm-list');
+          const u = getCurrentUser();
+          if (dmList && u) {
+            dmList.innerHTML = renderMessagesDmListHtml(u, chatState.searchQuery);
+            bindMessagesChannelButtons(dmList);
+          }
+        };
+      });
       const backBtn = document.getElementById('chat-mobile-back-btn');
       if (backBtn) {
         backBtn.onclick = () => {
@@ -14532,9 +15229,11 @@ function openGuidelineForm(id = null) {
       const refreshBtn = document.getElementById('chat-refresh-page');
       if (refreshBtn) refreshBtn.onclick = () => void fetchChatMessages();
       const searchInput = document.getElementById('chat-user-search');
+      const clearBtn = document.getElementById('chat-page-search-clear');
       if (searchInput) {
         searchInput.oninput = () => {
           chatState.searchQuery = searchInput.value;
+          if (clearBtn) clearBtn.classList.toggle('hidden', !searchInput.value);
           const dmList = document.getElementById('messages-dm-list');
           const u = getCurrentUser();
           if (dmList && u) {
@@ -14542,6 +15241,22 @@ function openGuidelineForm(id = null) {
             dmList.innerHTML = renderMessagesDmListHtml(u, chatState.searchQuery);
             bindMessagesChannelButtons(dmList);
             dmList.scrollTop = prevTop;
+          }
+        };
+      }
+      if (clearBtn) {
+        clearBtn.onclick = () => {
+          chatState.searchQuery = '';
+          if (searchInput) {
+            searchInput.value = '';
+            searchInput.focus({ preventScroll: true });
+          }
+          clearBtn.classList.add('hidden');
+          const dmList = document.getElementById('messages-dm-list');
+          const u = getCurrentUser();
+          if (dmList && u) {
+            dmList.innerHTML = renderMessagesDmListHtml(u, '');
+            bindMessagesChannelButtons(dmList);
           }
         };
       }
@@ -14568,6 +15283,14 @@ function openGuidelineForm(id = null) {
         });
         document.body.appendChild(fab);
         if (window.lucide) lucide.createIcons({ nodes: [fab] });
+      }
+      let heads = document.getElementById('fiber-chat-heads');
+      if (!heads) {
+        heads = document.createElement('div');
+        heads.id = 'fiber-chat-heads';
+        heads.className = 'fiber-chat-heads hidden';
+        heads.setAttribute('aria-label', 'Incoming message bubbles');
+        document.body.appendChild(heads);
       }
       let widget = document.getElementById('fiber-chat-widget');
       if (!widget) {
@@ -14829,6 +15552,7 @@ function openGuidelineForm(id = null) {
         const showPeek = Boolean(showFab && !chatState.widgetOpen && chatState.incomingPeek);
         peek.classList.toggle('hidden', !showPeek);
       }
+      renderChatHeads();
       updateChatUnreadBadges();
     }
 
@@ -14837,8 +15561,8 @@ function openGuidelineForm(id = null) {
       dropdown.querySelectorAll('[data-chat-wchannel]').forEach(btn => {
         btn.onclick = () => {
           chatState.activeChannelId = btn.dataset.chatWchannel || CHAT_BOARDROOM_ID;
+          chatState.widgetMobileListOpen = false;
           chatState.widgetSearchOpen = false;
-          chatState.widgetSearchQuery = '';
           chatState.pickerOpen.widget = '';
           chatState.mentionState.widget = null;
           void markChatChannelRead(chatState.activeChannelId);
@@ -14857,43 +15581,78 @@ function openGuidelineForm(id = null) {
       const isBoard = chatState.activeChannelId === CHAT_BOARDROOM_ID;
       const partner = isBoard ? null : getChatPartnerFromChannel(chatState.activeChannelId);
       const boardUnread = chatState.unreadByChannel[CHAT_BOARDROOM_ID] || 0;
+      const boardLast = getChannelLastMessage(CHAT_BOARDROOM_ID);
+      const boardTime = boardLast ? formatChatShortTime(boardLast.createdAt) : '';
+      const boardPreview = formatChatPreviewText(boardLast, 'Team-wide channel', u.id);
+      const activeMembersCount = (state.users || []).filter(x => x && x.enabled !== false).length;
       const searchVal = String(chatState.widgetSearchQuery || '');
-      const dropdownOpen = Boolean(chatState.widgetSearchOpen || searchVal.trim());
+      const filter = chatState.channelFilter || 'all';
+
+      widget.classList.toggle('is-sidebar-collapsed', Boolean(chatState.widgetSidebarCollapsed));
+      widget.classList.toggle('is-mobile-list-open', Boolean(chatState.widgetMobileListOpen));
 
       widget.innerHTML = `
-        <div class="fiber-chat-widget-head">
-          <div class="min-w-0">
-            <h3 class="text-sm font-extrabold truncate">${isBoard ? 'BoardRoom' : esc(partner ? partner.name : 'Direct Chat')}</h3>
-            <p class="text-[10px] opacity-70 truncate">${isBoard ? 'Team-wide channel' : 'Private direct message'} · @user #job !task</p>
+        <aside class="fiber-chat-widget-sidebar" aria-label="Conversations sidebar">
+          <div class="fiber-chat-nav-bar" data-chat-widget-nav>
+            <div class="fiber-chat-sidebar-title-row">
+              <span class="fiber-chat-sidebar-title">Messages</span>
+              <div class="fiber-chat-filter-tabs" role="tablist" aria-label="Filter conversations">
+                <button type="button" class="fiber-chat-filter-tab ${filter === 'all' ? 'is-active' : ''}" data-chat-filter="all" role="tab" aria-selected="${filter === 'all' ? 'true' : 'false'}">All</button>
+                <button type="button" class="fiber-chat-filter-tab ${filter === 'unread' ? 'is-active' : ''}" data-chat-filter="unread" role="tab" aria-selected="${filter === 'unread' ? 'true' : 'false'}">Unread</button>
+              </div>
+            </div>
+            <div class="fiber-chat-search-wrap">
+              <span class="fiber-chat-search-icon" aria-hidden="true"><i data-lucide="search" class="w-3.5 h-3.5"></i></span>
+              <input type="search" id="chat-widget-user-search" class="fiber-chat-search-input" value="${esc(searchVal)}" placeholder="Find user…" autocomplete="off" aria-label="Search teammates" aria-expanded="true" aria-controls="chat-widget-user-results" />
+              <button type="button" id="chat-widget-search-clear" class="fiber-chat-search-clear ${searchVal ? '' : 'hidden'}" title="Clear search" aria-label="Clear search"><i data-lucide="x" class="w-3 h-3"></i></button>
+            </div>
+            <button type="button" id="chat-widget-boardroom-btn" data-chat-wchannel="${CHAT_BOARDROOM_ID}" class="fiber-chat-boardroom-btn ${isBoard ? 'is-active' : ''}" aria-pressed="${isBoard ? 'true' : 'false'}">
+              <span class="fiber-chat-row-icon"><i data-lucide="megaphone" class="w-4 h-4"></i></span>
+              <span class="min-w-0 flex-1">
+                <span class="fiber-chat-row-meta-top">
+                  <span class="fiber-chat-row-name">BoardRoom</span>
+                  ${boardTime ? `<span class="fiber-chat-row-time">${esc(boardTime)}</span>` : ''}
+                </span>
+                <span class="fiber-chat-row-meta-bottom">
+                  <span class="fiber-chat-row-preview ${getChannelTypingLabel(CHAT_BOARDROOM_ID) ? 'fiber-chat-typing-preview' : ''}" data-chat-preview-channel="${CHAT_BOARDROOM_ID}" data-chat-preview-base="${esc(boardPreview)}">${esc(getChannelTypingLabel(CHAT_BOARDROOM_ID) || boardPreview)}</span>
+                  ${boardUnread > 0 ? `<span class="fiber-chat-unread-dot">${boardUnread > 99 ? '99+' : boardUnread}</span>` : ''}
+                </span>
+              </span>
+            </button>
           </div>
-          <div class="flex items-center gap-1 shrink-0">
-            <button type="button" id="chat-widget-expand" class="fiber-chat-icon-btn" title="Open full Messages tab" aria-label="Open full Messages tab"><i data-lucide="maximize-2" class="w-4 h-4"></i></button>
-            <button type="button" id="chat-widget-close" class="fiber-chat-icon-btn" title="Minimize ChatBox" aria-label="Minimize ChatBox"><i data-lucide="x" class="w-4 h-4"></i></button>
-          </div>
-        </div>
-        <div class="fiber-chat-nav-bar" data-chat-widget-nav>
-          <button type="button" id="chat-widget-boardroom-btn" data-chat-wchannel="${CHAT_BOARDROOM_ID}" class="fiber-chat-boardroom-btn ${isBoard ? 'is-active' : ''}" aria-pressed="${isBoard ? 'true' : 'false'}">
-            <i data-lucide="megaphone" class="w-3.5 h-3.5 shrink-0"></i>
-            <span>BoardRoom</span>
-            ${boardUnread > 0 ? `<span class="fiber-chat-unread-dot">${boardUnread}</span>` : ''}
-          </button>
-          <div class="fiber-chat-search-wrap">
-            <span class="fiber-chat-search-icon" aria-hidden="true"><i data-lucide="search" class="w-3.5 h-3.5"></i></span>
-            <input type="search" id="chat-widget-user-search" class="fiber-chat-search-input" value="${esc(searchVal)}" placeholder="Find user…" autocomplete="off" aria-label="Search teammates" aria-expanded="${dropdownOpen ? 'true' : 'false'}" aria-controls="chat-widget-user-results" />
-            <button type="button" id="chat-widget-search-clear" class="fiber-chat-search-clear ${searchVal ? '' : 'hidden'}" title="Clear search" aria-label="Clear search"><i data-lucide="x" class="w-3 h-3"></i></button>
-          </div>
-          <div id="chat-widget-user-results" data-scroll-key="chat-widget-user-results" class="fiber-chat-user-dropdown custom-scroll ${dropdownOpen ? '' : 'hidden'}" role="listbox" aria-label="Team members">
+          <div id="chat-widget-user-results" data-scroll-key="chat-widget-user-results" class="fiber-chat-user-dropdown custom-scroll" role="listbox" aria-label="Team members">
             ${renderChatWidgetUserDropdownHtml(u, searchVal)}
           </div>
+        </aside>
+        <div class="fiber-chat-widget-main">
+          <div class="fiber-chat-widget-head">
+            <div class="flex items-center gap-2 min-w-0">
+              <button type="button" id="chat-widget-mobile-back" class="fiber-chat-widget-mobile-back fiber-chat-icon-btn shrink-0" title="All conversations" aria-label="All conversations"><i data-lucide="chevron-left" class="w-5 h-5"></i></button>
+              <button type="button" id="chat-widget-sidebar-toggle" class="fiber-chat-sidebar-toggle-desktop fiber-chat-icon-btn shrink-0" title="${chatState.widgetSidebarCollapsed ? 'Show sidebar' : 'Collapse sidebar'}" aria-label="${chatState.widgetSidebarCollapsed ? 'Show conversations sidebar' : 'Collapse conversations sidebar'}"><i data-lucide="${chatState.widgetSidebarCollapsed ? 'panel-left-open' : 'panel-left-close'}" class="w-4 h-4"></i></button>
+              ${isBoard
+                ? `<span class="fiber-chat-channel-badge-icon"><i data-lucide="megaphone" class="w-4 h-4"></i></span>`
+                : avatarWithPresenceMarkup(partner || { name: '?', initials: '?' }, 'w-8 h-8')}
+              <div class="min-w-0">
+                <h3 class="text-sm font-bold truncate">${isBoard ? 'BoardRoom' : esc(partner ? partner.name : 'Direct Chat')}</h3>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-chat-header-subtitle>${getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard)}</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-0.5 shrink-0">
+              <button type="button" id="chat-widget-refresh" class="fiber-chat-icon-btn" title="Refresh messages" aria-label="Refresh messages"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i></button>
+              <button type="button" id="chat-widget-expand" class="fiber-chat-icon-btn" title="Open full Messages tab" aria-label="Open full Messages tab"><i data-lucide="maximize-2" class="w-3.5 h-3.5"></i></button>
+              <button type="button" id="chat-widget-close" class="fiber-chat-icon-btn" title="Minimize ChatBox" aria-label="Minimize ChatBox"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+          </div>
+          <div class="fiber-chat-disposal-banner">
+            <i data-lucide="clock" class="w-3.5 h-3.5 shrink-0 opacity-75"></i>
+            <span>Auto-disposed after <strong>${chatState.retentionDays} days</strong> (messages &amp; images).</span>
+          </div>
+          <div id="chat-stream-widget" data-scroll-key="chat-stream-widget" class="fiber-chat-stream custom-scroll">
+            ${renderChatMessagesStreamHtml(chatState.activeChannelId)}
+          </div>
+          ${renderChatTypingBarHtml('widget')}
+          ${renderChatComposerHtml('widget')}
         </div>
-        <div class="fiber-chat-disposal-banner">
-          <i data-lucide="clock-alert" class="w-3.5 h-3.5 shrink-0"></i>
-          <span>Auto-disposed after <strong>${chatState.retentionDays} days</strong> (messages &amp; images).</span>
-        </div>
-        <div id="chat-stream-widget" data-scroll-key="chat-stream-widget" class="fiber-chat-stream custom-scroll">
-          ${renderChatMessagesStreamHtml(chatState.activeChannelId)}
-        </div>
-        ${renderChatComposerHtml('widget')}
       `;
       if (window.lucide) lucide.createIcons({ nodes: [widget] });
       const stream = document.getElementById('chat-stream-widget');
@@ -14920,12 +15679,24 @@ function openGuidelineForm(id = null) {
         persistViewState();
         render({ fromTabSwitch: true });
       });
+      document.getElementById('chat-widget-refresh')?.addEventListener('click', () => {
+        void fetchChatMessages();
+      });
+      document.getElementById('chat-widget-mobile-back')?.addEventListener('click', () => {
+        chatState.widgetMobileListOpen = true;
+        widget.classList.add('is-mobile-list-open');
+      });
+      document.getElementById('chat-widget-sidebar-toggle')?.addEventListener('click', () => {
+        chatState.widgetSidebarCollapsed = !chatState.widgetSidebarCollapsed;
+        try { localStorage.setItem('fiberops-chat-sidebar-collapsed', chatState.widgetSidebarCollapsed ? '1' : '0'); } catch (_) {}
+        renderChatWidget({ scrollBottom: false });
+      });
       const boardBtn = document.getElementById('chat-widget-boardroom-btn');
       if (boardBtn) {
         boardBtn.onclick = () => {
           chatState.activeChannelId = CHAT_BOARDROOM_ID;
+          chatState.widgetMobileListOpen = false;
           chatState.widgetSearchOpen = false;
-          chatState.widgetSearchQuery = '';
           chatState.pickerOpen.widget = '';
           chatState.mentionState.widget = null;
           void markChatChannelRead(CHAT_BOARDROOM_ID);
@@ -14935,17 +15706,24 @@ function openGuidelineForm(id = null) {
       const searchInput = document.getElementById('chat-widget-user-search');
       const clearBtn = document.getElementById('chat-widget-search-clear');
       const dropdown = document.getElementById('chat-widget-user-results');
-      const navBar = widget.querySelector('[data-chat-widget-nav]');
       bindChatWidgetChannelOptions(dropdown, widget);
 
-      const syncDropdown = (open) => {
-        chatState.widgetSearchOpen = open;
-        if (dropdown) dropdown.classList.toggle('hidden', !open);
-        if (searchInput) searchInput.setAttribute('aria-expanded', open ? 'true' : 'false');
-      };
+      widget.querySelectorAll('[data-chat-filter]').forEach(tabBtn => {
+        tabBtn.onclick = () => {
+          chatState.channelFilter = tabBtn.dataset.chatFilter === 'unread' ? 'unread' : 'all';
+          widget.querySelectorAll('[data-chat-filter]').forEach(el => {
+            const active = el.dataset.chatFilter === chatState.channelFilter;
+            el.classList.toggle('is-active', active);
+            el.setAttribute('aria-selected', active ? 'true' : 'false');
+          });
+          if (dropdown) {
+            dropdown.innerHTML = renderChatWidgetUserDropdownHtml(u, chatState.widgetSearchQuery);
+            bindChatWidgetChannelOptions(dropdown, widget);
+          }
+        };
+      });
 
       if (searchInput) {
-        searchInput.addEventListener('focus', () => syncDropdown(true));
         searchInput.addEventListener('input', () => {
           chatState.widgetSearchQuery = searchInput.value;
           if (clearBtn) clearBtn.classList.toggle('hidden', !searchInput.value);
@@ -14955,22 +15733,17 @@ function openGuidelineForm(id = null) {
             bindChatWidgetChannelOptions(dropdown, widget);
             dropdown.scrollTop = prevTop;
           }
-          syncDropdown(true);
         });
         searchInput.addEventListener('keydown', (e) => {
-          if (e.key === 'Escape') {
+          if (e.key === 'Escape' && searchInput.value) {
             e.stopPropagation();
-            if (searchInput.value) {
-              searchInput.value = '';
-              chatState.widgetSearchQuery = '';
-              if (clearBtn) clearBtn.classList.add('hidden');
-              if (dropdown) {
-                dropdown.innerHTML = renderChatWidgetUserDropdownHtml(u, '');
-                bindChatWidgetChannelOptions(dropdown, widget);
-              }
+            searchInput.value = '';
+            chatState.widgetSearchQuery = '';
+            if (clearBtn) clearBtn.classList.add('hidden');
+            if (dropdown) {
+              dropdown.innerHTML = renderChatWidgetUserDropdownHtml(u, '');
+              bindChatWidgetChannelOptions(dropdown, widget);
             }
-            syncDropdown(false);
-            searchInput.blur();
           }
         });
       }
@@ -14986,15 +15759,7 @@ function openGuidelineForm(id = null) {
             dropdown.innerHTML = renderChatWidgetUserDropdownHtml(u, '');
             bindChatWidgetChannelOptions(dropdown, widget);
           }
-          syncDropdown(true);
         });
-      }
-      if (navBar) {
-        widget.onclick = (e) => {
-          if (chatState.widgetSearchOpen && !navBar.contains(e.target)) {
-            syncDropdown(false);
-          }
-        };
       }
     }
 

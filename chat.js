@@ -197,6 +197,65 @@ function computeUnreadSummary(messages, readsForUser, userId) {
   return { unreadTotal, unreadByChannel };
 }
 
+function collectPeerReceiptMaps(db, viewer) {
+  const peerReads = {};
+  const peerDelivered = {};
+  if (!db || !viewer || !viewer.id) return { peerReads, peerDelivered };
+  const addMap = (source, target) => {
+    if (!source || typeof source !== 'object') return;
+    for (const [userId, channels] of Object.entries(source)) {
+      if (!userId || userId === viewer.id || !channels || typeof channels !== 'object') continue;
+      for (const [channelId, iso] of Object.entries(channels)) {
+        if (!iso || typeof iso !== 'string') continue;
+        if (!canUserAccessChannel(viewer, channelId)) continue;
+        if (!target[channelId]) target[channelId] = {};
+        target[channelId][userId] = iso;
+      }
+    }
+  };
+  addMap(db.chatReads, peerReads);
+  addMap(db.chatDelivered, peerDelivered);
+  return { peerReads, peerDelivered };
+}
+
+function computeMessageDeliveryStatus(msg, peerReads, peerDelivered, enabledUserIds = []) {
+  if (!msg || !msg.channelId || !msg.createdAt) {
+    return { status: 'sent', seenCount: 0, deliveredCount: 0 };
+  }
+  const msgMs = Date.parse(msg.createdAt);
+  if (!Number.isFinite(msgMs)) return { status: 'sent', seenCount: 0, deliveredCount: 0 };
+  const chReads = (peerReads && peerReads[msg.channelId]) || {};
+  const chDeliv = (peerDelivered && peerDelivered[msg.channelId]) || {};
+
+  if (msg.channelType === 'dm' && msg.recipientId) {
+    const readMs = Date.parse(chReads[msg.recipientId] || '');
+    const delivMs = Date.parse(chDeliv[msg.recipientId] || '');
+    if (Number.isFinite(readMs) && readMs >= msgMs) {
+      return { status: 'seen', seenCount: 1, deliveredCount: 1 };
+    }
+    if (Number.isFinite(delivMs) && delivMs >= msgMs) {
+      return { status: 'delivered', seenCount: 0, deliveredCount: 1 };
+    }
+    return { status: 'sent', seenCount: 0, deliveredCount: 0 };
+  }
+
+  const candidateIds = Array.isArray(enabledUserIds) && enabledUserIds.length
+    ? enabledUserIds.filter(id => id && id !== msg.senderId)
+    : Array.from(new Set([...Object.keys(chReads), ...Object.keys(chDeliv)])).filter(id => id && id !== msg.senderId);
+  let seenCount = 0;
+  let deliveredCount = 0;
+  for (const uid of candidateIds) {
+    const readMs = Date.parse(chReads[uid] || '');
+    const delivMs = Date.parse(chDeliv[uid] || '');
+    const isSeen = Number.isFinite(readMs) && readMs >= msgMs;
+    const isDeliv = isSeen || (Number.isFinite(delivMs) && delivMs >= msgMs);
+    if (isSeen) seenCount += 1;
+    if (isDeliv) deliveredCount += 1;
+  }
+  const status = seenCount > 0 ? 'seen' : deliveredCount > 0 ? 'delivered' : 'sent';
+  return { status, seenCount, deliveredCount };
+}
+
 module.exports = {
   CHAT_RETENTION_DAYS,
   CHAT_RETENTION_MS,
@@ -215,5 +274,7 @@ module.exports = {
   extractChatMentions,
   extractJobMentions,
   extractTaskMentions,
-  computeUnreadSummary
+  computeUnreadSummary,
+  collectPeerReceiptMaps,
+  computeMessageDeliveryStatus
 };

@@ -15,7 +15,9 @@ const {
   extractChatMentions,
   extractJobMentions,
   extractTaskMentions,
-  computeUnreadSummary
+  computeUnreadSummary,
+  collectPeerReceiptMaps,
+  computeMessageDeliveryStatus
 } = require('../chat');
 
 test('15-day auto-disposal prunes expired messages and keeps recent ones', () => {
@@ -178,5 +180,65 @@ test('UI wires floating ChatBox, Messages tab, @/# /! click-to-open, emojis, ima
     'html[data-theme="dark"] .fiber-chat-peek'
   ]) {
     assert.ok(html.includes(token), `Missing expected CSS token: ${token}`);
+  }
+});
+
+test('Delivered and Seen receipts isolate DMs and aggregate BoardRoom states', () => {
+  const alice = { id: 'u_alice' };
+  const bob = { id: 'u_bob' };
+  const carol = { id: 'u_carol' };
+  const dmAb = dmChannelId(alice.id, bob.id);
+  const dmBc = dmChannelId(bob.id, carol.id);
+  const db = {
+    chatReads: {
+      u_alice: { [dmAb]: '2026-12-25T10:00:00.000Z' },
+      u_bob: { [dmAb]: '2026-12-25T10:05:00.000Z', [dmBc]: '2026-12-25T10:09:00.000Z', boardroom: '2026-12-25T10:08:00.000Z' }
+    },
+    chatDelivered: {
+      u_bob: { [dmAb]: '2026-12-25T10:03:00.000Z', boardroom: '2026-12-25T10:08:00.000Z' },
+      u_carol: { [dmBc]: '2026-12-25T10:12:00.000Z', boardroom: '2026-12-25T10:06:00.000Z' }
+    }
+  };
+  const { peerReads, peerDelivered } = collectPeerReceiptMaps(db, alice);
+  assert.equal(peerReads[dmBc], undefined, 'Must not leak unrelated DM read receipts');
+  assert.equal(peerDelivered[dmBc], undefined, 'Must not leak unrelated DM delivered receipts');
+  assert.equal(peerReads[dmAb].u_alice, undefined, 'Must exclude viewer self receipts');
+
+  const dmSent = { id: 'm1', channelId: dmAb, channelType: 'dm', senderId: alice.id, recipientId: bob.id, createdAt: '2026-12-25T10:06:00.000Z' };
+  const dmDeliv = { id: 'm2', channelId: dmAb, channelType: 'dm', senderId: alice.id, recipientId: bob.id, createdAt: '2026-12-25T10:03:00.000Z' };
+  const dmSeen = { id: 'm3', channelId: dmAb, channelType: 'dm', senderId: alice.id, recipientId: bob.id, createdAt: '2026-12-25T10:04:00.000Z' };
+  assert.equal(computeMessageDeliveryStatus(dmSent, peerReads, { [dmAb]: { u_bob: '2026-12-25T10:03:00.000Z' } }).status, 'sent');
+  assert.equal(computeMessageDeliveryStatus(dmDeliv, {}, peerDelivered).status, 'delivered');
+  assert.equal(computeMessageDeliveryStatus(dmSeen, peerReads, peerDelivered).status, 'seen');
+
+  const brMsg = { id: 'b1', channelId: BOARDROOM_CHANNEL_ID, channelType: 'boardroom', senderId: alice.id, createdAt: '2026-12-25T10:05:00.000Z' };
+  const brStatus = computeMessageDeliveryStatus(brMsg, peerReads, peerDelivered, ['u_alice', 'u_bob', 'u_carol']);
+  assert.equal(brStatus.status, 'seen');
+  assert.equal(brStatus.seenCount, 1);
+  assert.equal(brStatus.deliveredCount, 2);
+
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  for (const token of [
+    "socket.on('chat:presence'",
+    "socket.on('chat:typing'",
+    "socket.on('chat:receipt'",
+    'chat:presence:visibility',
+    'fiber-chat-heads',
+    'upsertIncomingChatHead',
+    'renderChatReceiptMarkup',
+    'renderChatTypingBarHtml',
+    'avatarWithPresenceMarkup'
+  ]) {
+    assert.ok(appJs.includes(token), `Missing expected JS token: ${token}`);
+  }
+  for (const cssToken of [
+    '.fiber-presence-dot.is-active',
+    '.fiber-chat-receipt.is-seen',
+    '.fiber-chat-typing-bar',
+    '.fiber-chat-heads',
+    '.fiber-chat-head-btn'
+  ]) {
+    assert.ok(html.includes(cssToken), `Missing expected CSS token: ${cssToken}`);
   }
 });

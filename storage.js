@@ -32,6 +32,7 @@ function emptyDB() {
     helpPosts: [],
     chatMessages: [],
     chatReads: {},
+    chatDelivered: {},
     teamEngagement: emptyTeamEngagement(),
     sessions: [],
     settings: { maintenanceMode: false },
@@ -46,6 +47,7 @@ function normalizeDB(value) {
     if (!Array.isArray(db[key])) db[key] = [];
   }
   if (!db.chatReads || typeof db.chatReads !== 'object' || Array.isArray(db.chatReads)) db.chatReads = {};
+  if (!db.chatDelivered || typeof db.chatDelivered !== 'object' || Array.isArray(db.chatDelivered)) db.chatDelivered = {};
   db.teamEngagement = normalizeTeamEngagement(db.teamEngagement);
   ensureProjectsState(db);
   if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) db.userPreferences = {};
