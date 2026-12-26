@@ -5350,7 +5350,6 @@
                     <div class="fiber-aurora-input-wrap"><i data-lucide="lock-keyhole" aria-hidden="true"></i><input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" /><button type="button" id="fiber-login-password-toggle" class="fiber-aurora-eye" aria-label="Show password"><i data-lucide="eye" class="w-4 h-4"></i></button></div>
                   </div>
                   <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
-                  <button id="login-qr-btn" type="button" class="fiber-qr-login-btn"><i data-lucide="qr-code" class="w-4 h-4"></i><span>Scan QR / Microsoft Auth</span></button>
                 </form>
                 ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
                 <div class="fiber-aurora-footer">
@@ -11008,9 +11007,6 @@ function openGuidelineForm(id = null) {
               </div>
             </div>
           </div>
-          <div id="profile-drive-card" class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
-            <div class="flex items-center justify-between gap-3"><h3 class="font-bold text-slate-900">My Drive &amp; Personal Storage</h3><span class="text-xs text-slate-400">Loading…</span></div>
-          </div>
           <div id="profile-oauth-card" class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
             <h3 class="font-bold text-slate-900">Connected Accounts</h3>
             <p class="text-xs text-slate-500 mt-1">Loading LinkedIn connection…</p>
@@ -11557,13 +11553,6 @@ function openGuidelineForm(id = null) {
         } catch (error) { showToast(error.message, 'error'); }
       });
       if (state.activeTab === 'profile') {
-        const curUser = getCurrentUser();
-        if (window.FiberOpsDrive) {
-          void window.FiberOpsDrive.loadProfileDriveSummary('profile-drive-card', {
-            apiRequest, showToast, openModal, closeModal, copyText,
-            users: state.users || [], currentUserId: curUser ? curUser.id : ''
-          });
-        }
         if (window.FiberOpsOAuth) {
           void window.FiberOpsOAuth.loadProfileConnectedAccounts('profile-oauth-card', {
             apiRequest, showToast
@@ -13685,7 +13674,7 @@ function openGuidelineForm(id = null) {
     function getChatDraft(surface) {
       const key = surface === 'widget' ? 'widget' : surface === 'peek' ? 'peek' : 'page';
       if (!chatState.drafts[key]) {
-        chatState.drafts[key] = { text: '', imageData: '', imageName: '', fileAttachment: null, mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false };
+        chatState.drafts[key] = { text: '', imageData: '', imageName: '', mentionIds: [], jobMentionIds: [], taskMentions: [], mentionEveryone: false };
       }
       return chatState.drafts[key];
     }
@@ -14603,7 +14592,6 @@ function openGuidelineForm(id = null) {
               <div class="fiber-chat-bubble">
                 ${msg.text ? `<div>${formatChatMessageHtml(msg)}</div>` : ''}
                 ${msg.imageData ? `<img src="${esc(msg.imageData)}" alt="${esc(msg.imageName || 'Shared image')}" class="fiber-chat-image" data-chat-lightbox-name="${esc(msg.imageName || '')}" loading="lazy" />` : ''}
-                ${msg.fileAttachment && window.FiberOpsDrive ? window.FiberOpsDrive.renderChatAttachmentCardHtml(msg.fileAttachment) : ''}
               </div>
               <div class="fiber-chat-meta">
                 <span title="${esc(chatDisposalLabel(msg.expiresAt))} · Automatically deleted after ${chatState.retentionDays} days">${esc(formatChatTime(msg.createdAt))}</span>
@@ -14733,31 +14721,17 @@ function openGuidelineForm(id = null) {
               <button type="button" class="fiber-chat-icon-btn" data-chat-remove-img="${surface}" title="Remove image" aria-label="Remove image"><i data-lucide="x" class="w-4 h-4"></i></button>
             </div>
           ` : ''}
-          ${draft.fileAttachment ? `
-            <div class="fiber-chat-preview-bar" id="chat-file-preview-${surface}">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0"><i data-lucide="${draft.fileAttachment.source === 'external_link' ? 'link-2' : 'paperclip'}" class="w-4 h-4"></i></span>
-                <div class="min-w-0">
-                  <div class="text-xs font-semibold truncate">${esc(draft.fileAttachment.name || 'File ready')}</div>
-                  <div class="text-[10px] text-slate-500">${draft.fileAttachment.source === 'external_link' ? esc(draft.fileAttachment.linkProvider || 'Drive Link') : (window.FiberOpsDrive ? window.FiberOpsDrive.formatBytes(draft.fileAttachment.size) : '')}</div>
-                </div>
-              </div>
-              <button type="button" class="fiber-chat-icon-btn" data-chat-remove-file="${surface}" title="Remove file" aria-label="Remove file"><i data-lucide="x" class="w-4 h-4"></i></button>
-            </div>
-          ` : ''}
           <div class="fiber-chat-composer-dock">
             <button type="button" class="fiber-chat-icon-btn shrink-0 mb-0.5" data-chat-tool="emoji" data-chat-surface="${surface}" title="Insert emoji" aria-label="Insert emoji"><i data-lucide="smile" class="w-4 h-4"></i></button>
             <button type="button" class="fiber-chat-icon-btn shrink-0 mb-0.5" data-chat-tool="image" data-chat-surface="${surface}" title="Attach image (or Ctrl+V paste in box)" aria-label="Attach image"><i data-lucide="image-plus" class="w-4 h-4"></i></button>
-            <button type="button" class="fiber-chat-icon-btn shrink-0 mb-0.5" data-chat-tool="file" data-chat-surface="${surface}" title="Attach file or Drive link" aria-label="Attach file or Drive link"><i data-lucide="paperclip" class="w-4 h-4"></i></button>
             <input type="file" id="chat-file-${surface}" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
-            <input type="file" id="chat-attach-${surface}" class="hidden" />
             <textarea id="chat-input-${surface}" class="fiber-chat-input" rows="1" maxlength="2000" placeholder="${esc(placeholder)}">${esc(draft.text)}</textarea>
             <button type="button" id="chat-send-${surface}" class="fiber-chat-send-btn" title="Send message (${chatState.retentionDays}d auto-dispose)" aria-label="Send message" ${chatState.sending ? 'disabled' : ''}>
               <i data-lucide="send-horizontal" class="w-4 h-4"></i>
             </button>
           </div>
           <div class="fiber-chat-composer-hint">
-            <span>@user · #job · !task · Files &amp; Drive links</span>
+            <span>@user · #job · !task · Images</span>
             <span>Enter to send</span>
           </div>
         </div>
@@ -14872,7 +14846,7 @@ function openGuidelineForm(id = null) {
       const draft = getChatDraft(surface);
       const input = document.getElementById(`chat-input-${surface}`);
       const text = (input ? input.value : draft.text).trim();
-      if (!text && !draft.imageData && !draft.fileAttachment) return;
+      if (!text && !draft.imageData) return;
 
       const isBoard = chatState.activeChannelId === CHAT_BOARDROOM_ID;
       const partner = isBoard ? null : getChatPartnerFromChannel(chatState.activeChannelId);
@@ -14893,7 +14867,6 @@ function openGuidelineForm(id = null) {
             text,
             imageData: draft.imageData,
             imageName: draft.imageName,
-            ...(draft.fileAttachment ? { fileAttachment: draft.fileAttachment } : {}),
             mentionEveryone: Boolean(isBoard && (draft.mentionEveryone || /(?:^|[\s(])@everyone(?![a-z0-9_])/i.test(text))),
             mentionIds: draft.mentionIds,
             jobMentionIds: draft.jobMentionIds,
@@ -14903,7 +14876,6 @@ function openGuidelineForm(id = null) {
         draft.text = '';
         draft.imageData = '';
         draft.imageName = '';
-        draft.fileAttachment = null;
         draft.mentionIds = [];
         draft.jobMentionIds = [];
         draft.taskMentions = [];
@@ -14977,9 +14949,6 @@ function openGuidelineForm(id = null) {
       container.querySelectorAll('.fiber-chat-image').forEach(img => {
         img.onclick = () => openChatLightbox(img.src, img.dataset.chatLightboxName || 'Shared image');
       });
-      if (window.FiberOpsDrive) {
-        window.FiberOpsDrive.bindChatAttachmentCards(container, { showToast });
-      }
       // Empty-state quick starters -> prefill composer & trigger mention popover for # or !
       container.querySelectorAll('[data-chat-starter]').forEach(btn => {
         btn.onclick = () => {
@@ -15120,46 +15089,10 @@ function openGuidelineForm(id = null) {
           if (file) void handleImageFile(file);
         };
       }
-
-      const attachInput = document.getElementById(`chat-attach-${surface}`);
-      const handleGeneralFile = async file => {
-        if (!file || !window.FiberOpsDrive) return;
-        try {
-          if (file.size > 5 * 1024 * 1024) {
-            showToast('Direct chat attachments must be under 5 MB. Upload larger files in My Drive first.', 'warn');
-            return;
-          }
-          const dataBase64 = await window.FiberOpsDrive.readFileAsBase64(file);
-          draft.fileAttachment = {
-            name: file.name,
-            mimeType: file.type || 'application/octet-stream',
-            size: file.size,
-            source: 'chat_upload',
-            dataBase64
-          };
-          refreshOpenChatViews({ scrollBottom: false, focusSurface: surface });
-        } catch (err) {
-          showToast(err.message || 'Could not attach file.', 'error');
-        }
-      };
-      if (attachInput) {
-        attachInput.onchange = () => {
-          const file = attachInput.files && attachInput.files[0];
-          attachInput.value = '';
-          if (file) void handleGeneralFile(file);
-        };
-      }
-
       document.querySelectorAll(`[data-chat-remove-img="${surface}"]`).forEach(btn => {
         btn.onclick = () => {
           draft.imageData = '';
           draft.imageName = '';
-          refreshOpenChatViews({ scrollBottom: false, focusSurface: surface });
-        };
-      });
-      document.querySelectorAll(`[data-chat-remove-file="${surface}"]`).forEach(btn => {
-        btn.onclick = () => {
-          draft.fileAttachment = null;
           refreshOpenChatViews({ scrollBottom: false, focusSurface: surface });
         };
       });
@@ -15173,50 +15106,6 @@ function openGuidelineForm(id = null) {
             renderChatPopover(surface);
           } else if (tool === 'image') {
             fileInput?.click();
-          } else if (tool === 'file') {
-            const pop = document.getElementById(`chat-popover-${surface}`);
-            if (!pop) { attachInput?.click(); return; }
-            pop.innerHTML = `
-              <div class="p-1.5 space-y-1">
-                <button type="button" class="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2" data-attach-choice="device">
-                  <i data-lucide="upload" class="w-3.5 h-3.5 text-blue-600"></i>
-                  <span>Upload file from device (saved to My Drive)</span>
-                </button>
-                <button type="button" class="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2" data-attach-choice="drive">
-                  <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-blue-600"></i>
-                  <span>Choose from My Drive or add Drive link</span>
-                </button>
-              </div>
-            `;
-            pop.classList.remove('hidden');
-            if (window.lucide) lucide.createIcons({ nodes: [pop] });
-            pop.querySelector('[data-attach-choice="device"]')?.addEventListener('click', () => {
-              pop.classList.add('hidden');
-              attachInput?.click();
-            });
-            pop.querySelector('[data-attach-choice="drive"]')?.addEventListener('click', () => {
-              pop.classList.add('hidden');
-              if (!window.FiberOpsDrive) return;
-              const u = getCurrentUser();
-              void window.FiberOpsDrive.openDriveModal({
-                apiRequest, showToast, openModal, closeModal, copyText,
-                users: state.users || [], currentUserId: u ? u.id : ''
-              }, {
-                pickMode: true,
-                onPick: file => {
-                  draft.fileAttachment = {
-                    fileId: file.id,
-                    name: file.name,
-                    mimeType: file.mimeType,
-                    size: file.size,
-                    source: file.source,
-                    linkProvider: file.linkProvider || '',
-                    externalUrl: file.externalUrl || ''
-                  };
-                  refreshOpenChatViews({ scrollBottom: false, focusSurface: surface });
-                }
-              });
-            });
           }
         };
       });

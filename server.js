@@ -89,26 +89,14 @@ const { currentDeliveredJobLogs } = require('./public/calendar-utils');
 const {
   OAUTH_STATE_COOKIE,
   OAUTH_PROVIDERS,
-  MAX_DRIVE_FILE_BYTES,
-  MAX_CHAT_ATTACHMENT_BYTES,
-  ALLOWED_DRIVE_EXTENSIONS,
   getOAuthRedirectUri,
+  getOAuthRedirectUriForRequest,
   getConfiguredOAuthProviders,
   createOAuthState,
   consumeOAuthState,
   normalizeOAuthProfile,
   publicOAuthIdentity,
-  renderOAuthCallbackHtml,
-  getUserDriveQuotaBytes,
-  sanitizeFileName,
-  safeResolveUserFilePath,
-  validateDriveUpload,
-  validateExternalDriveUrl,
-  computeUserStorageUsage,
-  canUserAccessDriveFile,
-  publicDriveFile,
-  buildChatFileAttachment,
-  formatBytes
+  renderOAuthCallbackHtml
 } = require('./drive-and-oauth');
 const fs = require('fs');
 const path = require('path');
@@ -137,7 +125,6 @@ server.requestTimeout = 60000;
 
 const PORT = Number.parseInt(process.env.PORT || '', 10) || 3000;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
-const DRIVE_DIR = path.join(DATA_DIR, 'user-files');
 let storage = null;
 const SESSION_COOKIE = 'fiberops_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -1765,13 +1752,14 @@ app.get('/api/auth/oauth/:provider/url', (req, res) => {
     linkUserId = auth.user.id;
   }
   const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim().slice(0, 120) : '';
-  const { state, nonce } = createOAuthState({ provider: providerId, mode, linkUserId, projectId });
+  const redirectUri = getOAuthRedirectUriForRequest(providerId, req);
+  const { state, nonce } = createOAuthState({ provider: providerId, mode, linkUserId, projectId, redirectUri });
   setOAuthStateCookie(res, nonce);
 
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
-    redirect_uri: getOAuthRedirectUri(providerId),
+    redirect_uri: redirectUri,
     scope: provider.scope,
     state
   });
@@ -1822,7 +1810,7 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
       body: new URLSearchParams({
         grant_type: 'authorization_code',
         code,
-        redirect_uri: getOAuthRedirectUri(providerId),
+        redirect_uri: stateEntry.redirectUri || getOAuthRedirectUri(providerId),
         client_id: clientId,
         client_secret: clientSecret
       })
@@ -4403,34 +4391,8 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
     return res.status(400).json({ ok: false, error: imgCheck.error });
   }
   const imageName = imgCheck.imageData ? validateChatImageName(body.imageName) : '';
-  const rawAttachment = body.fileAttachment && typeof body.fileAttachment === 'object' ? body.fileAttachment : null;
-  let pendingUpload = null;
-  let pendingExternalLink = null;
-  const referencedFileId = rawAttachment && typeof rawAttachment.fileId === 'string' ? rawAttachment.fileId.trim() : '';
-
-  if (rawAttachment && !referencedFileId) {
-    if (rawAttachment.source === 'external_link' || rawAttachment.externalUrl) {
-      const linkCheck = validateExternalDriveUrl(rawAttachment.externalUrl || rawAttachment.url);
-      if (!linkCheck.ok) return res.status(400).json({ ok: false, error: linkCheck.error });
-      pendingExternalLink = {
-        name: sanitizeFileName(rawAttachment.name || `${linkCheck.provider} link`),
-        externalUrl: linkCheck.url,
-        linkProvider: linkCheck.provider
-      };
-    } else if (rawAttachment.dataBase64) {
-      const upCheck = validateDriveUpload({
-        fileName: rawAttachment.name,
-        mimeType: rawAttachment.mimeType,
-        dataBase64: rawAttachment.dataBase64,
-        maxBytes: MAX_CHAT_ATTACHMENT_BYTES
-      });
-      if (!upCheck.ok) return res.status(400).json({ ok: false, error: upCheck.error });
-      pendingUpload = upCheck;
-    }
-  }
-
-  if (!rawText && !imgCheck.imageData && !referencedFileId && !pendingUpload && !pendingExternalLink) {
-    return res.status(400).json({ ok: false, error: 'Type a message or attach a file or image to send.' });
+  if (!rawText && !imgCheck.imageData) {
+    return res.status(400).json({ ok: false, error: 'Type a message or attach an image to send.' });
   }
   const requestedRecipientId = channelType === 'dm' ? String(body.recipientId || '').trim() : '';
   const requestedMentionEveryone = channelType === 'boardroom' && body.mentionEveryone === true;
@@ -4438,7 +4400,6 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
   const declaredJobIds = Array.isArray(body.jobMentionIds) ? body.jobMentionIds.slice(0, 20).map(String) : [];
   const declaredTaskRefs = Array.isArray(body.taskMentions) ? body.taskMentions.slice(0, 20) : [];
 
-  let writtenDiskPath = '';
   const { db, outcome, written } = await mutateDB(latest => {
     pruneExpiredChatMessages(latest);
     const sender = activeSessionUser(latest, req.auth.session.tokenHash);
@@ -4455,77 +4416,6 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
         return { skipWrite: true, status: 404, error: 'Recipient not found or inactive.' };
       }
       channelId = dmChannelId(sender.id, recipient.id);
-    }
-
-    if (!Array.isArray(latest.userFiles)) latest.userFiles = [];
-    let attachedMeta = null;
-    let driveChanged = false;
-
-    if (referencedFileId) {
-      const targetFile = latest.userFiles.find(f => f && f.id === referencedFileId);
-      if (!targetFile || !canUserAccessDriveFile(sender, targetFile)) {
-        return { skipWrite: true, status: 403, error: 'Attached Drive file was not found or you do not have access.' };
-      }
-      if (channelType === 'boardroom') {
-        targetFile.sharedWithBoardroom = true;
-        driveChanged = true;
-      } else if (recipient) {
-        if (!Array.isArray(targetFile.sharedWithUserIds)) targetFile.sharedWithUserIds = [];
-        if (targetFile.ownerId !== recipient.id && !targetFile.sharedWithUserIds.includes(recipient.id)) {
-          targetFile.sharedWithUserIds.push(recipient.id);
-          driveChanged = true;
-        }
-      }
-      attachedMeta = buildChatFileAttachment(targetFile);
-    } else if (pendingUpload) {
-      const usage = computeUserStorageUsage(latest.userFiles, sender.id);
-      if (usage.usedBytes + pendingUpload.size > usage.quotaBytes) {
-        return { skipWrite: true, status: 413, error: `Storage quota reached (${formatBytes(usage.usedBytes)} / ${formatBytes(usage.quotaBytes)}). Free up space in My Drive.` };
-      }
-      const fileId = `drv_${crypto.randomUUID()}`;
-      const storedName = `${fileId}${pendingUpload.ext}`;
-      const { ownerDir, fullPath } = safeResolveUserFilePath(DRIVE_DIR, sender.id, storedName);
-      fs.mkdirSync(ownerDir, { recursive: true });
-      fs.writeFileSync(fullPath, pendingUpload.buffer, { mode: 0o600 });
-      writtenDiskPath = fullPath;
-      const newFile = {
-        id: fileId,
-        ownerId: sender.id,
-        ownerName: sender.name,
-        name: pendingUpload.fileName,
-        mimeType: pendingUpload.mimeType,
-        ext: pendingUpload.ext,
-        size: pendingUpload.size,
-        storedName,
-        source: 'chat_upload',
-        sharedWithUserIds: recipient ? [recipient.id] : [],
-        sharedWithBoardroom: channelType === 'boardroom',
-        createdAt: new Date().toISOString()
-      };
-      latest.userFiles.unshift(newFile);
-      driveChanged = true;
-      attachedMeta = buildChatFileAttachment(newFile);
-    } else if (pendingExternalLink) {
-      const fileId = `drv_${crypto.randomUUID()}`;
-      const newFile = {
-        id: fileId,
-        ownerId: sender.id,
-        ownerName: sender.name,
-        name: pendingExternalLink.name,
-        mimeType: 'text/uri-list',
-        ext: '',
-        size: 0,
-        storedName: '',
-        source: 'external_link',
-        externalUrl: pendingExternalLink.externalUrl,
-        linkProvider: pendingExternalLink.linkProvider,
-        sharedWithUserIds: recipient ? [recipient.id] : [],
-        sharedWithBoardroom: channelType === 'boardroom',
-        createdAt: new Date().toISOString()
-      };
-      latest.userFiles.unshift(newFile);
-      driveChanged = true;
-      attachedMeta = buildChatFileAttachment(newFile);
     }
 
     const now = new Date().toISOString();
@@ -4550,7 +4440,6 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
       text: rawText,
       imageData: imgCheck.imageData,
       imageName,
-      ...(attachedMeta ? { fileAttachment: attachedMeta } : {}),
       mentionEveryone: Boolean(mentionEveryone),
       mentions: mentionedUsers.map(u => ({ id: u.id, name: u.name })),
       jobMentions,
@@ -4631,12 +4520,8 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
       }
     }
 
-    return { message, deliveredUserIds, notificationsCreated, shouldPushNow, driveChanged };
-  }, { keys: ['chatMessages', 'chatReads', 'chatDelivered', 'notifications', 'userFiles'] });
-
-  if (outcome.skipWrite && writtenDiskPath) {
-    try { fs.unlinkSync(writtenDiskPath); } catch (_) {}
-  }
+    return { message, deliveredUserIds, notificationsCreated, shouldPushNow };
+  }, { keys: ['chatMessages', 'chatReads', 'chatDelivered', 'notifications'] });
 
   if (outcome.skipWrite) {
     return res.status(outcome.status || 400).json({ ok: false, error: outcome.error || 'Could not send message.' });
@@ -4723,313 +4608,6 @@ app.delete('/api/chat/messages/:id', requireAuth, asyncRoute(async (req, res) =>
     emitChatEvent('chat:message:deleted', { id: outcome.deleted.id, channelId: outcome.deleted.channelId }, outcome.deleted, db);
   }
   res.json({ ok: true, id: outcome.deleted.id, channelId: outcome.deleted.channelId });
-}));
-
-// =========================================================================
-// PER-PROFILE PERSONAL DRIVE STORAGE & SHARING
-// =========================================================================
-function buildUsersMap(db) {
-  const map = new Map();
-  for (const u of Array.isArray(db && db.users) ? db.users : []) {
-    if (u && u.id) map.set(u.id, u);
-  }
-  return map;
-}
-
-app.get('/api/drive/files', requireAuth, asyncRoute(async (req, res) => {
-  await syncDBIfStale();
-  const db = readDB();
-  const viewer = req.auth.user;
-  const usersById = buildUsersMap(db);
-  const all = Array.isArray(db.userFiles) ? db.userFiles : [];
-  const mine = all
-    .filter(f => f && f.ownerId === viewer.id)
-    .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
-    .map(f => publicDriveFile(f, usersById))
-    .filter(Boolean);
-  const sharedWithMe = all
-    .filter(f => f && f.ownerId !== viewer.id && (f.sharedWithBoardroom === true || (Array.isArray(f.sharedWithUserIds) && f.sharedWithUserIds.includes(viewer.id))))
-    .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
-    .map(f => publicDriveFile(f, usersById))
-    .filter(Boolean);
-  const storageUsage = computeUserStorageUsage(all, viewer.id);
-  res.json({
-    ok: true,
-    files: mine,
-    sharedWithMe,
-    storage: storageUsage,
-    maxFileBytes: MAX_DRIVE_FILE_BYTES,
-    maxChatAttachmentBytes: MAX_CHAT_ATTACHMENT_BYTES,
-    allowedExtensions: Array.from(ALLOWED_DRIVE_EXTENSIONS)
-  });
-}));
-
-app.post('/api/drive/files', requireAuth, rateLimit(30, 60 * 1000), asyncRoute(async (req, res) => {
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const check = validateDriveUpload({
-    fileName: body.name || body.fileName,
-    mimeType: body.mimeType,
-    dataBase64: body.dataBase64
-  });
-  if (!check.ok) {
-    return res.status(400).json({ ok: false, error: check.error });
-  }
-  const owner = req.auth.user;
-  let writtenPath = '';
-  const { db, outcome } = await mutateDB(latest => {
-    if (!Array.isArray(latest.userFiles)) latest.userFiles = [];
-    const usage = computeUserStorageUsage(latest.userFiles, owner.id);
-    if (usage.usedBytes + check.size > usage.quotaBytes) {
-      return { skipWrite: true, status: 413, error: `Not enough storage space (${formatBytes(usage.usedBytes)} / ${formatBytes(usage.quotaBytes)} used).` };
-    }
-    const fileId = `drv_${crypto.randomUUID()}`;
-    const storedName = `${fileId}${check.ext}`;
-    const { ownerDir, fullPath } = safeResolveUserFilePath(DRIVE_DIR, owner.id, storedName);
-    fs.mkdirSync(ownerDir, { recursive: true });
-    fs.writeFileSync(fullPath, check.buffer, { mode: 0o600 });
-    writtenPath = fullPath;
-    const record = {
-      id: fileId,
-      ownerId: owner.id,
-      ownerName: owner.name,
-      name: check.fileName,
-      mimeType: check.mimeType,
-      ext: check.ext,
-      size: check.size,
-      storedName,
-      source: 'drive',
-      sharedWithUserIds: [],
-      sharedWithBoardroom: false,
-      createdAt: new Date().toISOString()
-    };
-    latest.userFiles.unshift(record);
-    return { record, usage: computeUserStorageUsage(latest.userFiles, owner.id) };
-  }, { keys: ['userFiles'] });
-
-  if (outcome.skipWrite) {
-    if (writtenPath) { try { fs.unlinkSync(writtenPath); } catch (_) {} }
-    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  }
-  res.status(201).json({
-    ok: true,
-    file: publicDriveFile(outcome.record, buildUsersMap(db)),
-    storage: outcome.usage
-  });
-}));
-
-app.post('/api/drive/files/link', requireAuth, rateLimit(40, 60 * 1000), asyncRoute(async (req, res) => {
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const linkCheck = validateExternalDriveUrl(body.url || body.externalUrl);
-  if (!linkCheck.ok) {
-    return res.status(400).json({ ok: false, error: linkCheck.error });
-  }
-  const cleanName = sanitizeFileName(body.name || `${linkCheck.provider} link`);
-  const owner = req.auth.user;
-  const { db, outcome } = await mutateDB(latest => {
-    if (!Array.isArray(latest.userFiles)) latest.userFiles = [];
-    const record = {
-      id: `drv_${crypto.randomUUID()}`,
-      ownerId: owner.id,
-      ownerName: owner.name,
-      name: cleanName,
-      mimeType: 'text/uri-list',
-      ext: '',
-      size: 0,
-      storedName: '',
-      source: 'external_link',
-      externalUrl: linkCheck.url,
-      linkProvider: linkCheck.provider,
-      sharedWithUserIds: [],
-      sharedWithBoardroom: false,
-      createdAt: new Date().toISOString()
-    };
-    latest.userFiles.unshift(record);
-    return { record, usage: computeUserStorageUsage(latest.userFiles, owner.id) };
-  }, { keys: ['userFiles'] });
-
-  res.status(201).json({
-    ok: true,
-    file: publicDriveFile(outcome.record, buildUsersMap(db)),
-    storage: outcome.usage
-  });
-}));
-
-app.get('/api/drive/files/:id/download', requireAuth, asyncRoute(async (req, res) => {
-  await syncDBIfStale();
-  const db = readDB();
-  const fileId = String(req.params.id || '').trim();
-  const file = (Array.isArray(db.userFiles) ? db.userFiles : []).find(f => f && f.id === fileId);
-  if (!file) {
-    return res.status(404).json({ ok: false, error: 'File not found.' });
-  }
-  if (!canUserAccessDriveFile(req.auth.user, file)) {
-    return res.status(403).json({ ok: false, error: 'You do not have permission to access this file.' });
-  }
-  if (file.source === 'external_link') {
-    const check = validateExternalDriveUrl(file.externalUrl);
-    if (!check.ok) return res.status(400).json({ ok: false, error: 'Invalid external link.' });
-    return res.json({ ok: true, externalUrl: check.url, name: file.name, linkProvider: file.linkProvider || 'External Link' });
-  }
-  try {
-    const { fullPath } = safeResolveUserFilePath(DRIVE_DIR, file.ownerId, file.storedName);
-    if (!fs.existsSync(fullPath)) {
-      return res.status(404).json({ ok: false, error: 'Stored file is no longer available on disk.' });
-    }
-    const safeDownloadName = sanitizeFileName(file.name).replace(/"/g, '');
-    res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, no-store');
-    fs.createReadStream(fullPath).pipe(res);
-  } catch (_) {
-    return res.status(400).json({ ok: false, error: 'Invalid file reference.' });
-  }
-}));
-
-app.post('/api/drive/files/:id/share', requireAuth, rateLimit(40, 60 * 1000), asyncRoute(async (req, res) => {
-  const fileId = String(req.params.id || '').trim();
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const recipientIds = Array.isArray(body.recipientIds)
-    ? Array.from(new Set(body.recipientIds.map(id => String(id || '').trim()).filter(Boolean))).slice(0, 25)
-    : [];
-  const note = typeof body.note === 'string' ? body.note.replace(/\r\n/g, '\n').trim().slice(0, 1000) : '';
-  const sendToChat = body.sendToChat !== false;
-  const sender = req.auth.user;
-
-  if (!recipientIds.length) {
-    return res.status(400).json({ ok: false, error: 'Choose at least one user to share with.' });
-  }
-
-  const { db, outcome, written } = await mutateDB(latest => {
-    const file = (Array.isArray(latest.userFiles) ? latest.userFiles : []).find(f => f && f.id === fileId);
-    if (!file) return { skipWrite: true, status: 404, error: 'File not found.' };
-    if (file.ownerId !== sender.id && sender.role !== 'Admin') {
-      return { skipWrite: true, status: 403, error: 'Only the file owner or an Admin can share this file.' };
-    }
-    if (!Array.isArray(file.sharedWithUserIds)) file.sharedWithUserIds = [];
-    const sentMessages = [];
-    const now = new Date().toISOString();
-    const attachment = buildChatFileAttachment(file);
-    let notificationsCreated = false;
-
-    for (const rid of recipientIds) {
-      if (rid === sender.id) continue;
-      const target = (latest.users || []).find(u => u && u.id === rid && u.enabled !== false);
-      if (!target) continue;
-      if (file.ownerId !== target.id && !file.sharedWithUserIds.includes(target.id)) {
-        file.sharedWithUserIds.push(target.id);
-      }
-      if (sendToChat && attachment) {
-        const channelId = dmChannelId(sender.id, target.id);
-        const msg = {
-          id: `msg_${crypto.randomUUID()}`,
-          channelId,
-          channelType: 'dm',
-          senderId: sender.id,
-          senderName: sender.name,
-          senderInitials: sender.initials || '',
-          senderRole: sender.role,
-          recipientId: target.id,
-          recipientName: target.name,
-          text: note || `Shared ${file.source === 'external_link' ? (file.linkProvider || 'Drive link') : 'a file'}: ${file.name}`,
-          imageData: '',
-          imageName: '',
-          fileAttachment: attachment,
-          mentionEveryone: false,
-          mentions: [],
-          jobMentions: [],
-          taskMentions: [],
-          createdAt: now,
-          expiresAt: expiresAtFor(now)
-        };
-        if (!Array.isArray(latest.chatMessages)) latest.chatMessages = [];
-        latest.chatMessages.push(msg);
-        sentMessages.push(msg);
-        if (!latest.chatReads || typeof latest.chatReads !== 'object') latest.chatReads = {};
-        if (!latest.chatReads[sender.id]) latest.chatReads[sender.id] = {};
-        latest.chatReads[sender.id][channelId] = now;
-        if (!Array.isArray(latest.notifications)) latest.notifications = [];
-        latest.notifications.unshift({
-          id: `ntf_${crypto.randomUUID()}`,
-          userId: target.id,
-          type: 'chat',
-          category: 'chat-dm',
-          severity: 'info',
-          title: `${sender.name} shared a file with you`,
-          message: file.name,
-          createdAt: now,
-          chatChannelId: channelId,
-          chatMessageId: msg.id
-        });
-        notificationsCreated = true;
-      }
-    }
-    if (Array.isArray(latest.chatMessages) && latest.chatMessages.length > 1000) {
-      latest.chatMessages = latest.chatMessages.slice(latest.chatMessages.length - 1000);
-    }
-    if (Array.isArray(latest.notifications) && latest.notifications.length > 1500) {
-      latest.notifications = latest.notifications.slice(0, 1500);
-    }
-    return { file, sentMessages, notificationsCreated };
-  }, { keys: ['userFiles', 'chatMessages', 'chatReads', 'notifications'] });
-
-  if (outcome.skipWrite) {
-    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  }
-  if (written) {
-    for (const msg of outcome.sentMessages || []) {
-      emitChatEvent('chat:message', { message: msg, retentionDays: CHAT_RETENTION_DAYS }, msg, db);
-    }
-    if (outcome.notificationsCreated) emitNotificationsSync(db);
-  }
-  res.json({
-    ok: true,
-    file: publicDriveFile(outcome.file, buildUsersMap(db)),
-    sentCount: (outcome.sentMessages || []).length
-  });
-}));
-
-app.post('/api/drive/files/:id/unshare', requireAuth, asyncRoute(async (req, res) => {
-  const fileId = String(req.params.id || '').trim();
-  const userId = String(req.body && req.body.userId || '').trim();
-  if (!userId) return res.status(400).json({ ok: false, error: 'User ID is required.' });
-  const { db, outcome } = await mutateDB(latest => {
-    const file = (Array.isArray(latest.userFiles) ? latest.userFiles : []).find(f => f && f.id === fileId);
-    if (!file) return { skipWrite: true, status: 404, error: 'File not found.' };
-    if (file.ownerId !== req.auth.user.id && req.auth.user.role !== 'Admin') {
-      return { skipWrite: true, status: 403, error: 'Only the file owner or an Admin can revoke access.' };
-    }
-    file.sharedWithUserIds = (Array.isArray(file.sharedWithUserIds) ? file.sharedWithUserIds : []).filter(id => id !== userId);
-    return { file };
-  }, { keys: ['userFiles'] });
-  if (outcome.skipWrite) {
-    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  }
-  res.json({ ok: true, file: publicDriveFile(outcome.file, buildUsersMap(db)) });
-}));
-
-app.delete('/api/drive/files/:id', requireAuth, asyncRoute(async (req, res) => {
-  const fileId = String(req.params.id || '').trim();
-  const { outcome } = await mutateDB(latest => {
-    const list = Array.isArray(latest.userFiles) ? latest.userFiles : [];
-    const target = list.find(f => f && f.id === fileId);
-    if (!target) return { skipWrite: true, status: 404, error: 'File not found.' };
-    if (target.ownerId !== req.auth.user.id && req.auth.user.role !== 'Admin') {
-      return { skipWrite: true, status: 403, error: 'Only the file owner or an Admin can delete this file.' };
-    }
-    latest.userFiles = list.filter(f => f && f.id !== fileId);
-    return { deleted: target, usage: computeUserStorageUsage(latest.userFiles, target.ownerId) };
-  }, { keys: ['userFiles'] });
-  if (outcome.skipWrite) {
-    return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  }
-  if (outcome.deleted && outcome.deleted.source !== 'external_link' && outcome.deleted.storedName) {
-    try {
-      const { fullPath } = safeResolveUserFilePath(DRIVE_DIR, outcome.deleted.ownerId, outcome.deleted.storedName);
-      if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
-    } catch (_) {}
-  }
-  res.json({ ok: true, id: fileId, storage: outcome.usage });
 }));
 
 app.get('/api/help/posts', requireAuth, asyncRoute(async (_req, res) => {
