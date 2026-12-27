@@ -5598,9 +5598,7 @@
               <!-- Right pane (default visible): Sign In Form -->
               <div class="fiber-orbis-pane fiber-orbis-pane--signin">
                 <div class="fiber-aurora-heading">
-                  <p class="fiber-aurora-kicker">FiberOps · Task &amp; Delivery</p>
                   <h1 id="fiber-login-title">Sign in</h1>
-                  <p>Enter your Employee ID to continue to your workspace.</p>
                 </div>
                 ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
                 <form id="page-login-form" class="fiber-aurora-form" novalidate>
@@ -5618,7 +5616,6 @@
                   </div>
                   <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
                 </form>
-                <button type="button" id="login-qr-btn" class="fiber-qr-login-btn"><i data-lucide="qr-code" class="w-4 h-4"></i><span>Sign in with QR / Authenticator</span></button>
                 ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
                 <div class="fiber-aurora-footer">
                   <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" id="login-forgot-password-btn">Forgot password?</button>

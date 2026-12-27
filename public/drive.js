@@ -25,12 +25,18 @@
     activePopup = null;
   }
 
+  const QR_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M20 17v4h-4M14 20h.01"/></svg>`;
+
   function renderButtonsMarkup(mode) {
     const label = mode === 'signup' ? 'Join with LinkedIn' : 'Continue with LinkedIn';
     const divider = mode === 'signup' ? 'Or apply with' : 'Or continue with';
+    const qrButton = mode === 'login'
+      ? `<button type="button" id="login-qr-btn" class="fiber-oauth-btn" title="Sign in with QR / Authenticator" aria-label="Sign in with QR / Authenticator">${QR_ICON}</button>`
+      : '';
     return `
       <div class="fiber-oauth-divider"><span>${esc(divider)}</span></div>
       <div class="fiber-oauth-row">
+        ${qrButton}
         <button type="button" class="fiber-oauth-btn" data-oauth-provider="linkedin" data-oauth-mode="${esc(mode)}" title="${esc(label)}" aria-label="${esc(label)}">
           ${LINKEDIN_ICON}
         </button>
