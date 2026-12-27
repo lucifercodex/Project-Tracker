@@ -699,7 +699,9 @@
         saveWorkspacePreferences({ uiStyle: selected });
         saveEmployeeLoginTheme(currentSessionUser.employeeId, { uiStyle: selected });
       }
-      if (typeof syncAtmosphereControlsUI === 'function') {
+      if (selected === 'glass' && typeof applyAtmosphereTheme === 'function') {
+        applyAtmosphereTheme({ syncBaseTheme: false });
+      } else if (typeof syncAtmosphereControlsUI === 'function') {
         syncAtmosphereControlsUI(getResolvedAtmosphere());
       }
       if (selected === 'classic' && typeof closeWeatherThemePopover === 'function') {
@@ -714,12 +716,12 @@
     // =========================================================================
     const ATMOSPHERE_STORAGE_KEY = 'fiberops-atmosphere';
     const AMBIENT_SCENES = {
-      bike: { id: 'bike', src: '/assets/glass-theme/girl-bike.png', motion: 'bike', width: 290, bottom: '4.5%', fx: 'none' },
-      camping: { id: 'camping', src: '/assets/glass-theme/scene-camping.png', motion: 'still', width: 325, bottom: '3.2%', fx: 'steam' },
-      campfire: { id: 'campfire', src: '/assets/glass-theme/scene-campfire.png', motion: 'still', width: 280, bottom: '3.2%', fx: 'fire' },
-      reading: { id: 'reading', src: '/assets/glass-theme/scene-reading.png', motion: 'still', width: 248, bottom: '3.2%', fx: 'steam' },
-      picnic: { id: 'picnic', src: '/assets/glass-theme/scene-picnic.png', motion: 'still', width: 320, bottom: '2.6%', fx: 'steam' },
-      umbrella: { id: 'umbrella', src: '/assets/glass-theme/scene-umbrella.png', motion: 'walk', width: 214, bottom: '3.8%', fx: 'none' }
+      bike: { id: 'bike', src: '/assets/glass-theme/girl-bike.webp', imgW: 519, imgH: 520, motion: 'bike', width: 290, bottom: '4.5%', fx: 'none' },
+      camping: { id: 'camping', src: '/assets/glass-theme/scene-camping.webp', imgW: 560, imgH: 497, motion: 'still', width: 325, bottom: '3.2%', fx: 'steam' },
+      campfire: { id: 'campfire', src: '/assets/glass-theme/scene-campfire.webp', imgW: 560, imgH: 532, motion: 'still', width: 280, bottom: '3.2%', fx: 'fire' },
+      reading: { id: 'reading', src: '/assets/glass-theme/scene-reading.webp', imgW: 560, imgH: 543, motion: 'still', width: 248, bottom: '3.2%', fx: 'steam' },
+      picnic: { id: 'picnic', src: '/assets/glass-theme/scene-picnic.webp', imgW: 560, imgH: 481, motion: 'still', width: 320, bottom: '2.6%', fx: 'steam' },
+      umbrella: { id: 'umbrella', src: '/assets/glass-theme/scene-umbrella.webp', imgW: 271, imgH: 560, motion: 'walk', width: 214, bottom: '3.8%', fx: 'none' }
     };
     const atmosphereRuntime = {
       mode: 'auto',
@@ -739,7 +741,8 @@
       activeScene: '',
       sceneTimer: null,
       initialized: false,
-      popoverOpen: false
+      popoverOpen: false,
+      popoverAnchorEl: null
     };
 
     function readStoredAtmosphere() {
@@ -773,7 +776,7 @@
     }
 
     function buildLeafMarkup(leaves) {
-      return leaves.map(l => `<div class="fiber-wx-leaf-wrap" style="left:${l.left};--leaf-dur:${l.dur};--leaf-delay:${l.delay};--leaf-w:${l.w}px;--leaf-filter:${l.filter};--leaf-sway:${l.sway || 24}px;"><img src="/assets/glass-theme/leaf.png" alt="" /></div>`).join('');
+      return leaves.map(l => `<div class="fiber-wx-leaf-wrap" style="left:${l.left};--leaf-dur:${l.dur};--leaf-delay:${l.delay};--leaf-w:${l.w}px;--leaf-filter:${l.filter};--leaf-sway:${l.sway || 24}px;"><img src="/assets/glass-theme/leaf.webp" alt="" width="140" height="129" decoding="async" /></div>`).join('');
     }
 
     function buildFireflyMarkup(count = 10) {
@@ -922,7 +925,7 @@
         wrap.dataset.cycleMs = String(18000 + Math.floor(Math.random() * 8000));
       }
 
-      wrap.innerHTML = `${buildSceneFxMarkup(spec.id, dayPhase)}<img src="${spec.src}" alt="" />`;
+      wrap.innerHTML = `${buildSceneFxMarkup(spec.id, dayPhase)}<img src="${spec.src}" alt="" width="${spec.imgW || 560}" height="${spec.imgH || 520}" decoding="async" />`;
       const prevNodes = Array.from(actorLayer.querySelectorAll('.fiber-wx-actor'));
       actorLayer.appendChild(wrap);
       requestAnimationFrame(() => {
@@ -943,25 +946,36 @@
     function ensureWeatherStageDOM(condition, dayPhase = atmosphereRuntime.dayPhase || 'day') {
       const stage = document.getElementById('fiber-weather-stage');
       if (!stage) return;
-      if (!stage.dataset.mounted) {
+      const activeUiStyle = document.documentElement.dataset.uistyle || getUiStyle();
+      if (activeUiStyle !== 'glass') return;
+      const firstMount = !stage.dataset.mounted;
+      if (firstMount) {
         stage.dataset.mounted = '1';
         stage.innerHTML = `
-          <img class="fiber-wx-bg" src="/assets/glass-theme/autumn-bg-v2.jpg" alt="" />
+          <img class="fiber-wx-bg" src="/assets/glass-theme/autumn-bg-v2.webp" alt="" width="1376" height="768" fetchpriority="high" decoding="async" />
           <div class="fiber-wx-sky"></div>
           <div class="fiber-wx-stars"></div>
           <div class="fiber-wx-actor-layer"></div>
           <div class="fiber-wx-vignette"></div>
           <div class="fiber-wx-particles"></div>`;
       }
-      if (atmosphereRuntime.renderedCondition !== condition || atmosphereRuntime.renderedDayPhase !== dayPhase) {
-        atmosphereRuntime.renderedCondition = condition;
-        atmosphereRuntime.renderedDayPhase = dayPhase;
-        const particlesEl = stage.querySelector('.fiber-wx-particles');
-        if (particlesEl) particlesEl.innerHTML = buildWeatherParticlesMarkup(condition, dayPhase);
-      }
-      const allowedPool = getAmbientScenePool(condition, dayPhase);
-      if (!atmosphereRuntime.activeScene || !allowedPool.includes(atmosphereRuntime.activeScene)) {
-        renderAmbientScene(pickRandomScene(condition, dayPhase, atmosphereRuntime.activeScene), { condition, dayPhase });
+      const syncDetails = () => {
+        if ((document.documentElement.dataset.uistyle || getUiStyle()) !== 'glass') return;
+        if (atmosphereRuntime.renderedCondition !== condition || atmosphereRuntime.renderedDayPhase !== dayPhase) {
+          atmosphereRuntime.renderedCondition = condition;
+          atmosphereRuntime.renderedDayPhase = dayPhase;
+          const particlesEl = stage.querySelector('.fiber-wx-particles');
+          if (particlesEl) particlesEl.innerHTML = buildWeatherParticlesMarkup(condition, dayPhase);
+        }
+        const allowedPool = getAmbientScenePool(condition, dayPhase);
+        if (!atmosphereRuntime.activeScene || !allowedPool.includes(atmosphereRuntime.activeScene)) {
+          renderAmbientScene(pickRandomScene(condition, dayPhase, atmosphereRuntime.activeScene), { condition, dayPhase });
+        }
+      };
+      if (firstMount) {
+        requestAnimationFrame(syncDetails);
+      } else {
+        syncDetails();
       }
     }
 
@@ -1199,8 +1213,55 @@
 
     function closeWeatherThemePopover() {
       atmosphereRuntime.popoverOpen = false;
+      atmosphereRuntime.popoverAnchorEl = null;
       const pop = document.getElementById('weather-theme-popover');
       if (pop) pop.classList.add('hidden');
+    }
+
+    function positionWeatherThemePopover(pop, anchorEl = null) {
+      if (!pop || pop.classList.contains('hidden')) return;
+      const margin = 12;
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+      const measured = pop.getBoundingClientRect();
+      const popW = Math.min(measured.width || 348, Math.max(200, vw - margin * 2));
+      const popH = Math.min(measured.height || 410, Math.max(200, vh - margin * 2));
+      let top;
+      let left;
+      const anchorValid = Boolean(
+        anchorEl &&
+        anchorEl.isConnected &&
+        typeof anchorEl.getBoundingClientRect === 'function'
+      );
+      if (anchorValid) {
+        const ar = anchorEl.getBoundingClientRect();
+        const anchorVisible = ar.width > 0 && ar.height > 0 && ar.bottom > 0 && ar.top < vh && ar.right > 0 && ar.left < vw;
+        if (anchorVisible) {
+          left = Math.min(Math.max(margin, ar.right - popW), Math.max(margin, vw - popW - margin));
+          const belowTop = ar.bottom + 8;
+          const aboveTop = ar.top - 8 - popH;
+          if (belowTop + popH <= vh - margin) {
+            top = belowTop;
+          } else if (aboveTop >= margin) {
+            top = aboveTop;
+          } else {
+            const spaceBelow = (vh - margin) - belowTop;
+            const spaceAbove = (ar.top - 8) - margin;
+            top = spaceAbove > spaceBelow ? margin : Math.min(belowTop, Math.max(margin, vh - popH - margin));
+          }
+        }
+      }
+      if (typeof top !== 'number' || typeof left !== 'number') {
+        const headerRect = document.querySelector('#app > .fiber-app-header')?.getBoundingClientRect();
+        const headerBottom = headerRect && headerRect.bottom > 0 && headerRect.bottom < vh * 0.45 ? headerRect.bottom : 56;
+        top = Math.min(Math.max(margin, headerBottom + 10), Math.max(margin, vh - popH - margin));
+        left = Math.max(margin, vw - popW - Math.min(20, margin + 4));
+      }
+      const maxTop = Math.max(margin, vh - popH - margin);
+      const maxLeft = Math.max(margin, vw - popW - margin);
+      pop.style.top = `${Math.round(Math.min(Math.max(margin, top), maxTop))}px`;
+      pop.style.left = `${Math.round(Math.min(Math.max(margin, left), maxLeft))}px`;
+      pop.style.right = 'auto';
     }
 
     function renderWeatherThemePopoverContents(resolved = getResolvedAtmosphere()) {
@@ -1249,6 +1310,7 @@
           </div>
         </div>`;
       if (window.lucide) lucide.createIcons({ nodes: [pop] });
+      positionWeatherThemePopover(pop, atmosphereRuntime.popoverAnchorEl);
     }
 
     function bindWeatherThemePopoverDelegation(pop) {
@@ -1293,17 +1355,11 @@
         return;
       }
       atmosphereRuntime.popoverOpen = true;
+      atmosphereRuntime.popoverAnchorEl = anchorEl || null;
       pop.classList.remove('hidden');
-      if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
-        const rect = anchorEl.getBoundingClientRect();
-        const rightOffset = Math.max(12, window.innerWidth - rect.right);
-        pop.style.top = `${Math.min(window.innerHeight - 360, rect.bottom + 8)}px`;
-        pop.style.right = `${rightOffset}px`;
-      } else {
-        pop.style.top = '64px';
-        pop.style.right = '16px';
-      }
       renderWeatherThemePopoverContents();
+      positionWeatherThemePopover(pop, anchorEl);
+      requestAnimationFrame(() => positionWeatherThemePopover(pop, atmosphereRuntime.popoverAnchorEl));
     }
 
     function initAtmosphereEngine() {
@@ -1348,6 +1404,11 @@
       });
       document.addEventListener('keydown', event => {
         if (event.key === 'Escape' && atmosphereRuntime.popoverOpen) closeWeatherThemePopover();
+      });
+      window.addEventListener('resize', () => {
+        if (!atmosphereRuntime.popoverOpen) return;
+        const pop = document.getElementById('weather-theme-popover');
+        if (pop) positionWeatherThemePopover(pop, atmosphereRuntime.popoverAnchorEl);
       });
       window.setInterval(() => {
         if (atmosphereRuntime.mode === 'auto' && window.FiberOpsWeatherTheme) {
@@ -2022,6 +2083,19 @@
       if (lvEl) lvEl.textContent = `Lv.${companionRuntime.prefs.level || 1}`;
     }
 
+    let companion3DLoadPromise = null;
+    function ensureCompanion3DLoaded() {
+      if (window.FiberCompanion3D && typeof window.FiberCompanion3D.createActorStage === 'function') {
+        return Promise.resolve(window.FiberCompanion3D);
+      }
+      if (!companion3DLoadPromise) {
+        companion3DLoadPromise = import('/companion-3d.js?v=2.4.6.50')
+          .then(() => window.FiberCompanion3D || null)
+          .catch(() => null);
+      }
+      return companion3DLoadPromise;
+    }
+
     function mountCompanionWebGL() {
       ensureCompanionDOM();
       const wrap = companionRuntime.stageEl?.querySelector('#fiber-companion-canvas-wrap');
@@ -2034,12 +2108,11 @@
       }
       if (!window.FiberCompanion3D || typeof window.FiberCompanion3D.createActorStage !== 'function') {
         wrap.innerHTML = '';
-        clearTimeout(companionRuntime.mountRetryTimer);
-        companionRuntime.mountRetryTimer = setTimeout(() => {
+        void ensureCompanion3DLoaded().then(() => {
           if (currentSessionUser && companionRuntime.prefs.enabled && !companionRuntime.stage) {
             mountCompanionWebGL();
           }
-        }, 160);
+        });
         return;
       }
       companionRuntime.stage = window.FiberCompanion3D.createActorStage(wrap, companionRuntime.prefs.type);
@@ -2636,7 +2709,7 @@
       }
     }
 
-    function spawnCompanionWithChoreography({ isFreshLogin = false, silentGreeting = false } = {}) {
+    async function spawnCompanionWithChoreography({ isFreshLogin = false, silentGreeting = false } = {}) {
       if (!currentSessionUser || !companionRuntime.prefs.enabled) return;
       clearCompanionTimers();
       companionRuntime.isSleeping = false;
@@ -2647,6 +2720,11 @@
         companionRuntime.houseCleanup = null;
       }
 
+      await ensureCompanion3DLoaded();
+      if (!currentSessionUser || !companionRuntime.prefs.enabled) {
+        companionRuntime.isTransitioning = false;
+        return;
+      }
       ensureCompanionDOM();
       mountCompanionWebGL();
       const stageEl = companionRuntime.stageEl;
@@ -3231,30 +3309,50 @@
       document.querySelectorAll('#modal-root [data-uistyle-tab]').forEach(tab => {
         tab.onclick = () => {
           const next = tab.dataset.uistyleTab === 'classic' ? 'classic' : 'glass';
-          applyUiStyle(next, true);
+          runThemeMorphTransition(
+            () => applyUiStyle(next, true),
+            tab,
+            {
+              kind: 'style',
+              accentColor: next === 'glass' ? '#8f2c24' : '#2563eb',
+              prepare: next === 'glass' ? () => ensureImageDecoded('/assets/glass-theme/autumn-bg-v2.webp', 220) : null
+            }
+          );
           showToast(next === 'glass' ? 'Glass Theme enabled for your account.' : 'Classic Theme enabled for your account.', 'success');
         };
       });
-      document.getElementById('personalization-switch-glass-btn')?.addEventListener('click', () => {
-        applyUiStyle('glass', true);
+      document.getElementById('personalization-switch-glass-btn')?.addEventListener('click', event => {
+        const btn = event.currentTarget;
+        runThemeMorphTransition(
+          () => applyUiStyle('glass', true),
+          btn,
+          {
+            kind: 'style',
+            accentColor: '#8f2c24',
+            prepare: () => ensureImageDecoded('/assets/glass-theme/autumn-bg-v2.webp', 220)
+          }
+        );
         showToast('Glass Theme enabled for your account.', 'success');
       });
       document.getElementById('personalization-open-wx-btn')?.addEventListener('click', () => {
         closeModal(true);
-        openWeatherThemePopover(document.getElementById('header-weather-btn') || document.getElementById('profile-personalization-action'));
+        requestAnimationFrame(() => {
+          openWeatherThemePopover(document.getElementById('header-weather-btn') || document.getElementById('profile-personalization-action'));
+        });
       });
       document.getElementById('personalization-reset-wx-btn')?.addEventListener('click', () => {
         setManualAtmosphere({ mode: 'auto' });
         closeModal(true);
         showToast('Atmosphere synced back to live weather and time.', 'success');
       });
-      document.getElementById('personalization-accent-auto-btn')?.addEventListener('click', () => {
-        applyAccentTheme('auto-weather', true);
+      document.getElementById('personalization-accent-auto-btn')?.addEventListener('click', event => {
+        const btn = event.currentTarget;
+        runThemeMorphTransition(() => applyAccentTheme('auto-weather', true), btn, { kind: 'theme' });
         showToast('Accent color synced dynamically with Weather & Time.', 'success');
       });
       document.querySelectorAll('#modal-root [data-accent-pick]').forEach(btn => {
         btn.onclick = () => {
-          applyAccentTheme(btn.dataset.accentPick, true);
+          runThemeMorphTransition(() => applyAccentTheme(btn.dataset.accentPick, true), btn, { kind: 'theme' });
           showToast(`Theme changed to ${btn.textContent.trim()}.`, 'success');
         };
       });
@@ -4143,8 +4241,28 @@
       applySidebarCollapsed(Boolean(state.sidebarCollapsed), { persistLocal: false });
     }
 
-    function startSocket() {
-      if (socket || !window.io || !currentSessionUser || currentSessionUser.mustChangePassword) return;
+    let socketIoLoadPromise = null;
+    function ensureSocketIoLoaded() {
+      if (typeof window.io === 'function') return Promise.resolve(true);
+      if (!socketIoLoadPromise) {
+        socketIoLoadPromise = new Promise(resolve => {
+          const s = document.createElement('script');
+          s.src = '/socket.io/socket.io.js';
+          s.async = true;
+          s.onload = () => resolve(typeof window.io === 'function');
+          s.onerror = () => resolve(false);
+          document.head.appendChild(s);
+        });
+      }
+      return socketIoLoadPromise;
+    }
+
+    async function startSocket() {
+      if (socket || !currentSessionUser || currentSessionUser.mustChangePassword) return;
+      if (typeof window.io !== 'function') {
+        const ready = await ensureSocketIoLoaded();
+        if (!ready || socket || !currentSessionUser || currentSessionUser.mustChangePassword) return;
+      }
       connectionState = 'connecting';
       socket = io({
         withCredentials: true,
@@ -5990,7 +6108,14 @@
     function preparePublicAppLayout() {
       destroyCharts();
       document.body.classList.add('fiber-public-scene');
-      document.documentElement.dataset.uistyle = 'glass';
+      const initialStyle = (() => {
+        try {
+          const loginStyle = localStorage.getItem('fiberops-login-uistyle');
+          if (loginStyle === 'classic' || loginStyle === 'glass') return loginStyle;
+        } catch (_) {}
+        return getUiStyle();
+      })();
+      document.documentElement.dataset.uistyle = initialStyle;
       const app = document.getElementById('app');
       // The Horizon workspace turns #app into a two-column CSS grid. Public/auth
       // screens must explicitly opt out of that shell so login/setup content uses
@@ -6016,7 +6141,7 @@
           <div class="fiber-boot-grid"></div>
           <div class="fiber-boot-orbit orbit-one"></div><div class="fiber-boot-orbit orbit-two"></div>
           <div class="fiber-boot-content">
-            <div class="fiber-boot-logo"><img src="/assets/fiberops-logo.png" alt="FiberOps" /></div>
+            <div class="fiber-boot-logo"><img src="/assets/fiberops-logo.png" alt="FiberOps" width="132" height="116" decoding="async" /></div>
             <p class="fiber-brand-kicker">FIBEROPS WORKSPACE</p>
             <h1>Everything connected.</h1>
             <p class="fiber-boot-caption">Preparing your workspace and synchronizing task data</p>
@@ -6400,7 +6525,7 @@
       };
       if (themeBtn) {
         themeBtn.onclick = () => {
-          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true, themeBtn);
           syncMaintThemeBtn();
         };
       }
@@ -6454,7 +6579,7 @@
       }
     }
 
-    function renderLoginPage(preservedDraft = null) {
+    function renderLoginPage(preservedDraft = null, { skipEnterAnim = false } = {}) {
       resetChatState();
       const app = preparePublicAppLayout();
       const savedLoginStyle = (() => {
@@ -6480,7 +6605,7 @@
               <span class="fiber-orbis-sphere sphere-sm"></span>
             </div>
             <button id="login-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Dynamic theme" aria-label="Switch to Dynamic theme" aria-pressed="false">
-              <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
+              <img src="/assets/fiberops-logo.png" alt="FiberOps" width="28" height="28" class="w-7 h-7 rounded-full object-cover" />
             </button>
             <button id="login-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
             <main class="fiber-aurora-stage">
@@ -6545,13 +6670,13 @@
                   </div>
                   <div class="fiber-orbis-liquid-inner">
                     <div class="fiber-orbis-liquid-copy fiber-orbis-liquid-copy--access">
-                      <div class="fiber-orbis-logo-badge"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+                      <div class="fiber-orbis-logo-badge"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" width="44" height="44"></div>
                       <h2>Hello, welcome back</h2>
                       <p>New to this device or need access help? Open the quick guide and QR installer.</p>
                       <button type="button" class="fiber-orbis-swap-btn" data-orbis-swap="access"><span>App &amp; access</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
                     </div>
                     <div class="fiber-orbis-liquid-copy fiber-orbis-liquid-copy--signin">
-                      <div class="fiber-orbis-logo-badge"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+                      <div class="fiber-orbis-logo-badge"><img src="/assets/fiberops-logo.png" alt="FiberOps logo" width="44" height="44"></div>
                       <h2>Ready to sign in?</h2>
                       <p>Keep your jobs, shifts, and delivery timelines in sync with your team.</p>
                       <button type="button" class="fiber-orbis-swap-btn" data-orbis-swap="signin"><i data-lucide="arrow-left" class="w-4 h-4"></i><span>Sign in</span></button>
@@ -6570,7 +6695,7 @@
         app.innerHTML = `
           <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps sign in">
             <button id="login-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Classic theme" aria-label="Switch to Classic theme" aria-pressed="true">
-              <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
+              <img src="/assets/fiberops-logo.png" alt="FiberOps" width="28" height="28" class="w-7 h-7 rounded-full object-cover" />
             </button>
             <div class="fiber-glass-top-bar" data-processing="ignore">
               <button id="login-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
@@ -6581,80 +6706,87 @@
               </button>
             </div>
 
-            <section id="fiber-orbis-card" class="fiber-orbis-card" data-glass-card="true" aria-labelledby="fiber-login-title">
-              <div class="fiber-frost-veil" aria-hidden="true"></div>
-              <div class="fiber-glass-pane-stack">
-              <!-- Primary Sign In Pane (exact Glassmorphism card styling from uploaded design) -->
-              <div class="fiber-orbis-pane fiber-orbis-pane--signin fiber-glass-pane fiber-glass-pane--signin" data-glass-pane="signin" aria-hidden="false">
-                <div class="fiber-glass-header">
-                  <h1 id="fiber-login-title" class="fiber-glass-title">Sign In</h1>
-                  <p id="fiber-glass-weather-subtitle" class="fiber-glass-subtitle">${esc(weatherSubLine)}</p>
-                </div>
-                ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
-                <form id="page-login-form" class="fiber-aurora-form" style="display:flex;flex-direction:column;gap:14px;" novalidate>
-                  <div>
-                    <label for="fiber-login-project" class="fiber-glass-field-label">Project Workspace</label>
-                    <div class="fiber-aurora-input-wrap">
-                      <select id="fiber-login-project" name="projectId" required aria-label="Choose project workspace">
-                        <option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option>
-                      </select>
+            <main class="fiber-aurora-stage">
+              <section id="fiber-orbis-card" class="fiber-orbis-card" data-glass-card="true" aria-labelledby="fiber-login-title">
+                <div class="fiber-frost-veil" aria-hidden="true"></div>
+                <div class="fiber-glass-pane-stack">
+                <!-- Primary Sign In Pane (exact Glassmorphism card styling from uploaded design) -->
+                <div class="fiber-orbis-pane fiber-orbis-pane--signin fiber-glass-pane fiber-glass-pane--signin" data-glass-pane="signin" aria-hidden="false">
+                  <div class="fiber-glass-header">
+                    <h1 id="fiber-login-title" class="fiber-glass-title">Sign In</h1>
+                    <p id="fiber-glass-weather-subtitle" class="fiber-glass-subtitle">${esc(weatherSubLine)}</p>
+                  </div>
+                  ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
+                  <form id="page-login-form" class="fiber-aurora-form" style="display:flex;flex-direction:column;gap:14px;" novalidate>
+                    <div>
+                      <label for="fiber-login-project" class="fiber-glass-field-label">Project Workspace</label>
+                      <div class="fiber-aurora-input-wrap">
+                        <select id="fiber-login-project" name="projectId" required aria-label="Choose project workspace">
+                          <option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option>
+                        </select>
+                      </div>
                     </div>
+                    <div class="fiber-aurora-input-wrap">
+                      <label for="fiber-login-employee" class="sr-only">Employee ID</label>
+                      <input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Employee ID" />
+                    </div>
+                    <div class="fiber-aurora-input-wrap">
+                      <label for="fiber-login-password" class="sr-only">Password</label>
+                      <input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Password" />
+                      <button type="button" id="fiber-login-password-toggle" class="fiber-login-password-toggle" data-processing="ignore" aria-label="Show password">
+                        <i data-lucide="eye" class="w-4 h-4"></i>
+                      </button>
+                    </div>
+                    <button id="login-submit-btn" type="submit" class="fiber-glass-submit">
+                      <span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span>
+                      <span class="login-btn-label">Login</span>
+                    </button>
+                  </form>
+                  <div class="fiber-glass-group">
+                    <button type="button" class="fiber-glass-link" id="login-forgot-password-btn">Forget Password</button>
+                    <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Signup</button>
                   </div>
-                  <div class="fiber-aurora-input-wrap">
-                    <input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Employee ID" aria-label="Employee ID" />
-                  </div>
-                  <div class="fiber-aurora-input-wrap">
-                    <input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Password" aria-label="Password" />
-                    <button type="button" id="fiber-login-password-toggle" class="fiber-login-password-toggle" data-processing="ignore" aria-label="Show password">
-                      <i data-lucide="eye" class="w-4 h-4"></i>
+                  ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
+                  <div class="fiber-glass-secondary-row">
+                    <button type="button" class="fiber-glass-subtle-btn" data-orbis-swap="access" data-processing="ignore">
+                      <i data-lucide="smartphone" class="w-3.5 h-3.5"></i><span>Install App &amp; Help</span>
                     </button>
                   </div>
-                  <button id="login-submit-btn" type="submit" class="fiber-glass-submit">
-                    <span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span>
-                    <span class="login-btn-label">Login</span>
-                  </button>
-                </form>
-                <div class="fiber-glass-group">
-                  <button type="button" class="fiber-glass-link" id="login-forgot-password-btn">Forget Password</button>
-                  <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Signup</button>
                 </div>
-                ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
-                <div class="fiber-glass-secondary-row">
-                  <button type="button" class="fiber-glass-subtle-btn" data-orbis-swap="access" data-processing="ignore">
-                    <i data-lucide="smartphone" class="w-3.5 h-3.5"></i><span>Install App &amp; Help</span>
-                  </button>
-                </div>
-              </div>
 
-              <!-- Secondary App Install & Access Info Pane -->
-              <div class="fiber-orbis-pane fiber-orbis-pane--access fiber-glass-pane fiber-glass-pane--access" data-glass-pane="access" aria-label="Install app and access help" aria-hidden="true">
-                <div class="fiber-glass-header">
-                  <h2 class="fiber-glass-title" style="font-size:1.75rem !important;">App &amp; Access</h2>
-                  <p class="fiber-glass-subtitle">Install FiberOps or request workspace access</p>
+                <!-- Secondary App Install & Access Info Pane -->
+                <div class="fiber-orbis-pane fiber-orbis-pane--access fiber-glass-pane fiber-glass-pane--access" data-glass-pane="access" aria-label="Install app and access help" aria-hidden="true">
+                  <div class="fiber-glass-header">
+                    <h2 class="fiber-glass-title" style="font-size:1.75rem !important;">App &amp; Access</h2>
+                    <p class="fiber-glass-subtitle">Install FiberOps or request workspace access</p>
+                  </div>
+                  <ul class="space-y-3" style="margin:0;padding:0;list-style:none;">
+                    <li class="fiber-glass-info-item">
+                      <strong>New account or reset</strong>
+                      <span>Employee IDs and temporary passwords are issued by your FiberOps administrator.</span>
+                    </li>
+                    <li class="fiber-glass-info-item">
+                      <strong>Install on phone or desktop</strong>
+                      <span>Scan the QR installer to pin FiberOps to your home screen and enable notifications.</span>
+                    </li>
+                  </ul>
+                  <button id="fiber-login-install-btn" type="button" class="fiber-glass-submit">
+                    <i data-lucide="smartphone" class="w-4 h-4"></i><span>Install FiberOps / Scan QR</span>
+                  </button>
+                  <div class="fiber-glass-group" style="padding-top:2px;">
+                    <button type="button" class="fiber-glass-link" data-orbis-swap="signin" data-processing="ignore">← Back to Sign In</button>
+                    <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Apply for Access</button>
+                  </div>
                 </div>
-                <ul class="space-y-3" style="margin:0;padding:0;list-style:none;">
-                  <li class="fiber-glass-info-item">
-                    <strong>New account or reset</strong>
-                    <span>Employee IDs and temporary passwords are issued by your FiberOps administrator.</span>
-                  </li>
-                  <li class="fiber-glass-info-item">
-                    <strong>Install on phone or desktop</strong>
-                    <span>Scan the QR installer to pin FiberOps to your home screen and enable notifications.</span>
-                  </li>
-                </ul>
-                <button id="fiber-login-install-btn" type="button" class="fiber-glass-submit">
-                  <i data-lucide="smartphone" class="w-4 h-4"></i><span>Install FiberOps / Scan QR</span>
-                </button>
-                <div class="fiber-glass-group" style="padding-top:2px;">
-                  <button type="button" class="fiber-glass-link" data-orbis-swap="signin" data-processing="ignore">← Back to Sign In</button>
-                  <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Apply for Access</button>
                 </div>
-              </div>
-              </div>
-            </section>
+              </section>
+            </main>
           </section>`;
       }
 
+      if (skipEnterAnim) {
+        document.getElementById('fiber-orbis-card')?.classList.add('fiber-no-enter-anim');
+      }
       if (preservedDraft) {
         const empEl = document.getElementById('fiber-login-employee');
         const pwEl = document.getElementById('fiber-login-password');
@@ -6693,7 +6825,17 @@
             localStorage.setItem('fiberops-ui-style', nextStyle);
           } catch (_) {}
           if (nextStyle === 'classic') closeWeatherThemePopover();
-          renderLoginPage(draft);
+          runThemeMorphTransition(
+            () => {
+              renderLoginPage(draft, { skipEnterAnim: true });
+            },
+            loginLogoToggle,
+            {
+              kind: 'style',
+              accentColor: nextStyle === 'glass' ? '#8f2c24' : '#2563eb',
+              prepare: nextStyle === 'glass' ? () => ensureImageDecoded('/assets/glass-theme/autumn-bg-v2.webp', 220) : null
+            }
+          );
           showToast(nextStyle === 'glass' ? 'Dynamic theme enabled.' : 'Classic theme enabled.', 'info');
         });
       }
@@ -6809,7 +6951,8 @@
       if (loginThemeToggle) loginThemeToggle.onclick = () => {
         const nextTheme = getTheme() === 'dark' ? 'light' : 'dark';
         try { localStorage.setItem('fiberops-theme-manual', '1'); } catch (_) {}
-        applyTheme(nextTheme, true);
+        orbisCard?.classList.add('fiber-no-enter-anim');
+        applyTheme(nextTheme, true, loginThemeToggle);
         syncLoginThemeLabel();
       };
       syncLoginThemeLabel();
@@ -6984,7 +7127,8 @@
         };
         if (toggle) toggle.onclick = () => {
           try { localStorage.setItem('fiberops-theme-manual', '1'); } catch (_) {}
-          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+          document.querySelector('.fiber-signup-card')?.classList.add('fiber-no-enter-anim');
+          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true, toggle);
           syncLabel();
         };
         syncLabel();
@@ -6996,7 +7140,7 @@
         renderLoginPage();
       };
 
-      const renderForm = (preservedDraft = null) => {
+      const renderForm = (preservedDraft = null, { skipEnterAnim = false } = {}) => {
         const activeUiStyle = getSignupUiStyle();
         const isClassic = activeUiStyle === 'classic';
         document.documentElement.dataset.uistyle = activeUiStyle;
@@ -7008,7 +7152,7 @@
                 <span class="fiber-orbis-sphere sphere-sm"></span>
               </div>
               <button id="signup-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Dynamic theme" aria-label="Switch to Dynamic theme" aria-pressed="false">
-                <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
+                <img src="/assets/fiberops-logo.png" alt="FiberOps" width="28" height="28" class="w-7 h-7 rounded-full object-cover" />
               </button>
               <button id="signup-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
               <main class="fiber-aurora-stage">
@@ -7111,6 +7255,9 @@
               </main>
             </section>`;
         }
+        if (skipEnterAnim) {
+          document.querySelector('.fiber-signup-card')?.classList.add('fiber-no-enter-anim');
+        }
         if (preservedDraft) {
           const nameEl = document.getElementById('fiber-signup-name');
           const empEl = document.getElementById('fiber-signup-employee');
@@ -7140,7 +7287,17 @@
               localStorage.setItem('fiberops-ui-style', nextStyle);
             } catch (_) {}
             if (nextStyle === 'classic') closeWeatherThemePopover();
-            renderForm(draft);
+            runThemeMorphTransition(
+              () => {
+                renderForm(draft, { skipEnterAnim: true });
+              },
+              signupLogoBtn,
+              {
+                kind: 'style',
+                accentColor: nextStyle === 'glass' ? '#8f2c24' : '#2563eb',
+                prepare: nextStyle === 'glass' ? () => ensureImageDecoded('/assets/glass-theme/autumn-bg-v2.webp', 220) : null
+              }
+            );
             showToast(nextStyle === 'glass' ? 'Dynamic theme enabled.' : 'Classic theme enabled.', 'info');
           });
         }
@@ -7199,7 +7356,7 @@
         };
       };
 
-      const renderSuccess = data => {
+      const renderSuccess = (data, { skipEnterAnim = false } = {}) => {
         const activeUiStyle = getSignupUiStyle();
         const isClassic = activeUiStyle === 'classic';
         document.documentElement.dataset.uistyle = activeUiStyle;
@@ -7243,7 +7400,7 @@
                 <span class="fiber-orbis-sphere sphere-sm"></span>
               </div>
               <button id="signup-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Dynamic theme" aria-label="Switch to Dynamic theme" aria-pressed="false">
-                <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
+                <img src="/assets/fiberops-logo.png" alt="FiberOps" width="28" height="28" class="w-7 h-7 rounded-full object-cover" />
               </button>
               <button id="signup-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
               <main class="fiber-aurora-stage">
@@ -7254,7 +7411,7 @@
           app.innerHTML = `
             <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps signup confirmation">
               <button id="signup-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Classic theme" aria-label="Switch to Classic theme" aria-pressed="true">
-                <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
+                <img src="/assets/fiberops-logo.png" alt="FiberOps" width="28" height="28" class="w-7 h-7 rounded-full object-cover" />
               </button>
               <div class="fiber-glass-top-bar">
                 <button id="signup-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
@@ -7267,18 +7424,32 @@
               </main>
             </section>`;
         }
+        if (skipEnterAnim) {
+          document.querySelector('.fiber-signup-card')?.classList.add('fiber-no-enter-anim');
+        }
         applyTheme(getTheme(), false);
         if (!isClassic) applyAtmosphereTheme({ syncBaseTheme: false });
         if (window.lucide) lucide.createIcons({ nodes: [app] });
         bindThemeToggle();
-        document.getElementById('signup-theme-style-logo-btn')?.addEventListener('click', () => {
+        const signupDoneLogoBtn = document.getElementById('signup-theme-style-logo-btn');
+        signupDoneLogoBtn?.addEventListener('click', () => {
           const nextStyle = isClassic ? 'glass' : 'classic';
           try {
             localStorage.setItem('fiberops-login-uistyle', nextStyle);
             localStorage.setItem('fiberops-ui-style', nextStyle);
           } catch (_) {}
           if (nextStyle === 'classic') closeWeatherThemePopover();
-          renderSuccess(data);
+          runThemeMorphTransition(
+            () => {
+              renderSuccess(data, { skipEnterAnim: true });
+            },
+            signupDoneLogoBtn,
+            {
+              kind: 'style',
+              accentColor: nextStyle === 'glass' ? '#8f2c24' : '#2563eb',
+              prepare: nextStyle === 'glass' ? () => ensureImageDecoded('/assets/glass-theme/autumn-bg-v2.webp', 220) : null
+            }
+          );
           showToast(nextStyle === 'glass' ? 'Dynamic theme enabled.' : 'Classic theme enabled.', 'info');
         });
         document.getElementById('signup-weather-btn')?.addEventListener('click', event => openWeatherThemePopover(event.currentTarget));
@@ -7426,7 +7597,131 @@
       }
     }
 
-    function applyTheme(theme, animate = true) {
+    let activeMorphToken = 0;
+
+    function pulseMorphTrigger(originEl) {
+      if (!originEl || !(originEl instanceof Element)) return;
+      originEl.classList.remove('is-morph-pulse');
+      void originEl.offsetWidth;
+      originEl.classList.add('is-morph-pulse');
+      window.setTimeout(() => originEl.classList.remove('is-morph-pulse'), 460);
+    }
+
+    function ensureImageDecoded(src, maxWaitMs = 220) {
+      return new Promise(resolve => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+        const timer = window.setTimeout(finish, maxWaitMs);
+        try {
+          const img = new Image();
+          img.decoding = 'async';
+          img.src = src;
+          if (typeof img.decode === 'function') {
+            img.decode().then(() => { window.clearTimeout(timer); finish(); }, () => { window.clearTimeout(timer); finish(); });
+          } else if (img.complete) {
+            window.clearTimeout(timer);
+            finish();
+          } else {
+            img.onload = () => { window.clearTimeout(timer); finish(); };
+            img.onerror = () => { window.clearTimeout(timer); finish(); };
+          }
+        } catch (_) {
+          window.clearTimeout(timer);
+          finish();
+        }
+      });
+    }
+
+    function runThemeMorphTransition(applyFn, originEl = null, options = {}) {
+      if (typeof applyFn !== 'function') return;
+      const root = document.documentElement;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      let ox = vw / 2;
+      let oy = vh / 2;
+      if (originEl && typeof originEl.getBoundingClientRect === 'function') {
+        const rect = originEl.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) {
+          ox = rect.left + rect.width / 2;
+          oy = rect.top + rect.height / 2;
+        }
+      }
+      const endRadius = Math.hypot(Math.max(ox, vw - ox), Math.max(oy, vh - oy));
+      const kind = options.kind === 'style' ? 'style' : 'theme';
+      root.style.setProperty('--morph-x', `${Math.round(ox)}px`);
+      root.style.setProperty('--morph-y', `${Math.round(oy)}px`);
+      root.style.setProperty('--morph-r', `${Math.ceil(endRadius)}px`);
+      pulseMorphTrigger(originEl);
+
+      const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (reducedMotion || options.skip) {
+        applyFn();
+        return;
+      }
+
+      const token = ++activeMorphToken;
+      const triggerFallbackVeil = () => {
+        root.classList.add('fiber-theme-transition');
+        let veil = document.getElementById('fiber-theme-morph-veil');
+        if (!veil) {
+          veil = document.createElement('div');
+          veil.id = 'fiber-theme-morph-veil';
+          veil.className = 'fiber-theme-morph-veil';
+          veil.setAttribute('aria-hidden', 'true');
+          document.body.appendChild(veil);
+        }
+        const accent = options.accentColor || getComputedStyle(root).getPropertyValue('--fiber-accent').trim() || '#2563eb';
+        root.style.setProperty('--morph-tint', accent.startsWith('#') ? `${accent}2e` : 'rgba(59, 130, 246, .2)');
+        veil.classList.remove('is-active');
+        void veil.offsetWidth;
+        veil.classList.add('is-active');
+        window.setTimeout(() => {
+          if (token !== activeMorphToken) return;
+          applyFn();
+        }, 110);
+        window.setTimeout(() => {
+          if (token !== activeMorphToken) return;
+          veil.classList.remove('is-active');
+          root.classList.remove('fiber-theme-transition');
+        }, 560);
+      };
+
+      const startNativeTransition = () => {
+        if (token !== activeMorphToken) return;
+        if (typeof document.startViewTransition === 'function') {
+          root.classList.add('fiber-theme-morphing');
+          root.dataset.morphKind = kind;
+          try {
+            const transition = document.startViewTransition(() => {
+              applyFn();
+            });
+            transition.finished.finally(() => {
+              if (token === activeMorphToken) {
+                root.classList.remove('fiber-theme-morphing');
+                delete root.dataset.morphKind;
+              }
+            });
+            return;
+          } catch (_) {
+            root.classList.remove('fiber-theme-morphing');
+            delete root.dataset.morphKind;
+          }
+        }
+        triggerFallbackVeil();
+      };
+
+      if (typeof options.prepare === 'function') {
+        Promise.resolve(options.prepare()).then(startNativeTransition, startNativeTransition);
+      } else {
+        startNativeTransition();
+      }
+    }
+
+    function applyThemeDom(theme) {
       const selected = theme === 'dark' ? 'dark' : 'light';
       document.documentElement.dataset.theme = selected;
       document.documentElement.style.colorScheme = selected;
@@ -7434,7 +7729,6 @@
       if (currentSessionUser?.employeeId) {
         saveEmployeeLoginTheme(currentSessionUser.employeeId, { theme: selected });
       }
-      if (animate) document.documentElement.classList.add('fiber-theme-transition');
       const button = document.getElementById('theme-toggle-btn');
       if (button) {
         button.innerHTML = selected === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span class="hidden sm:inline">Day</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span class="hidden sm:inline">Night</span>';
@@ -7492,7 +7786,14 @@
         }
       }
       updateChartTheme(selected);
-      if (animate) window.setTimeout(() => document.documentElement.classList.remove('fiber-theme-transition'), 650);
+    }
+
+    function applyTheme(theme, animate = true, originEl = null) {
+      if (animate) {
+        runThemeMorphTransition(() => applyThemeDom(theme), originEl, { kind: 'theme' });
+      } else {
+        applyThemeDom(theme);
+      }
     }
     function resolvePreferenceUserId(explicitUserId) {
       if (explicitUserId) return explicitUserId;
@@ -12685,7 +12986,7 @@ function openGuidelineForm(id = null) {
         applyTheme(getTheme(), false);
         themeBtn.onclick = () => {
           try { localStorage.setItem('fiberops-theme-manual', '1'); } catch (_) {}
-          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true, themeBtn);
         };
       }
       const mobileThemeBtn = document.getElementById('mobile-theme-toggle-btn');
@@ -12693,7 +12994,7 @@ function openGuidelineForm(id = null) {
         mobileThemeBtn.dataset.shellBound = '1';
         mobileThemeBtn.onclick = () => {
           try { localStorage.setItem('fiberops-theme-manual', '1'); } catch (_) {}
-          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true, mobileThemeBtn);
         };
       }
       const selfPasswordBtn = document.getElementById('self-password-btn');
@@ -14078,7 +14379,7 @@ function openGuidelineForm(id = null) {
           else if (action === 'notifications') openNotificationCenter();
           else if (action === 'punch') togglePunch();
           else if (action === 'companion') setCompanionEnabled(!companionRuntime.prefs.enabled);
-          else if (action === 'theme') applyTheme(getTheme() === 'dark' ? 'light' : 'dark');
+          else if (action === 'theme') applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true, document.getElementById('fiber-brand-quicklinks-btn'));
         };
       });
       if (!fiberQuickLinksListenerBound) {
@@ -14490,7 +14791,7 @@ function openGuidelineForm(id = null) {
                 <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                   <span class="fiber-greeting-kicker">${esc(dateStr)}</span>
                 </div>
-                <h3 class="fiber-greeting-title mt-0.5">${esc(daypart)}, ${esc(name)}</h3>
+                <h2 class="fiber-greeting-title mt-0.5">${esc(daypart)}, ${esc(name)}</h2>
                 <div class="fiber-greeting-stage" aria-live="polite">
                   <span id="dash-greeting-tag" class="fiber-greeting-tag">${esc(current.tag)}</span>
                   <p id="dash-greeting-text" class="fiber-greeting-msg truncate sm:whitespace-normal">${esc(current.text)}</p>

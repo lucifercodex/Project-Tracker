@@ -1,35 +1,33 @@
 'use strict';
 
-const CACHE_VERSION = 'fiberops-shell-v2.4.7.30';
-const ASSET_CACHE_NAME = 'fiberops-assets-v2.4.7.30';
-const MEDIA_CACHE_NAME = 'fiberops-media-v3';
+const CACHE_VERSION = 'fiberops-shell-v2.4.7.32';
+const ASSET_CACHE_NAME = 'fiberops-assets-v2.4.7.32';
+const MEDIA_CACHE_NAME = 'fiberops-media-v4';
 const IMMUTABLE_MEDIA_URLS = [
   '/assets/fiberops-logo.png',
   '/assets/pwa-192.png',
-  '/assets/glass-theme/autumn-bg-v2.jpg',
-  '/assets/glass-theme/girl-bike.png',
-  '/assets/glass-theme/leaf.png',
-  '/assets/glass-theme/scene-camping.png',
-  '/assets/glass-theme/scene-campfire.png',
-  '/assets/glass-theme/scene-reading.png',
-  '/assets/glass-theme/scene-picnic.png',
-  '/assets/glass-theme/scene-umbrella.png'
+  '/assets/glass-theme/autumn-bg-v2.webp',
+  '/assets/glass-theme/girl-bike.webp',
+  '/assets/glass-theme/leaf.webp',
+  '/assets/glass-theme/scene-camping.webp',
+  '/assets/glass-theme/scene-campfire.webp',
+  '/assets/glass-theme/scene-reading.webp',
+  '/assets/glass-theme/scene-picnic.webp',
+  '/assets/glass-theme/scene-umbrella.webp'
 ];
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/site.webmanifest',
-  '/vendor/three/three.module.js',
-  '/vendor/three/three.core.js',
+  '/tailwind-config.js?v=2.4.7.32',
   '/output-path.js?v=2.4.6.0',
   '/calendar-utils.js?v=2.4.6.0',
   '/processing-indicator.js?v=2.4.6.1',
   '/engagement.js?v=2.4.7.2',
   '/projects.js?v=2.4.7.3',
-  '/drive.js?v=2.4.7.30',
-  '/weather-theme.js?v=2.4.7.30',
-  '/companion-3d.js?v=2.4.6.50',
-  '/app.js?v=2.4.7.30'
+  '/drive.js?v=2.4.7.32',
+  '/weather-theme.js?v=2.4.7.32',
+  '/app.js?v=2.4.7.32'
 ];
 
 function isPersistentMediaAsset(url) {

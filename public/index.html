@@ -4,6 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>FiberOps — Task & Delivery Intelligence</title>
+  <meta name="description" content="FiberOps — Real-time task tracking, project forecasting, attendance, and team delivery intelligence." />
+  <meta property="og:title" content="FiberOps — Task & Delivery Intelligence" />
+  <meta property="og:description" content="Real-time task tracking, project forecasting, attendance, and team delivery intelligence." />
+  <meta property="og:type" content="website" />
   <link rel="icon" type="image/png" href="/assets/fiberops-logo.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta name="theme-color" content="#0f1c30" />
@@ -17,11 +21,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <script src="https://cdn.tailwindcss.com/3.4.17" defer></script>
-  <script src="/tailwind-config.js?v=2.4.6.29" defer></script>
+  <script src="/tailwind-config.js?v=2.4.7.32" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous" defer></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
-  <script src="/socket.io/socket.io.js" defer></script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link id="fiber-google-fonts-css" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet" media="print" />
   <style>
     :root {
       color-scheme: light;
@@ -298,12 +301,144 @@
       *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
     }
 
-    /* Day/Night theme with a short, coordinated transition. */
+    /* Day/Night theme with a short, coordinated transition & View Transitions radial morph. */
     html.fiber-theme-transition, html.fiber-theme-transition body,
     html.fiber-theme-transition #app, html.fiber-theme-transition #app header,
     html.fiber-theme-transition #app main, html.fiber-theme-transition #modal-root,
     html.fiber-theme-transition #modal-root > div {
       transition: background-color .42s ease, color .42s ease, border-color .42s ease, box-shadow .42s ease;
+    }
+
+    html.fiber-theme-morphing *,
+    html.fiber-theme-morphing *::before,
+    html.fiber-theme-morphing *::after {
+      transition: none !important;
+    }
+    html.fiber-theme-morphing .fiber-wx-leaf-wrap,
+    html.fiber-theme-morphing .fiber-wx-cloud,
+    html.fiber-theme-morphing .fiber-wx-firefly,
+    html.fiber-theme-morphing .fiber-wx-actor,
+    html.fiber-theme-morphing .fiber-orbis-sphere {
+      animation-play-state: paused !important;
+    }
+
+    /* Sign-In & Workspace shared-element geometry morphing (Classic <-> Dynamic Glassy) */
+    html.fiber-theme-morphing[data-morph-kind="style"] #fiber-orbis-card,
+    html.fiber-theme-morphing[data-morph-kind="style"] .fiber-signup-card {
+      view-transition-name: fiber-auth-card;
+    }
+    html.fiber-theme-morphing[data-morph-kind="style"] #login-theme-style-logo-btn,
+    html.fiber-theme-morphing[data-morph-kind="style"] #signup-theme-style-logo-btn {
+      view-transition-name: fiber-theme-logo;
+    }
+    html.fiber-theme-morphing[data-morph-kind="style"] #login-theme-toggle,
+    html.fiber-theme-morphing[data-morph-kind="style"] #signup-theme-toggle,
+    html.fiber-theme-morphing[data-morph-kind="style"] #theme-toggle-btn {
+      view-transition-name: fiber-theme-toggle;
+    }
+
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    ::view-transition-old(root) {
+      z-index: 1;
+    }
+    ::view-transition-new(root) {
+      z-index: 2;
+      animation: fiber-morph-reveal .52s cubic-bezier(.22, 1, .36, 1) both;
+    }
+    html[data-morph-kind="style"]::view-transition-new(root) {
+      animation-duration: .64s;
+    }
+    @keyframes fiber-morph-reveal {
+      from {
+        clip-path: circle(0px at var(--morph-x, 50%) var(--morph-y, 50%));
+      }
+      to {
+        clip-path: circle(var(--morph-r, 150vmax) at var(--morph-x, 50%) var(--morph-y, 50%));
+      }
+    }
+
+    ::view-transition-group(fiber-auth-card) {
+      z-index: 20;
+      animation-duration: .62s;
+      animation-timing-function: cubic-bezier(.22, 1, .36, 1);
+    }
+    ::view-transition-old(fiber-auth-card) {
+      animation: fiber-card-morph-out .48s cubic-bezier(.22, 1, .36, 1) both;
+      object-fit: none;
+      overflow: hidden;
+    }
+    ::view-transition-new(fiber-auth-card) {
+      animation: fiber-card-morph-in .58s cubic-bezier(.22, 1, .36, 1) both;
+      object-fit: none;
+      overflow: hidden;
+    }
+    @keyframes fiber-card-morph-out {
+      0% { opacity: 1; filter: blur(0px); }
+      100% { opacity: 0; filter: blur(8px); }
+    }
+    @keyframes fiber-card-morph-in {
+      0% { opacity: 0; filter: blur(8px); }
+      100% { opacity: 1; filter: blur(0px); }
+    }
+
+    ::view-transition-group(fiber-theme-logo),
+    ::view-transition-group(fiber-theme-toggle) {
+      z-index: 30;
+      animation-duration: .56s;
+      animation-timing-function: cubic-bezier(.22, 1, .36, 1);
+    }
+    ::view-transition-old(fiber-theme-logo),
+    ::view-transition-new(fiber-theme-logo),
+    ::view-transition-old(fiber-theme-toggle),
+    ::view-transition-new(fiber-theme-toggle) {
+      animation-duration: .42s;
+      animation-timing-function: cubic-bezier(.22, 1, .36, 1);
+    }
+
+    @keyframes fiber-morph-pulse {
+      0% { transform: scale(1); }
+      40% { transform: scale(.92); }
+      100% { transform: scale(1); }
+    }
+    .is-morph-pulse {
+      animation: fiber-morph-pulse .42s cubic-bezier(.22, 1, .36, 1);
+    }
+
+    /* Fallback radial frosted veil when View Transitions API is unavailable */
+    .fiber-theme-morph-veil {
+      position: fixed;
+      inset: 0;
+      z-index: 1090;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(
+        circle 52vmax at var(--morph-x, 50%) var(--morph-y, 50%),
+        var(--morph-tint, rgba(59, 130, 246, .22)) 0%,
+        var(--morph-tint-edge, rgba(15, 23, 42, .12)) 62%,
+        transparent 100%
+      );
+      backdrop-filter: blur(10px) saturate(1.18);
+      -webkit-backdrop-filter: blur(10px) saturate(1.18);
+      transition: opacity .42s cubic-bezier(.22, 1, .36, 1);
+    }
+    .fiber-theme-morph-veil.is-active {
+      opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      ::view-transition-new(root),
+      ::view-transition-old(root),
+      ::view-transition-group(fiber-auth-card),
+      ::view-transition-old(fiber-auth-card),
+      ::view-transition-new(fiber-auth-card),
+      ::view-transition-group(fiber-theme-logo),
+      ::view-transition-group(fiber-theme-toggle) {
+        animation: none !important;
+      }
     }
 
     /* v2.0.2: collapsible navigation, consistent table controls and responsive states. */
@@ -2256,7 +2391,7 @@
       --orbis-input-focus-border: #60a5fa;
       --orbis-input-focus-ring: rgba(59, 130, 246, .24);
       --orbis-input-icon: #7e95b5;
-      --orbis-input-placeholder: #64748b;
+      --orbis-input-placeholder: #94a3b8;
       --orbis-btn-bg: linear-gradient(135deg, #3b82f6 0%, #2563eb 55%, #1d4ed8 100%);
       --orbis-btn-shadow: 0 12px 28px rgba(37, 99, 235, .36);
       --orbis-btn-hover-shadow: 0 16px 34px rgba(37, 99, 235, .48);
@@ -2392,8 +2527,12 @@
     }
     .fiber-no-enter-anim,
     .fiber-no-enter-anim > .fiber-app-header,
-    .fiber-no-enter-anim > .fiber-app-main {
+    .fiber-no-enter-anim > .fiber-app-main,
+    #fiber-orbis-card.fiber-no-enter-anim,
+    .fiber-signup-card.fiber-no-enter-anim {
       animation: none !important;
+      opacity: 1 !important;
+      transform: none !important;
     }
     .fiber-orbis-pane {
       position: relative;
@@ -9468,6 +9607,7 @@
       border-color: rgba(254, 243, 199, 0.65) !important;
     }
     @media (min-width: 761px) {
+      body.fiber-public-scene #toast-container,
       body:has(.fiber-public-page):has(#weather-theme-popover:not(.hidden)) #toast-container {
         top: auto !important;
         bottom: 20px !important;
@@ -9488,14 +9628,31 @@
       top: 64px;
       right: 16px;
       z-index: 1100;
-      width: min(calc(100vw - 32px), 348px);
+      width: min(calc(100vw - 24px), 348px);
+      max-height: calc(100vh - 24px);
+      max-height: calc(100dvh - 24px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      box-sizing: border-box;
       border-radius: 18px;
-      border: 1px solid var(--wx-glass-border);
+      background: #ffffff;
+      border: 1px solid var(--wx-glass-border, rgba(148, 163, 184, 0.35));
+      box-shadow: 0 22px 48px rgba(15, 23, 42, 0.2);
       padding: 16px;
       color: var(--fiber-ink, #0f172a);
     }
     html[data-theme="dark"] #weather-theme-popover {
+      background: #0f172a;
       color: #f1f5f9;
+    }
+    @media (max-width: 760px) {
+      html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-kpi-card,
+      html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-chart-panel,
+      html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-data-panel,
+      html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .bg-white {
+        backdrop-filter: blur(8px) saturate(1.15) !important;
+        -webkit-backdrop-filter: blur(8px) saturate(1.15) !important;
+      }
     }
     .fiber-wx-chip-grid {
       display: grid;
@@ -9534,7 +9691,7 @@
   <div id="app" class="min-h-screen flex flex-col"></div>
 
   <!-- Toast Container -->
-  <div id="toast-container" class="fixed top-4 right-4 z-[1200] flex flex-col gap-2 max-w-sm"></div>
+  <div id="toast-container" class="fixed top-4 right-4 z-[1200] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
 
   <!-- Modal Container -->
   <div id="modal-root" class="hidden fixed inset-0 z-[120] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"></div>
@@ -9544,9 +9701,8 @@
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
   <script src="/engagement.js?v=2.4.7.2" defer></script>
   <script src="/projects.js?v=2.4.7.3" defer></script>
-  <script src="/drive.js?v=2.4.7.30" defer></script>
-  <script src="/weather-theme.js?v=2.4.7.30" defer></script>
-  <script type="module" src="/companion-3d.js?v=2.4.6.50"></script>
-  <script src="/app.js?v=2.4.7.30" defer></script>
+  <script src="/drive.js?v=2.4.7.32" defer></script>
+  <script src="/weather-theme.js?v=2.4.7.32" defer></script>
+  <script src="/app.js?v=2.4.7.32" defer></script>
 </body>
 </html>
