@@ -229,6 +229,11 @@ function renderOAuthCallbackHtml(success, details = {}) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[ch]));
 
+  const cspNonce = typeof details.cspNonce === 'string' && /^[A-Za-z0-9+/=_-]{8,128}$/.test(details.cspNonce)
+    ? details.cspNonce
+    : '';
+  const nonceAttr = cspNonce ? ` nonce="${escHtml(cspNonce)}"` : '';
+
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -237,25 +242,38 @@ function renderOAuthCallbackHtml(success, details = {}) {
     <title>${escHtml(headline)} · FiberOps</title>
     <style>
       body { font-family: Inter, system-ui, -apple-system, sans-serif; margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0f172a; color: #f8fafc; padding: 24px; text-align: center; }
-      .card { max-width: 380px; background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(2,6,23,.45); }
+      .card { max-width: 400px; background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(2,6,23,.45); }
       h1 { font-size: 18px; margin: 0 0 8px; }
       p { font-size: 13px; color: #cbd5e1; line-height: 1.5; margin: 0; }
+      .actions { margin-top: 16px; display: flex; gap: 8px; justify-content: center; }
+      button, a { display: inline-flex; align-items: center; justify-content: center; padding: 8px 14px; border-radius: 8px; font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer; border: 1px solid #475569; background: #334155; color: #f8fafc; }
+      a.primary { background: #2563eb; border-color: #2563eb; }
     </style>
   </head>
   <body>
     <div class="card">
       <h1>${escHtml(headline)}</h1>
       <p>${escHtml(bodyText)}</p>
+      <div class="actions">
+        <button type="button" id="oauth-close-btn">Close window</button>
+        ${!success ? '<a href="/" class="primary">Return to FiberOps</a>' : ''}
+      </div>
     </div>
-    <script>
+    <script${nonceAttr}>
       (function () {
         var msg = ${safeJson};
-        if (window.opener) {
+        var closeBtn = document.getElementById('oauth-close-btn');
+        if (closeBtn) {
+          closeBtn.addEventListener('click', function () {
+            try { window.close(); } catch (_) {}
+          });
+        }
+        if (window.opener && !window.opener.closed) {
           try {
             window.opener.postMessage(msg, window.location.origin);
           } catch (_) {}
-          window.close();
-        } else {
+          try { window.close(); } catch (_) {}
+        } else if (msg && msg.type === 'OAUTH_AUTH_SUCCESS') {
           window.location.href = '/';
         }
       })();

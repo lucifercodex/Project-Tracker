@@ -216,7 +216,7 @@
               : `<button type="button" id="profile-linkedin-connect" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50" ${liProvider.configured ? '' : 'disabled'}>Connect LinkedIn</button>`}
           </div>
         </div>
-        ${!liProvider.configured ? `<p class="text-[11px] text-slate-400 mt-2 break-all">Redirect URL: <span class="font-mono">${esc(callbackUrl)}</span></p>` : ''}
+        <p class="text-[11px] text-slate-400 mt-2 break-all">Redirect URL: <span class="font-mono select-all">${esc(callbackUrl)}</span></p>
         <div class="fiber-oauth-status hidden" data-oauth-status role="status" aria-live="polite"></div>`;
 
       const connectBtn = document.getElementById('profile-linkedin-connect');

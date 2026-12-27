@@ -7841,7 +7841,7 @@
       background: var(--wx-base-canvas);
       transition: background-color 0.6s ease, opacity 0.3s ease;
     }
-    html[data-uistyle="classic"] body:not(.fiber-public-scene) #fiber-weather-stage {
+    html[data-uistyle="classic"] #fiber-weather-stage {
       display: none !important;
     }
     #fiber-weather-stage .fiber-wx-bg {
@@ -7953,11 +7953,11 @@
     }
     #fiber-weather-stage .fiber-wx-actor.motion-bike.dir-rtl {
       left: 0;
-      animation: fiberBikeRtl var(--actor-dur, 18s) linear forwards;
+      animation: fiberBikeRtl var(--actor-dur, 18s) linear infinite;
     }
     #fiber-weather-stage .fiber-wx-actor.motion-bike.dir-ltr {
       left: 0;
-      animation: fiberBikeLtr var(--actor-dur, 18s) linear forwards;
+      animation: fiberBikeLtr var(--actor-dur, 18s) linear infinite;
     }
     @keyframes fiberBikeRtl {
       0% { transform: translateX(104vw); }
@@ -7969,11 +7969,11 @@
     }
     #fiber-weather-stage .fiber-wx-actor.motion-walk.dir-rtl {
       left: 0;
-      animation: fiberWalkRtl var(--actor-dur, 22s) linear forwards;
+      animation: fiberWalkRtl var(--actor-dur, 22s) linear infinite;
     }
     #fiber-weather-stage .fiber-wx-actor.motion-walk.dir-ltr {
       left: 0;
-      animation: fiberWalkLtr var(--actor-dur, 22s) linear forwards;
+      animation: fiberWalkLtr var(--actor-dur, 22s) linear infinite;
     }
     #fiber-weather-stage .fiber-wx-actor.motion-walk img {
       animation: fiberWalkBob 1.3s ease-in-out infinite;
@@ -8333,24 +8333,36 @@
       top: 16px;
       left: 16px;
       z-index: 40;
+      width: 42px;
+      height: 42px;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 7px 14px 7px 9px;
+      justify-content: center;
+      padding: 0;
       border-radius: 999px;
       background: var(--wx-login-card-bg);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
       border: 1px solid var(--wx-login-card-border-soft);
       color: var(--wx-login-heading);
-      font-size: 13px;
-      font-weight: 700;
+      cursor: pointer;
       box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
+      transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.18s ease;
+    }
+    .fiber-glass-brand-pill:hover {
+      transform: scale(1.06);
+      background: rgba(255, 255, 255, 0.42);
+    }
+    .fiber-glass-brand-pill:active {
+      transform: scale(0.95);
+    }
+    html[data-theme="dark"] .fiber-glass-brand-pill:hover {
+      background: rgba(30, 41, 59, 0.68);
     }
 
     #fiber-orbis-card.fiber-orbis-card.fiber-glass-card,
     #fiber-orbis-card.fiber-orbis-card[data-glass-card="true"],
-    .fiber-signup-card,
+    .fiber-signup-card[data-glass-card="true"],
     .fiber-maint-card,
     .fiber-boot-content {
       position: relative;
@@ -8374,7 +8386,7 @@
       overflow: hidden !important;
       color: var(--wx-login-heading);
     }
-    .fiber-signup-card,
+    .fiber-signup-card[data-glass-card="true"],
     .fiber-maint-card {
       max-width: 540px !important;
       width: min(100%, 540px) !important;
@@ -8382,14 +8394,17 @@
     @media (max-width: 600px) {
       #fiber-orbis-card.fiber-orbis-card.fiber-glass-card,
       #fiber-orbis-card.fiber-orbis-card[data-glass-card="true"],
-      .fiber-signup-card,
+      .fiber-signup-card[data-glass-card="true"],
       .fiber-maint-card,
       .fiber-boot-content {
         padding: 30px 22px 26px !important;
         gap: 16px !important;
       }
       .fiber-glass-brand-pill {
-        display: none;
+        width: 38px;
+        height: 38px;
+        top: 14px;
+        left: 14px;
       }
     }
 
@@ -8420,7 +8435,7 @@
 
     .fiber-glass-card .fiber-aurora-input-wrap,
     [data-glass-card="true"] .fiber-aurora-input-wrap,
-    .fiber-signup-card .fiber-aurora-input-wrap {
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap {
       position: relative;
       width: 100%;
       display: flex !important;
@@ -8438,19 +8453,19 @@
     }
     html[data-theme="dark"] .fiber-glass-card .fiber-aurora-input-wrap,
     html[data-theme="dark"] [data-glass-card="true"] .fiber-aurora-input-wrap,
-    html[data-theme="dark"] .fiber-signup-card .fiber-aurora-input-wrap {
+    html[data-theme="dark"] .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap {
       border-color: rgba(255, 255, 255, 0.24) !important;
     }
     .fiber-glass-card .fiber-aurora-input-wrap:focus-within,
     [data-glass-card="true"] .fiber-aurora-input-wrap:focus-within,
-    .fiber-signup-card .fiber-aurora-input-wrap:focus-within {
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap:focus-within {
       box-shadow: 0 0 0 3px var(--wx-glass-border-soft, rgba(143, 44, 36, 0.22)) !important;
       border-color: var(--wx-accent) !important;
       background: var(--wx-login-input-bg) !important;
     }
     .fiber-glass-card .fiber-aurora-input-wrap > svg,
     [data-glass-card="true"] .fiber-aurora-input-wrap > svg,
-    .fiber-signup-card .fiber-aurora-input-wrap > svg {
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap > svg {
       color: var(--wx-login-input-ink) !important;
       opacity: 0.78;
     }
@@ -8458,8 +8473,8 @@
     .fiber-glass-card .fiber-aurora-input-wrap select,
     [data-glass-card="true"] .fiber-aurora-input-wrap input,
     [data-glass-card="true"] .fiber-aurora-input-wrap select,
-    .fiber-signup-card .fiber-aurora-input-wrap input,
-    .fiber-signup-card .fiber-aurora-input-wrap select {
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap input,
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap select {
       flex: 1 1 auto !important;
       width: 100% !important;
       min-width: 0 !important;
@@ -8484,7 +8499,7 @@
     }
     .fiber-glass-card .fiber-aurora-input-wrap input::placeholder,
     [data-glass-card="true"] .fiber-aurora-input-wrap input::placeholder,
-    .fiber-signup-card .fiber-aurora-input-wrap input::placeholder {
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap input::placeholder {
       color: var(--wx-login-input-placeholder) !important;
       opacity: 0.76 !important;
     }
@@ -8495,6 +8510,25 @@
       box-shadow: none !important;
       border: 0 !important;
       background: transparent !important;
+    }
+    .fiber-glass-card .fiber-aurora-input-wrap input:-webkit-autofill,
+    .fiber-glass-card .fiber-aurora-input-wrap input:-webkit-autofill:hover,
+    .fiber-glass-card .fiber-aurora-input-wrap input:-webkit-autofill:focus,
+    .fiber-glass-card .fiber-aurora-input-wrap input:autofill,
+    [data-glass-card="true"] .fiber-aurora-input-wrap input:-webkit-autofill,
+    [data-glass-card="true"] .fiber-aurora-input-wrap input:-webkit-autofill:hover,
+    [data-glass-card="true"] .fiber-aurora-input-wrap input:-webkit-autofill:focus,
+    [data-glass-card="true"] .fiber-aurora-input-wrap input:autofill,
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap input:-webkit-autofill,
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap input:-webkit-autofill:hover,
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap input:-webkit-autofill:focus,
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-input-wrap input:autofill {
+      -webkit-text-fill-color: var(--wx-login-input-ink) !important;
+      caret-color: var(--wx-login-input-ink) !important;
+      -webkit-box-shadow: none !important;
+      box-shadow: none !important;
+      background-color: transparent !important;
+      transition: background-color 999999s ease-in-out 0s, color 999999s ease-in-out 0s !important;
     }
     .fiber-glass-card .fiber-login-password-toggle,
     [data-glass-card="true"] .fiber-login-password-toggle {
@@ -8524,7 +8558,7 @@
 
     .fiber-glass-card .fiber-glass-submit,
     [data-glass-card="true"] .fiber-glass-submit,
-    .fiber-signup-card .fiber-aurora-submit {
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-submit {
       position: relative;
       overflow: hidden;
       width: 100%;
@@ -8546,7 +8580,7 @@
     }
     .fiber-glass-card .fiber-glass-submit:hover,
     [data-glass-card="true"] .fiber-glass-submit:hover,
-    .fiber-signup-card .fiber-aurora-submit:hover {
+    .fiber-signup-card[data-glass-card="true"] .fiber-aurora-submit:hover {
       background: var(--wx-accent-hover) !important;
     }
     .fiber-glass-card .fiber-glass-group,
@@ -8678,9 +8712,157 @@
         transform 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.04s,
         visibility 0s linear 0s;
     }
+    .fiber-glass-pane--signin {
+      gap: 18px;
+      padding: 0 !important;
+    }
     .fiber-glass-pane--access {
       gap: 16px;
-      padding: 2px 0;
+      padding: 0 !important;
+    }
+    html[data-uistyle="classic"] .fiber-aurora-login.fiber-glass-scene,
+    html[data-uistyle="classic"] .fiber-aurora-login[data-glass-scene="true"],
+    html[data-uistyle="classic"] .fiber-maint-page,
+    html[data-uistyle="classic"] .fiber-boot-screen {
+      background:
+        radial-gradient(900px 480px at 50% -10%, color-mix(in srgb, var(--fiber-accent, #2563eb) 14%, transparent), transparent 65%),
+        linear-gradient(180deg, #f8fafc 0%, #eef2f7 100%) !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] .fiber-aurora-login.fiber-glass-scene,
+    html[data-theme="dark"][data-uistyle="classic"] .fiber-aurora-login[data-glass-scene="true"],
+    html[data-theme="dark"][data-uistyle="classic"] .fiber-maint-page,
+    html[data-theme="dark"][data-uistyle="classic"] .fiber-boot-screen {
+      background:
+        radial-gradient(900px 480px at 50% -10%, color-mix(in srgb, var(--fiber-accent, #3b82f6) 20%, transparent), transparent 65%),
+        linear-gradient(180deg, #0b1120 0%, #0f172a 100%) !important;
+    }
+    html[data-uistyle="classic"] #fiber-orbis-card.fiber-orbis-card[data-glass-card="true"],
+    html[data-uistyle="classic"] .fiber-signup-card[data-glass-card="true"],
+    html[data-uistyle="classic"] .fiber-maint-card {
+      background: #ffffff !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      border: 1px solid #e2e8f0 !important;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08) !important;
+      color: #0f172a !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] #fiber-orbis-card.fiber-orbis-card[data-glass-card="true"],
+    html[data-theme="dark"][data-uistyle="classic"] .fiber-signup-card[data-glass-card="true"],
+    html[data-theme="dark"][data-uistyle="classic"] .fiber-maint-card {
+      background: #111827 !important;
+      border-color: #1e293b !important;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45) !important;
+      color: #f1f5f9 !important;
+    }
+    html[data-uistyle="classic"] .fiber-glass-brand-pill,
+    html[data-uistyle="classic"] .fiber-glass-pill-btn {
+      background: #ffffff !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      border: 1px solid #e2e8f0 !important;
+      color: #0f172a !important;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06) !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] .fiber-glass-brand-pill,
+    html[data-theme="dark"][data-uistyle="classic"] .fiber-glass-pill-btn {
+      background: #111827 !important;
+      border-color: #1e293b !important;
+      color: #f1f5f9 !important;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35) !important;
+    }
+    html[data-uistyle="classic"] #login-weather-btn.is-readonly,
+    html[data-uistyle="classic"] #signup-weather-btn.is-readonly {
+      cursor: default !important;
+      pointer-events: none;
+    }
+    html[data-uistyle="classic"] [data-glass-card="true"] .fiber-glass-title {
+      color: #0f172a !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-glass-title {
+      color: #f8fafc !important;
+    }
+    html[data-uistyle="classic"] [data-glass-card="true"] .fiber-glass-subtitle,
+    html[data-uistyle="classic"] .fiber-glass-field-label {
+      color: #64748b !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-glass-subtitle,
+    html[data-theme="dark"][data-uistyle="classic"] .fiber-glass-field-label {
+      color: #94a3b8 !important;
+    }
+    html[data-uistyle="classic"] [data-glass-card="true"] .fiber-aurora-input-wrap {
+      background: #f8fafc !important;
+      border-color: #cbd5e1 !important;
+      color: #0f172a !important;
+      box-shadow: none !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-aurora-input-wrap {
+      background: #0f172a !important;
+      border-color: #334155 !important;
+      color: #f8fafc !important;
+    }
+    html[data-uistyle="classic"] [data-glass-card="true"] .fiber-aurora-input-wrap input,
+    html[data-uistyle="classic"] [data-glass-card="true"] .fiber-aurora-input-wrap select {
+      color: #0f172a !important;
+    }
+    html[data-uistyle="classic"] [data-glass-card="true"] .fiber-aurora-input-wrap input::placeholder {
+      color: #64748b !important;
+      opacity: 1 !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-aurora-input-wrap input,
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-aurora-input-wrap select {
+      color: #f8fafc !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-aurora-input-wrap input::placeholder {
+      color: #94a3b8 !important;
+      opacity: 1 !important;
+    }
+    html[data-uistyle="classic"] [data-glass-card="true"] .fiber-glass-submit {
+      background: var(--fiber-accent, #2563eb) !important;
+    }
+    html[data-uistyle="classic"] [data-glass-card="true"] .fiber-glass-link {
+      color: var(--fiber-accent, #2563eb) !important;
+    }
+    html[data-uistyle="classic"] [data-glass-card="true"] .fiber-glass-subtle-btn {
+      background: #f8fafc !important;
+      border-color: #e2e8f0 !important;
+      color: #334155 !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-glass-subtle-btn {
+      background: #1e293b !important;
+      border-color: #334155 !important;
+      color: #e2e8f0 !important;
+    }
+    html[data-uistyle="classic"]:not([data-theme="dark"]) [data-glass-card="true"] .fiber-oauth-divider {
+      color: #475569 !important;
+    }
+    html[data-uistyle="classic"]:not([data-theme="dark"]) [data-glass-card="true"] .fiber-oauth-divider::before,
+    html[data-uistyle="classic"]:not([data-theme="dark"]) [data-glass-card="true"] .fiber-oauth-divider::after {
+      background: #cbd5e1 !important;
+    }
+    html[data-uistyle="classic"]:not([data-theme="dark"]) [data-glass-card="true"] .fiber-login-password-toggle {
+      color: #475569 !important;
+      opacity: 0.9;
+    }
+    html[data-uistyle="classic"]:not([data-theme="dark"]) [data-glass-card="true"] .fiber-aurora-input-wrap input:-webkit-autofill,
+    html[data-uistyle="classic"]:not([data-theme="dark"]) [data-glass-card="true"] .fiber-aurora-input-wrap input:autofill {
+      -webkit-text-fill-color: #0f172a !important;
+      caret-color: #0f172a !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-oauth-divider {
+      color: #94a3b8 !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-oauth-divider::before,
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-oauth-divider::after {
+      background: #334155 !important;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-login-password-toggle {
+      color: #cbd5e1 !important;
+      opacity: 0.9;
+    }
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-aurora-input-wrap input:-webkit-autofill,
+    html[data-theme="dark"][data-uistyle="classic"] [data-glass-card="true"] .fiber-aurora-input-wrap input:autofill {
+      -webkit-text-fill-color: #f8fafc !important;
+      caret-color: #f8fafc !important;
     }
     .fiber-glass-pane--access .fiber-glass-header,
     .fiber-glass-pane--signin .fiber-glass-header {
@@ -8738,13 +8920,88 @@
       }
     }
 
+    /* Compact Personalization Modal Tabs & Grids */
+    .fiber-p-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      padding: 3px;
+      border-radius: 12px;
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+    }
+    html[data-theme="dark"] .fiber-p-tabs {
+      background: #0f1c30;
+      border-color: #253650;
+    }
+    .fiber-p-tab {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #64748b;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+    }
+    html[data-theme="dark"] .fiber-p-tab {
+      color: #94a3b8;
+    }
+    .fiber-p-tab:hover {
+      color: #0f172a;
+    }
+    html[data-theme="dark"] .fiber-p-tab:hover {
+      color: #f8fafc;
+    }
+    .fiber-p-tab.is-active {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: color-mix(in srgb, var(--fiber-accent, #2563eb) 55%, transparent);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+    }
+    html[data-theme="dark"] .fiber-p-tab.is-active {
+      background: #172742;
+      color: #f8fafc;
+    }
+    .fiber-accent-grid--compact {
+      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+      gap: 6px;
+    }
+    .fiber-accent-grid--compact .fiber-accent-swatch {
+      padding: 6px 8px;
+      gap: 6px;
+      font-size: 10.5px;
+    }
+    .fiber-accent-grid--compact .fiber-accent-dot {
+      width: 15px;
+      height: 15px;
+    }
+    .fiber-banner-grid--compact {
+      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+      gap: 7px;
+    }
+    .fiber-banner-grid--compact .fiber-banner-chip {
+      padding: 5px;
+      gap: 4px;
+      border-radius: 10px;
+    }
+    .fiber-banner-grid--compact .fiber-banner-chip-preview {
+      height: 32px;
+      border-radius: 6px;
+    }
+
     /* Classic vs Glass Theme Tabs in Personalization Modal */
     .fiber-style-tabs {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-      padding: 4px;
-      border-radius: 14px;
+      gap: 6px;
+      padding: 3px;
+      border-radius: 12px;
       background: #f1f5f9;
       border: 1px solid #e2e8f0;
     }
@@ -9176,13 +9433,46 @@
     html[data-weather][data-uistyle="glass"] #fiber-pulse-modal > div,
     html[data-weather][data-uistyle="glass"] #notification-popover,
     html[data-weather][data-uistyle="glass"] #chat-widget-popover,
-    html[data-weather] #weather-theme-popover,
-    html[data-weather][data-uistyle="glass"] #toast-container > div {
+    html[data-weather] #weather-theme-popover {
       background: var(--wx-glass-modal) !important;
       backdrop-filter: blur(20px) saturate(1.35) !important;
       -webkit-backdrop-filter: blur(20px) saturate(1.35) !important;
       border-color: var(--wx-glass-border) !important;
       box-shadow: var(--wx-glass-shadow) !important;
+    }
+    /* High-contrast semantic toast notifications (never washed out by frosted glass modal rules) */
+    html[data-weather][data-uistyle="glass"] #toast-container > div {
+      backdrop-filter: blur(16px) saturate(1.25) !important;
+      -webkit-backdrop-filter: blur(16px) saturate(1.25) !important;
+      border: 1px solid rgba(255, 255, 255, 0.22) !important;
+      box-shadow: 0 14px 34px rgba(15, 23, 42, 0.28) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #toast-container > div.bg-emerald-600 {
+      background: rgba(5, 150, 105, 0.94) !important;
+      color: #ffffff !important;
+      border-color: rgba(167, 243, 208, 0.45) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #toast-container > div.bg-rose-600 {
+      background: rgba(225, 29, 72, 0.94) !important;
+      color: #ffffff !important;
+      border-color: rgba(254, 205, 211, 0.45) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #toast-container > div.bg-slate-800 {
+      background: rgba(15, 23, 42, 0.92) !important;
+      color: #f8fafc !important;
+      border-color: rgba(148, 163, 184, 0.35) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #toast-container > div.bg-amber-500 {
+      background: rgba(245, 158, 11, 0.95) !important;
+      color: #0f172a !important;
+      border-color: rgba(254, 243, 199, 0.65) !important;
+    }
+    @media (min-width: 761px) {
+      body:has(.fiber-public-page):has(#weather-theme-popover:not(.hidden)) #toast-container {
+        top: auto !important;
+        bottom: 20px !important;
+        right: 20px !important;
+      }
     }
     html[data-weather][data-uistyle="glass"] .fiber-mobile-bottom-nav,
     html[data-weather][data-uistyle="glass"] #mobile-more-sheet {
@@ -9254,9 +9544,9 @@
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
   <script src="/engagement.js?v=2.4.7.2" defer></script>
   <script src="/projects.js?v=2.4.7.3" defer></script>
-  <script src="/drive.js?v=2.4.7.18" defer></script>
-  <script src="/weather-theme.js?v=2.4.7.25" defer></script>
+  <script src="/drive.js?v=2.4.7.30" defer></script>
+  <script src="/weather-theme.js?v=2.4.7.30" defer></script>
   <script type="module" src="/companion-3d.js?v=2.4.6.50"></script>
-  <script src="/app.js?v=2.4.7.25" defer></script>
+  <script src="/app.js?v=2.4.7.30" defer></script>
 </body>
 </html>

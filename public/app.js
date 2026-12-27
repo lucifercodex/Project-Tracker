@@ -564,6 +564,82 @@
       return 'ocean-blue';
     }
 
+    function normalizeEmpThemeKey(empId) {
+      return String(empId || '').trim().toUpperCase();
+    }
+
+    function readEmployeeLoginTheme(empId) {
+      const key = normalizeEmpThemeKey(empId);
+      if (!key) return null;
+      try {
+        const raw = localStorage.getItem(`fiberops-emp-theme:${key}`);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return null;
+        return {
+          uiStyle: parsed.uiStyle === 'classic' || parsed.uiStyle === 'glass' ? parsed.uiStyle : null,
+          theme: parsed.theme === 'dark' || parsed.theme === 'light' ? parsed.theme : null,
+          accentTheme: typeof parsed.accentTheme === 'string' && (parsed.accentTheme === 'auto-weather' || ACCENT_THEME_IDS.has(parsed.accentTheme))
+            ? parsed.accentTheme
+            : null
+        };
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function saveEmployeeLoginTheme(empId, patch = {}) {
+      const key = normalizeEmpThemeKey(empId || currentSessionUser?.employeeId);
+      if (!key) return;
+      try {
+        const existing = readEmployeeLoginTheme(key) || {};
+        const next = {
+          uiStyle: patch.uiStyle === 'classic' || patch.uiStyle === 'glass'
+            ? patch.uiStyle
+            : (existing.uiStyle || getUiStyle()),
+          theme: patch.theme === 'dark' || patch.theme === 'light'
+            ? patch.theme
+            : (existing.theme || getTheme()),
+          accentTheme: typeof patch.accentTheme === 'string' && (patch.accentTheme === 'auto-weather' || ACCENT_THEME_IDS.has(patch.accentTheme))
+            ? patch.accentTheme
+            : (existing.accentTheme || (document.documentElement.dataset.accent || 'auto-weather')),
+          updatedAt: Date.now()
+        };
+        localStorage.setItem(`fiberops-emp-theme:${key}`, JSON.stringify(next));
+        localStorage.setItem('fiberops-last-emp-id', key);
+      } catch (_) {}
+    }
+
+    function applyLoginThemePreview({ uiStyle, theme, accentTheme } = {}) {
+      if (uiStyle === 'classic' || uiStyle === 'glass') {
+        document.documentElement.dataset.uistyle = uiStyle;
+      }
+      if (theme === 'dark' || theme === 'light') {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+        const pillBtn = document.getElementById('login-theme-toggle');
+        if (pillBtn) {
+          pillBtn.innerHTML = theme === 'dark'
+            ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>'
+            : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>';
+          pillBtn.setAttribute('aria-pressed', String(theme !== 'dark'));
+          pillBtn.title = theme === 'dark' ? 'Switch to Day mode' : 'Switch to Night mode';
+          if (window.lucide) lucide.createIcons({ nodes: [pillBtn] });
+        }
+      }
+      if (accentTheme === 'auto-weather') {
+        delete document.documentElement.dataset.accent;
+      } else if (typeof accentTheme === 'string' && ACCENT_THEME_IDS.has(accentTheme)) {
+        document.documentElement.dataset.accent = accentTheme;
+      }
+      if (typeof closeWeatherThemePopover === 'function' && document.documentElement.dataset.uistyle === 'classic') {
+        closeWeatherThemePopover();
+      }
+      if (typeof applyAtmosphereTheme === 'function') {
+        applyAtmosphereTheme({ syncBaseTheme: false });
+      }
+    }
+
     function applyAccentTheme(themeId, persist = false) {
       const useAuto = themeId === 'auto-weather';
       const selected = !useAuto && ACCENT_THEME_IDS.has(themeId) ? themeId : 'ocean-blue';
@@ -572,12 +648,14 @@
         try { localStorage.setItem('fiberops-accent-theme', 'auto-weather'); } catch (_) {}
         if (persist && currentSessionUser) {
           saveWorkspacePreferences({ accentTheme: '' });
+          saveEmployeeLoginTheme(currentSessionUser.employeeId, { accentTheme: 'auto-weather' });
         }
       } else {
         document.documentElement.dataset.accent = selected;
         try { localStorage.setItem('fiberops-accent-theme', selected); } catch (_) {}
         if (persist && currentSessionUser) {
           saveWorkspacePreferences({ accentTheme: selected });
+          saveEmployeeLoginTheme(currentSessionUser.employeeId, { accentTheme: selected });
         }
       }
       if (typeof applyAtmosphereTheme === 'function') {
@@ -610,8 +688,7 @@
 
     function applyUiStyle(style, persist = false) {
       const selected = style === 'classic' ? 'classic' : 'glass';
-      const isPublic = document.body.classList.contains('fiber-public-scene') || !currentSessionUser;
-      document.documentElement.dataset.uistyle = isPublic ? 'glass' : selected;
+      document.documentElement.dataset.uistyle = selected;
       const uid = currentSessionUser?.id;
       if (uid) {
         try { localStorage.setItem(`fiberops-ui-style:${uid}`, selected); } catch (_) {}
@@ -620,6 +697,7 @@
       if (persist && uid) {
         state.viewPreferences = { ...(state.viewPreferences || {}), uiStyle: selected };
         saveWorkspacePreferences({ uiStyle: selected });
+        saveEmployeeLoginTheme(currentSessionUser.employeeId, { uiStyle: selected });
       }
       if (typeof syncAtmosphereControlsUI === 'function') {
         syncAtmosphereControlsUI(getResolvedAtmosphere());
@@ -860,23 +938,6 @@
         clearTimeout(atmosphereRuntime.sceneTimer);
         atmosphereRuntime.sceneTimer = null;
       }
-      if (!reducedMotion) {
-        const nextDelay = Number(wrap.dataset.cycleMs) || 22000;
-        atmosphereRuntime.sceneTimer = setTimeout(() => {
-          const uiStyle = document.documentElement.dataset.uistyle;
-          const pub = document.body.classList.contains('fiber-public-scene');
-          if (!pub && uiStyle === 'classic') return;
-          if (document.hidden) {
-            atmosphereRuntime.sceneTimer = setTimeout(() => {
-              const r = getResolvedAtmosphere();
-              renderAmbientScene(pickRandomScene(r.condition, r.dayPhase, atmosphereRuntime.activeScene), r);
-            }, 8000);
-            return;
-          }
-          const r = getResolvedAtmosphere();
-          renderAmbientScene(pickRandomScene(r.condition, r.dayPhase, atmosphereRuntime.activeScene), r);
-        }, nextDelay);
-      }
     }
 
     function ensureWeatherStageDOM(condition, dayPhase = atmosphereRuntime.dayPhase || 'day') {
@@ -946,15 +1007,21 @@
     function syncAtmosphereControlsUI(resolved) {
       const tempPart = resolved.tempC !== null ? `${resolved.tempC}°C` : '';
       const shortLabel = [resolved.conditionLabel, tempPart, resolved.dayPhaseLabel].filter(Boolean).join(' · ');
+      const isGlassActive = (document.documentElement.dataset.uistyle || getUiStyle()) === 'glass';
       const loginBtn = document.getElementById('login-weather-btn');
       if (loginBtn) {
         loginBtn.innerHTML = `<i data-lucide="${esc(resolved.icon)}" class="w-4 h-4"></i><span>${esc(shortLabel)}</span>`;
-        loginBtn.title = `${resolved.locationLabel}: ${resolved.description} (${resolved.mode === 'manual' ? 'Custom Preview' : 'Auto Live'})`;
+        loginBtn.classList.toggle('is-readonly', !isGlassActive);
+        loginBtn.setAttribute('aria-disabled', String(!isGlassActive));
+        loginBtn.title = isGlassActive
+          ? `${resolved.locationLabel}: ${resolved.description} (${resolved.mode === 'manual' ? 'Custom Preview' : 'Auto Live'})`
+          : `Live weather: ${resolved.locationLabel} · ${resolved.description}`;
         if (window.lucide) lucide.createIcons({ nodes: [loginBtn] });
       }
       const signupBtn = document.getElementById('signup-weather-btn');
       if (signupBtn) {
         signupBtn.innerHTML = `<i data-lucide="${esc(resolved.icon)}" class="w-4 h-4"></i><span>${esc(shortLabel)}</span>`;
+        signupBtn.classList.toggle('is-readonly', !isGlassActive);
         if (window.lucide) lucide.createIcons({ nodes: [signupBtn] });
       }
       const headerCard = document.getElementById('header-weather-btn');
@@ -1242,7 +1309,7 @@
     function initAtmosphereEngine() {
       if (atmosphereRuntime.initialized) return;
       atmosphereRuntime.initialized = true;
-      document.documentElement.dataset.uistyle = currentSessionUser ? getUiStyle() : 'glass';
+      document.documentElement.dataset.uistyle = getUiStyle();
       const saved = readStoredAtmosphere();
       if (saved) {
         atmosphereRuntime.mode = saved.mode === 'manual' ? 'manual' : 'auto';
@@ -2995,161 +3062,168 @@
       const shiftCfg = SHIFT_BREAK_SCHEDULES[user?.shift] || SHIFT_BREAK_SCHEDULES.General;
       const bannerPref = getProfileBannerPref();
       const bannerVisual = getProfileBannerVisual(bannerPref);
+      const initialTab = focusSection === 'banner' ? 'banner' : focusSection === 'companion' ? 'companion' : 'theme';
       openModal(`
-        <div id="personalization-modal-card" class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-5">
-          <div class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200">
-            <div>
-              <p class="text-xs font-bold uppercase tracking-wider text-blue-600">Workspace &amp; Profile Style</p>
-              <h3 class="font-bold text-slate-900 text-lg mt-0.5">Personalization</h3>
-              <p class="text-xs text-slate-500 mt-0.5">Switch between Classic and Glassy themes for your account, plus banner and companion settings.</p>
-            </div>
-            <div class="flex items-center gap-2">
-              <button type="button" id="profile-companion-toggle" class="px-3.5 py-2 rounded-lg text-xs font-bold ${prefs.enabled ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'bg-blue-600 hover:bg-blue-700 text-white'}">${prefs.enabled ? 'Turn Companion Off' : 'Turn Companion On'}</button>
-              <button type="button" id="close-personalization-modal" class="p-2 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
-            </div>
+        <div id="personalization-modal-card" class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-4 sm:p-5 space-y-3.5">
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="font-bold text-slate-900 text-base">Personalization</h3>
+            <button type="button" id="close-personalization-modal" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
 
-          <div class="space-y-2.5">
-            <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">Workspace Visual Theme (Saved to Your Profile)</label>
+          <div class="fiber-p-tabs" role="tablist" aria-label="Personalization sections">
+            <button type="button" role="tab" data-p-tab="theme" aria-selected="${initialTab === 'theme'}" class="fiber-p-tab ${initialTab === 'theme' ? 'is-active' : ''}">
+              <i data-lucide="palette" class="w-3.5 h-3.5"></i><span>Theme</span>
+            </button>
+            <button type="button" role="tab" data-p-tab="banner" aria-selected="${initialTab === 'banner'}" class="fiber-p-tab ${initialTab === 'banner' ? 'is-active' : ''}">
+              <i data-lucide="image" class="w-3.5 h-3.5"></i><span>Banner</span>
+            </button>
+            <button type="button" role="tab" data-p-tab="companion" aria-selected="${initialTab === 'companion'}" class="fiber-p-tab ${initialTab === 'companion' ? 'is-active' : ''}">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i><span>Companion</span>
+            </button>
+          </div>
+
+          <div data-p-panel="theme" class="${initialTab === 'theme' ? '' : 'hidden '}space-y-3">
             <div class="fiber-style-tabs" role="tablist" aria-label="Workspace visual theme">
               <button type="button" role="tab" data-uistyle-tab="classic" data-processing="ignore" aria-selected="${activeStyle === 'classic' ? 'true' : 'false'}" class="fiber-style-tab ${activeStyle === 'classic' ? 'is-active' : ''}">
                 <span class="fiber-style-tab-swatch fiber-style-tab-swatch--classic" aria-hidden="true"></span>
                 <span class="min-w-0">
-                  <span class="block text-xs font-bold">Classic</span>
-                  <span class="block text-[11px] opacity-75 truncate">Original solid Horizon layout · live weather readout only</span>
+                  <span class="block text-xs font-bold leading-tight">Classic</span>
+                  <span class="block text-[10.5px] opacity-70 truncate">Solid layout · weather readout</span>
                 </span>
               </button>
               <button type="button" role="tab" data-uistyle-tab="glass" data-processing="ignore" aria-selected="${activeStyle === 'glass' ? 'true' : 'false'}" class="fiber-style-tab ${activeStyle === 'glass' ? 'is-active' : ''}">
                 <span class="fiber-style-tab-swatch fiber-style-tab-swatch--glass" aria-hidden="true"></span>
                 <span class="min-w-0">
-                  <span class="block text-xs font-bold">Glassy</span>
-                  <span class="block text-[11px] opacity-75 truncate">Frosted glass + live weather, leaves &amp; dynamic scenes</span>
+                  <span class="block text-xs font-bold leading-tight">Glassy</span>
+                  <span class="block text-[10.5px] opacity-70 truncate">Frosted glass · live scenes</span>
                 </span>
               </button>
             </div>
-          </div>
 
-          <div id="personalization-glass-panel" class="${activeStyle === 'glass' ? '' : 'hidden '}rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div id="personalization-glass-panel" class="${activeStyle === 'glass' ? '' : 'hidden '}rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-blue-600">Live Atmosphere</p>
+                <p class="text-xs font-semibold text-slate-900 truncate">${esc(resolvedAtm.locationLabel)}${resolvedAtm.tempC !== null ? ` · ${resolvedAtm.tempC}°C` : ''} · ${esc(resolvedAtm.conditionLabel)} · ${esc(resolvedAtm.dayPhaseLabel)}</p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" id="personalization-open-wx-btn" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold">Weather &amp; Time</button>
+                ${resolvedAtm.mode === 'manual' ? '<button type="button" id="personalization-reset-wx-btn" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">Auto</button>' : ''}
+              </div>
+            </div>
+
+            <div id="personalization-classic-panel" class="${activeStyle === 'classic' ? '' : 'hidden '}rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <p class="text-xs text-slate-600">Solid cards with live weather readout only.</p>
+              <button type="button" id="personalization-switch-glass-btn" data-processing="ignore" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold">Switch to Glassy</button>
+            </div>
+
             <div>
-              <p class="text-[11px] font-bold uppercase tracking-wider text-blue-600">Glassy Live Atmosphere</p>
-              <p class="text-sm font-bold text-slate-900 mt-0.5">${esc(resolvedAtm.locationLabel)}${resolvedAtm.tempC !== null ? ` · ${resolvedAtm.tempC}°C` : ''} · ${esc(resolvedAtm.conditionLabel)} · ${esc(resolvedAtm.dayPhaseLabel)}</p>
-              <p class="text-[11px] text-slate-500 mt-0.5">${resolvedAtm.mode === 'auto' ? 'Synced automatically with local weather and time. Media stays cached locally.' : 'Using custom weather & time preview. Media stays cached locally.'}</p>
-            </div>
-            <div class="flex items-center gap-2">
-              <button type="button" id="personalization-open-wx-btn" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Customize Weather &amp; Time</button>
-              ${resolvedAtm.mode === 'manual' ? '<button type="button" id="personalization-reset-wx-btn" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100">Reset Auto</button>' : ''}
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Accent Color</span>
+                <button type="button" id="personalization-accent-auto-btn" aria-pressed="${autoAccentActive ? 'true' : 'false'}" class="fiber-accent-swatch ${autoAccentActive ? 'is-active' : ''}" style="width:auto;padding:4px 9px;font-size:10.5px;">
+                  <span class="fiber-accent-dot" style="width:13px;height:13px;background:linear-gradient(135deg,#8f2c24,#2563eb);"></span>
+                  <span>Auto Sync</span>
+                </button>
+              </div>
+              <div class="fiber-accent-grid fiber-accent-grid--compact">
+                ${ACCENT_THEMES.map(theme => `
+                  <button type="button" data-accent-pick="${theme.id}" aria-pressed="${!autoAccentActive && activeAccent === theme.id ? 'true' : 'false'}" class="fiber-accent-swatch ${!autoAccentActive && activeAccent === theme.id ? 'is-active' : ''}">
+                    <span class="fiber-accent-dot" style="background:${theme.color};"></span>
+                    <span class="truncate">${esc(theme.label)}</span>
+                  </button>
+                `).join('')}
+              </div>
             </div>
           </div>
 
-          <div id="personalization-classic-panel" class="${activeStyle === 'classic' ? '' : 'hidden '}rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Classic Workspace</p>
-              <p class="text-sm font-bold text-slate-900 mt-0.5">Maximum contrast with original opaque cards</p>
-              <p class="text-[11px] text-slate-500 mt-0.5">Live weather readout stays visible on your dashboard without extra scene controls.</p>
-            </div>
-            <button type="button" id="personalization-switch-glass-btn" data-processing="ignore" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Switch to Glassy</button>
-          </div>
-
-          <div id="personalization-banner-section" class="space-y-3">
+          <div id="personalization-banner-section" data-p-panel="banner" class="${initialTab === 'banner' ? '' : 'hidden '}space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">Custom Profile Banner</label>
-                <p class="text-[11px] text-slate-500 mt-0.5">Pick a theme gradient, curated backdrop, or upload your own banner photo.</p>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
+              <p class="text-[11px] text-slate-500">1400×220 px · PNG, JPG, WebP, GIF · Max 12 MB</p>
+              <div class="flex items-center gap-1.5">
                 <input type="file" id="profile-banner-file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
-                <button type="button" id="profile-banner-upload-btn" title="Recommended: 1400 × 220 px (PNG, JPG, WebP, or GIF · Max 12 MB)" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
-                  <i data-lucide="upload" class="w-3.5 h-3.5"></i><span>Upload Image</span>
+                <button type="button" id="profile-banner-upload-btn" title="Recommended: 1400 × 220 px (PNG, JPG, WebP, or GIF · Max 12 MB)" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold">
+                  <i data-lucide="upload" class="w-3.5 h-3.5"></i><span>Upload</span>
                 </button>
-                <button type="button" id="profile-banner-reset-btn" class="${bannerPref.mode === 'accent' ? 'hidden ' : ''}inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700">
-                  Reset Default
+                <button type="button" id="profile-banner-reset-btn" class="${bannerPref.mode === 'accent' ? 'hidden ' : ''}inline-flex items-center px-2.5 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-[11px] font-semibold text-slate-700">
+                  Reset
                 </button>
               </div>
             </div>
-            <div id="personalization-banner-specs" class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 flex flex-wrap items-start gap-2">
-              <i data-lucide="info" class="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5"></i>
-              <div class="leading-relaxed">
-                <span class="font-semibold text-slate-800">Recommended:</span> 1400 × 220 px (or 1200 × 200 px) · Displayed at 1024 × 160 px on desktop (128 px tall on mobile)
-                <span class="block text-slate-500 mt-0.5">PNG, JPG, WebP, or GIF · Max 12 MB (auto-resized to fit 1400 × 460 px). Cropped from center — keep text or logos away from the bottom-left avatar area.</span>
+            <div id="personalization-banner-preview" class="relative h-20 rounded-xl overflow-hidden border border-slate-200 shadow-inner" style="${bannerVisual.inlineStyle}">
+              <div aria-hidden="true" class="pointer-events-none z-10 absolute left-3 bottom-2 w-10 h-10 rounded-full border border-dashed border-white/85 bg-slate-950/35 backdrop-blur-[1px] flex items-center justify-center">
+                <span class="text-[7px] font-bold uppercase tracking-wide text-white/95">Avatar</span>
+              </div>
+              <div class="absolute inset-x-0 bottom-0 pl-16 pr-3 py-2 bg-gradient-to-t from-slate-950/60 to-transparent flex items-center justify-between text-white">
+                <span class="text-[11px] font-medium opacity-90">Preview</span>
+                <span id="personalization-banner-active-label" class="text-[10.5px] font-bold px-2 py-0.5 rounded bg-white/20 backdrop-blur-xs">${esc(bannerVisual.label)}</span>
               </div>
             </div>
-            <div id="personalization-banner-preview" class="relative h-24 rounded-xl overflow-hidden border border-slate-200 shadow-inner" style="${bannerVisual.inlineStyle}">
-              <div aria-hidden="true" class="pointer-events-none z-10 absolute left-3 bottom-0 w-10 h-5 rounded-t-full border border-b-0 border-dashed border-white/80 bg-slate-950/35 backdrop-blur-[1px] flex items-end justify-center pb-0.5">
-                <span class="text-[8px] font-semibold uppercase tracking-wide text-white/90">Avatar</span>
-              </div>
-              <div class="absolute inset-x-0 bottom-0 pl-16 pr-3 py-2 bg-gradient-to-t from-slate-950/65 to-transparent flex items-center justify-between text-white">
-                <span class="text-[11px] font-semibold">Live Banner Preview</span>
-                <span id="personalization-banner-active-label" class="text-[11px] font-bold px-2 py-0.5 rounded bg-white/20 backdrop-blur-xs">${esc(bannerVisual.label)}</span>
-              </div>
-            </div>
-            <div class="fiber-banner-grid">
+            <div class="fiber-banner-grid fiber-banner-grid--compact">
               <button type="button" data-banner-mode="accent" class="fiber-banner-chip ${bannerPref.mode === 'accent' ? 'is-active' : ''}">
                 <span class="fiber-banner-chip-preview" style="background:var(--fiber-accent-grad);"></span>
-                <span class="text-[11px] font-bold truncate">Match App Theme</span>
+                <span class="text-[10.5px] font-bold truncate">App Theme</span>
               </button>
               ${PROFILE_BANNER_PRESETS.map(preset => `
                 <button type="button" data-banner-preset="${preset.id}" class="fiber-banner-chip ${bannerPref.mode === 'preset' && bannerPref.presetId === preset.id ? 'is-active' : ''}">
                   <span class="fiber-banner-chip-preview" style="background-image:${preset.background};background-size:${preset.size || 'cover'};"></span>
-                  <span class="text-[11px] font-bold truncate">${esc(preset.label)}</span>
+                  <span class="text-[10.5px] font-bold truncate">${esc(preset.label)}</span>
                 </button>
               `).join('')}
             </div>
           </div>
 
-          <div class="border-t border-slate-200 pt-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">App Color Theme (Weather Sync or 20 Options)</label>
-              <button type="button" id="personalization-accent-auto-btn" aria-pressed="${autoAccentActive ? 'true' : 'false'}" class="fiber-accent-swatch ${autoAccentActive ? 'is-active' : ''}" style="width:auto;padding:5px 10px;">
-                <span class="fiber-accent-dot" style="background:linear-gradient(135deg,#8f2c24,#2563eb);"></span>
-                <span>Auto (Sync with Weather &amp; Time)</span>
-              </button>
-            </div>
-            <div class="fiber-accent-grid">
-              ${ACCENT_THEMES.map(theme => `
-                <button type="button" data-accent-pick="${theme.id}" aria-pressed="${!autoAccentActive && activeAccent === theme.id ? 'true' : 'false'}" class="fiber-accent-swatch ${!autoAccentActive && activeAccent === theme.id ? 'is-active' : ''}">
-                  <span class="fiber-accent-dot" style="background:${theme.color};"></span>
-                  <span class="truncate">${esc(theme.label)}</span>
-                </button>
-              `).join('')}
-            </div>
-          </div>
-
-          <div class="border-t border-slate-200 pt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <div class="flex items-center justify-between mb-1.5">
-                <label class="block text-xs font-semibold text-slate-600">Companion Assistant</label>
+          <div data-p-panel="companion" class="${initialTab === 'companion' ? '' : 'hidden '}space-y-3">
+            <div class="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-xs font-bold text-slate-900">Assistant</span>
                 <span id="personalization-comp-badge" class="px-2 py-0.5 rounded-md text-[10px] font-bold ${prefs.enabled ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}">${prefs.enabled ? `ON · LV.${prefs.level}` : 'OFF'}</span>
               </div>
-              <div class="fiber-companion-type-grid">
-                <button type="button" data-profile-comp-type="pin" class="fiber-companion-type-btn ${prefs.type === 'pin' ? 'is-active' : ''}"><span>📎</span><span>Clippy (OG)</span></button>
-                <button type="button" data-profile-comp-type="dog" class="fiber-companion-type-btn ${prefs.type === 'dog' ? 'is-active' : ''}"><span>🐶</span><span>Puppy + House</span></button>
-                <button type="button" data-profile-comp-type="cat" class="fiber-companion-type-btn ${prefs.type === 'cat' ? 'is-active' : ''}"><span>🐱</span><span>Kitty + House</span></button>
-              </div>
-              <label class="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 mt-3 cursor-pointer">
-                <span>Follow my mouse cursor while roaming</span>
-                <input type="checkbox" id="profile-companion-follow" ${prefs.followCursor ? 'checked' : ''} class="rounded" />
-              </label>
+              <button type="button" id="profile-companion-toggle" class="px-3 py-1.5 rounded-lg text-[11px] font-bold ${prefs.enabled ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'bg-blue-600 hover:bg-blue-700 text-white'}">${prefs.enabled ? 'Turn Companion Off' : 'Turn Companion On'}</button>
             </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1.5">Rename &amp; Level Up Progress</label>
-              <form id="profile-companion-rename" class="flex gap-2 mb-2">
-                <input name="companionName" value="${esc(prefs.name)}" maxlength="24" placeholder="Companion name" class="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-300 text-sm font-semibold" />
-                <button type="submit" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">Save Name</button>
-              </form>
-              <div class="flex items-center justify-between text-[11px] font-semibold text-slate-500 mb-1">
+            <div class="fiber-companion-type-grid">
+              <button type="button" data-profile-comp-type="pin" class="fiber-companion-type-btn ${prefs.type === 'pin' ? 'is-active' : ''}"><span>📎</span><span>Clippy</span></button>
+              <button type="button" data-profile-comp-type="dog" class="fiber-companion-type-btn ${prefs.type === 'dog' ? 'is-active' : ''}"><span>🐶</span><span>Puppy</span></button>
+              <button type="button" data-profile-comp-type="cat" class="fiber-companion-type-btn ${prefs.type === 'cat' ? 'is-active' : ''}"><span>🐱</span><span>Kitty</span></button>
+            </div>
+            <form id="profile-companion-rename" class="flex gap-2">
+              <input name="companionName" value="${esc(prefs.name)}" maxlength="24" placeholder="Companion name" class="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold" />
+              <button type="submit" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold">Save</button>
+            </form>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between text-[11px] font-semibold text-slate-500">
                 <span>Level ${prefs.level} · ${prefs.xp} XP</span>
-                <span>${prefs.tasksCompleted} job tasks completed</span>
+                <span>${prefs.tasksCompleted} tasks</span>
               </div>
               <div class="fiber-companion-xp-track"><div class="fiber-companion-xp-fill" style="width:${xpInLevel}%"></div></div>
-              <p class="text-[11px] text-slate-500 mt-2">Break reminder for your <strong>${esc(user?.shift || 'General')} Shift</strong>: <strong>${esc(shiftCfg.label)}</strong> (randomized friendly reminders).</p>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-600">
+              <label class="inline-flex items-center gap-2 font-medium cursor-pointer">
+                <input type="checkbox" id="profile-companion-follow" ${prefs.followCursor ? 'checked' : ''} class="rounded" />
+                <span>Follow cursor while roaming</span>
+              </label>
+              <span class="text-[11px] text-slate-500">${esc(user?.shift || 'General')} shift · ${esc(shiftCfg.label)}</span>
             </div>
           </div>
 
           <div class="flex justify-end pt-2 border-t border-slate-200">
-            <button type="button" id="done-personalization-modal" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">Done</button>
+            <button type="button" id="done-personalization-modal" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">Done</button>
           </div>
         </div>
       `);
+
+      const modalCard = document.getElementById('personalization-modal-card');
+      modalCard?.querySelectorAll('[data-p-tab]').forEach(tab => {
+        tab.onclick = () => {
+          const target = tab.dataset.pTab;
+          modalCard.querySelectorAll('[data-p-tab]').forEach(btn => {
+            const active = btn.dataset.pTab === target;
+            btn.classList.toggle('is-active', active);
+            btn.setAttribute('aria-selected', String(active));
+          });
+          modalCard.querySelectorAll('[data-p-panel]').forEach(panel => {
+            panel.classList.toggle('hidden', panel.dataset.pPanel !== target);
+          });
+        };
+      });
 
       document.getElementById('close-personalization-modal')?.addEventListener('click', () => closeModal(true));
       document.getElementById('done-personalization-modal')?.addEventListener('click', () => closeModal(true));
@@ -3234,10 +3308,6 @@
           if (window.lucide) lucide.createIcons({ nodes: [bannerUploadBtn] });
         }
       });
-
-      if (focusSection === 'banner') {
-        document.getElementById('personalization-banner-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
     }
 
 
@@ -4236,6 +4306,13 @@
       void fetchChatMessages({ silent: true });
       applyAccentTheme(getAccentTheme(), false);
       applyUiStyle(getUiStyle(), false);
+      if (data.user && data.user.employeeId) {
+        saveEmployeeLoginTheme(data.user.employeeId, {
+          uiStyle: getUiStyle(),
+          theme: getTheme(),
+          accentTheme: state?.viewPreferences?.accentTheme || 'auto-weather'
+        });
+      }
       if (data.state && data.user && data.user.id) {
         void writeBrowserStateCache(data.user.id, data.state);
       }
@@ -4289,23 +4366,29 @@
       return saved;
     }
 
-    async function initializeApp() {
-      initAtmosphereEngine();
-      renderBootSplash();
-      registerPwaServiceWorker().catch(error => console.warn('FiberOps PWA service worker unavailable:', error.message));
-      loadPwaPushConfig().catch(() => { cachedPwaPushConfig = { enabled: false, publicKey: '' }; });
+    async function initializeApp(retryAttempt = 0) {
+      if (retryAttempt === 0) {
+        initAtmosphereEngine();
+        renderBootSplash();
+        registerPwaServiceWorker().catch(error => console.warn('FiberOps PWA service worker unavailable:', error.message));
+        loadPwaPushConfig().catch(() => { cachedPwaPushConfig = { enabled: false, publicKey: '' }; });
+      }
       try {
         const response = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
         const session = await response.json().catch(() => ({}));
         if (response.status === 503 || session.code === 'STORAGE_UNAVAILABLE') {
+          if (retryAttempt < 2) {
+            setTimeout(() => void initializeApp(retryAttempt + 1), 1500 * (retryAttempt + 1));
+            return;
+          }
           const appEl = document.getElementById('app');
           if (appEl) {
-            appEl.innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="max-w-md bg-white border border-amber-200 rounded-xl p-6 shadow-sm"><h1 class="font-bold text-slate-900">Reconnecting to database…</h1><p class="text-sm text-slate-600 mt-2">${esc(session.error || 'The database is temporarily unavailable. FiberOps will retry automatically in a few seconds.')}</p><button type="button" id="fiber-retry-connect-btn" class="mt-4 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Retry now</button></div></div>`;
-            document.getElementById('fiber-retry-connect-btn')?.addEventListener('click', () => initializeApp());
+            appEl.innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 shadow-lg text-center"><h1 class="font-bold text-lg text-slate-900 dark:text-white">Reconnecting to database…</h1><p class="text-sm text-slate-600 dark:text-slate-300 mt-2">${esc(session.error || 'The database is waking up. FiberOps will reconnect automatically.')}</p><button type="button" id="fiber-retry-connect-btn" class="mt-4 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Retry now</button></div></div>`;
+            document.getElementById('fiber-retry-connect-btn')?.addEventListener('click', () => initializeApp(0));
           }
           setTimeout(() => {
-            if (document.getElementById('fiber-retry-connect-btn')) void initializeApp();
-          }, 5000);
+            if (document.getElementById('fiber-retry-connect-btn')) void initializeApp(retryAttempt + 1);
+          }, 4000);
           return;
         }
         setMaintenanceMeta(session);
@@ -6371,167 +6454,334 @@
       }
     }
 
-    function renderLoginPage() {
+    function renderLoginPage(preservedDraft = null) {
       resetChatState();
       const app = preparePublicAppLayout();
-      const resolvedAtm = applyAtmosphereTheme({ syncBaseTheme: false });
-      const tempPart = resolvedAtm.tempC !== null ? `${resolvedAtm.tempC}°C` : '';
-      const weatherChipLabel = [resolvedAtm.conditionLabel, tempPart, resolvedAtm.dayPhaseLabel].filter(Boolean).join(' · ');
-      const weatherSubLine = `${resolvedAtm.locationLabel} · ${resolvedAtm.description}${tempPart ? ` · ${tempPart}` : ''} · ${resolvedAtm.dayPhaseLabel}`;
+      const savedLoginStyle = (() => {
+        try {
+          const v = localStorage.getItem('fiberops-login-uistyle');
+          return v === 'classic' || v === 'glass' ? v : '';
+        } catch (_) { return ''; }
+      })();
+      const baseUiStyle = savedLoginStyle || getUiStyle();
+      const isClassic = baseUiStyle === 'classic';
+      const baseTheme = getTheme();
+      const baseAccent = (() => { try { return localStorage.getItem('fiberops-accent-theme') || 'auto-weather'; } catch (_) { return 'auto-weather'; } })();
+      document.documentElement.dataset.uistyle = baseUiStyle;
 
-      app.innerHTML = `
-        <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps sign in">
-          <div class="fiber-glass-brand-pill" aria-label="FiberOps Workspace">
-            <img src="/assets/fiberops-logo.png" alt="" class="w-6 h-6 rounded-full object-cover" />
-            <span>FiberOps</span>
-          </div>
-          <div class="fiber-glass-top-bar" data-processing="ignore">
-            <button id="login-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
-              <i data-lucide="${esc(resolvedAtm.icon)}" class="w-4 h-4"></i><span>${esc(weatherChipLabel)}</span>
+      if (isClassic) {
+        const waveSvgPaths = `
+          <path class="fiber-orbis-wave-path-secondary" d="M0,0 L70,0 C114,96 22,190 76,288 C122,374 42,468 78,560 L0,560 Z"></path>
+          <path class="fiber-orbis-wave-path-primary" d="M0,0 L56,0 C98,96 12,188 62,286 C108,376 28,468 62,560 L0,560 Z"></path>`;
+        app.innerHTML = `
+          <section class="fiber-aurora-login" aria-label="FiberOps sign in">
+            <div class="fiber-orbis-backdrop" aria-hidden="true">
+              <span class="fiber-orbis-sphere sphere-lg"></span>
+              <span class="fiber-orbis-sphere sphere-sm"></span>
+            </div>
+            <button id="login-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Dynamic theme" aria-label="Switch to Dynamic theme" aria-pressed="false">
+              <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
             </button>
-            <button id="login-theme-toggle" type="button" class="fiber-glass-pill-btn" aria-label="Switch day or night mode">
-              <i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>
-            </button>
-          </div>
+            <button id="login-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
+            <main class="fiber-aurora-stage">
+              <section id="fiber-orbis-card" class="fiber-orbis-card" aria-labelledby="fiber-login-title">
+                <!-- Left pane (revealed when swapped): App Install & Access Info -->
+                <div class="fiber-orbis-pane fiber-orbis-pane--access" aria-label="Install app and access help">
+                  <div class="fiber-aurora-heading">
+                    <p class="fiber-aurora-kicker">FiberOps Workspace</p>
+                    <h2>App &amp; access</h2>
+                    <p>Install FiberOps on your phone or request workspace credentials from your administrator.</p>
+                  </div>
+                  <ul class="fiber-orbis-access-steps">
+                    <li>
+                      <strong>New account or password reset</strong>
+                      <span>Employee IDs and temporary passwords are issued by your FiberOps administrator.</span>
+                    </li>
+                    <li>
+                      <strong>Install on mobile or desktop</strong>
+                      <span>Open the QR setup flow to pin FiberOps to your home screen and enable alerts.</span>
+                    </li>
+                  </ul>
+                  <button id="fiber-login-install-btn" type="button" class="fiber-orbis-install-btn"><i data-lucide="smartphone" class="w-4 h-4"></i><span>Install FiberOps / Scan QR</span></button>
+                  <button type="button" class="fiber-orbis-inline-swap" data-open-signup><i data-lucide="user-plus" class="w-3.5 h-3.5"></i><span>New user? Apply for access</span></button>
+                  <button type="button" class="fiber-orbis-inline-swap" data-orbis-swap="signin"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i><span>Back to sign in</span></button>
+                </div>
 
-          <section id="fiber-orbis-card" class="fiber-orbis-card" data-glass-card="true" aria-labelledby="fiber-login-title">
-            <div class="fiber-frost-veil" aria-hidden="true"></div>
-            <div class="fiber-glass-pane-stack">
-            <!-- Primary Sign In Pane (exact Glassmorphism card styling from uploaded design) -->
-            <div class="fiber-orbis-pane fiber-orbis-pane--signin fiber-glass-pane fiber-glass-pane--signin" data-glass-pane="signin" aria-hidden="false">
-              <div class="fiber-glass-header">
-                <h1 id="fiber-login-title" class="fiber-glass-title">Sign In</h1>
-                <p id="fiber-glass-weather-subtitle" class="fiber-glass-subtitle">${esc(weatherSubLine)}</p>
-              </div>
-              ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
-              <form id="page-login-form" class="fiber-aurora-form" style="display:flex;flex-direction:column;gap:14px;" novalidate>
-                <div>
-                  <label for="fiber-login-project" class="fiber-glass-field-label">Project Workspace</label>
-                  <div class="fiber-aurora-input-wrap">
-                    <select id="fiber-login-project" name="projectId" required aria-label="Choose project workspace">
-                      <option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option>
-                    </select>
+                <!-- Right pane (default visible): Sign In Form -->
+                <div class="fiber-orbis-pane fiber-orbis-pane--signin">
+                  <div class="fiber-aurora-heading">
+                    <h1 id="fiber-login-title">Sign in</h1>
+                  </div>
+                  ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
+                  <form id="page-login-form" class="fiber-aurora-form" novalidate>
+                    <div class="fiber-aurora-field">
+                      <label for="fiber-login-project">Project Workspace</label>
+                      <div class="fiber-aurora-input-wrap"><i data-lucide="folder-git-2" aria-hidden="true"></i><select id="fiber-login-project" name="projectId" required aria-label="Choose project workspace"><option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option></select></div>
+                    </div>
+                    <div class="fiber-aurora-field">
+                      <label for="fiber-login-employee">Employee ID</label>
+                      <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" /></div>
+                    </div>
+                    <div class="fiber-aurora-field">
+                      <label for="fiber-login-password">Password</label>
+                      <div class="fiber-aurora-input-wrap"><i data-lucide="lock-keyhole" aria-hidden="true"></i><input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" /><button type="button" id="fiber-login-password-toggle" class="fiber-aurora-eye" data-processing="ignore" aria-label="Show password"><i data-lucide="eye" class="w-4 h-4"></i></button></div>
+                    </div>
+                    <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                  </form>
+                  ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
+                  <div class="fiber-aurora-footer">
+                    <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" id="login-forgot-password-btn">Forgot password?</button>
+                    <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-open-signup>New user? Apply / Sign up</button>
+                    <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-orbis-swap="access">Need help? →</button>
                   </div>
                 </div>
-                <div class="fiber-aurora-input-wrap">
-                  <input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Employee ID" aria-label="Employee ID" />
+
+                <!-- Liquid sliding wave overlay panel -->
+                <aside class="fiber-orbis-liquid" aria-label="Switch panel">
+                  <div class="fiber-orbis-wave-fill" aria-hidden="true">
+                    <div class="fiber-orbis-wave-ribbon"></div>
+                    <svg class="fiber-orbis-wave-svg fiber-orbis-wave-svg--right" viewBox="0 0 120 560" preserveAspectRatio="none" aria-hidden="true">${waveSvgPaths}</svg>
+                    <svg class="fiber-orbis-wave-svg fiber-orbis-wave-svg--left" viewBox="0 0 120 560" preserveAspectRatio="none" aria-hidden="true">${waveSvgPaths}</svg>
+                  </div>
+                  <div class="fiber-orbis-liquid-inner">
+                    <div class="fiber-orbis-liquid-copy fiber-orbis-liquid-copy--access">
+                      <div class="fiber-orbis-logo-badge"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+                      <h2>Hello, welcome back</h2>
+                      <p>New to this device or need access help? Open the quick guide and QR installer.</p>
+                      <button type="button" class="fiber-orbis-swap-btn" data-orbis-swap="access"><span>App &amp; access</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                    </div>
+                    <div class="fiber-orbis-liquid-copy fiber-orbis-liquid-copy--signin">
+                      <div class="fiber-orbis-logo-badge"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+                      <h2>Ready to sign in?</h2>
+                      <p>Keep your jobs, shifts, and delivery timelines in sync with your team.</p>
+                      <button type="button" class="fiber-orbis-swap-btn" data-orbis-swap="signin"><i data-lucide="arrow-left" class="w-4 h-4"></i><span>Sign in</span></button>
+                    </div>
+                  </div>
+                </aside>
+              </section>
+            </main>
+          </section>`;
+      } else {
+        const resolvedAtm = applyAtmosphereTheme({ syncBaseTheme: false });
+        const tempPart = resolvedAtm.tempC !== null ? `${resolvedAtm.tempC}°C` : '';
+        const weatherChipLabel = [resolvedAtm.conditionLabel, tempPart, resolvedAtm.dayPhaseLabel].filter(Boolean).join(' · ');
+        const weatherSubLine = `${resolvedAtm.locationLabel} · ${resolvedAtm.description}${tempPart ? ` · ${tempPart}` : ''} · ${resolvedAtm.dayPhaseLabel}`;
+
+        app.innerHTML = `
+          <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps sign in">
+            <button id="login-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Classic theme" aria-label="Switch to Classic theme" aria-pressed="true">
+              <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
+            </button>
+            <div class="fiber-glass-top-bar" data-processing="ignore">
+              <button id="login-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
+                <i data-lucide="${esc(resolvedAtm.icon)}" class="w-4 h-4"></i><span>${esc(weatherChipLabel)}</span>
+              </button>
+              <button id="login-theme-toggle" type="button" class="fiber-glass-pill-btn" aria-label="Switch day or night mode">
+                <i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>
+              </button>
+            </div>
+
+            <section id="fiber-orbis-card" class="fiber-orbis-card" data-glass-card="true" aria-labelledby="fiber-login-title">
+              <div class="fiber-frost-veil" aria-hidden="true"></div>
+              <div class="fiber-glass-pane-stack">
+              <!-- Primary Sign In Pane (exact Glassmorphism card styling from uploaded design) -->
+              <div class="fiber-orbis-pane fiber-orbis-pane--signin fiber-glass-pane fiber-glass-pane--signin" data-glass-pane="signin" aria-hidden="false">
+                <div class="fiber-glass-header">
+                  <h1 id="fiber-login-title" class="fiber-glass-title">Sign In</h1>
+                  <p id="fiber-glass-weather-subtitle" class="fiber-glass-subtitle">${esc(weatherSubLine)}</p>
                 </div>
-                <div class="fiber-aurora-input-wrap">
-                  <input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Password" aria-label="Password" />
-                  <button type="button" id="fiber-login-password-toggle" class="fiber-login-password-toggle" data-processing="ignore" aria-label="Show password">
-                    <i data-lucide="eye" class="w-4 h-4"></i>
+                ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
+                <form id="page-login-form" class="fiber-aurora-form" style="display:flex;flex-direction:column;gap:14px;" novalidate>
+                  <div>
+                    <label for="fiber-login-project" class="fiber-glass-field-label">Project Workspace</label>
+                    <div class="fiber-aurora-input-wrap">
+                      <select id="fiber-login-project" name="projectId" required aria-label="Choose project workspace">
+                        <option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="fiber-aurora-input-wrap">
+                    <input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Employee ID" aria-label="Employee ID" />
+                  </div>
+                  <div class="fiber-aurora-input-wrap">
+                    <input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Password" aria-label="Password" />
+                    <button type="button" id="fiber-login-password-toggle" class="fiber-login-password-toggle" data-processing="ignore" aria-label="Show password">
+                      <i data-lucide="eye" class="w-4 h-4"></i>
+                    </button>
+                  </div>
+                  <button id="login-submit-btn" type="submit" class="fiber-glass-submit">
+                    <span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span>
+                    <span class="login-btn-label">Login</span>
+                  </button>
+                </form>
+                <div class="fiber-glass-group">
+                  <button type="button" class="fiber-glass-link" id="login-forgot-password-btn">Forget Password</button>
+                  <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Signup</button>
+                </div>
+                ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
+                <div class="fiber-glass-secondary-row">
+                  <button type="button" class="fiber-glass-subtle-btn" data-orbis-swap="access" data-processing="ignore">
+                    <i data-lucide="smartphone" class="w-3.5 h-3.5"></i><span>Install App &amp; Help</span>
                   </button>
                 </div>
-                <button id="login-submit-btn" type="submit" class="fiber-glass-submit">
-                  <span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span>
-                  <span class="login-btn-label">Login</span>
-                </button>
-              </form>
-              <div class="fiber-glass-group">
-                <button type="button" class="fiber-glass-link" id="login-forgot-password-btn">Forget Password</button>
-                <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Signup</button>
               </div>
-              ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
-              <div class="fiber-glass-secondary-row">
-                <button type="button" class="fiber-glass-subtle-btn" data-orbis-swap="access" data-processing="ignore">
-                  <i data-lucide="smartphone" class="w-3.5 h-3.5"></i><span>Install App &amp; Help</span>
-                </button>
-              </div>
-            </div>
 
-            <!-- Secondary App Install & Access Info Pane -->
-            <div class="fiber-orbis-pane fiber-orbis-pane--access fiber-glass-pane fiber-glass-pane--access" data-glass-pane="access" aria-label="Install app and access help" aria-hidden="true">
-              <div class="fiber-glass-header">
-                <h2 class="fiber-glass-title" style="font-size:1.75rem !important;">App &amp; Access</h2>
-                <p class="fiber-glass-subtitle">Install FiberOps or request workspace access</p>
+              <!-- Secondary App Install & Access Info Pane -->
+              <div class="fiber-orbis-pane fiber-orbis-pane--access fiber-glass-pane fiber-glass-pane--access" data-glass-pane="access" aria-label="Install app and access help" aria-hidden="true">
+                <div class="fiber-glass-header">
+                  <h2 class="fiber-glass-title" style="font-size:1.75rem !important;">App &amp; Access</h2>
+                  <p class="fiber-glass-subtitle">Install FiberOps or request workspace access</p>
+                </div>
+                <ul class="space-y-3" style="margin:0;padding:0;list-style:none;">
+                  <li class="fiber-glass-info-item">
+                    <strong>New account or reset</strong>
+                    <span>Employee IDs and temporary passwords are issued by your FiberOps administrator.</span>
+                  </li>
+                  <li class="fiber-glass-info-item">
+                    <strong>Install on phone or desktop</strong>
+                    <span>Scan the QR installer to pin FiberOps to your home screen and enable notifications.</span>
+                  </li>
+                </ul>
+                <button id="fiber-login-install-btn" type="button" class="fiber-glass-submit">
+                  <i data-lucide="smartphone" class="w-4 h-4"></i><span>Install FiberOps / Scan QR</span>
+                </button>
+                <div class="fiber-glass-group" style="padding-top:2px;">
+                  <button type="button" class="fiber-glass-link" data-orbis-swap="signin" data-processing="ignore">← Back to Sign In</button>
+                  <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Apply for Access</button>
+                </div>
               </div>
-              <ul class="space-y-3" style="margin:0;padding:0;list-style:none;">
-                <li class="fiber-glass-info-item">
-                  <strong>New account or reset</strong>
-                  <span>Employee IDs and temporary passwords are issued by your FiberOps administrator.</span>
-                </li>
-                <li class="fiber-glass-info-item">
-                  <strong>Install on phone or desktop</strong>
-                  <span>Scan the QR installer to pin FiberOps to your home screen and enable notifications.</span>
-                </li>
-              </ul>
-              <button id="fiber-login-install-btn" type="button" class="fiber-glass-submit">
-                <i data-lucide="smartphone" class="w-4 h-4"></i><span>Install FiberOps / Scan QR</span>
-              </button>
-              <div class="fiber-glass-group" style="padding-top:2px;">
-                <button type="button" class="fiber-glass-link" data-orbis-swap="signin" data-processing="ignore">← Back to Sign In</button>
-                <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Apply for Access</button>
               </div>
-            </div>
-            </div>
-          </section>
-        </section>`;
-      applyTheme(getTheme(), false);
-      applyAtmosphereTheme({ syncBaseTheme: false });
+            </section>
+          </section>`;
+      }
+
+      if (preservedDraft) {
+        const empEl = document.getElementById('fiber-login-employee');
+        const pwEl = document.getElementById('fiber-login-password');
+        const projEl = document.getElementById('fiber-login-project');
+        if (empEl && typeof preservedDraft.employeeId === 'string') empEl.value = preservedDraft.employeeId;
+        if (pwEl && typeof preservedDraft.password === 'string') pwEl.value = preservedDraft.password;
+        if (projEl && preservedDraft.projectId) projEl.value = preservedDraft.projectId;
+      }
+
+      applyTheme(baseTheme, false);
+      applyLoginThemePreview({ uiStyle: baseUiStyle, theme: baseTheme, accentTheme: baseAccent });
       if (window.lucide) lucide.createIcons({ nodes: [app] });
-      if (window.FiberOpsProjects) void window.FiberOpsProjects.populateLoginProjectSelect('fiber-login-project');
+      if (window.FiberOpsProjects) {
+        const p = window.FiberOpsProjects.populateLoginProjectSelect('fiber-login-project');
+        if (preservedDraft?.projectId && p && typeof p.then === 'function') {
+          void p.then(() => {
+            const projEl = document.getElementById('fiber-login-project');
+            if (projEl && Array.from(projEl.options).some(o => o.value === preservedDraft.projectId)) {
+              projEl.value = preservedDraft.projectId;
+            }
+          });
+        }
+      }
+
+      const loginLogoToggle = document.getElementById('login-theme-style-logo-btn');
+      if (loginLogoToggle) {
+        loginLogoToggle.addEventListener('click', () => {
+          const nextStyle = isClassic ? 'glass' : 'classic';
+          const draft = {
+            employeeId: document.getElementById('fiber-login-employee')?.value || '',
+            password: document.getElementById('fiber-login-password')?.value || '',
+            projectId: document.getElementById('fiber-login-project')?.value || ''
+          };
+          try {
+            localStorage.setItem('fiberops-login-uistyle', nextStyle);
+            localStorage.setItem('fiberops-ui-style', nextStyle);
+          } catch (_) {}
+          if (nextStyle === 'classic') closeWeatherThemePopover();
+          renderLoginPage(draft);
+          showToast(nextStyle === 'glass' ? 'Dynamic theme enabled.' : 'Classic theme enabled.', 'info');
+        });
+      }
 
       const orbisCard = document.getElementById('fiber-orbis-card');
-      const paneStack = orbisCard?.querySelector('.fiber-glass-pane-stack');
       const accessPane = orbisCard?.querySelector('.fiber-orbis-pane--access');
       const signinPane = orbisCard?.querySelector('.fiber-orbis-pane--signin');
-      let frostTimers = [];
-      const clearFrostTimers = () => {
-        frostTimers.forEach(t => clearTimeout(t));
-        frostTimers = [];
-      };
-      const applyPaneVisibility = showAccess => {
-        orbisCard?.classList.toggle('is-swapped', showAccess);
-        if (accessPane) {
-          accessPane.setAttribute('aria-hidden', String(!showAccess));
-          accessPane.inert = !showAccess;
-        }
-        if (signinPane) {
-          signinPane.setAttribute('aria-hidden', String(showAccess));
-          signinPane.inert = showAccess;
-        }
-      };
-      const setOrbisSide = side => {
-        if (!orbisCard) return;
-        clearFrostTimers();
-        const showAccess = side === 'access';
-        const targetPane = showAccess ? accessPane : signinPane;
-        const currentPane = showAccess ? signinPane : accessPane;
-        const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (reducedMotion || !paneStack || !targetPane) {
-          applyPaneVisibility(showAccess);
-          orbisCard.classList.remove('is-frosting');
-          if (paneStack) paneStack.style.height = '';
-          if (!showAccess) document.getElementById('fiber-login-employee')?.focus({ preventScroll: true });
-          return;
-        }
-        const fromHeight = Math.max(currentPane?.offsetHeight || 0, paneStack.offsetHeight || 0);
-        if (fromHeight > 0) paneStack.style.height = `${fromHeight}px`;
-        // Step 1: bring the frosted glass veil over the card first
-        orbisCard.classList.add('is-frosting');
-        // Step 2: once frosted, switch content & smoothly resize container
-        frostTimers.push(setTimeout(() => {
-          applyPaneVisibility(showAccess);
-          const toHeight = targetPane.scrollHeight;
-          if (toHeight > 0) {
-            requestAnimationFrame(() => {
-              paneStack.style.height = `${toHeight}px`;
-            });
+      let setOrbisSide;
+      if (isClassic) {
+        let swapTimer = null;
+        setOrbisSide = side => {
+          if (!orbisCard) return;
+          const showAccess = side === 'access';
+          const currentlySwapped = orbisCard.classList.contains('is-swapped');
+          orbisCard.classList.add('fiber-no-enter-anim');
+          if (currentlySwapped !== showAccess) {
+            orbisCard.classList.remove('is-animating');
+            void orbisCard.offsetWidth;
+            orbisCard.classList.add('is-animating');
+            if (swapTimer) clearTimeout(swapTimer);
+            swapTimer = setTimeout(() => orbisCard.classList.remove('is-animating'), 760);
           }
-        }, 190));
-        // Step 3: lift frost layer to reveal cleanly aligned content
-        frostTimers.push(setTimeout(() => {
-          orbisCard.classList.remove('is-frosting');
-        }, 270));
-        frostTimers.push(setTimeout(() => {
-          paneStack.style.height = '';
+          orbisCard.classList.toggle('is-swapped', showAccess);
+          if (accessPane) accessPane.setAttribute('aria-hidden', String(!showAccess));
+          if (signinPane) signinPane.setAttribute('aria-hidden', String(showAccess));
           if (!showAccess) {
-            document.getElementById('fiber-login-employee')?.focus({ preventScroll: true });
+            setTimeout(() => document.getElementById('fiber-login-employee')?.focus({ preventScroll: true }), 260);
           }
-        }, 620));
-      };
-      if (accessPane) { accessPane.setAttribute('aria-hidden', 'true'); accessPane.inert = true; }
-      if (signinPane) { signinPane.setAttribute('aria-hidden', 'false'); signinPane.inert = false; }
+        };
+        if (accessPane) accessPane.setAttribute('aria-hidden', 'true');
+        if (signinPane) signinPane.setAttribute('aria-hidden', 'false');
+      } else {
+        const paneStack = orbisCard?.querySelector('.fiber-glass-pane-stack');
+        let frostTimers = [];
+        const clearFrostTimers = () => {
+          frostTimers.forEach(t => clearTimeout(t));
+          frostTimers = [];
+        };
+        const applyPaneVisibility = showAccess => {
+          orbisCard?.classList.toggle('is-swapped', showAccess);
+          if (accessPane) {
+            accessPane.setAttribute('aria-hidden', String(!showAccess));
+            accessPane.inert = !showAccess;
+          }
+          if (signinPane) {
+            signinPane.setAttribute('aria-hidden', String(showAccess));
+            signinPane.inert = showAccess;
+          }
+        };
+        setOrbisSide = side => {
+          if (!orbisCard) return;
+          clearFrostTimers();
+          const showAccess = side === 'access';
+          const targetPane = showAccess ? accessPane : signinPane;
+          const currentPane = showAccess ? signinPane : accessPane;
+          const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          if (reducedMotion || !paneStack || !targetPane) {
+            applyPaneVisibility(showAccess);
+            orbisCard.classList.remove('is-frosting');
+            if (paneStack) paneStack.style.height = '';
+            if (!showAccess) document.getElementById('fiber-login-employee')?.focus({ preventScroll: true });
+            return;
+          }
+          const fromHeight = Math.max(currentPane?.offsetHeight || 0, paneStack.offsetHeight || 0);
+          if (fromHeight > 0) paneStack.style.height = `${fromHeight}px`;
+          orbisCard.classList.add('is-frosting');
+          frostTimers.push(setTimeout(() => {
+            applyPaneVisibility(showAccess);
+            const toHeight = targetPane.scrollHeight;
+            if (toHeight > 0) {
+              requestAnimationFrame(() => {
+                paneStack.style.height = `${toHeight}px`;
+              });
+            }
+          }, 190));
+          frostTimers.push(setTimeout(() => {
+            orbisCard.classList.remove('is-frosting');
+          }, 270));
+          frostTimers.push(setTimeout(() => {
+            paneStack.style.height = '';
+            if (!showAccess) {
+              document.getElementById('fiber-login-employee')?.focus({ preventScroll: true });
+            }
+          }, 620));
+        };
+        if (accessPane) { accessPane.setAttribute('aria-hidden', 'true'); accessPane.inert = true; }
+        if (signinPane) { signinPane.setAttribute('aria-hidden', 'false'); signinPane.inert = false; }
+      }
       app.querySelectorAll('[data-orbis-swap]').forEach(btn => {
         btn.addEventListener('click', () => setOrbisSide(btn.getAttribute('data-orbis-swap')));
       });
@@ -6542,6 +6792,7 @@
       });
 
       document.getElementById('login-weather-btn')?.addEventListener('click', event => {
+        if ((document.documentElement.dataset.uistyle || getUiStyle()) !== 'glass') return;
         openWeatherThemePopover(event.currentTarget);
       });
 
@@ -6636,7 +6887,7 @@
           button.classList.remove('is-loading');
           if (fill) fill.style.width = '0%';
           button.disabled = false;
-          if (buttonLabel) buttonLabel.textContent = 'Sign in securely';
+          if (buttonLabel) buttonLabel.textContent = isClassic ? 'Sign in securely' : 'Login';
           if (isMaintenancePayload(error.status, error.data, error.message)) {
             setMaintenanceMeta({ ...(error.data || {}), maintenanceMode: true });
             renderMaintenancePage({
@@ -6713,6 +6964,13 @@
         try { history.replaceState({}, '', '/signup'); } catch (_) {}
       }
       const app = preparePublicAppLayout();
+      const getSignupUiStyle = () => {
+        try {
+          const v = localStorage.getItem('fiberops-login-uistyle');
+          if (v === 'classic' || v === 'glass') return v;
+        } catch (_) {}
+        return getUiStyle();
+      };
       const bindThemeToggle = () => {
         const toggle = document.getElementById('signup-theme-toggle');
         const syncLabel = () => {
@@ -6724,7 +6982,11 @@
             if (window.lucide) lucide.createIcons({ nodes: [toggle] });
           }
         };
-        if (toggle) toggle.onclick = () => { applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); syncLabel(); };
+        if (toggle) toggle.onclick = () => {
+          try { localStorage.setItem('fiberops-theme-manual', '1'); } catch (_) {}
+          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+          syncLabel();
+        };
         syncLabel();
       };
       const goBackToLogin = () => {
@@ -6734,64 +6996,154 @@
         renderLoginPage();
       };
 
-      const renderForm = () => {
-        const resolvedAtm = getResolvedAtmosphere();
-        const tempPart = resolvedAtm.tempC !== null ? `${resolvedAtm.tempC}°C` : '';
-        const weatherChipLabel = [resolvedAtm.conditionLabel, tempPart, resolvedAtm.dayPhaseLabel].filter(Boolean).join(' · ');
-        app.innerHTML = `
-          <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps new user signup">
-            <div class="fiber-glass-top-bar" data-processing="ignore">
-              <button id="signup-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
-                <i data-lucide="${esc(resolvedAtm.icon)}" class="w-4 h-4"></i><span>${esc(weatherChipLabel)}</span>
+      const renderForm = (preservedDraft = null) => {
+        const activeUiStyle = getSignupUiStyle();
+        const isClassic = activeUiStyle === 'classic';
+        document.documentElement.dataset.uistyle = activeUiStyle;
+        if (isClassic) {
+          app.innerHTML = `
+            <section class="fiber-aurora-login" aria-label="FiberOps new user signup">
+              <div class="fiber-orbis-backdrop" aria-hidden="true">
+                <span class="fiber-orbis-sphere sphere-lg"></span>
+                <span class="fiber-orbis-sphere sphere-sm"></span>
+              </div>
+              <button id="signup-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Dynamic theme" aria-label="Switch to Dynamic theme" aria-pressed="false">
+                <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
               </button>
-              <button id="signup-theme-toggle" type="button" class="fiber-glass-pill-btn" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
-            </div>
-            <main class="fiber-aurora-stage">
-              <section class="fiber-signup-card" data-glass-card="true" aria-labelledby="fiber-signup-title">
-                <div class="fiber-signup-brand">
-                  <div class="fiber-signup-logo"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
-                  <div>
-                    <p class="fiber-glass-field-label" style="margin-bottom:2px;">FiberOps · New Account</p>
-                    <h1 id="fiber-signup-title" class="fiber-glass-title" style="text-align:left;font-size:1.75rem !important;">Apply for access</h1>
-                  </div>
-                </div>
-                <p style="color:var(--orbis-muted);font-size:13px;line-height:1.5;margin:0 0 18px;">Complete the application below to receive your one-time password (OTP). Your account will be created as a <strong>User</strong> with login revoked until an Admin approves it.</p>
-                <form id="page-signup-form" class="fiber-aurora-form">
-                  <div class="fiber-aurora-field">
-                    <label for="fiber-signup-name">Full Name *</label>
-                    <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-signup-name" name="name" required minlength="2" maxlength="100" autocomplete="name" placeholder="Enter your full name" /></div>
-                  </div>
-                  <div class="fiber-signup-grid">
-                    <div class="fiber-aurora-field">
-                      <label for="fiber-signup-employee">Employee ID *</label>
-                      <div class="fiber-aurora-input-wrap"><i data-lucide="id-card" aria-hidden="true"></i><input id="fiber-signup-employee" name="employeeId" required minlength="3" maxlength="40" pattern="[A-Za-z0-9_-]{3,40}" autocomplete="off" placeholder="e.g. EMP-106" style="text-transform:uppercase;" /></div>
-                    </div>
-                    <div class="fiber-aurora-field">
-                      <label for="fiber-signup-initials">Initials * <button type="button" id="fiber-signup-initials-hint" class="hidden ml-1 text-[10.5px] font-bold text-blue-600 dark:text-sky-400 underline underline-offset-2 cursor-pointer"></button></label>
-                      <div class="fiber-aurora-input-wrap"><input id="fiber-signup-initials" name="initials" required minlength="1" maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" autocomplete="off" placeholder="e.g. A.M" style="text-transform:uppercase;text-align:center;" /></div>
+              <button id="signup-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
+              <main class="fiber-aurora-stage">
+                <section class="fiber-signup-card" aria-labelledby="fiber-signup-title">
+                  <div class="fiber-signup-brand">
+                    <div class="fiber-signup-logo"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+                    <div>
+                      <p class="fiber-aurora-kicker" style="margin-bottom:2px;">FiberOps · New Account</p>
+                      <h1 id="fiber-signup-title" style="color:var(--orbis-ink);font-size:24px;line-height:1.15;font-weight:800;letter-spacing:-.03em;margin:0;">Apply for access</h1>
                     </div>
                   </div>
-                  <div class="fiber-aurora-field">
-                    <label for="fiber-signup-location">Location *</label>
-                    <div class="fiber-aurora-input-wrap"><i data-lucide="map-pin" aria-hidden="true"></i><select id="fiber-signup-location" name="location" required>${locationOptionsMarkup('', 'Select your office location')}</select></div>
+                  <p style="color:var(--orbis-muted);font-size:13px;line-height:1.5;margin:0 0 18px;">Complete the application below to receive your one-time password (OTP). Your account will be created as a <strong>User</strong> with login revoked until an Admin approves it.</p>
+                  <form id="page-signup-form" class="fiber-aurora-form">
+                    <div class="fiber-aurora-field">
+                      <label for="fiber-signup-name">Full Name *</label>
+                      <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-signup-name" name="name" required minlength="2" maxlength="100" autocomplete="name" placeholder="Enter your full name" /></div>
+                    </div>
+                    <div class="fiber-signup-grid">
+                      <div class="fiber-aurora-field">
+                        <label for="fiber-signup-employee">Employee ID *</label>
+                        <div class="fiber-aurora-input-wrap"><i data-lucide="id-card" aria-hidden="true"></i><input id="fiber-signup-employee" name="employeeId" required minlength="3" maxlength="40" pattern="[A-Za-z0-9_-]{3,40}" autocomplete="off" placeholder="e.g. EMP-106" style="text-transform:uppercase;" /></div>
+                      </div>
+                      <div class="fiber-aurora-field">
+                        <label for="fiber-signup-initials">Initials * <button type="button" id="fiber-signup-initials-hint" class="hidden ml-1 text-[10.5px] font-bold text-blue-600 dark:text-sky-400 underline underline-offset-2 cursor-pointer"></button></label>
+                        <div class="fiber-aurora-input-wrap"><input id="fiber-signup-initials" name="initials" required minlength="1" maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" autocomplete="off" placeholder="e.g. A.M" style="text-transform:uppercase;text-align:center;" /></div>
+                      </div>
+                    </div>
+                    <div class="fiber-aurora-field">
+                      <label for="fiber-signup-location">Location *</label>
+                      <div class="fiber-aurora-input-wrap"><i data-lucide="map-pin" aria-hidden="true"></i><select id="fiber-signup-location" name="location" required>${locationOptionsMarkup('', 'Select your office location')}</select></div>
+                    </div>
+                    <div class="fiber-signup-notice">
+                      <i data-lucide="shield-check" class="w-4 h-4"></i>
+                      <span>After applying, save the OTP shown on the next screen. You can sign in once an Admin restores your login access.</span>
+                    </div>
+                    <button id="signup-submit-btn" type="submit" class="fiber-aurora-submit"><span class="signup-btn-label">Submit Application &amp; Get OTP</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                  </form>
+                  ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('signup') : ''}
+                  <div class="fiber-aurora-footer" style="margin-top:16px;justify-content:center;">
+                    <button type="button" id="signup-back-login" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i><span>Already have an account? Back to sign in</span></button>
                   </div>
-                  <div class="fiber-signup-notice">
-                    <i data-lucide="shield-check" class="w-4 h-4"></i>
-                    <span>After applying, save the OTP shown on the next screen. You can sign in once an Admin restores your login access.</span>
+                </section>
+              </main>
+            </section>`;
+        } else {
+          const resolvedAtm = getResolvedAtmosphere();
+          const tempPart = resolvedAtm.tempC !== null ? `${resolvedAtm.tempC}°C` : '';
+          const weatherChipLabel = [resolvedAtm.conditionLabel, tempPart, resolvedAtm.dayPhaseLabel].filter(Boolean).join(' · ');
+          app.innerHTML = `
+            <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps new user signup">
+              <button id="signup-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Classic theme" aria-label="Switch to Classic theme" aria-pressed="true">
+                <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
+              </button>
+              <div class="fiber-glass-top-bar" data-processing="ignore">
+                <button id="signup-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
+                  <i data-lucide="${esc(resolvedAtm.icon)}" class="w-4 h-4"></i><span>${esc(weatherChipLabel)}</span>
+                </button>
+                <button id="signup-theme-toggle" type="button" class="fiber-glass-pill-btn" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
+              </div>
+              <main class="fiber-aurora-stage">
+                <section class="fiber-signup-card" data-glass-card="true" aria-labelledby="fiber-signup-title">
+                  <div class="fiber-signup-brand">
+                    <div class="fiber-signup-logo"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
+                    <div>
+                      <p class="fiber-glass-field-label" style="margin-bottom:2px;">FiberOps · New Account</p>
+                      <h1 id="fiber-signup-title" class="fiber-glass-title" style="text-align:left;font-size:1.75rem !important;">Apply for access</h1>
+                    </div>
                   </div>
-                  <button id="signup-submit-btn" type="submit" class="fiber-aurora-submit"><span class="signup-btn-label">Submit Application &amp; Get OTP</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
-                </form>
-                ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('signup') : ''}
-                <div class="fiber-aurora-footer" style="margin-top:16px;justify-content:center;">
-                  <button type="button" id="signup-back-login" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i><span>Already have an account? Back to sign in</span></button>
-                </div>
-              </section>
-            </main>
-          </section>`;
+                  <p style="color:var(--orbis-muted);font-size:13px;line-height:1.5;margin:0 0 18px;">Complete the application below to receive your one-time password (OTP). Your account will be created as a <strong>User</strong> with login revoked until an Admin approves it.</p>
+                  <form id="page-signup-form" class="fiber-aurora-form">
+                    <div class="fiber-aurora-field">
+                      <label for="fiber-signup-name">Full Name *</label>
+                      <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-signup-name" name="name" required minlength="2" maxlength="100" autocomplete="name" placeholder="Enter your full name" /></div>
+                    </div>
+                    <div class="fiber-signup-grid">
+                      <div class="fiber-aurora-field">
+                        <label for="fiber-signup-employee">Employee ID *</label>
+                        <div class="fiber-aurora-input-wrap"><i data-lucide="id-card" aria-hidden="true"></i><input id="fiber-signup-employee" name="employeeId" required minlength="3" maxlength="40" pattern="[A-Za-z0-9_-]{3,40}" autocomplete="off" placeholder="e.g. EMP-106" style="text-transform:uppercase;" /></div>
+                      </div>
+                      <div class="fiber-aurora-field">
+                        <label for="fiber-signup-initials">Initials * <button type="button" id="fiber-signup-initials-hint" class="hidden ml-1 text-[10.5px] font-bold text-blue-600 dark:text-sky-400 underline underline-offset-2 cursor-pointer"></button></label>
+                        <div class="fiber-aurora-input-wrap"><input id="fiber-signup-initials" name="initials" required minlength="1" maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" autocomplete="off" placeholder="e.g. A.M" style="text-transform:uppercase;text-align:center;" /></div>
+                      </div>
+                    </div>
+                    <div class="fiber-aurora-field">
+                      <label for="fiber-signup-location">Location *</label>
+                      <div class="fiber-aurora-input-wrap"><i data-lucide="map-pin" aria-hidden="true"></i><select id="fiber-signup-location" name="location" required>${locationOptionsMarkup('', 'Select your office location')}</select></div>
+                    </div>
+                    <div class="fiber-signup-notice">
+                      <i data-lucide="shield-check" class="w-4 h-4"></i>
+                      <span>After applying, save the OTP shown on the next screen. You can sign in once an Admin restores your login access.</span>
+                    </div>
+                    <button id="signup-submit-btn" type="submit" class="fiber-aurora-submit"><span class="signup-btn-label">Submit Application &amp; Get OTP</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                  </form>
+                  ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('signup') : ''}
+                  <div class="fiber-aurora-footer" style="margin-top:16px;justify-content:center;">
+                    <button type="button" id="signup-back-login" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i><span>Already have an account? Back to sign in</span></button>
+                  </div>
+                </section>
+              </main>
+            </section>`;
+        }
+        if (preservedDraft) {
+          const nameEl = document.getElementById('fiber-signup-name');
+          const empEl = document.getElementById('fiber-signup-employee');
+          const initEl = document.getElementById('fiber-signup-initials');
+          const locEl = document.getElementById('fiber-signup-location');
+          if (nameEl && typeof preservedDraft.name === 'string') nameEl.value = preservedDraft.name;
+          if (empEl && typeof preservedDraft.employeeId === 'string') empEl.value = preservedDraft.employeeId;
+          if (initEl && typeof preservedDraft.initials === 'string') initEl.value = preservedDraft.initials;
+          if (locEl && typeof preservedDraft.location === 'string') locEl.value = preservedDraft.location;
+        }
         applyTheme(getTheme(), false);
-        applyAtmosphereTheme({ syncBaseTheme: false });
+        if (!isClassic) applyAtmosphereTheme({ syncBaseTheme: false });
         if (window.lucide) lucide.createIcons({ nodes: [app] });
         bindThemeToggle();
+        const signupLogoBtn = document.getElementById('signup-theme-style-logo-btn');
+        if (signupLogoBtn) {
+          signupLogoBtn.addEventListener('click', () => {
+            const nextStyle = isClassic ? 'glass' : 'classic';
+            const draft = {
+              name: document.getElementById('fiber-signup-name')?.value || '',
+              employeeId: document.getElementById('fiber-signup-employee')?.value || '',
+              initials: document.getElementById('fiber-signup-initials')?.value || '',
+              location: document.getElementById('fiber-signup-location')?.value || ''
+            };
+            try {
+              localStorage.setItem('fiberops-login-uistyle', nextStyle);
+              localStorage.setItem('fiberops-ui-style', nextStyle);
+            } catch (_) {}
+            if (nextStyle === 'classic') closeWeatherThemePopover();
+            renderForm(draft);
+            showToast(nextStyle === 'glass' ? 'Dynamic theme enabled.' : 'Classic theme enabled.', 'info');
+          });
+        }
         document.getElementById('signup-weather-btn')?.addEventListener('click', event => openWeatherThemePopover(event.currentTarget));
         document.getElementById('signup-back-login')?.addEventListener('click', goBackToLogin);
         bindInitialsSuggestion(
@@ -6848,54 +7200,87 @@
       };
 
       const renderSuccess = data => {
+        const activeUiStyle = getSignupUiStyle();
+        const isClassic = activeUiStyle === 'classic';
+        document.documentElement.dataset.uistyle = activeUiStyle;
         const usr = data.user || {};
         const otp = String(data.otp || '');
         const summaryText = `FiberOps Account Application\nName: ${usr.name || ''}\nEmployee ID: ${usr.employeeId || ''}\nInitials: ${usr.initials || ''}\nLocation: ${usr.location || ''}\nOne-Time Password (OTP): ${otp}`;
-        app.innerHTML = `
-          <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps signup confirmation">
-            <div class="fiber-glass-top-bar">
-              <button id="signup-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
-                <i data-lucide="sun" class="w-4 h-4"></i><span>Weather Theme</span>
-              </button>
-              <button id="signup-theme-toggle" type="button" class="fiber-glass-pill-btn" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
+        const innerCard = `
+          <div class="fiber-signup-brand" style="margin-bottom:0;">
+            <div class="fiber-signup-logo" style="background:rgba(16,185,129,.14);border-color:rgba(16,185,129,.35);color:#10b981;"><i data-lucide="check-circle-2" class="w-6 h-6"></i></div>
+            <div>
+              <p class="fiber-aurora-kicker" style="margin-bottom:2px;color:#10b981;">Application Submitted</p>
+              <h1 id="fiber-signup-done-title" style="color:var(--orbis-ink);font-size:22px;line-height:1.15;font-weight:800;letter-spacing:-.03em;margin:0;">Save your one-time OTP</h1>
             </div>
-            <main class="fiber-aurora-stage">
-              <section class="fiber-signup-card" data-glass-card="true" aria-labelledby="fiber-signup-done-title" style="display:grid;gap:16px;">
-                <div class="fiber-signup-brand" style="margin-bottom:0;">
-                  <div class="fiber-signup-logo" style="background:rgba(16,185,129,.14);border-color:rgba(16,185,129,.35);color:#10b981;"><i data-lucide="check-circle-2" class="w-6 h-6"></i></div>
-                  <div>
-                    <p class="fiber-aurora-kicker" style="margin-bottom:2px;color:#10b981;">Application Submitted</p>
-                    <h1 id="fiber-signup-done-title" style="color:var(--orbis-ink);font-size:22px;line-height:1.15;font-weight:800;letter-spacing:-.03em;margin:0;">Save your one-time OTP</h1>
-                  </div>
-                </div>
-                <div class="fiber-signup-summary">
-                  <div><span>Full Name</span><strong>${esc(usr.name || '')}</strong></div>
-                  <div><span>Employee ID</span><strong style="font-family:ui-monospace,monospace;">${esc(usr.employeeId || '')}</strong></div>
-                  <div><span>Initials</span><strong>${esc(usr.initials || '')}</strong></div>
-                  <div><span>Location</span><strong>${esc(usr.location || '')}</strong></div>
-                  <div><span>Account Role</span><strong>User</strong></div>
-                  <div><span>Login State</span><span class="fiber-signup-status-pill">REVOKED · Pending Approval</span></div>
-                </div>
-                <div>
-                  <label style="display:block;color:var(--orbis-label);font-size:12px;font-weight:600;margin:0 0 6px 2px;">Your One-Time Password (OTP)</label>
-                  <div class="fiber-otp-box" id="signup-otp-value">${esc(otp)}</div>
-                </div>
-                <div class="fiber-signup-actions">
-                  <button type="button" id="copy-signup-otp" class="fiber-signup-secondary-btn"><i data-lucide="copy" class="w-4 h-4"></i><span>Copy OTP</span></button>
-                  <button type="button" id="copy-signup-all" class="fiber-signup-secondary-btn"><i data-lucide="clipboard-list" class="w-4 h-4"></i><span>Copy Details</span></button>
-                </div>
-                <div class="fiber-signup-notice">
-                  <i data-lucide="clock" class="w-4 h-4"></i>
-                  <span>This OTP will not be shown again. Your profile is created with login access <strong>revoked</strong>. After an Admin approves and restores your access, sign in with your Employee ID and this OTP, then set your own password.</span>
-                </div>
-                <button type="button" id="signup-done-login" class="fiber-aurora-submit"><span>Back to Sign In</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
-              </section>
-            </main>
-          </section>`;
+          </div>
+          <div class="fiber-signup-summary">
+            <div><span>Full Name</span><strong>${esc(usr.name || '')}</strong></div>
+            <div><span>Employee ID</span><strong style="font-family:ui-monospace,monospace;">${esc(usr.employeeId || '')}</strong></div>
+            <div><span>Initials</span><strong>${esc(usr.initials || '')}</strong></div>
+            <div><span>Location</span><strong>${esc(usr.location || '')}</strong></div>
+            <div><span>Account Role</span><strong>User</strong></div>
+            <div><span>Login State</span><span class="fiber-signup-status-pill">REVOKED · Pending Approval</span></div>
+          </div>
+          <div>
+            <label style="display:block;color:var(--orbis-label);font-size:12px;font-weight:600;margin:0 0 6px 2px;">Your One-Time Password (OTP)</label>
+            <div class="fiber-otp-box" id="signup-otp-value">${esc(otp)}</div>
+          </div>
+          <div class="fiber-signup-actions">
+            <button type="button" id="copy-signup-otp" class="fiber-signup-secondary-btn"><i data-lucide="copy" class="w-4 h-4"></i><span>Copy OTP</span></button>
+            <button type="button" id="copy-signup-all" class="fiber-signup-secondary-btn"><i data-lucide="clipboard-list" class="w-4 h-4"></i><span>Copy Details</span></button>
+          </div>
+          <div class="fiber-signup-notice">
+            <i data-lucide="clock" class="w-4 h-4"></i>
+            <span>This OTP will not be shown again. Your profile is created with login access <strong>revoked</strong>. After an Admin approves and restores your access, sign in with your Employee ID and this OTP, then set your own password.</span>
+          </div>
+          <button type="button" id="signup-done-login" class="fiber-aurora-submit"><span>Back to Sign In</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>`;
+        if (isClassic) {
+          app.innerHTML = `
+            <section class="fiber-aurora-login" aria-label="FiberOps signup confirmation">
+              <div class="fiber-orbis-backdrop" aria-hidden="true">
+                <span class="fiber-orbis-sphere sphere-lg"></span>
+                <span class="fiber-orbis-sphere sphere-sm"></span>
+              </div>
+              <button id="signup-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Dynamic theme" aria-label="Switch to Dynamic theme" aria-pressed="false">
+                <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
+              </button>
+              <button id="signup-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
+              <main class="fiber-aurora-stage">
+                <section class="fiber-signup-card" aria-labelledby="fiber-signup-done-title" style="display:grid;gap:16px;">${innerCard}</section>
+              </main>
+            </section>`;
+        } else {
+          app.innerHTML = `
+            <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps signup confirmation">
+              <button id="signup-theme-style-logo-btn" type="button" class="fiber-glass-brand-pill" data-processing="ignore" title="Switch to Classic theme" aria-label="Switch to Classic theme" aria-pressed="true">
+                <img src="/assets/fiberops-logo.png" alt="FiberOps" class="w-7 h-7 rounded-full object-cover" />
+              </button>
+              <div class="fiber-glass-top-bar">
+                <button id="signup-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
+                  <i data-lucide="sun" class="w-4 h-4"></i><span>Weather Theme</span>
+                </button>
+                <button id="signup-theme-toggle" type="button" class="fiber-glass-pill-btn" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
+              </div>
+              <main class="fiber-aurora-stage">
+                <section class="fiber-signup-card" data-glass-card="true" aria-labelledby="fiber-signup-done-title" style="display:grid;gap:16px;">${innerCard}</section>
+              </main>
+            </section>`;
+        }
         applyTheme(getTheme(), false);
-        applyAtmosphereTheme({ syncBaseTheme: false });
+        if (!isClassic) applyAtmosphereTheme({ syncBaseTheme: false });
         if (window.lucide) lucide.createIcons({ nodes: [app] });
         bindThemeToggle();
+        document.getElementById('signup-theme-style-logo-btn')?.addEventListener('click', () => {
+          const nextStyle = isClassic ? 'glass' : 'classic';
+          try {
+            localStorage.setItem('fiberops-login-uistyle', nextStyle);
+            localStorage.setItem('fiberops-ui-style', nextStyle);
+          } catch (_) {}
+          if (nextStyle === 'classic') closeWeatherThemePopover();
+          renderSuccess(data);
+          showToast(nextStyle === 'glass' ? 'Dynamic theme enabled.' : 'Classic theme enabled.', 'info');
+        });
         document.getElementById('signup-weather-btn')?.addEventListener('click', event => openWeatherThemePopover(event.currentTarget));
         document.getElementById('copy-signup-otp')?.addEventListener('click', () => copyText(otp));
         document.getElementById('copy-signup-all')?.addEventListener('click', () => copyText(summaryText));
@@ -7046,6 +7431,9 @@
       document.documentElement.dataset.theme = selected;
       document.documentElement.style.colorScheme = selected;
       localStorage.setItem('fiberops-theme', selected);
+      if (currentSessionUser?.employeeId) {
+        saveEmployeeLoginTheme(currentSessionUser.employeeId, { theme: selected });
+      }
       if (animate) document.documentElement.classList.add('fiber-theme-transition');
       const button = document.getElementById('theme-toggle-btn');
       if (button) {

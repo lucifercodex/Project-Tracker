@@ -1186,17 +1186,20 @@ app.use(compression({
 }));
 app.use(express.json({ limit: '25mb' }));
 app.use('/api', checkSameOrigin);
-app.use('/api', (req, res, next) => {
+app.use('/api', asyncRoute(async (req, res, next) => {
   if (storage || req.path === '/push/config') return next();
+  await waitForStorage(8000);
+  if (storage) return next();
   res.setHeader('Retry-After', '5');
   return res.status(503).json({
     ok: false,
     code: 'STORAGE_UNAVAILABLE',
-    error: 'Database is temporarily unavailable. Reconnecting — please try again shortly.'
+    error: 'Database is temporarily unavailable. Reconnecting automatically…'
   });
-});
+}));
 
 app.get('/healthz', asyncRoute(async (req, res) => {
+  if (!storage) await waitForStorage(2500);
   if (!storage) {
     return res.status(503).json({ ok: false, service: 'fiberops', error: 'Storage is initializing.' });
   }
@@ -2185,6 +2188,16 @@ app.get('/api/auth/oauth/:provider/url', (req, res) => {
   return res.json({ ok: true, provider: providerId, url: `${provider.authorizeUrl}?${params.toString()}` });
 });
 
+function sendOAuthCallback(res, statusCode, success, details = {}) {
+  const cspNonce = crypto.randomBytes(16).toString('base64');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader(
+    'Content-Security-Policy',
+    `default-src 'none'; script-src 'nonce-${cspNonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.run.app`
+  );
+  return res.status(statusCode).type('html').send(renderOAuthCallbackHtml(success, { ...details, cspNonce }));
+}
+
 app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(async (req, res) => {
   const providerId = String(req.params.provider || '').trim().toLowerCase();
   const provider = OAUTH_PROVIDERS[providerId];
@@ -2193,27 +2206,28 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
   clearOAuthStateCookie(res);
 
   if (!provider) {
-    return res.status(400).type('html').send(renderOAuthCallbackHtml(false, { error: 'Unsupported OAuth provider.' }));
+    return sendOAuthCallback(res, 400, false, { error: 'Unsupported OAuth provider.' });
   }
-  const oauthError = typeof req.query.error === 'string' ? req.query.error : '';
+  const oauthError = typeof req.query.error === 'string' ? req.query.error.trim().slice(0, 120) : '';
+  const oauthErrorDesc = typeof req.query.error_description === 'string' ? req.query.error_description.trim().slice(0, 240) : '';
   const code = typeof req.query.code === 'string' ? req.query.code : '';
   const stateParam = typeof req.query.state === 'string' ? req.query.state : '';
 
   const stateEntry = oauthError || !code ? null : consumeOAuthState(stateParam, stateNonce, providerId);
   if (!stateEntry) {
-    return res.status(400).type('html').send(renderOAuthCallbackHtml(false, {
+    return sendOAuthCallback(res, 400, false, {
       provider: providerId,
-      error: oauthError || 'Invalid or expired sign-in state. Please try again.'
-    }));
+      error: oauthErrorDesc || oauthError || 'Invalid or expired sign-in state. Please try again.'
+    });
   }
 
   const clientId = String(process.env[provider.clientIdEnv] || '').trim();
   const clientSecret = String(process.env[provider.clientSecretEnv] || '').trim();
   if (!clientId || !clientSecret) {
-    return res.status(500).type('html').send(renderOAuthCallbackHtml(false, {
+    return sendOAuthCallback(res, 500, false, {
       provider: providerId,
       error: `${provider.label} credentials are not configured on the server.`
-    }));
+    });
   }
 
   try {
@@ -2229,7 +2243,8 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
         redirect_uri: stateEntry.redirectUri || getOAuthRedirectUri(providerId),
         client_id: clientId,
         client_secret: clientSecret
-      })
+      }),
+      signal: AbortSignal.timeout(15000)
     });
     const tokenData = await tokenResp.json().catch(() => ({}));
     if (!tokenResp.ok || !tokenData.access_token) {
@@ -2240,7 +2255,8 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
       headers: {
         Authorization: `Bearer ${tokenData.access_token}`,
         Accept: 'application/json'
-      }
+      },
+      signal: AbortSignal.timeout(15000)
     });
     const rawProfile = await userInfoResp.json().catch(() => ({}));
     if (!userInfoResp.ok) {
@@ -2418,33 +2434,33 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
     });
 
     if (outcome.skipWrite) {
-      return res.status(outcome.status || 400).type('html').send(renderOAuthCallbackHtml(false, {
+      return sendOAuthCallback(res, outcome.status || 400, false, {
         provider: providerId,
         error: outcome.error
-      }));
+      });
     }
     if (outcome.mode === 'signed_in') {
       setSessionCookie(res, sessionToken);
       emitStateSync(latestDb);
-      return res.type('html').send(renderOAuthCallbackHtml(true, {
+      return sendOAuthCallback(res, 200, true, {
         status: 'signed_in',
         provider: providerId
-      }));
+      });
     }
     emitStateSync(latestDb);
-    return res.type('html').send(renderOAuthCallbackHtml(true, {
+    return sendOAuthCallback(res, 200, true, {
       status: outcome.mode,
       provider: providerId,
       email: outcome.email || '',
       employeeId: outcome.employeeId || '',
       message: outcome.message || ''
-    }));
+    });
   } catch (err) {
     console.error(`OAuth ${providerId} callback error:`, err);
-    return res.status(500).type('html').send(renderOAuthCallbackHtml(false, {
+    return sendOAuthCallback(res, 500, false, {
       provider: providerId,
-      error: `${provider.label} sign-in failed. Please try again.`
-    }));
+      error: `${provider.label} sign-in failed. Please verify the app's Redirect URL in LinkedIn Developer Portal and try again.`
+    });
   }
 }));
 
@@ -5604,6 +5620,24 @@ async function runPushDeliveryCycle() {
 
 let storageRetryTimer = null;
 let shuttingDown = false;
+let resolveStorageReady = null;
+const storageReadyPromise = new Promise(resolve => { resolveStorageReady = resolve; });
+
+function waitForStorage(maxWaitMs = 8000) {
+  if (storage || shuttingDown) return Promise.resolve(Boolean(storage));
+  return new Promise(resolve => {
+    let settled = false;
+    const done = ready => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(Boolean(ready));
+    };
+    const timer = setTimeout(() => done(Boolean(storage)), maxWaitMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    storageReadyPromise.then(() => done(Boolean(storage))).catch(() => done(false));
+  });
+}
 
 async function initializeStorageWithRetry(attempt = 1) {
   if (shuttingDown) return;
@@ -5628,6 +5662,10 @@ async function initializeStorageWithRetry(attempt = 1) {
         logger: console
       });
       console.log(`Storage backend: local file storage (${DATA_DIR})`);
+    }
+    if (resolveStorageReady) {
+      resolveStorageReady();
+      resolveStorageReady = null;
     }
     if (process.env.NODE_ENV === 'production' && !process.env.SETUP_KEY && readDB().users.length === 0) {
       console.warn('WARNING: Set SETUP_KEY before exposing the first-run setup page publicly.');
