@@ -1,272 +1,264 @@
-'use strict';
-
 (function () {
-  function escHtml(value) {
-    return String(value ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+  'use strict';
+
+  const LINKEDIN_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="#0A66C2"><path d="M19 3A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3H19M18.5 18.5V13.2A3.26 3.26 0 0 0 15.24 9.94C14.39 9.94 13.4 10.46 12.92 11.24V10.13H10.13V18.5H12.92V13.57C12.92 12.8 13.54 12.17 14.31 12.17A1.4 1.4 0 0 1 15.71 13.57V18.5H18.5M6.88 8.56A1.68 1.68 0 0 0 8.56 6.88C8.56 5.95 7.81 5.19 6.88 5.19A1.69 1.69 0 0 0 5.19 6.88C5.19 7.81 5.95 8.56 6.88 8.56M8.27 18.5V10.13H5.5V18.5H8.27Z"/></svg>`;
+
+  function esc(val) {
+    return String(val == null ? '' : val).replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
   }
-  // =========================================================================
-  // OAUTH POPUP FLOW (LinkedIn & Google)
-  // =========================================================================
-  const PROVIDER_META = {
-    linkedin: {
-      id: 'linkedin',
-      label: 'LinkedIn',
-      svg: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#0A66C2" d="M19 3A2 2 0 0 1 21 5v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z"/></svg>'
-    },
-    google: {
-      id: 'google',
-      label: 'Google',
-      svg: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#4285F4" d="M21.8 12.23c0-.71-.06-1.4-.18-2.05H12v3.88h5.5a4.7 4.7 0 0 1-2.04 3.08v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.47z"/><path fill="#34A853" d="M12 22c2.75 0 5.06-.91 6.75-2.47l-3.3-2.56c-.91.61-2.08.97-3.45.97-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.3 13.74a6 6 0 0 1 0-3.48V7.62H2.89a10 10 0 0 0 0 8.76l3.41-2.64z"/><path fill="#EA4335" d="M12 6.06c1.5 0 2.84.51 3.9 1.52l2.92-2.92C17.05 2.99 14.74 2 12 2a10 10 0 0 0-9.11 5.62L6.3 10.26C7.1 7.85 9.35 6.06 12 6.06z"/></svg>'
+
+  let activePopup = null;
+  let popupPollTimer = null;
+  let activeMessageHandler = null;
+
+  function cleanupPopupWatcher() {
+    if (popupPollTimer !== null) {
+      window.clearInterval(popupPollTimer);
+      popupPollTimer = null;
     }
-  };
-
-  let activeOAuthPopup = null;
-  let activeOAuthPoll = null;
-  let oauthMessageBound = false;
-  let activeOAuthHandler = null;
-
-  function stopOAuthPolling() {
-    if (activeOAuthPoll) {
-      clearInterval(activeOAuthPoll);
-      activeOAuthPoll = null;
+    if (activeMessageHandler) {
+      window.removeEventListener('message', activeMessageHandler);
+      activeMessageHandler = null;
     }
+    activePopup = null;
   }
 
-  function ensureOAuthListener() {
-    if (oauthMessageBound) return;
-    oauthMessageBound = true;
-    window.addEventListener('message', event => {
-      if (event.origin !== window.location.origin) return;
-      if (!activeOAuthPopup || event.source !== activeOAuthPopup) return;
-      const data = event.data;
-      if (!data || (data.type !== 'OAUTH_AUTH_SUCCESS' && data.type !== 'OAUTH_AUTH_ERROR')) return;
-      stopOAuthPolling();
-      activeOAuthPopup = null;
-      const cb = activeOAuthHandler;
-      activeOAuthHandler = null;
-      if (typeof cb === 'function') cb(data);
-    });
-  }
-
-  function renderButtonsMarkup(mode = 'login') {
-    const labelPrefix = mode === 'signup' ? 'Join with' : 'Continue with';
-    const qrBtn = mode === 'login'
-      ? `
-          <button id="login-qr-btn" type="button" class="fiber-oauth-btn" title="Scan QR / Microsoft Auth" aria-label="Scan QR / Microsoft Auth">
-            <i data-lucide="qr-code" class="w-5 h-5" aria-hidden="true"></i>
-          </button>
-        `
-      : '';
+  function renderButtonsMarkup(mode) {
+    const label = mode === 'signup' ? 'Join with LinkedIn' : 'Continue with LinkedIn';
+    const divider = mode === 'signup' ? 'Or apply with' : 'Or continue with';
     return `
-      <div class="fiber-oauth-divider"><span>or ${mode === 'signup' ? 'join quickly' : 'continue'} with</span></div>
-      <div class="fiber-oauth-row" role="group" aria-label="Alternative sign-in options">
-        ${qrBtn}
-        ${['linkedin', 'google'].map(id => {
-          const p = PROVIDER_META[id];
-          const label = `${labelPrefix} ${p.label}`;
-          return `
-            <button type="button" class="fiber-oauth-btn" data-oauth-provider="${id}" data-oauth-mode="${escHtml(mode)}" title="${escHtml(label)}" aria-label="${escHtml(label)}">
-              ${p.svg}
-            </button>
-          `;
-        }).join('')}
+      <div class="fiber-oauth-divider"><span>${esc(divider)}</span></div>
+      <div class="fiber-oauth-row">
+        <button type="button" class="fiber-oauth-btn" data-oauth-provider="linkedin" data-oauth-mode="${esc(mode)}" title="${esc(label)}" aria-label="${esc(label)}">
+          ${LINKEDIN_ICON}
+        </button>
       </div>
-      <div id="fiber-oauth-status" class="fiber-oauth-status hidden" role="status"></div>
-    `;
+      <div class="fiber-oauth-status hidden" data-oauth-status role="status" aria-live="polite"></div>`;
   }
 
-  async function startOAuthFlow(providerId, mode, options = {}) {
-    ensureOAuthListener();
-    const { projectId = '', onResult, showToast } = options;
-    const statusEl = document.getElementById('fiber-oauth-status');
-    const setStatus = (msg, isErr = false) => {
-      if (!statusEl) return;
-      if (!msg) {
-        statusEl.classList.add('hidden');
-        statusEl.textContent = '';
-        return;
-      }
-      statusEl.classList.remove('hidden');
-      statusEl.classList.toggle('is-error', isErr);
-      statusEl.textContent = msg;
-    };
+  function setStatus(container, message, isError) {
+    const el = container ? container.querySelector('[data-oauth-status]') : null;
+    if (!el) return;
+    if (!message) {
+      el.textContent = '';
+      el.classList.add('hidden');
+      el.classList.remove('is-error');
+      return;
+    }
+    el.textContent = message;
+    el.classList.remove('hidden');
+    el.classList.toggle('is-error', Boolean(isError));
+  }
+
+  async function launchLinkedInPopup({ mode, projectId, container, button, showToast, onResult, onClosedCheck }) {
+    cleanupPopupWatcher();
+    if (button) button.disabled = true;
+    setStatus(container, 'Opening LinkedIn sign-in…', false);
 
     try {
-      const qs = new URLSearchParams({ mode });
+      const qs = new URLSearchParams({ mode: mode || 'login' });
       if (projectId) qs.set('projectId', projectId);
-      const res = await fetch(`/api/auth/oauth/${encodeURIComponent(providerId)}/url?${qs.toString()}`, {
-        credentials: 'same-origin'
+      const resp = await fetch(`/api/auth/oauth/linkedin/url?${qs.toString()}`, {
+        credentials: 'include',
+        headers: { Accept: 'application/json' }
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.url) {
-        const msg = data.error || 'Provider sign-in is not available right now.';
-        setStatus(msg, true);
-        if (showToast) showToast(msg, 'error');
-        return;
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.url) {
+        throw new Error(data.error || 'LinkedIn sign-in is not available right now.');
       }
-      const popup = window.open(data.url, 'fiberops_oauth_popup', 'width=560,height=680');
+
+      const width = 600;
+      const height = 700;
+      const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+      const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+      const popup = window.open(
+        data.url,
+        'fiberops_linkedin_oauth',
+        `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`
+      );
       if (!popup) {
-        const msg = 'Please allow popups for this site to continue with sign-in.';
-        setStatus(msg, true);
-        if (showToast) showToast(msg, 'warn');
-        return;
+        throw new Error('Popup blocked. Please allow popups for this site and try LinkedIn again.');
       }
-      activeOAuthPopup = popup;
-      setStatus(`Waiting for ${PROVIDER_META[providerId]?.label || providerId} verification…`, false);
-      activeOAuthHandler = payload => {
-        setStatus('');
+
+      activePopup = popup;
+      let settled = false;
+
+      const handleMessage = event => {
+        if (event.origin !== window.location.origin) return;
+        if (activePopup && event.source !== activePopup) return;
+        const payload = event.data;
+        if (!payload || (payload.type !== 'OAUTH_AUTH_SUCCESS' && payload.type !== 'OAUTH_AUTH_ERROR')) return;
+        settled = true;
+        cleanupPopupWatcher();
+        if (button) button.disabled = false;
+
         if (payload.type === 'OAUTH_AUTH_ERROR') {
-          const msg = payload.error || 'Sign-in failed.';
-          setStatus(msg, true);
+          const msg = payload.error || 'LinkedIn authentication failed.';
+          setStatus(container, msg, true);
           if (showToast) showToast(msg, 'error');
           return;
         }
+
         if (payload.status === 'pending_approval') {
-          const msg = payload.message || 'Application submitted and pending Admin approval.';
-          setStatus(msg, false);
+          const msg = payload.message || `Application created via LinkedIn${payload.employeeId ? ` (${payload.employeeId})` : ''}. An Admin must approve your account before signing in.`;
+          setStatus(container, msg, false);
           if (showToast) showToast(msg, 'success');
-        } else if (payload.status === 'linked') {
-          if (showToast) showToast(`${PROVIDER_META[providerId]?.label || providerId} account connected.`);
+          if (typeof onResult === 'function') onResult(payload);
+          return;
         }
+
+        if (payload.status === 'linked') {
+          setStatus(container, 'LinkedIn account connected.', false);
+          if (showToast) showToast('LinkedIn account connected.', 'success');
+          if (typeof onResult === 'function') onResult(payload);
+          return;
+        }
+
+        setStatus(container, 'LinkedIn sign-in verified. Loading workspace…', false);
         if (typeof onResult === 'function') onResult(payload);
       };
-      stopOAuthPolling();
-      activeOAuthPoll = setInterval(() => {
+
+      activeMessageHandler = handleMessage;
+      window.addEventListener('message', handleMessage);
+
+      popupPollTimer = window.setInterval(async () => {
         if (!popup.closed) return;
-        stopOAuthPolling();
-        activeOAuthPopup = null;
-        if (activeOAuthHandler) {
-          activeOAuthHandler = null;
-          setStatus('');
+        cleanupPopupWatcher();
+        if (button) button.disabled = false;
+        if (settled) return;
+        setStatus(container, '', false);
+        if (typeof onClosedCheck === 'function') {
+          try { await onClosedCheck(); } catch (_) {}
         }
       }, 500);
     } catch (err) {
-      const msg = err.message || 'Unable to start sign-in.';
-      setStatus(msg, true);
+      cleanupPopupWatcher();
+      if (button) button.disabled = false;
+      const msg = err && err.message ? err.message : 'Unable to start LinkedIn sign-in.';
+      setStatus(container, msg, true);
       if (showToast) showToast(msg, 'error');
     }
   }
 
-  function bindButtons(container, options = {}) {
-    if (!container) return;
-    container.querySelectorAll('[data-oauth-provider]').forEach(btn => {
+  function bindButtons(root, options = {}) {
+    if (!root) return;
+    const { showToast, onResult } = options;
+    root.querySelectorAll('[data-oauth-provider="linkedin"]').forEach(btn => {
+      if (btn.dataset.oauthBound === '1') return;
+      btn.dataset.oauthBound = '1';
       btn.addEventListener('click', () => {
-        const providerId = btn.dataset.oauthProvider;
         const mode = btn.dataset.oauthMode || 'login';
-        const projEl = document.getElementById('fiber-login-project');
-        const projectId = projEl ? projEl.value : '';
-        void startOAuthFlow(providerId, mode, { ...options, projectId });
+        const projectSelect = document.getElementById('fiber-login-project') || document.getElementById('modal-login-project');
+        const projectId = projectSelect ? String(projectSelect.value || '').trim() : '';
+        launchLinkedInPopup({
+          mode,
+          projectId,
+          container: btn.closest('.fiber-orbis-pane, .fiber-signup-card, form, section') || root,
+          button: btn,
+          showToast,
+          onResult,
+          onClosedCheck: async () => {
+            if (typeof onResult !== 'function') return;
+            const resp = await fetch('/api/auth/session', { credentials: 'include' });
+            if (!resp.ok) return;
+            const session = await resp.json().catch(() => null);
+            if (session && session.authenticated) {
+              onResult({ type: 'OAUTH_AUTH_SUCCESS', status: 'signed_in', provider: 'linkedin' });
+            }
+          }
+        });
       });
     });
-    fetch('/api/auth/oauth/providers', { credentials: 'same-origin' })
-      .then(res => res.ok ? res.json() : null)
-      .then(data => {
-        if (!data || !data.providers) return;
-        const row = container.querySelector('.fiber-oauth-row');
-        const divider = container.querySelector('.fiber-oauth-divider');
-        if (!row) return;
-        let visibleCount = 0;
-        row.querySelectorAll('[data-oauth-provider]').forEach(btn => {
-          const pid = btn.dataset.oauthProvider;
-          const isReady = Boolean(data.providers[pid] && data.providers[pid].configured);
-          btn.classList.toggle('hidden', !isReady);
-          if (isReady) visibleCount += 1;
-        });
-        const hasQrBtn = Boolean(row.querySelector('#login-qr-btn'));
-        if (visibleCount === 0 && !hasQrBtn) {
-          row.classList.add('hidden');
-          if (divider) divider.classList.add('hidden');
-        } else {
-          row.classList.remove('hidden');
-          if (divider) divider.classList.remove('hidden');
-        }
-      })
-      .catch(() => {});
   }
 
-  async function loadProfileConnectedAccounts(containerId, deps = {}) {
-    const el = document.getElementById(containerId);
-    if (!el) return;
-    const { showToast, apiRequest } = deps;
+  async function loadProfileConnectedAccounts(containerId, options = {}) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    const { apiRequest, showToast, onChanged } = options;
+
     try {
       const data = await apiRequest('/api/profile/oauth-identities');
-      const byProvider = new Map();
-      for (const item of data.identities || []) {
-        if (item && item.provider) byProvider.set(item.provider, item);
-      }
-      const providers = data.providers || {};
-      const visibleProviders = ['linkedin', 'google'].filter(id => Boolean(byProvider.get(id) || (providers[id] && providers[id].configured)));
-      const displayProviders = visibleProviders.length ? visibleProviders : ['linkedin'];
-      el.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      const identities = Array.isArray(data && data.identities) ? data.identities : [];
+      const providers = Array.isArray(data && data.providers) ? data.providers : [];
+      const liProvider = providers.find(p => p && p.id === 'linkedin') || { id: 'linkedin', label: 'LinkedIn', configured: false };
+      const liIdent = identities.find(item => item && item.provider === 'linkedin') || null;
+      const callbackUrl = `${window.location.origin}/auth/callback/linkedin`;
+
+      container.innerHTML = `
+        <div class="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h3 class="font-bold text-slate-900">Connected Accounts</h3>
-            <p class="text-xs text-slate-500 mt-0.5">Link ${displayProviders.map(id => PROVIDER_META[id].label).join(' or ')} to sign in quickly.</p>
+            <p class="text-xs text-slate-500 mt-1">Link your LinkedIn account for faster sign-in.</p>
+          </div>
+          <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${liIdent ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${liIdent ? 'LINKED' : 'NOT LINKED'}</span>
+        </div>
+        <div class="fiber-oauth-card mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="fiber-oauth-card-icon">${LINKEDIN_ICON}</span>
+            <div class="min-w-0">
+              <p class="text-sm font-bold text-slate-900">LinkedIn</p>
+              ${liIdent
+                ? `<p class="text-xs text-slate-600 truncate">${esc(liIdent.displayName || liIdent.email || 'Connected')}</p><p class="text-[11px] font-mono text-slate-400 truncate">ID: ${esc(liIdent.providerUserId)}</p>`
+                : `<p class="text-xs text-slate-500">${liProvider.configured ? 'Not connected yet.' : 'Add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Secrets to enable.'}</p>`}
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            ${liIdent
+              ? `<button type="button" id="profile-linkedin-disconnect" class="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold">Disconnect</button>`
+              : `<button type="button" id="profile-linkedin-connect" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50" ${liProvider.configured ? '' : 'disabled'}>Connect LinkedIn</button>`}
           </div>
         </div>
-        <div class="grid grid-cols-1 ${displayProviders.length > 1 ? 'sm:grid-cols-2' : ''} gap-2.5">
-          ${displayProviders.map(id => {
-            const p = PROVIDER_META[id];
-            const ident = byProvider.get(id);
-            const configured = Boolean(providers[id] && providers[id].configured);
-            return `
-              <div class="fiber-oauth-card">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="fiber-oauth-card-icon">${p.svg}</span>
-                  <div class="min-w-0">
-                    <div class="text-xs font-bold text-slate-900 truncate">${escHtml(p.label)}</div>
-                    <div class="text-[11px] text-slate-500 truncate">${ident ? escHtml(ident.displayName || ident.email || 'Connected') : (configured ? 'Not linked' : 'Setup required')}</div>
-                    ${ident && ident.providerUserId ? `<div class="text-[10px] font-mono text-slate-400 truncate mt-0.5" title="${escHtml(ident.providerUserId)}">ID: ${escHtml(ident.providerUserId)}</div>` : ''}
-                  </div>
-                </div>
-                <div class="mt-2.5 flex items-center gap-1.5">
-                  ${ident
-                    ? `<button type="button" class="w-full px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-700 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold" data-oauth-unlink="${id}">Disconnect</button>`
-                    : `<button type="button" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 text-[11px] font-semibold" data-oauth-link="${id}">Connect ${escHtml(p.label)}</button>`
-                  }
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      `;
-      el.querySelectorAll('[data-oauth-link]').forEach(btn => {
-        btn.onclick = () => {
-          void startOAuthFlow(btn.dataset.oauthLink, 'link', {
+        ${!liProvider.configured ? `<p class="text-[11px] text-slate-400 mt-2 break-all">Redirect URL: <span class="font-mono">${esc(callbackUrl)}</span></p>` : ''}
+        <div class="fiber-oauth-status hidden" data-oauth-status role="status" aria-live="polite"></div>`;
+
+      const connectBtn = document.getElementById('profile-linkedin-connect');
+      if (connectBtn) {
+        connectBtn.addEventListener('click', () => {
+          launchLinkedInPopup({
+            mode: 'link',
+            container,
+            button: connectBtn,
             showToast,
-            onResult: () => void loadProfileConnectedAccounts(containerId, deps)
+            onResult: async () => {
+              await loadProfileConnectedAccounts(containerId, options);
+              if (typeof onChanged === 'function') onChanged();
+            },
+            onClosedCheck: async () => {
+              await loadProfileConnectedAccounts(containerId, options);
+              if (typeof onChanged === 'function') onChanged();
+            }
           });
-        };
-      });
-      el.querySelectorAll('[data-oauth-unlink]').forEach(btn => {
-        btn.onclick = async () => {
-          const pid = btn.dataset.oauthUnlink;
-          if (!confirm(`Disconnect your ${PROVIDER_META[pid]?.label || pid} account?`)) return;
+        });
+      }
+
+      const disconnectBtn = document.getElementById('profile-linkedin-disconnect');
+      if (disconnectBtn) {
+        disconnectBtn.addEventListener('click', async () => {
+          if (!confirm('Disconnect your LinkedIn account from FiberOps?')) return;
+          disconnectBtn.disabled = true;
           try {
-            await apiRequest(`/api/profile/oauth-identities/${encodeURIComponent(pid)}`, { method: 'DELETE' });
-            if (showToast) showToast(`${PROVIDER_META[pid]?.label || pid} disconnected.`);
-            void loadProfileConnectedAccounts(containerId, deps);
+            await apiRequest('/api/profile/oauth-identities/linkedin', { method: 'DELETE' });
+            if (showToast) showToast('LinkedIn account disconnected.', 'success');
+            await loadProfileConnectedAccounts(containerId, options);
+            if (typeof onChanged === 'function') onChanged();
           } catch (err) {
-            if (showToast) showToast(err.message || 'Could not disconnect.', 'error');
+            disconnectBtn.disabled = false;
+            if (showToast) showToast(err.message || 'Could not disconnect LinkedIn.', 'error');
           }
-        };
-      });
-    } catch (_) {
-      el.innerHTML = `<p class="text-xs text-slate-500">Connected accounts unavailable right now.</p>`;
+        });
+      }
+    } catch (err) {
+      container.innerHTML = `
+        <h3 class="font-bold text-slate-900">Connected Accounts</h3>
+        <p class="text-xs text-rose-600 mt-1">${esc(err.message || 'Could not load LinkedIn connection.')}</p>`;
     }
   }
 
   window.FiberOpsOAuth = {
-    PROVIDER_META,
     renderButtonsMarkup,
     bindButtons,
-    startOAuthFlow,
     loadProfileConnectedAccounts
   };
-
 })();

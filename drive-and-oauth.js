@@ -2,9 +2,15 @@
 
 const crypto = require('crypto');
 
+const OAUTH_STATE_COOKIE = 'fiberops_oauth_state';
 const STATE_TTL_MS = 10 * 60 * 1000;
 const MAX_PENDING_STATES = 1000;
-const OAUTH_STATE_COOKIE = 'oauth_state_nonce';
+
+const globalStore = globalThis;
+if (!globalStore.__fiberopsOAuthPendingStates) {
+  globalStore.__fiberopsOAuthPendingStates = new Map();
+}
+const pendingStates = globalStore.__fiberopsOAuthPendingStates;
 
 const OAUTH_PROVIDERS = {
   linkedin: {
@@ -16,127 +22,74 @@ const OAUTH_PROVIDERS = {
     tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken',
     userInfoUrl: 'https://api.linkedin.com/v2/userinfo',
     scope: 'openid profile email'
-  },
-  google: {
-    id: 'google',
-    label: 'Google',
-    clientIdEnv: 'GOOGLE_CLIENT_ID',
-    clientSecretEnv: 'GOOGLE_CLIENT_SECRET',
-    authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
-    tokenUrl: 'https://oauth2.googleapis.com/token',
-    userInfoUrl: 'https://openidconnect.googleapis.com/v1/userinfo',
-    scope: 'openid email profile'
   }
 };
 
-const globalStore = globalThis;
-if (!(globalStore.__fiberOpsOAuthStates instanceof Map)) {
-  globalStore.__fiberOpsOAuthStates = new Map();
-}
-const pendingStates = globalStore.__fiberOpsOAuthStates;
-
-function sha256Hex(value) {
-  return crypto.createHash('sha256').update(String(value || ''), 'utf8').digest('hex');
+function unwrapRedirectWrapperUrl(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  try {
+    const parsed = new URL(value);
+    if (/^(www\.)?google\.com$/i.test(parsed.hostname) && parsed.pathname === '/url') {
+      const inner = parsed.searchParams.get('q') || parsed.searchParams.get('url');
+      if (inner) return inner.trim();
+    }
+  } catch (_) {
+    return value;
+  }
+  return value;
 }
 
 function getAppUrl() {
-  let raw = String(process.env.APP_URL || process.env.PUBLIC_APP_URL || 'http://localhost:3000').trim();
+  const raw = unwrapRedirectWrapperUrl(process.env.APP_URL || process.env.PUBLIC_APP_URL || '');
+  if (!raw) return '';
   try {
     const parsed = new URL(raw);
-    if ((parsed.hostname === 'www.google.com' || parsed.hostname === 'google.com') && parsed.pathname === '/url') {
-      const target = parsed.searchParams.get('q') || parsed.searchParams.get('url') || '';
-      const unwrapped = new URL(target);
-      if (unwrapped.protocol === 'https:' || unwrapped.protocol === 'http:') {
-        raw = unwrapped.origin;
-      }
-    }
-  } catch (_) {}
-  return raw.replace(/\/+$/, '');
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.origin.replace(/\/+$/, '');
+  } catch (_) {
+    return '';
+  }
 }
 
 function getExpectedOrigin() {
-  try {
-    return new URL(getAppUrl()).origin;
-  } catch (_) {
-    return 'http://localhost:3000';
-  }
+  return getAppUrl();
 }
 
-const DEFAULT_TRUSTED_CUSTOM_ORIGINS = ['https://fiberops.ai.studio'];
-
-function getAllowedOAuthOrigins() {
-  const allowed = new Set();
-  const addOrigin = raw => {
-    const val = String(raw || '').trim();
-    if (!val) return;
-    try {
-      const parsed = new URL(val);
-      if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'))) {
-        allowed.add(parsed.origin.toLowerCase());
-      }
-    } catch (_) {}
-  };
-  addOrigin(getAppUrl());
-  addOrigin(process.env.PUBLIC_APP_URL);
-  for (const extra of String(process.env.OAUTH_ALLOWED_ORIGINS || '').split(',')) {
-    addOrigin(extra);
-  }
-  for (const origin of DEFAULT_TRUSTED_CUSTOM_ORIGINS) {
-    addOrigin(origin);
-  }
-  return allowed;
+function isAllowedRequestOrigin(originHeader) {
+  const expected = getExpectedOrigin();
+  if (!expected) return false;
+  return Boolean(originHeader && String(originHeader).trim() === expected);
 }
 
 function getOAuthRedirectUri(providerId) {
   const id = String(providerId || '').trim().toLowerCase();
   if (!OAUTH_PROVIDERS[id]) return '';
-  return `${getAppUrl()}/auth/callback/${id}`;
-}
-
-function getOAuthRedirectUriForRequest(providerId, req) {
-  const id = String(providerId || '').trim().toLowerCase();
-  if (!OAUTH_PROVIDERS[id]) return '';
-  const fallback = `${getAppUrl()}/auth/callback/${id}`;
-  if (!req || !req.headers) return fallback;
-
-  const allowed = getAllowedOAuthOrigins();
-  const candidates = [];
-  if (req.headers.origin) candidates.push(String(req.headers.origin).trim());
-  if (req.headers.referer) {
-    try { candidates.push(new URL(String(req.headers.referer).trim()).origin); } catch (_) {}
-  }
-  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
-  if (forwardedHost) candidates.push(`https://${forwardedHost}`);
-  const host = String(req.headers.host || '').split(',')[0].trim();
-  if (host) candidates.push(`https://${host}`);
-
-  for (const raw of candidates) {
-    try {
-      const parsed = new URL(raw);
-      const origin = parsed.origin.toLowerCase();
-      if (allowed.has(origin)) {
-        return `${parsed.origin}/auth/callback/${id}`;
-      }
-    } catch (_) {}
-  }
-  return fallback;
+  const base = getAppUrl();
+  if (!base) return '';
+  return `${base}/auth/callback/${id}`;
 }
 
 function getConfiguredOAuthProviders() {
-  const out = {};
-  for (const [id, cfg] of Object.entries(OAUTH_PROVIDERS)) {
-    const clientId = String(process.env[cfg.clientIdEnv] || '').trim();
-    const clientSecret = String(process.env[cfg.clientSecretEnv] || '').trim();
-    out[id] = {
-      id,
-      label: cfg.label,
-      configured: Boolean(clientId && clientSecret)
+  return Object.values(OAUTH_PROVIDERS).map(provider => {
+    const configured = Boolean(
+      String(process.env[provider.clientIdEnv] || '').trim() &&
+      String(process.env[provider.clientSecretEnv] || '').trim()
+    );
+    return {
+      id: provider.id,
+      label: provider.label,
+      configured,
+      redirectUri: getOAuthRedirectUri(provider.id)
     };
-  }
-  return out;
+  });
 }
 
-function createOAuthState(meta = {}) {
+function sha256Hex(value) {
+  return crypto.createHash('sha256').update(String(value || ''), 'utf8').digest('hex');
+}
+
+function createOAuthState({ provider, mode = 'login', linkUserId = '', projectId = '', redirectUri = '' }) {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
     if (!entry || entry.expiresAt <= now) pendingStates.delete(key);
@@ -149,12 +102,12 @@ function createOAuthState(meta = {}) {
   const state = crypto.randomBytes(32).toString('hex');
   const nonce = crypto.randomBytes(32).toString('hex');
   pendingStates.set(state, {
+    provider: String(provider || '').trim().toLowerCase(),
+    mode: mode === 'link' ? 'link' : mode === 'signup' ? 'signup' : 'login',
+    linkUserId: String(linkUserId || '').trim(),
+    projectId: String(projectId || '').trim().slice(0, 120),
+    redirectUri: String(redirectUri || '').trim(),
     nonceHash: sha256Hex(nonce),
-    provider: String(meta.provider || '').toLowerCase(),
-    mode: meta.mode === 'link' ? 'link' : meta.mode === 'signup' ? 'signup' : 'login',
-    linkUserId: meta.linkUserId ? String(meta.linkUserId) : '',
-    projectId: meta.projectId ? String(meta.projectId) : '',
-    redirectUri: typeof meta.redirectUri === 'string' ? meta.redirectUri.trim() : '',
     expiresAt: now + STATE_TTL_MS
   });
   return { state, nonce };
@@ -162,11 +115,14 @@ function createOAuthState(meta = {}) {
 
 function consumeOAuthState(incomingState, cookieNonce, expectedProvider) {
   if (!incomingState || !cookieNonce) return null;
-  const entry = pendingStates.get(incomingState);
+  const key = String(incomingState);
+  const entry = pendingStates.get(key);
   if (!entry) return null;
-  pendingStates.delete(incomingState); // Single-use
+  pendingStates.delete(key); // Single-use
   if (entry.expiresAt <= Date.now()) return null;
-  if (expectedProvider && entry.provider !== String(expectedProvider).toLowerCase()) return null;
+  if (expectedProvider && entry.provider !== String(expectedProvider).trim().toLowerCase()) {
+    return null;
+  }
   const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
   const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
   if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
@@ -175,122 +131,133 @@ function consumeOAuthState(incomingState, cookieNonce, expectedProvider) {
   return entry;
 }
 
-function deriveInitials(name, fallbackEmail = '') {
-  const cleanName = String(name || '').trim();
-  if (cleanName) {
-    const parts = cleanName.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) {
-      const a = parts[0].replace(/[^A-Za-z0-9]/g, '')[0] || '';
-      const b = parts[parts.length - 1].replace(/[^A-Za-z0-9]/g, '')[0] || '';
-      if (a && b) return `${a}.${b}`.toUpperCase();
-    }
-    const single = cleanName.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase();
-    if (single) return single;
-  }
-  const local = String(fallbackEmail || '').split('@')[0].replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase();
-  return local || 'U';
+function initialsFromName(rawName) {
+  const cleaned = String(rawName || '')
+    .trim()
+    .replace(/[^A-Za-z0-9\s.'-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return 'U';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  const first = parts[0].charAt(0).toUpperCase();
+  const last = parts[parts.length - 1].charAt(0).toUpperCase();
+  return `${first}.${last}`.slice(0, 4);
 }
 
-function normalizeOAuthProfile(providerId, raw) {
-  const data = raw && typeof raw === 'object' ? raw : {};
-  let providerUserId = '';
-  let email = '';
-  let name = '';
-  let avatarUrl = '';
-
-  if (providerId === 'linkedin' || providerId === 'google') {
-    providerUserId = String(data.sub || data.id || '').trim();
-    email = String(data.email || '').trim().toLowerCase();
-    name = String(data.name || [data.given_name, data.family_name].filter(Boolean).join(' ') || '').trim();
-    avatarUrl = typeof data.picture === 'string' && /^https:\/\//i.test(data.picture) ? data.picture.slice(0, 500) : '';
+function safeAvatarUrl(raw) {
+  const value = String(raw || '').trim();
+  if (!value || value.length > 512) return '';
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'https:') return parsed.toString();
+  } catch (_) {
+    return '';
   }
+  return '';
+}
 
-  if (!name && email) name = email.split('@')[0].replace(/[._-]+/g, ' ').trim();
-  name = name.replace(/[\r\n<>]/g, '').trim().slice(0, 100) || 'FiberOps User';
-  const initials = deriveInitials(name, email);
-
+function normalizeOAuthProfile(providerId, rawProfile = {}) {
+  const id = String(providerId || '').trim().toLowerCase();
+  if (!OAUTH_PROVIDERS[id] || !rawProfile || typeof rawProfile !== 'object') {
+    return { provider: id, providerUserId: '', email: '', name: '', initials: 'U', avatarUrl: '' };
+  }
+  const providerUserId = String(rawProfile.sub || rawProfile.id || '').trim().slice(0, 128);
+  const email = String(rawProfile.email || '').trim().toLowerCase().slice(0, 200);
+  const emailVerified = rawProfile.email_verified !== false;
+  const fullName = String(
+    rawProfile.name ||
+    [rawProfile.given_name, rawProfile.family_name].filter(Boolean).join(' ') ||
+    (email ? email.split('@')[0] : '') ||
+    'LinkedIn User'
+  ).trim().slice(0, 100);
   return {
-    provider: providerId,
-    providerUserId: providerUserId.slice(0, 160),
-    email: email.slice(0, 180),
-    name,
-    initials,
-    avatarUrl
+    provider: id,
+    providerUserId,
+    email,
+    emailVerified,
+    name: fullName,
+    initials: initialsFromName(fullName),
+    avatarUrl: safeAvatarUrl(rawProfile.picture || '')
   };
 }
 
 function publicOAuthIdentity(identity) {
   if (!identity || typeof identity !== 'object') return null;
-  const provider = String(identity.provider || '').toLowerCase();
-  if (!OAUTH_PROVIDERS[provider]) return null;
+  const providerId = String(identity.provider || '').trim().toLowerCase();
+  const provider = OAUTH_PROVIDERS[providerId];
+  if (!provider) return null;
   return {
     id: String(identity.id || ''),
-    userId: String(identity.userId || ''),
-    provider,
-    providerLabel: OAUTH_PROVIDERS[provider].label,
+    provider: providerId,
+    providerLabel: provider.label,
     providerUserId: String(identity.providerUserId || ''),
     email: String(identity.email || ''),
     displayName: String(identity.displayName || ''),
-    avatarUrl: typeof identity.avatarUrl === 'string' && /^https:\/\//i.test(identity.avatarUrl) ? identity.avatarUrl : '',
+    avatarUrl: safeAvatarUrl(identity.avatarUrl || ''),
     linkedAt: String(identity.linkedAt || '')
   };
 }
 
-function renderOAuthCallbackHtml(success, detail = {}) {
+function renderOAuthCallbackHtml(success, details = {}) {
   const payload = success
     ? {
         type: 'OAUTH_AUTH_SUCCESS',
-        status: detail.status || 'signed_in',
-        provider: detail.provider || '',
-        email: detail.email || '',
-        employeeId: detail.employeeId || '',
-        message: detail.message || ''
+        status: details.status || 'signed_in',
+        provider: details.provider || 'linkedin',
+        email: details.email || '',
+        employeeId: details.employeeId || '',
+        message: details.message || ''
       }
     : {
         type: 'OAUTH_AUTH_ERROR',
-        provider: detail.provider || '',
-        error: detail.error || 'Authentication failed'
+        provider: details.provider || 'linkedin',
+        error: details.error || 'LinkedIn authentication failed.'
       };
-  const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
-  const escapeHtml = value => String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-  const statusText = success
-    ? (detail.status === 'pending_approval'
-      ? 'Application submitted! You can close this window.'
-      : 'Authentication complete. This window will close automatically.')
-    : escapeHtml(detail.error || 'Authentication failed. You can close this window and try again.');
+  const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const headline = success
+    ? (details.status === 'linked'
+        ? 'LinkedIn Connected'
+        : details.status === 'pending_approval'
+          ? 'Application Submitted'
+          : 'Sign-In Complete')
+    : 'Sign-In Not Completed';
+  const bodyText = success
+    ? (details.message || 'Authentication successful. This window will close automatically.')
+    : (details.error || 'Authentication failed. You can close this window and try again.');
+  const escHtml = text => String(text || '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>FiberOps Sign-In</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${escHtml(headline)} · FiberOps</title>
     <style>
-      body{font-family:system-ui,-apple-system,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#0f172a;color:#e2e8f0;padding:24px;text-align:center}
-      .card{max-width:360px;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:24px}
-      h1{font-size:18px;margin:0 0 8px}
-      p{font-size:13px;color:#94a3b8;margin:0;line-height:1.5}
+      body { font-family: Inter, system-ui, -apple-system, sans-serif; margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0f172a; color: #f8fafc; padding: 24px; text-align: center; }
+      .card { max-width: 380px; background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(2,6,23,.45); }
+      h1 { font-size: 18px; margin: 0 0 8px; }
+      p { font-size: 13px; color: #cbd5e1; line-height: 1.5; margin: 0; }
     </style>
   </head>
   <body>
     <div class="card">
-      <h1>${success ? 'Connected' : 'Unable to Connect'}</h1>
-      <p>${statusText}</p>
+      <h1>${escHtml(headline)}</h1>
+      <p>${escHtml(bodyText)}</p>
     </div>
     <script>
       (function () {
         var msg = ${safeJson};
-        try {
-          if (window.opener && !window.opener.closed) {
+        if (window.opener) {
+          try {
             window.opener.postMessage(msg, window.location.origin);
-            window.close();
-            return;
-          }
-        } catch (e) {}
-        setTimeout(function () { window.location.href = '/'; }, 1400);
+          } catch (_) {}
+          window.close();
+        } else {
+          window.location.href = '/';
+        }
       })();
     </script>
   </body>
@@ -302,13 +269,11 @@ module.exports = {
   OAUTH_PROVIDERS,
   getAppUrl,
   getExpectedOrigin,
-  getAllowedOAuthOrigins,
+  isAllowedRequestOrigin,
   getOAuthRedirectUri,
-  getOAuthRedirectUriForRequest,
   getConfiguredOAuthProviders,
   createOAuthState,
   consumeOAuthState,
-  deriveInitials,
   normalizeOAuthProfile,
   publicOAuthIdentity,
   renderOAuthCallbackHtml

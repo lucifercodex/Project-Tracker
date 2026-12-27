@@ -15,7 +15,7 @@ const PRECACHE_URLS = [
   '/processing-indicator.js?v=2.4.6.1',
   '/engagement.js?v=2.4.7.2',
   '/projects.js?v=2.4.7.3',
-  '/drive.js?v=2.4.7.16',
+  '/drive.js?v=2.4.7.17',
   '/companion-3d.js?v=2.4.6.50',
   '/app.js?v=2.4.7.16'
 ];

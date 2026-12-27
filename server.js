@@ -90,7 +90,6 @@ const {
   OAUTH_STATE_COOKIE,
   OAUTH_PROVIDERS,
   getOAuthRedirectUri,
-  getOAuthRedirectUriForRequest,
   getConfiguredOAuthProviders,
   createOAuthState,
   consumeOAuthState,
@@ -272,12 +271,7 @@ function getSession(req, db = readDB()) {
   return { session, user, db };
 }
 
-const DEVICE_COOKIE = 'fiberops_device_id';
-const DEVICE_COOKIE_TTL_SEC = 365 * 24 * 60 * 60;
 const MAINTENANCE_ERROR = '409 - Server maintenance is in the way.';
-const QR_LOGIN_TTL_MS = 2 * 60 * 1000;
-const QR_MAX_CHALLENGES = 500;
-const qrLoginChallenges = new Map();
 
 function isMaintenanceMode(db = readDB()) {
   return Boolean(db && db.settings && db.settings.maintenanceMode);
@@ -296,162 +290,16 @@ function deviceLabelFromHash(hash) {
   return hash ? `DEV-${String(hash).slice(0, 6).toUpperCase()}` : '';
 }
 
-function readDeviceCookie(req) {
-  const raw = parseCookies(req.headers.cookie || '')[DEVICE_COOKIE] || '';
-  return /^[A-Za-z0-9_-]{24,128}$/.test(raw) ? raw : '';
-}
-
-const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-const TOTP_PERIOD_SEC = 30;
-let cachedTotpKey = null;
-
-function getTotpEncryptionKey() {
-  if (cachedTotpKey) return cachedTotpKey;
-  const envSeed = process.env.TOTP_ENC_KEY || process.env.SESSION_SECRET || process.env.DATABASE_URL || '';
-  if (envSeed) {
-    cachedTotpKey = crypto.createHash('sha256').update(`fiberops-totp-key:${envSeed}`).digest();
-    return cachedTotpKey;
-  }
-  const keyPath = path.join(DATA_DIR, '.totp-key');
-  try {
-    if (fs.existsSync(keyPath)) {
-      const existing = Buffer.from(fs.readFileSync(keyPath, 'utf8').trim(), 'hex');
-      if (existing.length === 32) {
-        cachedTotpKey = existing;
-        return cachedTotpKey;
-      }
-    }
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const generated = crypto.randomBytes(32);
-    fs.writeFileSync(keyPath, generated.toString('hex'), { mode: 0o600 });
-    cachedTotpKey = generated;
-    return cachedTotpKey;
-  } catch (_) {
-    cachedTotpKey = crypto.createHash('sha256').update(`fiberops-totp-fallback:${DATA_DIR}`).digest();
-    return cachedTotpKey;
-  }
-}
-
-function encryptTotpSecret(base32Secret) {
-  const key = getTotpEncryptionKey();
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const enc = Buffer.concat([cipher.update(String(base32Secret), 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
-}
-
-function decryptTotpSecret(payload) {
-  if (typeof payload !== 'string' || !payload) return '';
-  const parts = payload.split(':');
-  if (parts.length !== 3) return '';
-  try {
-    const key = getTotpEncryptionKey();
-    const iv = Buffer.from(parts[0], 'hex');
-    const tag = Buffer.from(parts[1], 'hex');
-    const enc = Buffer.from(parts[2], 'hex');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-    decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
-  } catch (_) {
-    return '';
-  }
-}
-
-function base32Encode(buffer) {
-  let bits = 0;
-  let value = 0;
-  let out = '';
-  for (const byte of buffer) {
-    value = (value << 8) | byte;
-    bits += 8;
-    while (bits >= 5) {
-      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  if (bits > 0) out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
-  return out;
-}
-
-function base32Decode(str) {
-  const clean = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
-  let bits = 0;
-  let value = 0;
-  const bytes = [];
-  for (const ch of clean) {
-    const idx = BASE32_ALPHABET.indexOf(ch);
-    if (idx === -1) continue;
-    value = (value << 5) | idx;
-    bits += 5;
-    if (bits >= 8) {
-      bytes.push((value >>> (bits - 8)) & 255);
-      bits -= 8;
-    }
-  }
-  return Buffer.from(bytes);
-}
-
-function totpCodeForStep(base32Secret, step) {
-  const key = base32Decode(base32Secret);
-  if (!key.length) return '';
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
-  const hmac = crypto.createHmac('sha1', key).update(counter).digest();
-  const offset = hmac[hmac.length - 1] & 0x0f;
-  const binary =
-    ((hmac[offset] & 0x7f) << 24) |
-    ((hmac[offset + 1] & 0xff) << 16) |
-    ((hmac[offset + 2] & 0xff) << 8) |
-    (hmac[offset + 3] & 0xff);
-  return String(binary % 1_000_000).padStart(6, '0');
-}
-
-function verifyTotpCode(base32Secret, submittedCode, lastAcceptedStep = -1, nowMs = Date.now()) {
-  const clean = String(submittedCode || '').replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(clean) || !base32Secret) return { valid: false, step: -1 };
-  const currentStep = Math.floor(nowMs / 1000 / TOTP_PERIOD_SEC);
-  const candidateBuf = Buffer.from(clean, 'utf8');
-  for (const offset of [0, -1, 1]) {
-    const step = currentStep + offset;
-    if (step < 0 || step <= Number(lastAcceptedStep ?? -1)) continue;
-    const expected = totpCodeForStep(base32Secret, step);
-    if (!expected) continue;
-    const expectedBuf = Buffer.from(expected, 'utf8');
-    if (expectedBuf.length === candidateBuf.length && crypto.timingSafeEqual(expectedBuf, candidateBuf)) {
-      return { valid: true, step };
-    }
-  }
-  return { valid: false, step: -1 };
-}
-
-function msAuthLabelFromSecret(base32Secret) {
-  return `MS-${hashToken(String(base32Secret || '')).slice(0, 6).toUpperCase()}`;
-}
-
-function findUserByMsAuthCode(users, code) {
-  const matches = [];
-  for (const user of users || []) {
-    if (!user || !user.totpSecretEnc) continue;
-    const secret = decryptTotpSecret(user.totpSecretEnc);
-    if (!secret) continue;
-    const result = verifyTotpCode(secret, code, user.totpLastStep ?? -1);
-    if (result.valid) matches.push({ user, step: result.step });
-  }
-  return matches;
-}
-
 function publicUser(user) {
-  const { passwordHash, passwordSalt, boundDeviceIdHash, totpSecret, totpSecretEnc, totpPendingSecretEnc, totpLastStep, ...safe } = user;
-  const msAuthEnabled = Boolean(totpSecretEnc);
+  const { passwordHash, passwordSalt, boundDeviceIdHash, totpSecret, totpSecretEnc, totpPendingSecretEnc, totpLastStep, msAuthBoundAt, ...safe } = user;
   return {
     ...safe,
-    msAuthEnabled,
-    msAuthBoundAt: msAuthEnabled ? (user.msAuthBoundAt || '') : '',
-    deviceBound: Boolean(boundDeviceIdHash || msAuthEnabled),
-    boundDeviceLabel: (boundDeviceIdHash || msAuthEnabled)
-      ? (user.boundDeviceLabel || (msAuthEnabled ? 'MS-AUTH' : deviceLabelFromHash(boundDeviceIdHash)))
-      : ''
+    deviceBound: Boolean(boundDeviceIdHash),
+    boundDeviceLabel: boundDeviceIdHash
+      ? (user.boundDeviceLabel || deviceLabelFromHash(boundDeviceIdHash))
+      : '',
+    msAuthBound: Boolean(totpSecretEnc),
+    msAuthBoundAt: totpSecretEnc ? String(msAuthBoundAt || '') : ''
   };
 }
 
@@ -532,23 +380,8 @@ function setSessionCookie(res, token) {
   appendAuthCookie(res, SESSION_COOKIE, token, Math.floor(SESSION_TTL_MS / 1000));
 }
 
-function setDeviceCookie(res, deviceToken) {
-  appendAuthCookie(res, DEVICE_COOKIE, deviceToken, DEVICE_COOKIE_TTL_SEC);
-}
-
 function clearSessionCookie(res) {
   appendAuthCookie(res, SESSION_COOKIE, '', 0);
-}
-
-function pruneQrChallenges(now = Date.now()) {
-  for (const [id, entry] of qrLoginChallenges.entries()) {
-    if (!entry || entry.expiresAt <= now || entry.consumed) qrLoginChallenges.delete(id);
-  }
-  while (qrLoginChallenges.size >= QR_MAX_CHALLENGES) {
-    const oldestKey = qrLoginChallenges.keys().next().value;
-    if (!oldestKey) break;
-    qrLoginChallenges.delete(oldestKey);
-  }
 }
 
 function safeHashEqual(aHex, bHex) {
@@ -1693,7 +1526,473 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
 }));
 
 // =========================================================================
-// OAUTH 2.0 JOIN / SIGN-IN / ACCOUNT LINKING (LinkedIn, Gmail, Outlook)
+// MICROSOFT AUTHENTICATOR (TOTP RFC 6238), FORGOT PASSWORD & QR SIGN-IN
+// =========================================================================
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const TOTP_PERIOD_SEC = 30;
+const MS_AUTH_ISSUER = 'FiberOps';
+const QR_LOGIN_TTL_MS = 2 * 60 * 1000;
+const QR_MAX_CHALLENGES = 500;
+const globalAuthStore = globalThis;
+if (!globalAuthStore.__fiberopsQrChallenges) globalAuthStore.__fiberopsQrChallenges = new Map();
+const qrLoginChallenges = globalAuthStore.__fiberopsQrChallenges;
+
+let cachedTotpKey = null;
+let warnedEphemeralTotpKey = false;
+function getTotpEncryptionKey() {
+  if (cachedTotpKey) return cachedTotpKey;
+  let envSeed = String(process.env.TOTP_ENC_KEY || '').trim();
+  if (!envSeed) {
+    if (!warnedEphemeralTotpKey) {
+      warnedEphemeralTotpKey = true;
+      console.warn('[MS Auth] TOTP_ENC_KEY is not set; using an ephemeral key for this server session. Set TOTP_ENC_KEY in Secrets so bound Authenticator apps survive restarts.');
+    }
+    envSeed = crypto.randomBytes(32).toString('hex');
+  }
+  cachedTotpKey = crypto.createHash('sha256').update(`fiberops-totp-key:${envSeed}`).digest();
+  return cachedTotpKey;
+}
+
+function encryptTotpSecret(base32Secret) {
+  const key = getTotpEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(String(base32Secret), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+}
+
+function decryptTotpSecret(payload) {
+  if (typeof payload !== 'string' || !payload) return '';
+  const parts = payload.split(':');
+  if (parts.length !== 3) return '';
+  try {
+    const key = getTotpEncryptionKey();
+    const iv = Buffer.from(parts[0], 'hex');
+    const tag = Buffer.from(parts[1], 'hex');
+    const enc = Buffer.from(parts[2], 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+  } catch (_) {
+    return '';
+  }
+}
+
+function base32Encode(buf) {
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of buf) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  return out;
+}
+
+function base32Decode(str) {
+  const clean = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const ch of clean) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function totpCodeForStep(base32Secret, step) {
+  const key = base32Decode(base32Secret);
+  if (!key.length) return '';
+  const counter = Buffer.alloc(8);
+  counter.writeUInt32BE(Math.floor(step / 0x100000000), 0);
+  counter.writeUInt32BE(step >>> 0, 4);
+  const hmac = crypto.createHmac('sha1', key).update(counter).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const code = ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(code % 1_000_000).padStart(6, '0');
+}
+
+function verifyTotpCode(base32Secret, rawCode, lastStep = -1, windowSteps = 1) {
+  const cleanCode = String(rawCode || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(cleanCode)) return { ok: false, step: -1 };
+  if (!base32Secret) return { ok: false, step: -1 };
+  const currentStep = Math.floor(Date.now() / 1000 / TOTP_PERIOD_SEC);
+  const supplied = Buffer.from(cleanCode, 'utf8');
+  for (let delta = -windowSteps; delta <= windowSteps; delta += 1) {
+    const step = currentStep + delta;
+    if (step < 0 || (Number.isInteger(lastStep) && step <= lastStep)) continue;
+    const expected = totpCodeForStep(base32Secret, step);
+    if (!expected) continue;
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (expectedBuf.length === supplied.length && crypto.timingSafeEqual(expectedBuf, supplied)) {
+      return { ok: true, step };
+    }
+  }
+  return { ok: false, step: -1 };
+}
+
+function pruneQrChallenges() {
+  const now = Date.now();
+  for (const [token, entry] of qrLoginChallenges.entries()) {
+    if (!entry || entry.expiresAt <= now) qrLoginChallenges.delete(token);
+  }
+  while (qrLoginChallenges.size >= QR_MAX_CHALLENGES) {
+    const oldestKey = qrLoginChallenges.keys().next().value;
+    if (!oldestKey) break;
+    qrLoginChallenges.delete(oldestKey);
+  }
+}
+
+app.post('/api/auth/ms-auth/setup', requireAuth, rateLimit(15, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  const targetId = req.body && typeof req.body.userId === 'string' && req.auth.user.role === 'Admin'
+    ? req.body.userId.trim()
+    : req.auth.user.id;
+  const secret = base32Encode(crypto.randomBytes(20));
+  const encrypted = encryptTotpSecret(secret);
+  const { outcome } = await mutateDB(latest => {
+    const target = (latest.users || []).find(u => u && u.id === targetId);
+    if (!target) return { skipWrite: true, status: 404, error: 'Account not found.' };
+    if (req.auth.user.role !== 'Admin' && target.id !== req.auth.user.id) {
+      return { skipWrite: true, status: 403, error: 'Not allowed to configure another user.' };
+    }
+    target.totpPendingSecretEnc = encrypted;
+    return { target };
+  }, { keys: ['users'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  const accountLabel = `${MS_AUTH_ISSUER}:${outcome.target.employeeId || outcome.target.name}`;
+  const otpauthUri = `otpauth://totp/${encodeURIComponent(accountLabel)}?secret=${secret}&issuer=${encodeURIComponent(MS_AUTH_ISSUER)}&algorithm=SHA1&digits=6&period=${TOTP_PERIOD_SEC}`;
+  const qrSvg = await QRCode.toString(otpauthUri, {
+    type: 'svg', errorCorrectionLevel: 'M', margin: 2, width: 220,
+    color: { dark: '#0f1c30', light: '#ffffff' }
+  });
+  return res.json({
+    ok: true,
+    userId: outcome.target.id,
+    employeeId: outcome.target.employeeId,
+    manualKey: secret,
+    otpauthUri,
+    qrSvg,
+    issuer: MS_AUTH_ISSUER
+  });
+}));
+
+app.post('/api/auth/ms-auth/verify', requireAuth, rateLimit(20, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  const code = String((req.body && req.body.code) || '').trim();
+  const targetId = req.body && typeof req.body.userId === 'string' && req.auth.user.role === 'Admin'
+    ? req.body.userId.trim()
+    : req.auth.user.id;
+  if (!/^\d{6}$/.test(code.replace(/\s+/g, ''))) {
+    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code shown in Microsoft Authenticator.' });
+  }
+  const { db, outcome } = await mutateDB(latest => {
+    const target = (latest.users || []).find(u => u && u.id === targetId);
+    if (!target) return { skipWrite: true, status: 404, error: 'Account not found.' };
+    if (req.auth.user.role !== 'Admin' && target.id !== req.auth.user.id) {
+      return { skipWrite: true, status: 403, error: 'Not allowed to verify another user.' };
+    }
+    if (!target.totpPendingSecretEnc) {
+      return { skipWrite: true, status: 400, error: 'Start Authenticator setup first to generate a QR code.' };
+    }
+    const secret = decryptTotpSecret(target.totpPendingSecretEnc);
+    const check = verifyTotpCode(secret, code, -1, 1);
+    if (!check.ok) {
+      return { skipWrite: true, status: 401, error: 'Invalid or expired 6-digit code. Check the time on your phone and try again.' };
+    }
+    target.totpSecretEnc = target.totpPendingSecretEnc;
+    delete target.totpPendingSecretEnc;
+    target.totpLastStep = check.step;
+    target.msAuthBoundAt = new Date().toISOString();
+    appendActivity(latest, req.auth.user, 'Authenticator Connected', 'Security', `${target.name} (${target.employeeId})`, 'Unbound', 'Microsoft Authenticator Bound', '', 'Microsoft Authenticator 6-digit TOTP verified and activated.');
+    return { target };
+  }, { keys: ['users', 'activityLogs'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitStateSync(db);
+  return res.json({
+    ok: true,
+    user: publicUser(outcome.target),
+    state: publicState(db, req.auth.user, req.auth.session.activeProjectId)
+  });
+}));
+
+app.post('/api/auth/ms-auth/disconnect', requireAuth, rateLimit(15, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const target = (latest.users || []).find(u => u && u.id === req.auth.user.id);
+    if (!target) return { skipWrite: true, status: 404, error: 'Account not found.' };
+    const hadAuth = Boolean(target.totpSecretEnc || target.totpPendingSecretEnc);
+    delete target.totpSecretEnc;
+    delete target.totpPendingSecretEnc;
+    delete target.totpLastStep;
+    delete target.msAuthBoundAt;
+    if (hadAuth) {
+      appendActivity(latest, req.auth.user, 'Authenticator Disconnected', 'Security', `${target.name} (${target.employeeId})`, 'Microsoft Authenticator Bound', 'Unbound', '', 'Employee disconnected Microsoft Authenticator from Profile.');
+    }
+    return { target };
+  }, { keys: ['users', 'activityLogs'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitStateSync(db);
+  return res.json({
+    ok: true,
+    user: publicUser(outcome.target),
+    state: publicState(db, req.auth.user, req.auth.session.activeProjectId)
+  });
+}));
+
+app.post('/api/auth/ms-auth/login', rateLimit(12, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  ensureProjectsState(db);
+  const employeeId = String((req.body && req.body.employeeId) || '').trim();
+  const code = String((req.body && req.body.code) || '').replace(/\s+/g, '');
+  const requestedProjectId = typeof (req.body && req.body.projectId) === 'string' ? req.body.projectId.trim() : '';
+  if (!/^\d{6}$/.test(code)) {
+    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code from Microsoft Authenticator.' });
+  }
+  const candidates = employeeId
+    ? db.users.filter(u => u && u.employeeId && u.employeeId.toLowerCase() === employeeId.toLowerCase() && u.totpSecretEnc)
+    : db.users.filter(u => u && u.totpSecretEnc);
+  let matchedUser = null;
+  let matchedStep = -1;
+  for (const user of candidates) {
+    const secret = decryptTotpSecret(user.totpSecretEnc);
+    const check = verifyTotpCode(secret, code, Number.isInteger(user.totpLastStep) ? user.totpLastStep : -1, 1);
+    if (check.ok) {
+      if (matchedUser) {
+        return res.status(409).json({ ok: false, error: 'Enter your Employee ID along with the 6-digit code to sign in.' });
+      }
+      matchedUser = user;
+      matchedStep = check.step;
+    }
+  }
+  if (!matchedUser) {
+    return res.status(401).json({ ok: false, error: employeeId ? 'Invalid Employee ID or Authenticator code (or Authenticator not set up).' : 'No bound Microsoft Authenticator account matched that code.' });
+  }
+  if (isMaintenanceMode(db) && matchedUser.role !== 'Admin') {
+    return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+  }
+  if (matchedUser.enabled === false) {
+    return res.status(403).json({ ok: false, error: 'Your login access is paused or pending approval. Contact an Administrator.' });
+  }
+  const token = crypto.randomBytes(32).toString('base64url');
+  const tokenHash = hashToken(token);
+  const oldSession = getSession(req, db);
+  const { db: latestDb, outcome } = await mutateDB(latest => {
+    ensureProjectsState(latest);
+    const target = (latest.users || []).find(u => u && u.id === matchedUser.id);
+    if (!target || !target.totpSecretEnc) return { skipWrite: true, status: 401, error: 'Invalid Authenticator code.' };
+    if (Number.isInteger(target.totpLastStep) && matchedStep <= target.totpLastStep) {
+      return { skipWrite: true, status: 401, error: 'That 6-digit code was already used. Wait for the next code.' };
+    }
+    let targetProj = requestedProjectId
+      ? latest.projects.find(p => p && p.id === requestedProjectId && p.status === 'active')
+      : null;
+    if (targetProj && !userCanAccessProject(target, targetProj)) {
+      return { skipWrite: true, status: 403, error: `You do not have access to ${targetProj.name}.` };
+    }
+    if (!targetProj) targetProj = resolveSessionProject(latest, null, target);
+    if (!targetProj) return { skipWrite: true, status: 403, error: 'Your account is not assigned to an active project yet.' };
+    target.totpLastStep = matchedStep;
+    if (oldSession) unbindPushSession(latest, oldSession.session.tokenHash);
+    latest.sessions = (latest.sessions || []).filter(s => Date.parse(s.expiresAt) > Date.now() && (!oldSession || s.tokenHash !== oldSession.session.tokenHash));
+    latest.sessions.push({
+      tokenHash,
+      userId: target.id,
+      activeProjectId: targetProj.id,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
+    });
+    return { target, activeProjectId: targetProj.id };
+  }, { keys: ['users', 'sessions', 'pushSubscriptions'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  setSessionCookie(res, token);
+  return res.json({ ok: true, user: publicUser(outcome.target), state: publicState(latestDb, outcome.target, outcome.activeProjectId) });
+}));
+
+app.post('/api/auth/forgot-password/check', rateLimit(15, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  const employeeId = String((req.body && req.body.employeeId) || '').trim();
+  if (!employeeId) {
+    return res.status(400).json({ ok: false, error: 'Enter your Employee ID first.' });
+  }
+  const user = (db.users || []).find(u => u && u.employeeId && u.employeeId.toLowerCase() === employeeId.toLowerCase());
+  const bound = Boolean(user && user.totpSecretEnc);
+  return res.json({
+    ok: true,
+    authenticatorBound: bound,
+    message: bound
+      ? 'Microsoft Authenticator is connected. Enter your current 6-digit code and choose a new password.'
+      : 'Microsoft Authenticator is not linked to this Employee ID. Please contact an Administrator to reset your password.'
+  });
+}));
+
+app.post('/api/auth/forgot-password/reset', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const employeeId = String((req.body && req.body.employeeId) || '').trim();
+  const code = String((req.body && req.body.code) || '').replace(/\s+/g, '');
+  const newPassword = String((req.body && req.body.newPassword) || '');
+  if (!employeeId) return res.status(400).json({ ok: false, error: 'Employee ID is required.' });
+  if (!/^\d{6}$/.test(code)) return res.status(400).json({ ok: false, error: 'Enter a valid 6-digit Authenticator code.' });
+
+  const dbCheck = readDB();
+  const candidate = (dbCheck.users || []).find(u => u && u.employeeId && u.employeeId.toLowerCase() === employeeId.toLowerCase());
+  if (!candidate || !candidate.totpSecretEnc) {
+    return res.status(401).json({ ok: false, error: 'Authenticator is not bound for this account. Contact an Administrator.' });
+  }
+  const secret = decryptTotpSecret(candidate.totpSecretEnc);
+  const check = verifyTotpCode(secret, code, Number.isInteger(candidate.totpLastStep) ? candidate.totpLastStep : -1, 1);
+  if (!check.ok) {
+    return res.status(401).json({ ok: false, error: 'Invalid, expired, or already-used 6-digit code.' });
+  }
+  const pwErr = passwordValidationError(newPassword);
+  if (pwErr) return res.status(400).json({ ok: false, error: pwErr });
+  if (candidate.enabled === false) {
+    return res.status(403).json({ ok: false, error: 'Your login access is paused. Contact an Administrator.' });
+  }
+
+  const hashes = await makePasswordHash(newPassword);
+  const token = crypto.randomBytes(32).toString('base64url');
+  const tokenHash = hashToken(token);
+  const { db: latestDb, outcome } = await mutateDB(latest => {
+    ensureProjectsState(latest);
+    const target = (latest.users || []).find(u => u && u.id === candidate.id);
+    if (!target || !target.totpSecretEnc) return { skipWrite: true, status: 401, error: 'Authenticator is not bound for this account.' };
+    if (Number.isInteger(target.totpLastStep) && check.step <= target.totpLastStep) {
+      return { skipWrite: true, status: 401, error: 'That 6-digit code was already used. Wait for the next code.' };
+    }
+    const targetProj = resolveSessionProject(latest, null, target);
+    Object.assign(target, hashes);
+    target.mustChangePassword = false;
+    target.totpLastStep = check.step;
+    // Revoke all previous sessions for this user after password reset
+    latest.sessions = (latest.sessions || []).filter(s => s && s.userId !== target.id && Date.parse(s.expiresAt) > Date.now());
+    if (targetProj) {
+      latest.sessions.push({
+        tokenHash,
+        userId: target.id,
+        activeProjectId: targetProj.id,
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
+      });
+    }
+    appendActivity(latest, target, 'Password Reset (Authenticator)', 'Security', `${target.name} (${target.employeeId})`, 'Old password', 'Updated', '', 'Self-service password reset verified via Microsoft Authenticator; all previous sessions revoked.');
+    return { target, activeProjectId: targetProj ? targetProj.id : DEFAULT_PROJECT_ID };
+  }, { keys: ['users', 'sessions', 'activityLogs'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  setSessionCookie(res, token);
+  emitStateSync(latestDb);
+  return res.json({
+    ok: true,
+    user: publicUser(outcome.target),
+    state: publicState(latestDb, outcome.target, outcome.activeProjectId),
+    message: 'Password updated and you are now signed in.'
+  });
+}));
+
+app.post('/api/auth/qr/create', rateLimit(20, 10 * 60 * 1000), asyncRoute(async (req, res) => {
+  pruneQrChallenges();
+  const token = crypto.randomBytes(24).toString('base64url');
+  const projectId = typeof (req.body && req.body.projectId) === 'string' ? req.body.projectId.trim().slice(0, 120) : '';
+  const expiresAt = Date.now() + QR_LOGIN_TTL_MS;
+  qrLoginChallenges.set(token, {
+    status: 'pending',
+    projectId,
+    approvedUserId: '',
+    approvedProjectId: '',
+    createdAt: Date.now(),
+    expiresAt
+  });
+  const baseUrl = installBaseUrl(req);
+  const approveUrl = `${baseUrl}/qr-login?token=${encodeURIComponent(token)}`;
+  const qrSvg = await QRCode.toString(approveUrl, {
+    type: 'svg', errorCorrectionLevel: 'M', margin: 2, width: 220,
+    color: { dark: '#0f1c30', light: '#ffffff' }
+  });
+  return res.json({ ok: true, token, approveUrl, qrSvg, expiresAt });
+}));
+
+app.get('/api/auth/qr/status', rateLimit(120, 5 * 60 * 1000), asyncRoute(async (req, res) => {
+  pruneQrChallenges();
+  const token = String(req.query.token || '').trim();
+  const entry = token ? qrLoginChallenges.get(token) : null;
+  if (!entry || entry.expiresAt <= Date.now()) {
+    if (token) qrLoginChallenges.delete(token);
+    return res.json({ ok: true, status: 'expired' });
+  }
+  if (entry.status !== 'approved' || !entry.approvedUserId) {
+    return res.json({ ok: true, status: 'pending', expiresAt: entry.expiresAt });
+  }
+  qrLoginChallenges.delete(token); // Single-use
+  await syncDBIfStale();
+  const sessionToken = crypto.randomBytes(32).toString('base64url');
+  const tokenHash = hashToken(sessionToken);
+  const { db: latestDb, outcome } = await mutateDB(latest => {
+    ensureProjectsState(latest);
+    const target = (latest.users || []).find(u => u && u.id === entry.approvedUserId && u.enabled !== false);
+    if (!target) return { skipWrite: true, status: 403, error: 'Approving account is no longer active.' };
+    if (isMaintenanceMode(latest) && target.role !== 'Admin') {
+      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
+    }
+    const targetProj = latest.projects.find(p => p && p.id === entry.approvedProjectId && p.status === 'active') || resolveSessionProject(latest, null, target);
+    if (!targetProj) return { skipWrite: true, status: 403, error: 'No active project assigned.' };
+    latest.sessions = (latest.sessions || []).filter(s => Date.parse(s.expiresAt) > Date.now());
+    latest.sessions.push({
+      tokenHash,
+      userId: target.id,
+      activeProjectId: targetProj.id,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
+    });
+    return { target, activeProjectId: targetProj.id };
+  }, { keys: ['sessions'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, status: 'error', error: outcome.error });
+  setSessionCookie(res, sessionToken);
+  return res.json({ ok: true, status: 'approved', user: publicUser(outcome.target), state: publicState(latestDb, outcome.target, outcome.activeProjectId) });
+}));
+
+app.post('/api/auth/qr/approve', requireAuth, rateLimit(20, 10 * 60 * 1000), asyncRoute(async (req, res) => {
+  pruneQrChallenges();
+  const token = String((req.body && req.body.token) || '').trim();
+  const entry = token ? qrLoginChallenges.get(token) : null;
+  if (!entry || entry.expiresAt <= Date.now()) {
+    if (token) qrLoginChallenges.delete(token);
+    return res.status(410).json({ ok: false, error: 'This QR login code has expired. Refresh the QR code on your computer and try again.' });
+  }
+  const db = req.auth.db;
+  ensureProjectsState(db);
+  if (isMaintenanceMode(db) && req.auth.user.role !== 'Admin') {
+    return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
+  }
+  let targetProj = entry.projectId
+    ? db.projects.find(p => p && p.id === entry.projectId && p.status === 'active')
+    : null;
+  if (!targetProj || !userCanAccessProject(req.auth.user, targetProj)) {
+    targetProj = resolveSessionProject(db, req.auth.session, req.auth.user);
+  }
+  if (!targetProj) return res.status(403).json({ ok: false, error: 'You do not have access to an active project.' });
+  entry.status = 'approved';
+  entry.approvedUserId = req.auth.user.id;
+  entry.approvedProjectId = targetProj.id;
+  return res.json({ ok: true, message: 'Sign-in approved! Your computer will open FiberOps automatically.' });
+}));
+
+// =========================================================================
+// LINKEDIN OAUTH 2.0 (Sign-In, Pending Signup, Account Linking)
 // =========================================================================
 function setOAuthStateCookie(res, nonce) {
   const secure = isSecureRequest(res);
@@ -1711,8 +2010,8 @@ function clearOAuthStateCookie(res) {
   else res.setHeader('Set-Cookie', cookie);
 }
 
-function uniqueEmployeeIdFromOAuth(users, provider, email, seed) {
-  const prefix = provider === 'linkedin' ? 'LN' : 'GG';
+function uniqueEmployeeIdFromOAuth(users, email, seed) {
+  const prefix = 'LN';
   const local = String(email || '').split('@')[0].replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) || 'USER';
   const existing = new Set((Array.isArray(users) ? users : []).map(u => String(u && u.employeeId || '').toUpperCase()));
   for (let i = 0; i < 20; i += 1) {
@@ -1738,8 +2037,12 @@ app.get('/api/auth/oauth/:provider/url', (req, res) => {
   if (!clientId || !clientSecret) {
     return res.status(400).json({
       ok: false,
-      error: `${provider.label} sign-in is not configured yet. Add ${provider.clientIdEnv} and ${provider.clientSecretEnv} in environment secrets.`
+      error: `${provider.label} sign-in is not configured yet. Add ${provider.clientIdEnv} and ${provider.clientSecretEnv} in Settings > Secrets.`
     });
+  }
+  const redirectUri = getOAuthRedirectUri(providerId);
+  if (!redirectUri) {
+    return res.status(400).json({ ok: false, error: 'Application URL (APP_URL) is not available for LinkedIn redirect URI.' });
   }
   const mode = req.query.mode === 'link' ? 'link' : req.query.mode === 'signup' ? 'signup' : 'login';
   let linkUserId = '';
@@ -1747,12 +2050,11 @@ app.get('/api/auth/oauth/:provider/url', (req, res) => {
     const db = readDB();
     const auth = getSession(req, db);
     if (!auth) {
-      return res.status(401).json({ ok: false, error: 'Sign in first to link a connected account.' });
+      return res.status(401).json({ ok: false, error: 'Sign in first to link your LinkedIn account.' });
     }
     linkUserId = auth.user.id;
   }
   const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim().slice(0, 120) : '';
-  const redirectUri = getOAuthRedirectUriForRequest(providerId, req);
   const { state, nonce } = createOAuthState({ provider: providerId, mode, linkUserId, projectId, redirectUri });
   setOAuthStateCookie(res, nonce);
 
@@ -1763,9 +2065,6 @@ app.get('/api/auth/oauth/:provider/url', (req, res) => {
     scope: provider.scope,
     state
   });
-  if (providerId === 'google') {
-    params.set('prompt', 'select_account');
-  }
   return res.json({ ok: true, provider: providerId, url: `${provider.authorizeUrl}?${params.toString()}` });
 });
 
@@ -1849,12 +2148,11 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
         i => i && i.provider === providerId && i.providerUserId === profile.providerUserId
       );
 
-      // Mode 1: Link account from Profile tab
       if (stateEntry.mode === 'link' && stateEntry.linkUserId) {
         const targetUser = (latest.users || []).find(u => u && u.id === stateEntry.linkUserId);
         if (!targetUser) return { skipWrite: true, status: 404, error: 'Account not found.' };
         if (existingIdent && existingIdent.userId !== targetUser.id) {
-          return { skipWrite: true, status: 409, error: `This ${provider.label} account is already linked to another user.` };
+          return { skipWrite: true, status: 409, error: 'This LinkedIn account is already linked to another user.' };
         }
         if (existingIdent) {
           existingIdent.email = profile.email || existingIdent.email;
@@ -1862,7 +2160,6 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
           existingIdent.avatarUrl = profile.avatarUrl || existingIdent.avatarUrl;
           existingIdent.linkedAt = now;
         } else {
-          // Replace any previous identity for same provider on this user
           latest.oauthIdentities = latest.oauthIdentities.filter(
             i => !(i && i.userId === targetUser.id && i.provider === providerId)
           );
@@ -1878,21 +2175,18 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
           });
         }
         if (profile.email && !targetUser.email) targetUser.email = profile.email;
-        if (providerId === 'linkedin') {
-          targetUser.linkedinId = profile.providerUserId;
-          targetUser.linkedinName = profile.name;
-          if (!targetUser.name && profile.name) targetUser.name = profile.name;
-          if (!targetUser.initials && profile.initials) targetUser.initials = profile.initials;
-        }
+        targetUser.linkedinId = profile.providerUserId;
+        targetUser.linkedinName = profile.name;
+        if (!targetUser.name && profile.name) targetUser.name = profile.name;
+        if (!targetUser.initials && profile.initials) targetUser.initials = profile.initials;
         return { mode: 'linked', email: profile.email };
       }
 
-      // Mode 2: Sign in / Join via OAuth
       let matchedUser = null;
       if (existingIdent) {
         matchedUser = (latest.users || []).find(u => u && u.id === existingIdent.userId) || null;
       }
-      if (!matchedUser && profile.email) {
+      if (!matchedUser && profile.email && profile.emailVerified !== false) {
         matchedUser = (latest.users || []).find(
           u => u && typeof u.email === 'string' && u.email.trim().toLowerCase() === profile.email
         ) || null;
@@ -1915,10 +2209,8 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
           existingIdent.displayName = profile.name || existingIdent.displayName;
           existingIdent.avatarUrl = profile.avatarUrl || existingIdent.avatarUrl;
         }
-        if (providerId === 'linkedin') {
-          matchedUser.linkedinId = profile.providerUserId;
-          matchedUser.linkedinName = profile.name;
-        }
+        matchedUser.linkedinId = profile.providerUserId;
+        matchedUser.linkedinName = profile.name;
         if (isMaintenanceMode(latest) && matchedUser.role !== 'Admin') {
           return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
         }
@@ -1953,14 +2245,13 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
         return { mode: 'signed_in', user: matchedUser, activeProjectId: targetProj.id };
       }
 
-      // Create new pending application with linked OAuth identity
       if (!latest.users.length) {
         return { skipWrite: true, status: 409, error: 'Initial administrator setup has not been completed yet.' };
       }
       if (isMaintenanceMode(latest)) {
         return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
       }
-      const empId = uniqueEmployeeIdFromOAuth(latest.users, providerId, profile.email, profile.providerUserId);
+      const empId = uniqueEmployeeIdFromOAuth(latest.users, profile.email, profile.providerUserId);
       const newUser = {
         id: 'usr-' + crypto.randomUUID(),
         employeeId: empId,
@@ -1974,7 +2265,8 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
         pendingApproval: true,
         mustChangePassword: false,
         signupProvider: providerId,
-        ...(providerId === 'linkedin' ? { linkedinId: profile.providerUserId, linkedinName: profile.name } : {}),
+        linkedinId: profile.providerUserId,
+        linkedinName: profile.name,
         createdAt: now,
         ...hashes
       };
@@ -1995,16 +2287,16 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
         'User Signup Requested',
         'Admin',
         `${newUser.name} (${newUser.employeeId})`,
-        'New OAuth Application',
+        'New LinkedIn Application',
         'Revoked (Pending Approval)',
         '',
-        `Joined via ${provider.label}${profile.email ? ` (${profile.email})` : ''}${providerId === 'linkedin' ? ` · LinkedIn ID: ${profile.providerUserId}` : ''}. Pending Admin approval.`
+        `Joined via LinkedIn${profile.email ? ` (${profile.email})` : ''} · LinkedIn ID: ${profile.providerUserId}. Pending Admin approval.`
       );
       return {
         mode: 'pending_approval',
         email: profile.email,
         employeeId: newUser.employeeId,
-        message: `Application created via ${provider.label} (${newUser.employeeId}). An Admin must approve your account before signing in.`
+        message: `Application created via LinkedIn (${newUser.employeeId}). An Admin must approve your account before signing in.`
       };
     });
 
@@ -2058,686 +2350,15 @@ app.delete('/api/profile/oauth-identities/:provider', requireAuth, asyncRoute(as
     latest.oauthIdentities = (Array.isArray(latest.oauthIdentities) ? latest.oauthIdentities : []).filter(
       item => !(item && item.userId === req.auth.user.id && item.provider === providerId)
     );
-    if (providerId === 'linkedin') {
-      const targetUser = (latest.users || []).find(u => u && u.id === req.auth.user.id);
-      if (targetUser) {
-        delete targetUser.linkedinId;
-        delete targetUser.linkedinName;
-      }
+    const targetUser = (latest.users || []).find(u => u && u.id === req.auth.user.id);
+    if (targetUser) {
+      delete targetUser.linkedinId;
+      delete targetUser.linkedinName;
     }
     return { removed: latest.oauthIdentities.length < before };
-  }, { keys: ['oauthIdentities'] });
+  }, { keys: ['oauthIdentities', 'users'] });
   emitStateSync(db);
   res.json({ ok: true, removed: Boolean(outcome.removed) });
-}));
-
-// Microsoft Authenticator (RFC 6238 TOTP) enrollment & passwordless login.
-const MS_AUTH_ACCOUNT_NAME = 'FiberOPS';
-const MS_SETUP_TTL_MS = 10 * 60 * 1000;
-const MS_SETUP_MAX_TOKENS = 200;
-const msAuthSetupTokens = new Map();
-
-function pruneMsAuthSetupTokens(now = Date.now()) {
-  for (const [key, entry] of msAuthSetupTokens.entries()) {
-    if (!entry || entry.expiresAt <= now || entry.consumed) msAuthSetupTokens.delete(key);
-  }
-  while (msAuthSetupTokens.size >= MS_SETUP_MAX_TOKENS) {
-    const oldestKey = msAuthSetupTokens.keys().next().value;
-    if (!oldestKey) break;
-    msAuthSetupTokens.delete(oldestKey);
-  }
-}
-
-async function buildMsAuthSetupResponse(target, secret) {
-  const otpauthUrl = `otpauth://totp/${encodeURIComponent(MS_AUTH_ACCOUNT_NAME)}?secret=${secret}&issuer=${encodeURIComponent(MS_AUTH_ACCOUNT_NAME)}&algorithm=SHA1&digits=6&period=${TOTP_PERIOD_SEC}`;
-  const qrSvg = await QRCode.toString(otpauthUrl, { type: 'svg', margin: 1, width: 220, errorCorrectionLevel: 'M' });
-  return {
-    accountName: MS_AUTH_ACCOUNT_NAME,
-    issuer: MS_AUTH_ACCOUNT_NAME,
-    employeeId: target.employeeId,
-    userName: target.name,
-    secretKey: secret,
-    manualKey: secret,
-    otpauthUrl,
-    qrSvg
-  };
-}
-
-app.post('/api/auth/ms-auth/setup', requireAuth, asyncRoute(async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const requestedUserId = req.body && typeof req.body.userId === 'string' ? req.body.userId.trim() : '';
-  const targetId = requestedUserId || req.auth.user.id;
-  if (targetId !== req.auth.user.id && req.auth.user.role !== 'Admin') {
-    return res.status(403).json({ ok: false, error: 'Only Admin can configure Microsoft Authenticator for another user.' });
-  }
-  const secret = base32Encode(crypto.randomBytes(20));
-  const encrypted = encryptTotpSecret(secret);
-  const { db, outcome } = await mutateDB(latest => {
-    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
-    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
-    const target = latest.users.find(u => u.id === targetId);
-    if (!target) return { skipWrite: true, status: 404, error: 'User not found.' };
-    target.totpPendingSecretEnc = encrypted;
-    return { target, actor };
-  });
-  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
-  const setupPayload = await buildMsAuthSetupResponse(outcome.target, secret);
-  return res.json({ ok: true, user: publicUser(outcome.target), ...setupPayload });
-}));
-
-// One-time Setup flow reachable directly from the Sign-In modal (verifies account ownership once,
-// creates Account Name "FiberOPS" + generates Secret Key + QR, then binds on 6-digit confirmation).
-app.post('/api/auth/ms-auth/setup-with-credentials', rateLimit(12, 15 * 60 * 1000), asyncRoute(async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  pruneMsAuthSetupTokens();
-  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  let userIdToSetup = '';
-  let existingSetupToken = typeof body.setupToken === 'string' ? body.setupToken.trim() : '';
-
-  await syncDBIfStale();
-  const dbSnapshot = readDB();
-
-  if (existingSetupToken) {
-    const tokenHash = hashToken(existingSetupToken);
-    const live = msAuthSetupTokens.get(tokenHash);
-    if (!live || live.consumed || live.expiresAt <= Date.now()) {
-      return res.status(410).json({ ok: false, error: 'Setup session expired. Please verify your Employee ID and Password again.' });
-    }
-    userIdToSetup = live.userId;
-  } else {
-    const employeeId = typeof body.employeeId === 'string' ? body.employeeId.trim() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-    if (!employeeId || !password) {
-      return res.status(400).json({ ok: false, error: 'Enter your Employee ID and Password once to set up Microsoft Authenticator.' });
-    }
-    const candidate = dbSnapshot.users.find(u => u.employeeId.toLowerCase() === employeeId.toLowerCase());
-    if (!candidate) {
-      if (isMaintenanceMode(dbSnapshot)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-      return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
-    }
-    const valid = await verifyPassword(password, candidate);
-    if (!valid) {
-      if (isMaintenanceMode(dbSnapshot)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-      return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
-    }
-    if (isMaintenanceMode(dbSnapshot) && candidate.role !== 'Admin') {
-      return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-    }
-    if (candidate.enabled === false) {
-      return res.status(403).json({
-        ok: false,
-        error: candidate.pendingApproval
-          ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
-          : 'Your login access has been revoked. Please contact an administrator.'
-      });
-    }
-    userIdToSetup = candidate.id;
-  }
-
-  const secret = base32Encode(crypto.randomBytes(20));
-  const encrypted = encryptTotpSecret(secret);
-  const { outcome } = await mutateDB(latest => {
-    const target = latest.users.find(u => u.id === userIdToSetup);
-    if (!target || target.enabled === false) {
-      return { skipWrite: true, status: 403, error: 'This account is not enabled for setup.' };
-    }
-    if (isMaintenanceMode(latest) && target.role !== 'Admin') {
-      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
-    }
-    target.totpPendingSecretEnc = encrypted;
-    return { target };
-  });
-  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
-
-  let setupToken = existingSetupToken;
-  if (!setupToken) {
-    setupToken = crypto.randomBytes(24).toString('base64url');
-    msAuthSetupTokens.set(hashToken(setupToken), {
-      userId: outcome.target.id,
-      expiresAt: Date.now() + MS_SETUP_TTL_MS,
-      consumed: false
-    });
-  } else {
-    const live = msAuthSetupTokens.get(hashToken(setupToken));
-    if (live) live.expiresAt = Date.now() + MS_SETUP_TTL_MS;
-  }
-
-  const setupPayload = await buildMsAuthSetupResponse(outcome.target, secret);
-  return res.json({
-    ok: true,
-    setupToken,
-    expiresAt: new Date(Date.now() + MS_SETUP_TTL_MS).toISOString(),
-    ...setupPayload
-  });
-}));
-
-app.post('/api/auth/ms-auth/verify-with-credentials', rateLimit(15, 15 * 60 * 1000), asyncRoute(async (req, res) => {
-  pruneMsAuthSetupTokens();
-  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const setupToken = typeof body.setupToken === 'string' ? body.setupToken.trim() : '';
-  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
-  if (!setupToken) return res.status(400).json({ ok: false, error: 'Missing setup session token. Start Setup again.' });
-  if (!/^\d{6}$/.test(code)) return res.status(400).json({ ok: false, error: 'Enter the 6-digit code shown under FiberOPS in Microsoft Authenticator.' });
-
-  const tokenHash = hashToken(setupToken);
-  const live = msAuthSetupTokens.get(tokenHash);
-  if (!live || live.consumed || live.expiresAt <= Date.now()) {
-    return res.status(410).json({ ok: false, error: 'Setup session expired. Start Setup again.' });
-  }
-
-  const sessionToken = crypto.randomBytes(32).toString('base64url');
-  const sessionTokenHash = hashToken(sessionToken);
-  const { db, outcome } = await mutateDB(latest => {
-    const target = latest.users.find(u => u.id === live.userId);
-    if (!target || target.enabled === false) {
-      return { skipWrite: true, status: 403, error: 'This account is not enabled for sign-in.' };
-    }
-    if (isMaintenanceMode(latest) && target.role !== 'Admin') {
-      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
-    }
-    const pendingSecret = decryptTotpSecret(target.totpPendingSecretEnc || '');
-    if (!pendingSecret) {
-      return { skipWrite: true, status: 400, error: 'No pending setup key found. Generate a new Secret Key first.' };
-    }
-    const verified = verifyTotpCode(pendingSecret, code, -1);
-    if (!verified.valid) {
-      return { skipWrite: true, status: 400, error: 'That 6-digit code did not match. Check the time on your phone and try again.' };
-    }
-    const label = msAuthLabelFromSecret(pendingSecret);
-    target.totpSecretEnc = target.totpPendingSecretEnc;
-    delete target.totpPendingSecretEnc;
-    target.totpLastStep = verified.step;
-    target.msAuthBoundAt = new Date().toISOString();
-    target.boundDeviceLabel = label;
-    latest.sessions = latest.sessions.filter(s => Date.parse(s.expiresAt) > Date.now());
-    prunePushSubscriptions(latest, Date.now());
-    latest.sessions.push({
-      tokenHash: sessionTokenHash,
-      userId: target.id,
-      createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
-    });
-    appendActivity(
-      latest,
-      target,
-      'Microsoft Authenticator Connected',
-      'Security',
-      `${target.name} (${target.employeeId})`,
-      'Not connected',
-      label,
-      '',
-      'Account Name "FiberOPS" linked to Microsoft Authenticator from Setup flow.'
-    );
-    live.consumed = true;
-    msAuthSetupTokens.delete(tokenHash);
-    return { target, label };
-  });
-  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
-  setSessionCookie(res, sessionToken);
-  emitStateSync(db);
-  return res.json({
-    ok: true,
-    user: publicUser(outcome.target),
-    state: publicState(db, outcome.target),
-    deviceLabel: outcome.label,
-    message: `FiberOPS connected to Microsoft Authenticator (${outcome.label})!`
-  });
-}));
-
-app.post('/api/auth/ms-auth/verify', requireAuth, asyncRoute(async (req, res) => {
-  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
-  const requestedUserId = typeof body.userId === 'string' ? body.userId.trim() : '';
-  const targetId = requestedUserId || req.auth.user.id;
-  if (targetId !== req.auth.user.id && req.auth.user.role !== 'Admin') {
-    return res.status(403).json({ ok: false, error: 'Only Admin can verify Microsoft Authenticator for another user.' });
-  }
-  if (!/^\d{6}$/.test(code)) {
-    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code shown in Microsoft Authenticator.' });
-  }
-  const { db, outcome } = await mutateDB(latest => {
-    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
-    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
-    const target = latest.users.find(u => u.id === targetId);
-    if (!target) return { skipWrite: true, status: 404, error: 'User not found.' };
-    const pendingSecret = decryptTotpSecret(target.totpPendingSecretEnc || '');
-    if (!pendingSecret) {
-      return { skipWrite: true, status: 400, error: 'No pending Microsoft Authenticator setup found. Generate a new QR code first.' };
-    }
-    const verified = verifyTotpCode(pendingSecret, code, -1);
-    if (!verified.valid) {
-      return { skipWrite: true, status: 400, error: 'That 6-digit code did not match. Check the time on your phone and try again.' };
-    }
-    const label = msAuthLabelFromSecret(pendingSecret);
-    target.totpSecretEnc = target.totpPendingSecretEnc;
-    delete target.totpPendingSecretEnc;
-    target.totpLastStep = verified.step;
-    target.msAuthBoundAt = new Date().toISOString();
-    target.boundDeviceLabel = label;
-    appendActivity(
-      latest,
-      actor,
-      'Microsoft Authenticator Connected',
-      'Security',
-      `${target.name} (${target.employeeId})`,
-      'Not connected',
-      label,
-      '',
-      'Account linked to Microsoft Authenticator for passwordless QR/code sign-in.'
-    );
-    return { target, actor, label };
-  });
-  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
-  emitStateSync(db);
-  return res.json({
-    ok: true,
-    user: publicUser(outcome.target),
-    state: publicState(db, outcome.actor),
-    deviceLabel: outcome.label,
-    message: `Microsoft Authenticator connected (${outcome.label})!`
-  });
-}));
-
-app.post('/api/auth/ms-auth/disconnect', requireAuth, asyncRoute(async (req, res) => {
-  const { db, outcome } = await mutateDB(latest => {
-    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
-    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
-    const prevLabel = actor.boundDeviceLabel || 'MS-AUTH';
-    delete actor.totpSecretEnc;
-    delete actor.totpPendingSecretEnc;
-    delete actor.totpLastStep;
-    delete actor.msAuthBoundAt;
-    if (!actor.boundDeviceIdHash) delete actor.boundDeviceLabel;
-    appendActivity(latest, actor, 'Microsoft Authenticator Disconnected', 'Security', `${actor.name} (${actor.employeeId})`, prevLabel, 'Unbound', '', 'User disconnected Microsoft Authenticator from profile.');
-    return { actor };
-  });
-  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
-  emitStateSync(db);
-  return res.json({ ok: true, user: publicUser(outcome.actor), state: publicState(db, outcome.actor), message: 'Microsoft Authenticator disconnected.' });
-}));
-
-app.post('/api/auth/ms-auth/login', rateLimit(12, 15 * 60 * 1000), asyncRoute(async (req, res) => {
-  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
-  if (!/^\d{6}$/.test(code)) {
-    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code from Microsoft Authenticator.' });
-  }
-  await syncDBIfStale();
-  const dbSnapshot = readDB();
-  const matches = findUserByMsAuthCode(dbSnapshot.users, code);
-  if (matches.length === 0) {
-    if (isMaintenanceMode(dbSnapshot)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-    return res.status(401).json({ ok: false, error: 'Invalid or already-used Microsoft Authenticator code.' });
-  }
-  if (matches.length > 1) {
-    return res.status(409).json({ ok: false, error: 'Two accounts matched that 6-digit code. Please wait a few seconds for the next code.' });
-  }
-  const matched = matches[0];
-  if (isMaintenanceMode(dbSnapshot) && matched.user.role !== 'Admin') {
-    return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-  }
-  if (matched.user.enabled === false) {
-    return res.status(403).json({
-      ok: false,
-      error: matched.user.pendingApproval
-        ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
-        : 'Your login access has been revoked. Please contact an administrator.'
-    });
-  }
-  const sessionToken = crypto.randomBytes(32).toString('base64url');
-  const sessionTokenHash = hashToken(sessionToken);
-  const { db: latestDb, outcome } = await mutateDB(latest => {
-    const currentUser = latest.users.find(u => u.id === matched.user.id);
-    if (!currentUser || currentUser.enabled === false || !currentUser.totpSecretEnc) {
-      return { skipWrite: true, status: 403, error: 'This account is not enabled for Microsoft Authenticator login.' };
-    }
-    if (isMaintenanceMode(latest) && currentUser.role !== 'Admin') {
-      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
-    }
-    if (matched.step <= Number(currentUser.totpLastStep ?? -1)) {
-      return { skipWrite: true, status: 401, error: 'That 6-digit code was already used. Wait for the next code in Microsoft Authenticator.' };
-    }
-    currentUser.totpLastStep = matched.step;
-    latest.sessions = latest.sessions.filter(s => Date.parse(s.expiresAt) > Date.now());
-    prunePushSubscriptions(latest, Date.now());
-    latest.sessions.push({
-      tokenHash: sessionTokenHash,
-      userId: currentUser.id,
-      createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
-    });
-    return { currentUser };
-  });
-  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
-  setSessionCookie(res, sessionToken);
-  emitStateSync(latestDb);
-  return res.json({ ok: true, user: publicUser(outcome.currentUser), state: publicState(latestDb, outcome.currentUser) });
-}));
-
-// Self-service password reset using bound Microsoft Authenticator (TOTP).
-app.post('/api/auth/forgot-password/check', rateLimit(15, 15 * 60 * 1000), asyncRoute(async (req, res) => {
-  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const employeeId = typeof body.employeeId === 'string' ? body.employeeId.trim() : '';
-  if (!employeeId) {
-    return res.status(400).json({ ok: false, error: 'Enter your Employee ID first.' });
-  }
-  await syncDBIfStale();
-  const dbSnapshot = readDB();
-  const target = (dbSnapshot.users || []).find(u => u && String(u.employeeId || '').trim().toLowerCase() === employeeId.toLowerCase());
-  if (!target || target.enabled === false || !target.totpSecretEnc) {
-    const message = target && target.enabled === false
-      ? (target.pendingApproval
-        ? 'Your account is pending administrator approval. Please contact your FiberOps Administrator.'
-        : 'Login access for this account is disabled. Please contact your FiberOps Administrator.')
-      : 'Authenticator is not bound to this Employee ID. Please contact your FiberOps Administrator to reset your password.';
-    return res.json({ ok: true, authenticatorBound: false, message });
-  }
-  return res.json({ ok: true, authenticatorBound: true, employeeId: target.employeeId });
-}));
-
-app.post('/api/auth/forgot-password/reset', rateLimit(8, 15 * 60 * 1000), asyncRoute(async (req, res) => {
-  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const employeeId = typeof body.employeeId === 'string' ? body.employeeId.trim() : '';
-  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
-  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
-  if (!employeeId) {
-    return res.status(400).json({ ok: false, error: 'Enter your Employee ID.' });
-  }
-  if (!/^\d{6}$/.test(code)) {
-    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code from your Authenticator app.' });
-  }
-  const passwordError = passwordValidationError(newPassword);
-  if (passwordError) {
-    return res.status(400).json({ ok: false, error: `New ${passwordError[0].toLowerCase()}${passwordError.slice(1)}` });
-  }
-
-  const sessionToken = crypto.randomBytes(32).toString('base64url');
-  const sessionTokenHash = hashToken(sessionToken);
-  const { db, outcome } = await mutateDB(async latest => {
-    const user = (latest.users || []).find(u => u && String(u.employeeId || '').trim().toLowerCase() === employeeId.toLowerCase());
-    if (!user || !user.totpSecretEnc) {
-      return { skipWrite: true, status: 400, error: 'Authenticator is not bound to this Employee ID. Please contact your FiberOps Administrator to reset your password.' };
-    }
-    if (user.enabled === false) {
-      return {
-        skipWrite: true,
-        status: 403,
-        error: user.pendingApproval
-          ? 'Your account is pending administrator approval. Please contact your FiberOps Administrator.'
-          : 'Your login access has been revoked. Please contact your FiberOps Administrator.'
-      };
-    }
-    if (isMaintenanceMode(latest) && user.role !== 'Admin') {
-      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
-    }
-    const secret = decryptTotpSecret(user.totpSecretEnc);
-    if (!secret) {
-      return { skipWrite: true, status: 400, error: 'Authenticator secret is unavailable. Please contact your FiberOps Administrator.' };
-    }
-    const verified = verifyTotpCode(secret, code, user.totpLastStep ?? -1);
-    if (!verified.valid) {
-      return { skipWrite: true, status: 401, error: 'Invalid or already-used 6-digit Authenticator code. Wait for the next code and try again.' };
-    }
-    const hashes = await makePasswordHash(newPassword);
-    user.totpLastStep = verified.step;
-    Object.assign(user, hashes);
-    user.mustChangePassword = false;
-    latest.sessions = (latest.sessions || []).filter(s => s.userId !== user.id && Date.parse(s.expiresAt) > Date.now());
-    prunePushSubscriptions(latest, Date.now());
-    latest.sessions.push({
-      tokenHash: sessionTokenHash,
-      userId: user.id,
-      createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
-    });
-    const retainedPushSessions = new Set(latest.sessions.map(session => session.tokenHash));
-    latest.pushSubscriptions = (latest.pushSubscriptions || []).filter(subscription => retainedPushSessions.has(subscription.sessionTokenHash));
-    appendActivity(latest, user, 'Password Reset via Authenticator', 'Security', `${user.name} (${user.employeeId})`, 'Authenticator Verified', 'Password Updated', '', 'User reset password using bound Authenticator code.');
-    return { user };
-  });
-  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
-  disconnectUserSockets(outcome.user.id, sessionTokenHash);
-  setSessionCookie(res, sessionToken);
-  emitStateSync(db);
-  return res.json({ ok: true, user: publicUser(outcome.user), state: publicState(db, outcome.user), message: 'Password reset via Authenticator. You are now signed in.' });
-}));
-
-// QR Scan-to-Login powered by Microsoft Authenticator (no ID or password required).
-app.post('/api/auth/qr/create', rateLimit(20, 15 * 60 * 1000), asyncRoute(async (req, res) => {
-  pruneQrChallenges();
-  const qrToken = crypto.randomBytes(24).toString('base64url');
-  const pollSecret = crypto.randomBytes(24).toString('base64url');
-  const qrTokenHash = hashToken(qrToken);
-  const pollSecretHash = hashToken(pollSecret);
-  const expiresAt = Date.now() + QR_LOGIN_TTL_MS;
-  qrLoginChallenges.set(qrTokenHash, {
-    qrTokenHash,
-    pollSecretHash,
-    status: 'pending',
-    expiresAt,
-    consumed: false,
-    sessionToken: '',
-    userId: ''
-  });
-  const baseUrl = installBaseUrl(req);
-  const qrUrl = `${baseUrl}/qr-login?token=${encodeURIComponent(qrToken)}`;
-  const qrSvg = await QRCode.toString(qrUrl, { type: 'svg', margin: 1, width: 220, errorCorrectionLevel: 'M' });
-  const dbSnapshot = readDB();
-  const enrolledCount = (dbSnapshot.users || []).filter(u => u && u.totpSecretEnc && u.enabled !== false).length;
-  res.setHeader('Cache-Control', 'no-store');
-  return res.json({
-    ok: true,
-    qrToken,
-    pollSecret,
-    qrUrl,
-    qrSvg,
-    enrolledCount,
-    expiresAt: new Date(expiresAt).toISOString(),
-    maintenanceMode: isMaintenanceMode(dbSnapshot)
-  });
-}));
-
-app.get('/api/auth/qr/status', rateLimit(300, 5 * 60 * 1000), asyncRoute(async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  pruneQrChallenges();
-  const qrToken = String(req.query && req.query.token || '').trim();
-  const pollSecret = String(req.get('x-qr-poll-secret') || '').trim();
-  if (!qrToken || !pollSecret) return res.status(400).json({ ok: false, error: 'Missing QR challenge credentials.' });
-  const entry = qrLoginChallenges.get(hashToken(qrToken));
-  if (!entry || entry.expiresAt <= Date.now()) {
-    return res.json({ ok: true, status: 'expired' });
-  }
-  if (!safeHashEqual(hashToken(pollSecret), entry.pollSecretHash)) {
-    return res.status(403).json({ ok: false, error: 'Invalid QR polling secret.' });
-  }
-  if (entry.status !== 'approved' || !entry.sessionToken || !entry.userId) {
-    return res.json({ ok: true, status: 'pending', expiresAt: new Date(entry.expiresAt).toISOString() });
-  }
-  await syncDBIfStale();
-  const db = readDB();
-  const user = db.users.find(u => u.id === entry.userId && u.enabled !== false);
-  const sessionToken = entry.sessionToken;
-  entry.consumed = true;
-  qrLoginChallenges.delete(entry.qrTokenHash);
-  if (!user) return res.status(403).json({ ok: false, error: 'This account is no longer active.' });
-  if (isMaintenanceMode(db) && user.role !== 'Admin') {
-    return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-  }
-  setSessionCookie(res, sessionToken);
-  return res.json({ ok: true, status: 'approved', user: publicUser(user), state: publicState(db, user) });
-}));
-
-// Instant passwordless QR scan-to-login: if the phone scanning the QR already carries a valid
-// bound HttpOnly fiberops_device_id cookie, approve the desktop login immediately with zero typing.
-app.post('/api/auth/qr/auto-approve', rateLimit(30, 15 * 60 * 1000), asyncRoute(async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  pruneQrChallenges();
-  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const qrToken = typeof body.token === 'string' ? body.token.trim() : '';
-  if (!qrToken) return res.status(400).json({ ok: false, error: 'Missing QR login token.' });
-  const entry = qrLoginChallenges.get(hashToken(qrToken));
-  if (!entry || entry.consumed || entry.expiresAt <= Date.now()) {
-    return res.status(410).json({ ok: false, error: 'This QR code has expired or was already used. Refresh the QR code on the login screen.' });
-  }
-  if (entry.status === 'approved') {
-    return res.status(409).json({ ok: false, error: 'This QR code has already been approved.' });
-  }
-  const deviceToken = readDeviceCookie(req);
-  if (!deviceToken) {
-    return res.json({ ok: true, approved: false, reason: 'device_not_recognized' });
-  }
-  const deviceHash = hashToken(deviceToken);
-  await syncDBIfStale();
-  const db = readDB();
-  const matches = db.users.filter(u => u && u.boundDeviceIdHash && safeHashEqual(deviceHash, u.boundDeviceIdHash));
-  if (matches.length !== 1) {
-    return res.json({ ok: true, approved: false, reason: 'device_not_recognized' });
-  }
-  const candidate = matches[0];
-  if (isMaintenanceMode(db) && candidate.role !== 'Admin') {
-    return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-  }
-  if (candidate.enabled === false) {
-    return res.status(403).json({
-      ok: false,
-      error: candidate.pendingApproval
-        ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
-        : 'Your login access has been revoked. Please contact an administrator.'
-    });
-  }
-  const sessionToken = crypto.randomBytes(32).toString('base64url');
-  const sessionTokenHash = hashToken(sessionToken);
-  const { db: latestDb, outcome } = await mutateDB(latest => {
-    const liveEntry = qrLoginChallenges.get(hashToken(qrToken));
-    if (!liveEntry || liveEntry.consumed || liveEntry.expiresAt <= Date.now() || liveEntry.status === 'approved') {
-      return { skipWrite: true, status: 410, error: 'This QR code has expired or was already used.' };
-    }
-    const currentUser = latest.users.find(u => u.id === candidate.id);
-    if (!currentUser || currentUser.enabled === false || !currentUser.boundDeviceIdHash || !safeHashEqual(deviceHash, currentUser.boundDeviceIdHash)) {
-      return { skipWrite: true, status: 403, error: 'This device is no longer bound to an active account.' };
-    }
-    if (isMaintenanceMode(latest) && currentUser.role !== 'Admin') {
-      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
-    }
-    latest.sessions = latest.sessions.filter(s => Date.parse(s.expiresAt) > Date.now());
-    prunePushSubscriptions(latest, Date.now());
-    latest.sessions.push({
-      tokenHash: sessionTokenHash,
-      userId: currentUser.id,
-      createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
-    });
-    liveEntry.status = 'approved';
-    liveEntry.userId = currentUser.id;
-    liveEntry.sessionToken = sessionToken;
-    return { currentUser };
-  });
-  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
-  emitStateSync(latestDb);
-  return res.json({
-    ok: true,
-    approved: true,
-    user: publicUser(outcome.currentUser),
-    deviceLabel: outcome.currentUser.boundDeviceLabel || deviceLabelFromHash(deviceHash),
-    message: `Signed in as ${outcome.currentUser.name} just by scanning the QR!`
-  });
-}));
-
-app.post('/api/auth/qr/approve', rateLimit(15, 15 * 60 * 1000), asyncRoute(async (req, res) => {
-  pruneQrChallenges();
-  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const qrToken = typeof body.token === 'string' ? body.token.trim() : '';
-  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
-  if (!qrToken) return res.status(400).json({ ok: false, error: 'Missing QR login token.' });
-  const entry = qrLoginChallenges.get(hashToken(qrToken));
-  if (!entry || entry.consumed || entry.expiresAt <= Date.now()) {
-    return res.status(410).json({ ok: false, error: 'This QR code has expired or was already used. Refresh the QR code on the login screen.' });
-  }
-  if (entry.status === 'approved') {
-    return res.status(409).json({ ok: false, error: 'This QR code has already been approved.' });
-  }
-  if (!/^\d{6}$/.test(code)) {
-    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code from Microsoft Authenticator (no ID or password required).' });
-  }
-
-  await syncDBIfStale();
-  const db = readDB();
-  const matches = findUserByMsAuthCode(db.users, code);
-  if (matches.length === 0) {
-    if (isMaintenanceMode(db)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-    return res.status(401).json({ ok: false, error: 'Invalid or already-used Microsoft Authenticator code.' });
-  }
-  if (matches.length > 1) {
-    return res.status(409).json({ ok: false, error: 'Two accounts matched that 6-digit code. Please wait a few seconds for the next code.' });
-  }
-  const matched = matches[0];
-  if (isMaintenanceMode(db) && matched.user.role !== 'Admin') {
-    return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-  }
-  if (matched.user.enabled === false) {
-    return res.status(403).json({
-      ok: false,
-      error: matched.user.pendingApproval
-        ? 'Your account is pending administrator approval. Please wait for an Admin to restore your login access.'
-        : 'Your login access has been revoked. Please contact an administrator.'
-    });
-  }
-
-  let deviceToken = readDeviceCookie(req);
-  let issuedNewDeviceCookie = false;
-  if (!deviceToken) {
-    deviceToken = crypto.randomBytes(24).toString('base64url');
-    issuedNewDeviceCookie = true;
-  }
-  const deviceHash = hashToken(deviceToken);
-  const deviceLabel = matched.user.boundDeviceLabel || deviceLabelFromHash(deviceHash);
-  const sessionToken = crypto.randomBytes(32).toString('base64url');
-  const sessionTokenHash = hashToken(sessionToken);
-
-  const { db: latestDb, outcome } = await mutateDB(async latest => {
-    const liveEntry = qrLoginChallenges.get(hashToken(qrToken));
-    if (!liveEntry || liveEntry.consumed || liveEntry.expiresAt <= Date.now() || liveEntry.status === 'approved') {
-      return { skipWrite: true, status: 410, error: 'This QR code has expired or was already used.' };
-    }
-    const currentUser = latest.users.find(u => u.id === matched.user.id);
-    if (!currentUser || currentUser.enabled === false || !currentUser.totpSecretEnc) {
-      return { skipWrite: true, status: 403, error: 'This account is not enabled for Microsoft Authenticator sign-in.' };
-    }
-    if (isMaintenanceMode(latest) && currentUser.role !== 'Admin') {
-      return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
-    }
-    if (matched.step <= Number(currentUser.totpLastStep ?? -1)) {
-      return { skipWrite: true, status: 401, error: 'That 6-digit code was already used. Wait for the next code in Microsoft Authenticator.' };
-    }
-    currentUser.totpLastStep = matched.step;
-    if (!currentUser.boundDeviceIdHash) {
-      currentUser.boundDeviceIdHash = deviceHash;
-      currentUser.boundDeviceAt = new Date().toISOString();
-    }
-    latest.sessions = latest.sessions.filter(s => Date.parse(s.expiresAt) > Date.now());
-    prunePushSubscriptions(latest, Date.now());
-    latest.sessions.push({
-      tokenHash: sessionTokenHash,
-      userId: currentUser.id,
-      createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
-    });
-    liveEntry.status = 'approved';
-    liveEntry.userId = currentUser.id;
-    liveEntry.sessionToken = sessionToken;
-    return { currentUser };
-  });
-
-  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
-  if (issuedNewDeviceCookie) setDeviceCookie(res, deviceToken);
-  emitStateSync(latestDb);
-  return res.json({
-    ok: true,
-    user: publicUser(outcome.currentUser),
-    deviceBound: true,
-    deviceLabel: outcome.currentUser.boundDeviceLabel || deviceLabel,
-    message: `Approved via Microsoft Authenticator for ${outcome.currentUser.name}! Your desktop is signing in.`
-  });
 }));
 
 app.patch('/api/admin/maintenance', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
@@ -3410,7 +3031,7 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
       delete target.totpPendingSecretEnc;
       delete target.totpLastStep;
       delete target.msAuthBoundAt;
-      appendActivity(latest, actor, 'Bound Device Reset', 'Security', `${target.name} (${target.employeeId})`, previousDeviceLabel || 'Bound', 'Unbound', '', 'Employee device and Microsoft Authenticator binding cleared. They can reconnect a new device.');
+      appendActivity(latest, actor, 'Bound Device Reset', 'Security', `${target.name} (${target.employeeId})`, previousDeviceLabel || 'Bound', 'Unbound', '', 'Employee bound device and Microsoft Authenticator cleared.');
     }
     if (profileChanged.length) {
       const labels = { name: 'Name', employeeId: 'Employee ID', initials: 'Initials', location: 'Location' };
