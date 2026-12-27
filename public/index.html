@@ -21,7 +21,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous" defer></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
   <script src="/socket.io/socket.io.js" defer></script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       color-scheme: light;
@@ -379,13 +379,15 @@
     html[data-theme="dark"] #modal-root input:not([type="checkbox"]):not([type="radio"]):not(.fiber-bare-input),
     html[data-theme="dark"] #modal-root select:not(.fiber-bare-input),
     html[data-theme="dark"] #modal-root textarea:not(.fiber-bare-input) { background-color:#0d1727 !important; color:#e5edf8 !important; border-color:#34465f !important; }
-    html[data-theme="dark"] #app .fiber-aurora-input-wrap input,
-    html[data-theme="dark"] #app .fiber-aurora-input-wrap select,
-    html[data-theme="dark"] #app .fiber-login-input-wrap input,
-    html[data-theme="dark"] #app .fiber-login-input-wrap select {
+    html[data-theme="dark"] #app .fiber-aurora-input-wrap input:not([type="checkbox"]):not([type="radio"]):not(.fiber-bare-input),
+    html[data-theme="dark"] #app .fiber-aurora-input-wrap select:not(.fiber-bare-input),
+    html[data-theme="dark"] #app .fiber-login-input-wrap input:not([type="checkbox"]):not([type="radio"]):not(.fiber-bare-input),
+    html[data-theme="dark"] #app .fiber-login-input-wrap select:not(.fiber-bare-input) {
       background: transparent !important;
       background-color: transparent !important;
+      border: 0 !important;
       border-color: transparent !important;
+      box-shadow: none !important;
       color: var(--orbis-ink, #f1f5f9) !important;
     }
     html[data-theme="dark"] #app input::placeholder,
@@ -7792,9 +7794,1453 @@
       border-color: var(--fiber-accent);
       color: var(--fiber-accent-text-dark);
     }
+    /* =========================================================================
+       ATMOSPHERIC WEATHER & TIME-OF-DAY STAGE + APPWIDE FROSTED GLASSMORPHISM
+       ========================================================================= */
+    :root {
+      --wx-base-canvas: #3a0b09;
+      --wx-bg-filter: brightness(0.98) saturate(1.12) contrast(1.03);
+      --wx-sky-overlay: radial-gradient(ellipse at center, transparent 45%, rgba(45, 9, 5, 0.36) 100%);
+      --wx-login-card-bg: rgba(255, 255, 255, 0.30);
+      --wx-login-card-border: #ffffff;
+      --wx-login-card-border-soft: rgba(255, 255, 255, 0.58);
+      --wx-login-card-shadow: 0 25px 50px rgba(0, 0, 0, 0.14);
+      --wx-login-input-bg: rgba(255, 255, 255, 0.94);
+      --wx-login-input-ink: #7f1d1d;
+      --wx-login-input-placeholder: #8f2c24;
+      --wx-login-heading: #7f1d1d;
+      --wx-login-ink: #3b0a07;
+      --wx-login-sub: #5c1410;
+      --wx-login-link: #7f1d1d;
+      --wx-login-item-bg: rgba(255, 255, 255, 0.68);
+      --wx-accent: #8f2c24;
+      --wx-accent-hover: #d64c42;
+      --wx-glass-header: rgba(255, 255, 255, 0.62);
+      --wx-glass-sidebar: rgba(255, 255, 255, 0.56);
+      --wx-glass-card: rgba(255, 255, 255, 0.68);
+      --wx-glass-card-soft: rgba(255, 255, 255, 0.52);
+      --wx-glass-modal: rgba(255, 255, 255, 0.86);
+      --wx-glass-border: rgba(255, 255, 255, 0.85);
+      --wx-glass-border-soft: rgba(255, 255, 255, 0.5);
+      --wx-glass-shadow: 0 18px 40px rgba(15, 23, 42, 0.10);
+      --wx-glass-input: rgba(255, 255, 255, 0.84);
+    }
+
+    html[data-weather][data-uistyle="glass"] body,
+    html[data-weather] body.fiber-public-scene {
+      background: var(--wx-base-canvas) !important;
+      transition: background-color 0.6s ease;
+    }
+
+    #fiber-weather-stage {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
+      background: var(--wx-base-canvas);
+      transition: background-color 0.6s ease, opacity 0.3s ease;
+    }
+    html[data-uistyle="classic"] body:not(.fiber-public-scene) #fiber-weather-stage {
+      display: none !important;
+    }
+    #fiber-weather-stage .fiber-wx-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center bottom;
+      filter: var(--wx-bg-filter);
+      transition: filter 0.75s ease;
+      transform: scale(1.02);
+    }
+    #fiber-weather-stage .fiber-wx-sky {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      background: var(--wx-sky-overlay);
+      transition: background 0.75s ease;
+    }
+    #fiber-weather-stage .fiber-wx-stars {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      opacity: 0;
+      background-image:
+        radial-gradient(1.5px 1.5px at 14% 18%, rgba(255,255,255,0.92) 99%, transparent),
+        radial-gradient(1.2px 1.2px at 27% 9%, rgba(224,242,254,0.82) 99%, transparent),
+        radial-gradient(2px 2px at 42% 22%, rgba(255,255,255,0.95) 99%, transparent),
+        radial-gradient(1.2px 1.2px at 58% 12%, rgba(186,230,253,0.8) 99%, transparent),
+        radial-gradient(1.6px 1.6px at 73% 19%, rgba(255,255,255,0.9) 99%, transparent),
+        radial-gradient(1.4px 1.4px at 88% 11%, rgba(255,255,255,0.85) 99%, transparent),
+        radial-gradient(1.3px 1.3px at 66% 31%, rgba(224,242,254,0.75) 99%, transparent),
+        radial-gradient(1.8px 1.8px at 21% 34%, rgba(255,255,255,0.85) 99%, transparent);
+      transition: opacity 0.8s ease;
+      animation: fiberTwinkle 5s ease-in-out infinite alternate;
+    }
+    html[data-dayphase="night"] #fiber-weather-stage .fiber-wx-stars { opacity: 0.75; }
+    html[data-dayphase="night"][data-weather="cloudy"] #fiber-weather-stage .fiber-wx-stars,
+    html[data-dayphase="night"][data-weather="rain"] #fiber-weather-stage .fiber-wx-stars,
+    html[data-dayphase="night"][data-weather="fog"] #fiber-weather-stage .fiber-wx-stars { opacity: 0.22; }
+    html[data-dayphase="night"][data-weather="storm"] #fiber-weather-stage .fiber-wx-stars { opacity: 0.08; }
+
+    @keyframes fiberTwinkle {
+      0% { opacity: 0.55; }
+      100% { opacity: 0.92; }
+    }
+
+    /* Randomized living storybook character stage */
+    #fiber-weather-stage .fiber-wx-actor-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    #fiber-weather-stage .fiber-wx-actor {
+      position: absolute;
+      width: var(--actor-w, 280px);
+      max-width: 38vw;
+      transform-origin: center bottom;
+      opacity: 0;
+      transition: opacity 0.95s ease;
+      filter: drop-shadow(0 12px 18px rgba(24, 8, 5, 0.36));
+      pointer-events: none;
+    }
+    #fiber-weather-stage .fiber-wx-actor img {
+      display: block;
+      width: 100%;
+      height: auto;
+      position: relative;
+      z-index: 2;
+    }
+    #fiber-weather-stage .fiber-wx-actor.is-visible {
+      opacity: 0.96;
+    }
+    #fiber-weather-stage .fiber-wx-actor.is-leaving {
+      opacity: 0;
+    }
+    body:not(.fiber-public-scene) #fiber-weather-stage .fiber-wx-actor.is-visible {
+      opacity: 0.62;
+    }
+    body:not(.fiber-public-scene) #fiber-weather-stage .fiber-wx-actor {
+      width: calc(var(--actor-w, 280px) * 0.84);
+      max-width: 28vw;
+    }
+    #fiber-weather-stage .fiber-wx-actor.is-flipped img {
+      transform: scaleX(-1);
+    }
+    html[data-dayphase="night"] #fiber-weather-stage .fiber-wx-actor:not(.fiber-wx-actor--campfire) img {
+      filter: brightness(0.76) contrast(1.06);
+    }
+    html[data-dayphase="night"] #fiber-weather-stage .fiber-wx-actor--campfire img {
+      filter: brightness(0.96) contrast(1.06) drop-shadow(0 0 18px rgba(251, 146, 60, 0.34));
+    }
+    #fiber-weather-stage .fiber-wx-actor.motion-still.is-visible img {
+      animation: fiberActorBreathe 6.5s ease-in-out infinite;
+    }
+    @keyframes fiberActorBreathe {
+      0%, 100% { transform: translateY(0) scale(1); }
+      50% { transform: translateY(-2.5px) scale(1.01); }
+    }
+    #fiber-weather-stage .fiber-wx-actor.is-flipped.motion-still.is-visible img {
+      animation: fiberActorBreatheFlip 6.5s ease-in-out infinite;
+    }
+    @keyframes fiberActorBreatheFlip {
+      0%, 100% { transform: scaleX(-1) translateY(0); }
+      50% { transform: scaleX(-1) translateY(-2.5px); }
+    }
+    #fiber-weather-stage .fiber-wx-actor.motion-bike.dir-rtl {
+      left: 0;
+      animation: fiberBikeRtl var(--actor-dur, 18s) linear forwards;
+    }
+    #fiber-weather-stage .fiber-wx-actor.motion-bike.dir-ltr {
+      left: 0;
+      animation: fiberBikeLtr var(--actor-dur, 18s) linear forwards;
+    }
+    @keyframes fiberBikeRtl {
+      0% { transform: translateX(104vw); }
+      100% { transform: translateX(-360px); }
+    }
+    @keyframes fiberBikeLtr {
+      0% { transform: translateX(-360px) scaleX(-1); }
+      100% { transform: translateX(104vw) scaleX(-1); }
+    }
+    #fiber-weather-stage .fiber-wx-actor.motion-walk.dir-rtl {
+      left: 0;
+      animation: fiberWalkRtl var(--actor-dur, 22s) linear forwards;
+    }
+    #fiber-weather-stage .fiber-wx-actor.motion-walk.dir-ltr {
+      left: 0;
+      animation: fiberWalkLtr var(--actor-dur, 22s) linear forwards;
+    }
+    #fiber-weather-stage .fiber-wx-actor.motion-walk img {
+      animation: fiberWalkBob 1.3s ease-in-out infinite;
+    }
+    @keyframes fiberWalkRtl {
+      0% { transform: translateX(102vw); }
+      100% { transform: translateX(-280px); }
+    }
+    @keyframes fiberWalkLtr {
+      0% { transform: translateX(-280px) scaleX(-1); }
+      100% { transform: translateX(102vw) scaleX(-1); }
+    }
+    @keyframes fiberWalkBob {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-4px); }
+    }
+
+    /* Campfire warm glow, lantern aura, rising embers & tea steam */
+    .fiber-wx-fire-glow {
+      position: absolute;
+      left: -62%;
+      bottom: -36%;
+      width: 196%;
+      height: 186%;
+      background: radial-gradient(closest-side, rgba(251, 146, 60, 0.52) 0%, rgba(245, 158, 11, 0.22) 38%, rgba(245, 158, 11, 0.06) 64%, rgba(245, 158, 11, 0) 92%);
+      filter: blur(6px);
+      z-index: 1;
+      animation: fiberFireFlicker 2.4s ease-in-out infinite alternate;
+    }
+    @keyframes fiberFireFlicker {
+      0% { opacity: 0.72; transform: scale(0.96); }
+      45% { opacity: 1; transform: scale(1.04); }
+      100% { opacity: 0.82; transform: scale(0.99); }
+    }
+    .fiber-wx-lantern-glow {
+      position: absolute;
+      left: -18%;
+      bottom: -14%;
+      width: 136%;
+      height: 132%;
+      background: radial-gradient(closest-side, rgba(253, 224, 71, 0.30) 0%, rgba(251, 146, 60, 0.12) 45%, rgba(251, 146, 60, 0) 92%);
+      filter: blur(4px);
+      z-index: 1;
+      animation: fiberFireFlicker 3.6s ease-in-out infinite alternate;
+    }
+    .fiber-wx-embers {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+    }
+    .fiber-wx-ember {
+      position: absolute;
+      bottom: 24%;
+      width: 4px;
+      height: 4px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, #fef08a 0%, #fb923c 70%, transparent 100%);
+      box-shadow: 0 0 8px rgba(251, 146, 60, 0.85);
+      animation: fiberEmberRise var(--ember-dur, 2.6s) ease-out infinite;
+      animation-delay: var(--ember-delay, 0s);
+    }
+    @keyframes fiberEmberRise {
+      0% { transform: translate(0, 0) scale(1); opacity: 0.95; }
+      55% { transform: translate(12px, -52px) scale(0.75); opacity: 0.75; }
+      100% { transform: translate(-8px, -112px) scale(0.2); opacity: 0; }
+    }
+    .fiber-wx-steam {
+      position: absolute;
+      z-index: 3;
+      pointer-events: none;
+      width: 24px;
+      height: 48px;
+    }
+    .fiber-wx-steam.is-camping { left: 60%; bottom: 48%; }
+    .fiber-wx-steam.is-reading { right: 12%; bottom: 32%; }
+    .fiber-wx-steam.is-picnic { left: 26%; bottom: 32%; }
+    .fiber-wx-steam span {
+      position: absolute;
+      bottom: 0;
+      left: 50%;
+      width: 8px;
+      height: 18px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.58), transparent 72%);
+      animation: fiberSteamDrift 3.6s ease-out infinite;
+    }
+    .fiber-wx-steam span:nth-child(2) { animation-delay: 1.2s; left: 32%; }
+    .fiber-wx-steam span:nth-child(3) { animation-delay: 2.3s; left: 68%; }
+    @keyframes fiberSteamDrift {
+      0% { transform: translate(-50%, 0) scale(0.6); opacity: 0; }
+      25% { opacity: 0.65; }
+      100% { transform: translate(-30%, -44px) scale(1.7); opacity: 0; }
+    }
+
+    #fiber-weather-stage .fiber-wx-vignette {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      background: radial-gradient(ellipse at center, transparent 48%, rgba(45, 9, 5, 0.32) 100%);
+    }
+
+    /* Atmospheric Particles Layer */
+    #fiber-weather-stage .fiber-wx-particles {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    body:not(.fiber-public-scene) #fiber-weather-stage .fiber-wx-particles {
+      opacity: 0.72;
+    }
+
+    /* Falling maple leaves (Clear / Golden Hour) */
+    .fiber-wx-leaf-wrap {
+      position: absolute;
+      top: -12%;
+      will-change: transform, top;
+      animation: fiberLeafFall var(--leaf-dur, 14s) linear infinite;
+      animation-delay: var(--leaf-delay, 0s);
+    }
+    .fiber-wx-leaf-wrap img {
+      display: block;
+      width: var(--leaf-w, 48px);
+      height: auto;
+      filter: var(--leaf-filter, drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25)));
+    }
+    @keyframes fiberLeafFall {
+      0% { opacity: 0; top: -10%; transform: translateX(var(--leaf-sway, 22px)) rotate(0deg); }
+      10% { opacity: 1; }
+      25% { transform: translateX(calc(var(--leaf-sway, 22px) * -1)) rotate(55deg); }
+      50% { transform: translateX(var(--leaf-sway, 22px)) rotate(125deg); }
+      75% { transform: translateX(calc(var(--leaf-sway, 22px) * -0.85)) rotate(185deg); }
+      100% { opacity: 0; top: 110%; transform: translateX(var(--leaf-sway, 22px)) rotate(245deg); }
+    }
+
+    /* Fireflies (Night) & Distant soaring birds (Day) */
+    .fiber-wx-firefly {
+      position: absolute;
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, #fef9c3 0%, #facc15 55%, transparent 100%);
+      box-shadow: 0 0 12px 2px rgba(250, 204, 21, 0.72);
+      animation: fiberFireflyFloat var(--ff-dur, 5.5s) ease-in-out infinite alternate;
+      animation-delay: var(--ff-delay, 0s);
+    }
+    @keyframes fiberFireflyFloat {
+      0% { transform: translate(0, 0) scale(0.75); opacity: 0.25; }
+      50% { transform: translate(18px, -20px) scale(1.15); opacity: 0.95; }
+      100% { transform: translate(-12px, -36px) scale(0.8); opacity: 0.3; }
+    }
+    .fiber-wx-birds {
+      position: absolute;
+      top: 12%;
+      left: -8%;
+      width: 110px;
+      height: 44px;
+      animation: fiberBirdsGlide 29s linear infinite;
+      opacity: 0.52;
+    }
+    .fiber-wx-bird {
+      position: absolute;
+      width: 18px;
+      height: 8px;
+      border-top: 2px solid rgba(45, 22, 18, 0.65);
+      border-radius: 999px 999px 0 0;
+      transform-origin: center;
+      animation: fiberWingFlap 0.9s ease-in-out infinite alternate;
+    }
+    .fiber-wx-bird.b1 { left: 0; top: 14px; }
+    .fiber-wx-bird.b2 { left: 32px; top: 2px; transform: scale(0.85); animation-delay: 0.25s; }
+    .fiber-wx-bird.b3 { left: 58px; top: 18px; transform: scale(0.75); animation-delay: 0.45s; }
+    @keyframes fiberBirdsGlide {
+      0% { transform: translate(-10vw, 0); opacity: 0; }
+      10% { opacity: 0.52; }
+      50% { transform: translate(52vw, -16px); }
+      90% { opacity: 0.45; }
+      100% { transform: translate(115vw, -4px); opacity: 0; }
+    }
+    @keyframes fiberWingFlap {
+      0% { transform: scaleY(1); }
+      100% { transform: scaleY(0.35); }
+    }
+
+    /* Rain & Storm streaks */
+    .fiber-wx-rain-drop {
+      position: absolute;
+      top: -16%;
+      width: 2px;
+      height: var(--rain-h, 74px);
+      background: linear-gradient(180deg, transparent 0%, rgba(191, 219, 254, 0.75) 65%, rgba(255, 255, 255, 0.9) 100%);
+      border-radius: 999px;
+      transform: rotate(11deg);
+      animation: fiberRainFall var(--rain-dur, 0.85s) linear infinite;
+      animation-delay: var(--rain-delay, 0s);
+    }
+    @keyframes fiberRainFall {
+      0% { transform: translate3d(0, -15vh, 0) rotate(11deg); opacity: 0; }
+      15% { opacity: 0.85; }
+      100% { transform: translate3d(-110px, 120vh, 0) rotate(11deg); opacity: 0.2; }
+    }
+
+    .fiber-wx-lightning {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 65% 18%, rgba(224, 231, 255, 0.42), transparent 60%);
+      opacity: 0;
+      animation: fiberLightningFlash 9s ease-in-out infinite;
+    }
+    @keyframes fiberLightningFlash {
+      0%, 72%, 76%, 80%, 100% { opacity: 0; }
+      73% { opacity: 0.52; }
+      75% { opacity: 0.14; }
+      77% { opacity: 0.68; }
+    }
+
+    /* Snowflakes */
+    .fiber-wx-snowflake {
+      position: absolute;
+      top: -10%;
+      width: var(--snow-size, 8px);
+      height: var(--snow-size, 8px);
+      border-radius: 9999px;
+      background: radial-gradient(circle, rgba(255,255,255,0.96) 0%, rgba(224,242,254,0.45) 75%, transparent 100%);
+      box-shadow: 0 0 8px rgba(255, 255, 255, 0.45);
+      animation: fiberSnowFall var(--snow-dur, 10s) linear infinite;
+      animation-delay: var(--snow-delay, 0s);
+    }
+    @keyframes fiberSnowFall {
+      0% { transform: translate3d(0, -10vh, 0); opacity: 0; }
+      12% { opacity: 0.92; }
+      50% { transform: translate3d(var(--snow-sway, 28px), 52vh, 0); }
+      100% { transform: translate3d(calc(var(--snow-sway, 28px) * -0.6), 112vh, 0); opacity: 0.25; }
+    }
+
+    /* Drifting Cloud & Mist bands */
+    .fiber-wx-cloud {
+      position: absolute;
+      border-radius: 9999px;
+      background: radial-gradient(ellipse at center, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.14) 55%, transparent 75%);
+      filter: blur(18px);
+      animation: fiberCloudDrift var(--cloud-dur, 38s) linear infinite;
+      animation-delay: var(--cloud-delay, 0s);
+    }
+    @keyframes fiberCloudDrift {
+      0% { transform: translateX(-35vw); opacity: 0.45; }
+      50% { opacity: 0.78; }
+      100% { transform: translateX(120vw); opacity: 0.45; }
+    }
+    .fiber-wx-fog-band {
+      position: absolute;
+      left: -20%;
+      width: 140%;
+      height: 44%;
+      background: linear-gradient(90deg, transparent 0%, rgba(248, 250, 252, 0.42) 32%, rgba(226, 232, 240, 0.48) 65%, transparent 100%);
+      filter: blur(28px);
+      animation: fiberFogDrift var(--fog-dur, 22s) ease-in-out infinite alternate;
+    }
+    @keyframes fiberFogDrift {
+      0% { transform: translateX(-6%); opacity: 0.48; }
+      100% { transform: translateX(6%); opacity: 0.78; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #fiber-weather-stage .fiber-wx-actor,
+      #fiber-weather-stage .fiber-wx-actor img,
+      .fiber-wx-leaf-wrap,
+      .fiber-wx-rain-drop,
+      .fiber-wx-lightning,
+      .fiber-wx-snowflake,
+      .fiber-wx-cloud,
+      .fiber-wx-fog-band,
+      .fiber-wx-firefly,
+      .fiber-wx-ember,
+      .fiber-wx-steam span,
+      .fiber-wx-birds,
+      .fiber-wx-bird,
+      #fiber-weather-stage .fiber-wx-stars {
+        animation: none !important;
+      }
+    }
+
+    /* =========================================================================
+       EXACT GLASSMORPHISM LOGIN / AUTH SCREEN OVERRIDES
+       ========================================================================= */
+    #app {
+      position: relative;
+      z-index: 10;
+      background: transparent !important;
+    }
+
+    .fiber-aurora-login.fiber-glass-scene,
+    .fiber-aurora-login[data-glass-scene="true"],
+    .fiber-maint-page,
+    .fiber-boot-screen {
+      position: relative !important;
+      min-height: 100vh !important;
+      width: 100% !important;
+      background: transparent !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      padding: 64px 16px 32px !important;
+      font-family: 'Poppins', 'Plus Jakarta Sans', system-ui, sans-serif !important;
+    }
+    .fiber-aurora-login.fiber-glass-scene::before,
+    .fiber-aurora-login.fiber-glass-scene::after,
+    .fiber-aurora-login[data-glass-scene="true"]::before,
+    .fiber-aurora-login[data-glass-scene="true"]::after,
+    .fiber-boot-screen::before,
+    .fiber-boot-screen::after,
+    .fiber-boot-grid,
+    .fiber-boot-orbit {
+      display: none !important;
+      content: none !important;
+    }
+
+    .fiber-glass-top-bar {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 40;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .fiber-glass-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--wx-login-card-bg);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--wx-login-card-border-soft);
+      color: var(--wx-login-heading);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
+      transition: background 0.2s ease, transform 0.15s ease;
+    }
+    .fiber-glass-pill-btn:hover {
+      background: rgba(255, 255, 255, 0.42);
+    }
+    html[data-theme="dark"] .fiber-glass-pill-btn:hover {
+      background: rgba(30, 41, 59, 0.68);
+    }
+
+    .fiber-glass-brand-pill {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 40;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px 7px 9px;
+      border-radius: 999px;
+      background: var(--wx-login-card-bg);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--wx-login-card-border-soft);
+      color: var(--wx-login-heading);
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
+    }
+
+    #fiber-orbis-card.fiber-orbis-card.fiber-glass-card,
+    #fiber-orbis-card.fiber-orbis-card[data-glass-card="true"],
+    .fiber-signup-card,
+    .fiber-maint-card,
+    .fiber-boot-content {
+      position: relative;
+      z-index: 10;
+      width: min(100%, 490px) !important;
+      max-width: 490px !important;
+      min-height: auto !important;
+      display: flex !important;
+      flex-direction: column !important;
+      grid-template-columns: none !important;
+      gap: 20px !important;
+      padding: 42px 42px 36px !important;
+      border-radius: 20px !important;
+      background: var(--wx-login-card-bg) !important;
+      backdrop-filter: blur(15px) !important;
+      -webkit-backdrop-filter: blur(15px) !important;
+      border: 1px solid var(--wx-login-card-border) !important;
+      border-bottom: 1px solid var(--wx-login-card-border-soft) !important;
+      border-right: 1px solid var(--wx-login-card-border-soft) !important;
+      box-shadow: var(--wx-login-card-shadow) !important;
+      overflow: hidden !important;
+      color: var(--wx-login-heading);
+    }
+    .fiber-signup-card,
+    .fiber-maint-card {
+      max-width: 540px !important;
+      width: min(100%, 540px) !important;
+    }
+    @media (max-width: 600px) {
+      #fiber-orbis-card.fiber-orbis-card.fiber-glass-card,
+      #fiber-orbis-card.fiber-orbis-card[data-glass-card="true"],
+      .fiber-signup-card,
+      .fiber-maint-card,
+      .fiber-boot-content {
+        padding: 30px 22px 26px !important;
+        gap: 16px !important;
+      }
+      .fiber-glass-brand-pill {
+        display: none;
+      }
+    }
+
+    .fiber-glass-card h1.fiber-glass-title,
+    .fiber-glass-card h2.fiber-glass-title,
+    [data-glass-card="true"] h1.fiber-glass-title,
+    [data-glass-card="true"] h2.fiber-glass-title {
+      width: 100%;
+      text-align: center;
+      font-family: 'Poppins', sans-serif !important;
+      font-size: clamp(1.9rem, 3.2vw, 2.35rem) !important;
+      font-weight: 600 !important;
+      line-height: 1.15 !important;
+      color: var(--wx-login-heading) !important;
+      margin: 0 !important;
+    }
+    .fiber-glass-card .fiber-glass-subtitle,
+    [data-glass-card="true"] .fiber-glass-subtitle {
+      text-align: center;
+      font-size: 0.875rem;
+      font-weight: 500;
+      line-height: 1.4;
+      color: var(--wx-login-sub);
+      margin: 6px auto 0;
+      max-width: 100%;
+      text-wrap: balance;
+    }
+
+    .fiber-glass-card .fiber-aurora-input-wrap,
+    [data-glass-card="true"] .fiber-aurora-input-wrap,
+    .fiber-signup-card .fiber-aurora-input-wrap {
+      position: relative;
+      width: 100%;
+      display: flex !important;
+      align-items: center !important;
+      gap: 10px !important;
+      height: 50px !important;
+      min-height: 50px !important;
+      padding: 0 14px !important;
+      background: var(--wx-login-input-bg) !important;
+      border: 1px solid rgba(255, 255, 255, 0.55) !important;
+      border-radius: 6px !important;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06) !important;
+      color: var(--wx-login-input-ink) !important;
+      transition: box-shadow 0.2s ease, border-color 0.2s ease !important;
+    }
+    html[data-theme="dark"] .fiber-glass-card .fiber-aurora-input-wrap,
+    html[data-theme="dark"] [data-glass-card="true"] .fiber-aurora-input-wrap,
+    html[data-theme="dark"] .fiber-signup-card .fiber-aurora-input-wrap {
+      border-color: rgba(255, 255, 255, 0.24) !important;
+    }
+    .fiber-glass-card .fiber-aurora-input-wrap:focus-within,
+    [data-glass-card="true"] .fiber-aurora-input-wrap:focus-within,
+    .fiber-signup-card .fiber-aurora-input-wrap:focus-within {
+      box-shadow: 0 0 0 3px var(--wx-glass-border-soft, rgba(143, 44, 36, 0.22)) !important;
+      border-color: var(--wx-accent) !important;
+      background: var(--wx-login-input-bg) !important;
+    }
+    .fiber-glass-card .fiber-aurora-input-wrap > svg,
+    [data-glass-card="true"] .fiber-aurora-input-wrap > svg,
+    .fiber-signup-card .fiber-aurora-input-wrap > svg {
+      color: var(--wx-login-input-ink) !important;
+      opacity: 0.78;
+    }
+    .fiber-glass-card .fiber-aurora-input-wrap input,
+    .fiber-glass-card .fiber-aurora-input-wrap select,
+    [data-glass-card="true"] .fiber-aurora-input-wrap input,
+    [data-glass-card="true"] .fiber-aurora-input-wrap select,
+    .fiber-signup-card .fiber-aurora-input-wrap input,
+    .fiber-signup-card .fiber-aurora-input-wrap select {
+      flex: 1 1 auto !important;
+      width: 100% !important;
+      min-width: 0 !important;
+      height: 48px !important;
+      min-height: 48px !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      line-height: 48px !important;
+      box-sizing: border-box !important;
+      font-size: 0.95rem !important;
+      font-family: 'Poppins', 'Inter', sans-serif !important;
+      font-weight: 500 !important;
+      color: var(--wx-login-input-ink) !important;
+      background: transparent !important;
+      background-color: transparent !important;
+      border: 0 !important;
+      border-radius: 0 !important;
+      outline: none !important;
+      box-shadow: none !important;
+      text-overflow: ellipsis;
+      vertical-align: middle;
+    }
+    .fiber-glass-card .fiber-aurora-input-wrap input::placeholder,
+    [data-glass-card="true"] .fiber-aurora-input-wrap input::placeholder,
+    .fiber-signup-card .fiber-aurora-input-wrap input::placeholder {
+      color: var(--wx-login-input-placeholder) !important;
+      opacity: 0.76 !important;
+    }
+    .fiber-glass-card .fiber-aurora-input-wrap input:focus,
+    .fiber-glass-card .fiber-aurora-input-wrap select:focus,
+    [data-glass-card="true"] .fiber-aurora-input-wrap input:focus,
+    [data-glass-card="true"] .fiber-aurora-input-wrap select:focus {
+      box-shadow: none !important;
+      border: 0 !important;
+      background: transparent !important;
+    }
+    .fiber-glass-card .fiber-login-password-toggle,
+    [data-glass-card="true"] .fiber-login-password-toggle {
+      position: static !important;
+      transform: none !important;
+      flex: 0 0 auto;
+      background: transparent;
+      border: none;
+      color: var(--wx-login-input-ink);
+      opacity: 0.78;
+      cursor: pointer;
+      padding: 4px;
+      margin-right: -4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .fiber-glass-card .fiber-login-password-toggle:hover,
+    [data-glass-card="true"] .fiber-login-password-toggle:hover { opacity: 1; }
+    [data-glass-card="true"] .fiber-oauth-divider {
+      color: var(--wx-login-sub);
+    }
+    [data-glass-card="true"] .fiber-oauth-divider::before,
+    [data-glass-card="true"] .fiber-oauth-divider::after {
+      background: var(--wx-login-card-border-soft);
+    }
+
+    .fiber-glass-card .fiber-glass-submit,
+    [data-glass-card="true"] .fiber-glass-submit,
+    .fiber-signup-card .fiber-aurora-submit {
+      position: relative;
+      overflow: hidden;
+      width: 100%;
+      padding: 14px 20px;
+      border: none;
+      border-radius: 6px;
+      background: var(--wx-accent) !important;
+      color: #ffffff !important;
+      font-family: 'Poppins', 'Inter', sans-serif;
+      font-size: 1.08rem;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
+      transition: background 0.3s ease, transform 0.15s ease;
+    }
+    .fiber-glass-card .fiber-glass-submit:hover,
+    [data-glass-card="true"] .fiber-glass-submit:hover,
+    .fiber-signup-card .fiber-aurora-submit:hover {
+      background: var(--wx-accent-hover) !important;
+    }
+    .fiber-glass-card .fiber-glass-group,
+    [data-glass-card="true"] .fiber-glass-group {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .fiber-glass-card .fiber-glass-link,
+    [data-glass-card="true"] .fiber-glass-link {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: var(--wx-login-link);
+      font-size: 0.98rem;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .fiber-glass-card .fiber-glass-link:hover,
+    [data-glass-card="true"] .fiber-glass-link:hover {
+      text-decoration: underline;
+    }
+    .fiber-glass-card .fiber-glass-link.is-underline,
+    [data-glass-card="true"] .fiber-glass-link.is-underline {
+      text-decoration: underline;
+    }
+    .fiber-glass-card .fiber-glass-secondary-row,
+    [data-glass-card="true"] .fiber-glass-secondary-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-top: 10px;
+      border-top: 1px solid var(--wx-login-card-border-soft);
+    }
+    .fiber-glass-card .fiber-glass-subtle-btn,
+    [data-glass-card="true"] .fiber-glass-subtle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.34);
+      border: 1px solid var(--wx-login-card-border-soft);
+      color: var(--wx-login-heading);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+    .fiber-glass-card .fiber-glass-subtle-btn:hover,
+    [data-glass-card="true"] .fiber-glass-subtle-btn:hover {
+      background: rgba(255, 255, 255, 0.56);
+    }
+    html[data-theme="dark"] .fiber-glass-card .fiber-glass-subtle-btn,
+    html[data-theme="dark"] [data-glass-card="true"] .fiber-glass-subtle-btn {
+      background: rgba(15, 26, 48, 0.56);
+    }
+    html[data-theme="dark"] .fiber-glass-card .fiber-glass-subtle-btn:hover,
+    html[data-theme="dark"] [data-glass-card="true"] .fiber-glass-subtle-btn:hover {
+      background: rgba(30, 41, 59, 0.78);
+    }
+    .fiber-glass-field-label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--wx-login-sub);
+      margin-bottom: 5px;
+    }
+    .fiber-frost-veil {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: 8;
+      opacity: 0;
+      visibility: hidden;
+      background:
+        linear-gradient(135deg, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.24) 50%, rgba(255, 255, 255, 0.44) 100%);
+      backdrop-filter: blur(28px) saturate(145%);
+      -webkit-backdrop-filter: blur(28px) saturate(145%);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+      transform: scale(1.015);
+      transition:
+        opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+        visibility 0s linear 0.28s;
+    }
+    html[data-theme="dark"] .fiber-frost-veil {
+      background:
+        linear-gradient(135deg, rgba(30, 41, 59, 0.72) 0%, rgba(12, 21, 40, 0.64) 52%, rgba(30, 58, 138, 0.46) 100%);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.20);
+    }
+    #fiber-orbis-card.is-frosting .fiber-frost-veil {
+      opacity: 1;
+      visibility: visible;
+      transform: scale(1);
+      transition:
+        opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+        visibility 0s linear 0s;
+    }
+    .fiber-glass-pane-stack {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-items: start;
+      position: relative;
+      transition: height 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .fiber-glass-pane {
+      grid-area: 1 / 1;
+      position: relative;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      visibility: visible;
+      pointer-events: auto;
+      transition:
+        opacity 0.3s cubic-bezier(0.22, 1, 0.36, 1) 0.04s,
+        transform 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.04s,
+        visibility 0s linear 0s;
+    }
+    .fiber-glass-pane--access {
+      gap: 16px;
+      padding: 2px 0;
+    }
+    .fiber-glass-pane--access .fiber-glass-header,
+    .fiber-glass-pane--signin .fiber-glass-header {
+      text-align: center;
+      width: 100%;
+    }
+    .fiber-glass-pane.is-exiting,
+    .fiber-glass-pane[aria-hidden="true"] {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      opacity: 0;
+      transform: scale(0.98);
+      visibility: hidden;
+      pointer-events: none;
+      transition:
+        opacity 0.18s ease,
+        transform 0.2s ease,
+        visibility 0s linear 0.2s;
+    }
+    .fiber-glass-info-item {
+      border-radius: 12px;
+      padding: 13px 15px;
+      background: var(--wx-login-item-bg, rgba(255, 255, 255, 0.68));
+      border: 1px solid var(--wx-login-card-border-soft);
+      color: var(--wx-login-ink, #0f172a);
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+      text-align: left;
+    }
+    .fiber-glass-info-item strong {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--wx-login-heading, #0f172a);
+      margin-bottom: 3px;
+    }
+    .fiber-glass-info-item span {
+      display: block;
+      font-size: 12.5px;
+      line-height: 1.48;
+      color: var(--wx-login-ink, #0f172a);
+      opacity: 0.92;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .fiber-frost-veil,
+      .fiber-glass-pane-stack,
+      .fiber-glass-pane,
+      .fiber-glass-pane[aria-hidden="true"] {
+        transition: none !important;
+        transform: none !important;
+        filter: none !important;
+      }
+    }
+
+    /* Classic vs Glass Theme Tabs in Personalization Modal */
+    .fiber-style-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      padding: 4px;
+      border-radius: 14px;
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+    }
+    html[data-theme="dark"] .fiber-style-tabs {
+      background: #0f1c30;
+      border-color: #253650;
+    }
+    .fiber-style-tab {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1.5px solid transparent;
+      background: transparent;
+      color: #475569;
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+    }
+    html[data-theme="dark"] .fiber-style-tab {
+      color: #94a3b8;
+    }
+    .fiber-style-tab:hover {
+      background: rgba(255, 255, 255, 0.65);
+    }
+    html[data-theme="dark"] .fiber-style-tab:hover {
+      background: rgba(30, 41, 59, 0.65);
+    }
+    .fiber-style-tab.is-active {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: var(--fiber-accent, #2563eb);
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+    }
+    html[data-theme="dark"] .fiber-style-tab.is-active {
+      background: #172742;
+      color: #f8fafc;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+    }
+    .fiber-style-tab-swatch {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      flex-shrink: 0;
+      border: 1px solid rgba(15, 23, 42, 0.14);
+    }
+    .fiber-style-tab-swatch--glass {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.72), rgba(143, 44, 36, 0.72));
+      backdrop-filter: blur(6px);
+    }
+    .fiber-style-tab-swatch--classic {
+      background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 55%, #cbd5e1 100%);
+    }
+
+    /* =========================================================================
+       APPWIDE WEATHER-ADAPTIVE FROSTED GLASSMORPHISM (AUTHENTICATED WORKSPACE)
+       Only active when user selects Glass Theme (html[data-uistyle="glass"]).
+       ========================================================================= */
+    @media (min-width: 901px) {
+      #app > .fiber-app-header > .fiber-topbar-inner {
+        grid-template-columns: minmax(215px, auto) minmax(150px, 1fr) auto !important;
+      }
+      #app > .fiber-app-header > .fiber-topbar-inner > .fiber-header-search-slot {
+        width: min(100%, 260px) !important;
+      }
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) {
+      background: transparent !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) > .fiber-app-header {
+      background: var(--wx-glass-header) !important;
+      backdrop-filter: blur(18px) saturate(1.35) !important;
+      -webkit-backdrop-filter: blur(18px) saturate(1.35) !important;
+      border-bottom: 1px solid var(--wx-glass-border) !important;
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.10) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app .fiber-brand-title {
+      background: none !important;
+      background-image: none !important;
+      -webkit-background-clip: initial !important;
+      background-clip: initial !important;
+      -webkit-text-fill-color: #0f172a !important;
+      color: #0f172a !important;
+      animation: none !important;
+      text-shadow: none !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app .fiber-brand-title {
+      -webkit-text-fill-color: #f8fafc !important;
+      color: #f8fafc !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app #header-project-switcher {
+      background: transparent !important;
+      background-color: transparent !important;
+      backdrop-filter: none !important;
+      border: 0 !important;
+      box-shadow: none !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) > .fiber-sidebar {
+      background: var(--wx-glass-sidebar) !important;
+      backdrop-filter: blur(18px) saturate(1.35) !important;
+      -webkit-backdrop-filter: blur(18px) saturate(1.35) !important;
+      border-right: 1px solid var(--wx-glass-border) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-caption,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-section-label {
+      color: #334155 !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-link {
+      color: #1e293b !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-link-icon {
+      color: #1e293b !important;
+      opacity: 0.92;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-link:hover .fiber-sidebar-link-icon,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-link.is-active .fiber-sidebar-link-icon {
+      color: var(--fiber-accent-text, #1d4ed8) !important;
+      opacity: 1;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-link.is-active {
+      color: var(--fiber-accent-text, #1d4ed8) !important;
+      background: rgba(255, 255, 255, 0.72) !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-caption,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-section-label {
+      color: #cbd5e1 !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-link {
+      color: #f1f5f9 !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-link-icon {
+      color: #e2e8f0 !important;
+      opacity: 0.92;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-sidebar-link.is-active {
+      color: #ffffff !important;
+      background: rgba(30, 58, 138, 0.48) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) > .fiber-app-main {
+      background: transparent !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-monitoring > div:nth-child(3) {
+      background: var(--wx-glass-card) !important;
+      backdrop-filter: blur(14px) saturate(1.25) !important;
+      -webkit-backdrop-filter: blur(14px) saturate(1.25) !important;
+      border: 1px solid var(--wx-glass-border) !important;
+      border-radius: 16px;
+      padding: 14px 18px;
+      box-shadow: var(--wx-glass-shadow) !important;
+    }
+    html[data-weather][data-uistyle="glass"]:not([data-theme="dark"]) #app:not(.fiber-public-page) .fiber-app-main .text-slate-400,
+    html[data-weather][data-uistyle="glass"]:not([data-theme="dark"]) #app:not(.fiber-public-page) .fiber-app-main .text-slate-500 {
+      color: #334155 !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-app-main .text-slate-400,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-app-main .text-slate-500,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-app-main .text-slate-600 {
+      color: #cbd5e1 !important;
+    }
+
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-kpi-card,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-chart-panel,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-data-panel,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .bg-white,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .bg-white\/95,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .bg-white\/90 {
+      background-color: var(--wx-glass-card) !important;
+      backdrop-filter: blur(15px) saturate(1.25) !important;
+      -webkit-backdrop-filter: blur(15px) saturate(1.25) !important;
+      border-color: var(--wx-glass-border) !important;
+      box-shadow: var(--wx-glass-shadow) !important;
+    }
+
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .bg-slate-50,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .bg-slate-50\/70,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .bg-slate-50\/80,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .bg-slate-100\/70 {
+      background-color: var(--wx-glass-card-soft) !important;
+    }
+
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) table thead th,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) table thead tr {
+      background-color: var(--wx-glass-card-soft) !important;
+    }
+
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) select:not(#header-project-switcher),
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) textarea {
+      background-color: var(--wx-glass-input) !important;
+      backdrop-filter: blur(8px);
+    }
+
+    /* Unified frosted glass page headers, legends, toolbars & harmonized sub-surfaces */
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-page-head,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-forecast-heading,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-messages-page-head,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-calendar-legend {
+      background: var(--wx-glass-card) !important;
+      backdrop-filter: blur(16px) saturate(1.28) !important;
+      -webkit-backdrop-filter: blur(16px) saturate(1.28) !important;
+      border: 1px solid var(--wx-glass-border) !important;
+      border-radius: 18px !important;
+      padding: 16px 20px !important;
+      box-shadow: var(--wx-glass-shadow) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-calendar-legend {
+      padding: 10px 16px !important;
+      border-radius: 14px !important;
+      color: #1e293b !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-calendar-legend {
+      color: #e2e8f0 !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-todo-toolbar {
+      padding: 12px 16px !important;
+      border-radius: 16px !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-todo-empty,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .current-work-empty-card {
+      background: var(--wx-glass-card) !important;
+      backdrop-filter: blur(16px) saturate(1.25) !important;
+      -webkit-backdrop-filter: blur(16px) saturate(1.25) !important;
+      border: 1px dashed rgba(100, 116, 139, 0.45) !important;
+      box-shadow: var(--wx-glass-shadow) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-admin-subtabs {
+      background: var(--wx-glass-card) !important;
+      backdrop-filter: blur(14px) saturate(1.25) !important;
+      -webkit-backdrop-filter: blur(14px) saturate(1.25) !important;
+      border: 1px solid var(--wx-glass-border) !important;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-leave-kpi-strip {
+      background: var(--wx-glass-card) !important;
+      backdrop-filter: blur(14px) saturate(1.25) !important;
+      -webkit-backdrop-filter: blur(14px) saturate(1.25) !important;
+      border: 1px solid var(--wx-glass-border) !important;
+      box-shadow: var(--wx-glass-shadow) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) #activity-log-footer {
+      background: var(--wx-glass-card) !important;
+      backdrop-filter: blur(14px) saturate(1.25) !important;
+      -webkit-backdrop-filter: blur(14px) saturate(1.25) !important;
+      border: 1px solid var(--wx-glass-border) !important;
+      border-radius: 12px !important;
+      padding: 8px 14px !important;
+      width: fit-content !important;
+      max-width: 100% !important;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08) !important;
+    }
+    html[data-weather][data-uistyle="glass"]:not([data-theme="dark"]) #app:not(.fiber-public-page) #activity-log-footer > span {
+      color: #1e293b !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) #activity-log-footer > span {
+      color: #e2e8f0 !important;
+    }
+    html[data-weather][data-uistyle="glass"]:not([data-theme="dark"]) #app:not(.fiber-public-page) .fiber-calendar-day,
+    html[data-weather][data-uistyle="glass"]:not([data-theme="dark"]) #app:not(.fiber-public-page) .fiber-leave-cell {
+      background: rgba(255, 255, 255, 0.68) !important;
+      border-color: rgba(148, 163, 184, 0.34) !important;
+    }
+    html[data-weather][data-uistyle="glass"]:not([data-theme="dark"]) #app:not(.fiber-public-page) .fiber-calendar-day:hover,
+    html[data-weather][data-uistyle="glass"]:not([data-theme="dark"]) #app:not(.fiber-public-page) .fiber-leave-cell:hover {
+      background: rgba(255, 255, 255, 0.90) !important;
+      border-color: var(--fiber-accent, #2563eb) !important;
+    }
+    html[data-weather][data-uistyle="glass"]:not([data-theme="dark"]) #app:not(.fiber-public-page) .fiber-calendar-outside,
+    html[data-weather][data-uistyle="glass"]:not([data-theme="dark"]) #app:not(.fiber-public-page) .fiber-leave-cell-outside {
+      background: rgba(241, 245, 249, 0.42) !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-calendar-day,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-leave-cell {
+      background: rgba(15, 23, 42, 0.54) !important;
+      border-color: rgba(148, 163, 184, 0.24) !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-calendar-outside,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-leave-cell-outside {
+      background: rgba(15, 23, 42, 0.28) !important;
+    }
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-page-head h2,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-forecast-heading h2,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-messages-page-head h2 {
+      color: #0f172a !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-page-head h2,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-forecast-heading h2,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-messages-page-head h2 {
+      color: #f8fafc !important;
+    }
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-page-head p,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-messages-page-head p,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-forecast-heading p {
+      color: #cbd5e1 !important;
+    }
+
+    /* Dynamic live weather card (visible in both Classic & Glassy; interactive ONLY in Glassy) */
+    .fiber-weather-live-card {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 12px 6px 8px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(248, 250, 252, 0.82), rgba(226, 232, 240, 0.62));
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      color: #0f172a;
+      user-select: none;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: transform 0.18s ease, box-shadow 0.22s ease, border-color 0.2s ease, background 0.25s ease;
+    }
+    .fiber-weather-live-card[data-wx-tone="clear"] {
+      background: linear-gradient(135deg, rgba(255, 251, 235, 0.88), rgba(254, 243, 199, 0.62));
+    }
+    .fiber-weather-live-card[data-wx-tone="rain"],
+    .fiber-weather-live-card[data-wx-tone="storm"] {
+      background: linear-gradient(135deg, rgba(240, 249, 255, 0.88), rgba(224, 242, 254, 0.68));
+    }
+    .fiber-weather-live-card[data-wx-phase="night"] {
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.82), rgba(30, 41, 59, 0.72));
+      border-color: rgba(148, 163, 184, 0.3);
+      color: #f8fafc;
+    }
+    html[data-theme="dark"] .fiber-weather-live-card {
+      background: linear-gradient(135deg, rgba(15, 26, 48, 0.84), rgba(30, 41, 59, 0.68));
+      border-color: rgba(148, 163, 184, 0.28);
+      color: #f8fafc;
+    }
+    .fiber-weather-live-card.is-readonly {
+      cursor: default;
+    }
+    .fiber-weather-live-card.is-interactive {
+      cursor: pointer;
+    }
+    .fiber-weather-live-card.is-interactive:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
+      border-color: var(--fiber-accent, #2563eb);
+    }
+    .fiber-wx-live-orb {
+      width: 30px;
+      height: 30px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, 0.72);
+      color: var(--fiber-accent, #b45309);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+      animation: fiberWxOrbFloat 4.2s ease-in-out infinite;
+      flex-shrink: 0;
+    }
+    html[data-theme="dark"] .fiber-wx-live-orb,
+    .fiber-weather-live-card[data-wx-phase="night"] .fiber-wx-live-orb {
+      background: rgba(255, 255, 255, 0.12);
+      color: #fde68a;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+    }
+    @keyframes fiberWxOrbFloat {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-2px); }
+    }
+    .fiber-wx-live-copy {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.15;
+      min-width: 0;
+    }
+    .fiber-wx-live-top {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .fiber-wx-live-temp {
+      font-size: 14px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+    .fiber-wx-live-cond {
+      font-size: 12px;
+      font-weight: 700;
+      opacity: 0.92;
+    }
+    .fiber-wx-live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: #10b981;
+      box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.6);
+      animation: fiberWxPulse 2.4s ease-out infinite;
+      flex-shrink: 0;
+    }
+    @keyframes fiberWxPulse {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+      70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+    .fiber-wx-live-sub {
+      font-size: 10.5px;
+      font-weight: 500;
+      opacity: 0.72;
+      white-space: nowrap;
+      margin-top: 2px;
+    }
+    .fiber-wx-live-cue {
+      opacity: 0.48;
+      margin-left: 2px;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+    .fiber-weather-live-card.is-interactive:hover .fiber-wx-live-cue {
+      opacity: 0.95;
+      transform: rotate(8deg);
+    }
+
+    /* Harmonize To-Do hero banner in Glassy mode so it stays vivid yet balanced over autumn tones */
+    html[data-weather][data-uistyle="glass"] #app .fiber-app-main .fiber-todo-hero {
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.76) 0%, color-mix(in srgb, var(--fiber-accent, #8f2c24) 76%, #0f172a) 100%) !important;
+      backdrop-filter: blur(18px) saturate(1.25) !important;
+      -webkit-backdrop-filter: blur(18px) saturate(1.25) !important;
+      border: 1px solid rgba(255, 255, 255, 0.28) !important;
+      box-shadow: 0 18px 42px rgba(15, 23, 42, 0.22) !important;
+    }
+
+    /* Frosted glass modals, popovers, chat & mobile sheet */
+    html[data-weather][data-uistyle="glass"] #modal-root > div,
+    html[data-weather][data-uistyle="glass"] #fiber-pulse-modal > div,
+    html[data-weather][data-uistyle="glass"] #notification-popover,
+    html[data-weather][data-uistyle="glass"] #chat-widget-popover,
+    html[data-weather] #weather-theme-popover,
+    html[data-weather][data-uistyle="glass"] #toast-container > div {
+      background: var(--wx-glass-modal) !important;
+      backdrop-filter: blur(20px) saturate(1.35) !important;
+      -webkit-backdrop-filter: blur(20px) saturate(1.35) !important;
+      border-color: var(--wx-glass-border) !important;
+      box-shadow: var(--wx-glass-shadow) !important;
+    }
+    html[data-weather][data-uistyle="glass"] .fiber-mobile-bottom-nav,
+    html[data-weather][data-uistyle="glass"] #mobile-more-sheet {
+      background: var(--wx-glass-modal) !important;
+      backdrop-filter: blur(18px) saturate(1.3) !important;
+      -webkit-backdrop-filter: blur(18px) saturate(1.3) !important;
+      border-color: var(--wx-glass-border) !important;
+    }
+
+    /* Compact Weather & Time Popover Controls */
+    #weather-theme-popover {
+      position: fixed;
+      top: 64px;
+      right: 16px;
+      z-index: 1100;
+      width: min(calc(100vw - 32px), 348px);
+      border-radius: 18px;
+      border: 1px solid var(--wx-glass-border);
+      padding: 16px;
+      color: var(--fiber-ink, #0f172a);
+    }
+    html[data-theme="dark"] #weather-theme-popover {
+      color: #f1f5f9;
+    }
+    .fiber-wx-chip-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .fiber-wx-chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 7px 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(255, 255, 255, 0.42);
+      color: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    }
+    html[data-theme="dark"] .fiber-wx-chip {
+      background: rgba(15, 23, 42, 0.52);
+      border-color: rgba(148, 163, 184, 0.25);
+    }
+    .fiber-wx-chip:hover { transform: translateY(-1px); }
+    .fiber-wx-chip.is-active {
+      background: var(--fiber-accent, #8f2c24) !important;
+      color: #ffffff !important;
+      border-color: transparent !important;
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
+  <div id="fiber-weather-stage" aria-hidden="true"></div>
   <div id="app" class="min-h-screen flex flex-col"></div>
 
   <!-- Toast Container -->
@@ -7809,7 +9255,8 @@
   <script src="/engagement.js?v=2.4.7.2" defer></script>
   <script src="/projects.js?v=2.4.7.3" defer></script>
   <script src="/drive.js?v=2.4.7.18" defer></script>
+  <script src="/weather-theme.js?v=2.4.7.25" defer></script>
   <script type="module" src="/companion-3d.js?v=2.4.6.50"></script>
-  <script src="/app.js?v=2.4.7.18" defer></script>
+  <script src="/app.js?v=2.4.7.25" defer></script>
 </body>
 </html>

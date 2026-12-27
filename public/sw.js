@@ -1,13 +1,24 @@
 'use strict';
 
-const CACHE_VERSION = 'fiberops-shell-v2.4.7.18';
-const ASSET_CACHE_NAME = 'fiberops-assets-v2.4.7.18';
+const CACHE_VERSION = 'fiberops-shell-v2.4.7.25';
+const ASSET_CACHE_NAME = 'fiberops-assets-v2.4.7.25';
+const MEDIA_CACHE_NAME = 'fiberops-media-v3';
+const IMMUTABLE_MEDIA_URLS = [
+  '/assets/fiberops-logo.png',
+  '/assets/pwa-192.png',
+  '/assets/glass-theme/autumn-bg-v2.jpg',
+  '/assets/glass-theme/girl-bike.png',
+  '/assets/glass-theme/leaf.png',
+  '/assets/glass-theme/scene-camping.png',
+  '/assets/glass-theme/scene-campfire.png',
+  '/assets/glass-theme/scene-reading.png',
+  '/assets/glass-theme/scene-picnic.png',
+  '/assets/glass-theme/scene-umbrella.png'
+];
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/site.webmanifest',
-  '/assets/fiberops-logo.png',
-  '/assets/pwa-192.png',
   '/vendor/three/three.module.js',
   '/vendor/three/three.core.js',
   '/output-path.js?v=2.4.6.0',
@@ -16,9 +27,19 @@ const PRECACHE_URLS = [
   '/engagement.js?v=2.4.7.2',
   '/projects.js?v=2.4.7.3',
   '/drive.js?v=2.4.7.18',
+  '/weather-theme.js?v=2.4.7.25',
   '/companion-3d.js?v=2.4.6.50',
-  '/app.js?v=2.4.7.18'
+  '/app.js?v=2.4.7.25'
 ];
+
+function isPersistentMediaAsset(url) {
+  return (
+    url.pathname.startsWith('/assets/glass-theme/') ||
+    url.pathname.startsWith('/assets/avatars/') ||
+    url.pathname === '/assets/fiberops-logo.png' ||
+    url.pathname === '/assets/pwa-192.png'
+  );
+}
 
 function isCacheableStaticAsset(url) {
   if (url.origin !== self.location.origin) return false;
@@ -48,6 +69,14 @@ self.addEventListener('install', event => {
         const parsed = new URL(u, self.location.origin);
         if (isValidAssetResponse(parsed, res)) await cache.put(u, res);
       }));
+      const mediaCache = await caches.open(MEDIA_CACHE_NAME);
+      await Promise.allSettled(IMMUTABLE_MEDIA_URLS.map(async u => {
+        const existing = await mediaCache.match(u);
+        if (existing) return;
+        const res = await fetch(u, { credentials: 'same-origin' });
+        const parsed = new URL(u, self.location.origin);
+        if (isValidAssetResponse(parsed, res)) await mediaCache.put(u, res);
+      }));
     } catch (_) {}
     await self.skipWaiting();
   })());
@@ -60,7 +89,8 @@ self.addEventListener('activate', event => {
       keys
         .filter(key =>
           (key.startsWith('fiberops-shell-') && key !== CACHE_VERSION) ||
-          (key.startsWith('fiberops-assets-') && key !== ASSET_CACHE_NAME)
+          (key.startsWith('fiberops-assets-') && key !== ASSET_CACHE_NAME) ||
+          (key.startsWith('fiberops-media-') && key !== MEDIA_CACHE_NAME)
         )
         .map(key => caches.delete(key))
     );
@@ -68,7 +98,8 @@ self.addEventListener('activate', event => {
   })());
 });
 
-// Persistent static asset caching in browser CacheStorage (Stale-While-Revalidate).
+// Persistent static asset caching in browser CacheStorage.
+// Media assets (forest backdrop, bike sprite, leaves, avatars) use Cache-First in a durable cache so they never re-download across updates.
 // API calls remain live network requests so delta sync stays authoritative.
 self.addEventListener('fetch', event => {
   const req = event.request;
@@ -77,6 +108,25 @@ self.addEventListener('fetch', event => {
   try { url = new URL(req.url); } catch (_) { return; }
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/socket.io/') || url.pathname === '/healthz') return;
+
+  if (isPersistentMediaAsset(url)) {
+    event.respondWith((async () => {
+      const mediaCache = await caches.open(MEDIA_CACHE_NAME);
+      const cached = await mediaCache.match(req);
+      if (cached && isValidAssetResponse(url, cached)) return cached;
+      try {
+        const res = await fetch(req);
+        if (isValidAssetResponse(url, res)) {
+          mediaCache.put(req, res.clone()).catch(() => {});
+        }
+        return res;
+      } catch (_) {
+        if (cached) return cached;
+        return new Response('', { status: 504 });
+      }
+    })());
+    return;
+  }
 
   if (isCacheableStaticAsset(url)) {
     event.respondWith((async () => {

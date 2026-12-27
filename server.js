@@ -86,6 +86,7 @@ const {
 } = require('./projects');
 const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
 const { currentDeliveredJobLogs } = require('./public/calendar-utils');
+const { mapWmoCodeToCondition, describeWmoCode, resolveDayPhase, inferFallbackWeather } = require('./public/weather-theme');
 const {
   OAUTH_STATE_COOKIE,
   OAUTH_PROVIDERS,
@@ -1167,7 +1168,7 @@ app.set('trust proxy', process.env.TRUST_PROXY === '0' ? false : 1);
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
   if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.run.app");
   res.setHeader('Cache-Control', req.path.startsWith('/api/') ? 'no-store' : 'no-cache');
@@ -1211,6 +1212,122 @@ app.get('/api/setup/status', (req, res) => {
   const db = readDB();
   res.json({ setupRequired: db.users.length === 0, setupKeyConfigured: Boolean(process.env.SETUP_KEY) });
 });
+
+const OFFICE_COORDS = {
+  berhampur: { lat: 19.3149, lon: 84.7941, label: 'Berhampur' },
+  bhubaneshwar: { lat: 20.2961, lon: 85.8245, label: 'Bhubaneswar' },
+  bhubaneswar: { lat: 20.2961, lon: 85.8245, label: 'Bhubaneswar' },
+  balasore: { lat: 21.4934, lon: 86.9135, label: 'Balasore' },
+  delhi: { lat: 28.6139, lon: 77.2090, label: 'New Delhi' }
+};
+
+const TZ_COORDS = {
+  'asia/kolkata': { lat: 20.2961, lon: 85.8245, label: 'Bhubaneswar, IN' },
+  'asia/calcutta': { lat: 20.2961, lon: 85.8245, label: 'Bhubaneswar, IN' },
+  'america/los_angeles': { lat: 34.0522, lon: -118.2437, label: 'Los Angeles' },
+  'america/new_york': { lat: 40.7128, lon: -74.0060, label: 'New York' },
+  'america/chicago': { lat: 41.8781, lon: -87.6298, label: 'Chicago' },
+  'america/denver': { lat: 39.7392, lon: -104.9903, label: 'Denver' },
+  'america/toronto': { lat: 43.6532, lon: -79.3832, label: 'Toronto' },
+  'europe/london': { lat: 51.5072, lon: -0.1276, label: 'London' },
+  'europe/berlin': { lat: 52.5200, lon: 13.4050, label: 'Berlin' },
+  'europe/paris': { lat: 48.8566, lon: 2.3522, label: 'Paris' },
+  'asia/tokyo': { lat: 35.6762, lon: 139.6503, label: 'Tokyo' },
+  'asia/singapore': { lat: 1.3521, lon: 103.8198, label: 'Singapore' },
+  'asia/dubai': { lat: 25.2048, lon: 55.2708, label: 'Dubai' },
+  'australia/sydney': { lat: -33.8688, lon: 151.2093, label: 'Sydney' }
+};
+
+const weatherCache = new Map();
+const WEATHER_CACHE_TTL_MS = 15 * 60 * 1000;
+
+app.get('/api/weather/local', asyncRoute(async (req, res) => {
+  const rawLat = req.query.lat !== undefined ? Number(req.query.lat) : NaN;
+  const rawLon = req.query.lon !== undefined ? Number(req.query.lon) : NaN;
+  const tz = String(req.query.tz || '').trim();
+  const tzLower = tz.toLowerCase();
+  const locationQuery = String(req.query.location || '').trim().toLowerCase();
+  const clientHourRaw = req.query.hour !== undefined ? Number(req.query.hour) : NaN;
+  const clientHour = Number.isFinite(clientHourRaw) ? ((Math.floor(clientHourRaw) % 24) + 24) % 24 : new Date().getHours();
+
+  let coords = null;
+  let sourceType = 'timezone';
+  if (Number.isFinite(rawLat) && Number.isFinite(rawLon) && rawLat >= -90 && rawLat <= 90 && rawLon >= -180 && rawLon <= 180) {
+    coords = { lat: rawLat, lon: rawLon, label: String(req.query.label || '').trim() || `${rawLat.toFixed(2)}, ${rawLon.toFixed(2)}` };
+    sourceType = 'gps';
+  } else if (OFFICE_COORDS[locationQuery]) {
+    coords = OFFICE_COORDS[locationQuery];
+    sourceType = 'office';
+  } else if (TZ_COORDS[tzLower]) {
+    coords = TZ_COORDS[tzLower];
+    sourceType = 'timezone';
+  } else if (tzLower.includes('/')) {
+    const cityPart = tzLower.split('/').pop().replace(/_/g, ' ');
+    coords = { lat: 20.2961, lon: 85.8245, label: cityPart.replace(/\b\w/g, c => c.toUpperCase()) };
+    if (tzLower.startsWith('america/')) coords = { lat: 37.7749, lon: -122.4194, label: cityPart.replace(/\b\w/g, c => c.toUpperCase()) };
+    else if (tzLower.startsWith('europe/')) coords = { lat: 51.5072, lon: -0.1276, label: cityPart.replace(/\b\w/g, c => c.toUpperCase()) };
+  } else {
+    coords = OFFICE_COORDS.berhampur;
+    sourceType = 'default';
+  }
+
+  const cacheKey = `${coords.lat.toFixed(2)},${coords.lon.toFixed(2)}`;
+  const cached = weatherCache.get(cacheKey);
+  if (cached && (Date.now() - cached.fetchedAt) < WEATHER_CACHE_TTL_MS) {
+    return res.json({ ...cached.payload, dayPhase: resolveDayPhase(clientHour), cached: true });
+  }
+
+  try {
+    const apiUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(coords.lat)}&longitude=${encodeURIComponent(coords.lon)}&current=temperature_2m,weather_code,is_day,wind_speed_10m&timezone=auto`;
+    const upstream = await fetch(apiUrl, { signal: AbortSignal.timeout(3200), headers: { Accept: 'application/json' } });
+    if (!upstream.ok) throw new Error(`Open-Meteo HTTP ${upstream.status}`);
+    const data = await upstream.json();
+    const current = data && data.current ? data.current : null;
+    if (!current) throw new Error('Missing current weather payload');
+
+    const wmoCode = Number(current.weather_code);
+    const windKmh = Number(current.wind_speed_10m || 0);
+    const tempC = Number.isFinite(Number(current.temperature_2m)) ? Math.round(Number(current.temperature_2m)) : null;
+    const condition = mapWmoCodeToCondition(wmoCode, windKmh);
+    const description = describeWmoCode(wmoCode);
+
+    // Derive hour from upstream local timestamp if GPS/location timezone differs, else clientHour
+    let resolvedHour = clientHour;
+    if (typeof current.time === 'string' && current.time.includes('T')) {
+      const hh = Number(current.time.split('T')[1].slice(0, 2));
+      if (Number.isFinite(hh)) resolvedHour = hh;
+    }
+    const dayPhase = current.is_day === 0 ? 'night' : resolveDayPhase(resolvedHour);
+
+    const payload = {
+      ok: true,
+      condition,
+      description,
+      dayPhase,
+      tempC,
+      windKmh: Math.round(windKmh),
+      isDay: current.is_day !== 0,
+      locationLabel: coords.label,
+      source: `open-meteo:${sourceType}`,
+      fetchedAt: new Date().toISOString()
+    };
+    weatherCache.set(cacheKey, { fetchedAt: Date.now(), payload });
+    return res.json(payload);
+  } catch (err) {
+    const fallback = inferFallbackWeather({ hour: clientHour, timeZone: tz });
+    return res.json({
+      ok: true,
+      condition: fallback.condition,
+      description: fallback.description,
+      dayPhase: resolveDayPhase(clientHour),
+      tempC: fallback.tempC,
+      windKmh: 8,
+      isDay: clientHour >= 6 && clientHour < 19,
+      locationLabel: coords.label,
+      source: `fallback:${sourceType}`
+    });
+  }
+}));
 
 app.get('/api/push/config', (req, res) => {
   const config = getVapidConfig();
@@ -2629,6 +2746,12 @@ app.put('/api/me/preferences/workspace', requireAuth, asyncRoute(async (req, res
     } else {
       return res.status(400).json({ ok: false, error: 'Invalid profile banner mode.' });
     }
+  }
+  if ('uiStyle' in body) {
+    if (body.uiStyle !== 'glass' && body.uiStyle !== 'classic') {
+      return res.status(400).json({ ok: false, error: 'Invalid UI style preference. Must be glass or classic.' });
+    }
+    patch.uiStyle = body.uiStyle;
   }
   if (!Object.keys(patch).length) {
     return res.status(400).json({ ok: false, error: 'No valid workspace preferences provided.' });

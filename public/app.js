@@ -544,6 +544,16 @@
     ];
     const ACCENT_THEME_IDS = new Set(ACCENT_THEMES.map(t => t.id));
 
+    function hasExplicitAccentOverride() {
+      const serverVal = state?.viewPreferences?.accentTheme;
+      if (typeof serverVal === 'string' && ACCENT_THEME_IDS.has(serverVal)) return true;
+      try {
+        const stored = localStorage.getItem('fiberops-accent-theme');
+        if (stored && ACCENT_THEME_IDS.has(stored)) return true;
+      } catch (_) {}
+      return false;
+    }
+
     function getAccentTheme() {
       const serverVal = state?.viewPreferences?.accentTheme;
       if (typeof serverVal === 'string' && ACCENT_THEME_IDS.has(serverVal)) return serverVal;
@@ -555,18 +565,730 @@
     }
 
     function applyAccentTheme(themeId, persist = false) {
-      const selected = ACCENT_THEME_IDS.has(themeId) ? themeId : 'ocean-blue';
-      document.documentElement.dataset.accent = selected;
-      try { localStorage.setItem('fiberops-accent-theme', selected); } catch (_) {}
-      if (persist && currentSessionUser) {
-        saveWorkspacePreferences({ accentTheme: selected });
+      const useAuto = themeId === 'auto-weather';
+      const selected = !useAuto && ACCENT_THEME_IDS.has(themeId) ? themeId : 'ocean-blue';
+      if (useAuto) {
+        delete document.documentElement.dataset.accent;
+        try { localStorage.setItem('fiberops-accent-theme', 'auto-weather'); } catch (_) {}
+        if (persist && currentSessionUser) {
+          saveWorkspacePreferences({ accentTheme: '' });
+        }
+      } else {
+        document.documentElement.dataset.accent = selected;
+        try { localStorage.setItem('fiberops-accent-theme', selected); } catch (_) {}
+        if (persist && currentSessionUser) {
+          saveWorkspacePreferences({ accentTheme: selected });
+        }
+      }
+      if (typeof applyAtmosphereTheme === 'function') {
+        applyAtmosphereTheme({ syncBaseTheme: false });
       }
       document.querySelectorAll('[data-accent-pick]').forEach(btn => {
-        const active = btn.dataset.accentPick === selected;
+        const active = !useAuto && btn.dataset.accentPick === selected;
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-pressed', String(active));
       });
       syncOpenPersonalizationModalUI();
+    }
+
+    function getUiStyle() {
+      const serverVal = state?.viewPreferences?.uiStyle;
+      if (serverVal === 'glass' || serverVal === 'classic') return serverVal;
+      const uid = currentSessionUser?.id;
+      if (uid) {
+        try {
+          const userVal = localStorage.getItem(`fiberops-ui-style:${uid}`);
+          if (userVal === 'glass' || userVal === 'classic') return userVal;
+        } catch (_) {}
+      }
+      try {
+        const stored = localStorage.getItem('fiberops-ui-style');
+        if (stored === 'glass' || stored === 'classic') return stored;
+      } catch (_) {}
+      return 'glass';
+    }
+
+    function applyUiStyle(style, persist = false) {
+      const selected = style === 'classic' ? 'classic' : 'glass';
+      const isPublic = document.body.classList.contains('fiber-public-scene') || !currentSessionUser;
+      document.documentElement.dataset.uistyle = isPublic ? 'glass' : selected;
+      const uid = currentSessionUser?.id;
+      if (uid) {
+        try { localStorage.setItem(`fiberops-ui-style:${uid}`, selected); } catch (_) {}
+      }
+      try { localStorage.setItem('fiberops-ui-style', selected); } catch (_) {}
+      if (persist && uid) {
+        state.viewPreferences = { ...(state.viewPreferences || {}), uiStyle: selected };
+        saveWorkspacePreferences({ uiStyle: selected });
+      }
+      if (typeof syncAtmosphereControlsUI === 'function') {
+        syncAtmosphereControlsUI(getResolvedAtmosphere());
+      }
+      if (selected === 'classic' && typeof closeWeatherThemePopover === 'function') {
+        closeWeatherThemePopover();
+      }
+      syncOpenPersonalizationModalUI();
+      return selected;
+    }
+
+    // =========================================================================
+    // ATMOSPHERIC WEATHER & TIME-OF-DAY ENGINE
+    // =========================================================================
+    const ATMOSPHERE_STORAGE_KEY = 'fiberops-atmosphere';
+    const AMBIENT_SCENES = {
+      bike: { id: 'bike', src: '/assets/glass-theme/girl-bike.png', motion: 'bike', width: 290, bottom: '4.5%', fx: 'none' },
+      camping: { id: 'camping', src: '/assets/glass-theme/scene-camping.png', motion: 'still', width: 325, bottom: '3.2%', fx: 'steam' },
+      campfire: { id: 'campfire', src: '/assets/glass-theme/scene-campfire.png', motion: 'still', width: 280, bottom: '3.2%', fx: 'fire' },
+      reading: { id: 'reading', src: '/assets/glass-theme/scene-reading.png', motion: 'still', width: 248, bottom: '3.2%', fx: 'steam' },
+      picnic: { id: 'picnic', src: '/assets/glass-theme/scene-picnic.png', motion: 'still', width: 320, bottom: '2.6%', fx: 'steam' },
+      umbrella: { id: 'umbrella', src: '/assets/glass-theme/scene-umbrella.png', motion: 'walk', width: 214, bottom: '3.8%', fx: 'none' }
+    };
+    const atmosphereRuntime = {
+      mode: 'auto',
+      condition: 'clear',
+      dayPhase: 'dusk',
+      liveCondition: 'clear',
+      liveDayPhase: 'dusk',
+      tempC: null,
+      windKmh: null,
+      locationLabel: 'Local Time',
+      description: 'Clear sky',
+      source: 'local',
+      coords: null,
+      lastFetchedAt: 0,
+      renderedCondition: '',
+      renderedDayPhase: '',
+      activeScene: '',
+      sceneTimer: null,
+      initialized: false,
+      popoverOpen: false
+    };
+
+    function readStoredAtmosphere() {
+      try {
+        const raw = localStorage.getItem(ATMOSPHERE_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function saveStoredAtmosphere() {
+      try {
+        localStorage.setItem(ATMOSPHERE_STORAGE_KEY, JSON.stringify({
+          mode: atmosphereRuntime.mode,
+          condition: atmosphereRuntime.condition,
+          dayPhase: atmosphereRuntime.dayPhase,
+          liveCondition: atmosphereRuntime.liveCondition,
+          liveDayPhase: atmosphereRuntime.liveDayPhase,
+          tempC: atmosphereRuntime.tempC,
+          windKmh: atmosphereRuntime.windKmh,
+          locationLabel: atmosphereRuntime.locationLabel,
+          description: atmosphereRuntime.description,
+          source: atmosphereRuntime.source,
+          coords: atmosphereRuntime.coords,
+          lastFetchedAt: atmosphereRuntime.lastFetchedAt
+        }));
+      } catch (_) {}
+    }
+
+    function buildLeafMarkup(leaves) {
+      return leaves.map(l => `<div class="fiber-wx-leaf-wrap" style="left:${l.left};--leaf-dur:${l.dur};--leaf-delay:${l.delay};--leaf-w:${l.w}px;--leaf-filter:${l.filter};--leaf-sway:${l.sway || 24}px;"><img src="/assets/glass-theme/leaf.png" alt="" /></div>`).join('');
+    }
+
+    function buildFireflyMarkup(count = 10) {
+      const items = [];
+      for (let i = 0; i < count; i += 1) {
+        const left = (8 + ((i * 9.3 + (i % 3) * 4.7) % 84)).toFixed(1);
+        const top = (38 + ((i * 11.7) % 52)).toFixed(1);
+        const dur = (4.8 + (i % 5) * 1.1).toFixed(1);
+        const delay = (-((i * 1.3) % 5)).toFixed(1);
+        items.push(`<span class="fiber-wx-firefly" style="left:${left}%;top:${top}%;--ff-dur:${dur}s;--ff-delay:${delay}s;"></span>`);
+      }
+      return items.join('');
+    }
+
+    function buildWeatherParticlesMarkup(condition, dayPhase = atmosphereRuntime.dayPhase || 'day') {
+      const isNight = dayPhase === 'night';
+      const baseLeaves = [
+        { left: '14%', dur: '19s', delay: '-2s', w: 50, sway: 28, filter: 'drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
+        { left: '46%', dur: '14s', delay: '-7s', w: 42, sway: 22, filter: 'hue-rotate(18deg) saturate(1.15) brightness(1.05) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
+        { left: '72%', dur: '13s', delay: '-1s', w: 46, sway: 32, filter: 'hue-rotate(-10deg) saturate(1.2) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
+        { left: '6%', dur: '16s', delay: '-9s', w: 54, sway: 26, filter: 'hue-rotate(28deg) brightness(1.08) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
+        { left: '84%', dur: '18s', delay: '-4s', w: 44, sway: 24, filter: 'drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
+        { left: '92%', dur: '12s', delay: '-10s', w: 38, sway: 20, filter: 'hue-rotate(14deg) brightness(1.08) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
+        { left: '28%', dur: '15s', delay: '-5s', w: 40, sway: 30, filter: 'hue-rotate(-8deg) saturate(1.15) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
+        { left: '61%', dur: '17s', delay: '-12s', w: 52, sway: 25, filter: 'hue-rotate(24deg) saturate(1.1) brightness(1.06) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
+        { left: '36%', dur: '21s', delay: '-14s', w: 36, sway: 22, filter: 'hue-rotate(8deg) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.22))' }
+      ];
+      const birdsMarkup = !isNight && (condition === 'clear' || condition === 'cloudy')
+        ? '<div class="fiber-wx-birds" aria-hidden="true"><span class="fiber-wx-bird b1"></span><span class="fiber-wx-bird b2"></span><span class="fiber-wx-bird b3"></span></div>'
+        : '';
+      const fireflyMarkup = isNight && condition !== 'storm' ? buildFireflyMarkup(condition === 'rain' ? 5 : 10) : '';
+
+      if (condition === 'clear') {
+        return buildLeafMarkup(baseLeaves) + birdsMarkup + fireflyMarkup;
+      }
+      if (condition === 'rain' || condition === 'storm') {
+        const count = condition === 'storm' ? 40 : 30;
+        const drops = [];
+        for (let i = 0; i < count; i += 1) {
+          const left = ((i * 3.1 + (i % 5) * 1.7) % 102).toFixed(1);
+          const dur = (0.62 + ((i * 17) % 9) * 0.05).toFixed(2);
+          const delay = (-((i * 13) % 12) * 0.14).toFixed(2);
+          const h = 58 + ((i * 11) % 36);
+          drops.push(`<span class="fiber-wx-rain-drop" style="left:${left}%;--rain-dur:${dur}s;--rain-delay:${delay}s;--rain-h:${h}px;"></span>`);
+        }
+        const windLeaves = baseLeaves.slice(0, 4).map((l, idx) => ({ ...l, dur: `${8.5 + idx * 1.4}s`, sway: 48 }));
+        if (condition === 'storm') drops.push('<div class="fiber-wx-lightning"></div>');
+        return drops.join('') + buildLeafMarkup(windLeaves) + fireflyMarkup;
+      }
+      if (condition === 'snow') {
+        const flakes = [];
+        for (let i = 0; i < 26; i += 1) {
+          const left = ((i * 4.1 + (i % 3) * 2.3) % 98).toFixed(1);
+          const size = 5 + (i % 6);
+          const dur = (8 + (i % 7) * 1.4).toFixed(1);
+          const delay = (-((i * 7) % 11) * 1.1).toFixed(1);
+          const sway = ((i % 2 === 0 ? 1 : -1) * (16 + (i % 4) * 9));
+          flakes.push(`<span class="fiber-wx-snowflake" style="left:${left}%;--snow-size:${size}px;--snow-dur:${dur}s;--snow-delay:${delay}s;--snow-sway:${sway}px;"></span>`);
+        }
+        const sparseLeaves = baseLeaves.slice(0, 3).map((l, idx) => ({ ...l, dur: `${17 + idx * 2}s` }));
+        return flakes.join('') + buildLeafMarkup(sparseLeaves) + fireflyMarkup;
+      }
+      if (condition === 'fog') {
+        const fogBands = [
+          '<div class="fiber-wx-fog-band" style="top:14%;--fog-dur:24s;"></div>',
+          '<div class="fiber-wx-fog-band" style="top:42%;--fog-dur:19s;animation-direction:alternate-reverse;"></div>',
+          '<div class="fiber-wx-fog-band" style="top:68%;--fog-dur:28s;"></div>'
+        ].join('');
+        return fogBands + buildLeafMarkup(baseLeaves.slice(0, 5)) + fireflyMarkup;
+      }
+      if (condition === 'cloudy') {
+        const clouds = [
+          '<div class="fiber-wx-cloud" style="top:6%;width:420px;height:120px;--cloud-dur:42s;--cloud-delay:-8s;"></div>',
+          '<div class="fiber-wx-cloud" style="top:18%;width:520px;height:140px;--cloud-dur:54s;--cloud-delay:-26s;"></div>',
+          '<div class="fiber-wx-cloud" style="top:11%;width:360px;height:105px;--cloud-dur:36s;--cloud-delay:-18s;"></div>',
+          '<div class="fiber-wx-cloud" style="top:32%;width:460px;height:115px;--cloud-dur:48s;--cloud-delay:-31s;"></div>'
+        ].join('');
+        return clouds + buildLeafMarkup(baseLeaves.slice(0, 7)) + birdsMarkup + fireflyMarkup;
+      }
+      return buildLeafMarkup(baseLeaves.slice(0, 6)) + fireflyMarkup;
+    }
+
+    function getAmbientScenePool(condition, dayPhase) {
+      if (condition === 'rain' || condition === 'storm') return ['umbrella'];
+      if (dayPhase === 'night') return ['campfire', 'campfire', 'camping', 'reading'];
+      if (dayPhase === 'dusk') return ['campfire', 'camping', 'picnic', 'reading', 'bike'];
+      return ['camping', 'picnic', 'reading', 'bike'];
+    }
+
+    function pickRandomScene(condition, dayPhase, excludeId = '') {
+      const pool = getAmbientScenePool(condition, dayPhase);
+      const unique = [...new Set(pool)];
+      if (unique.length <= 1) return pool[0];
+      const candidates = pool.filter(id => id !== excludeId);
+      const list = candidates.length ? candidates : pool;
+      return list[Math.floor(Math.random() * list.length)];
+    }
+
+    function buildSceneFxMarkup(sceneId, dayPhase) {
+      if (sceneId === 'campfire') {
+        const embers = Array.from({ length: 7 }, (_, i) => {
+          const left = 18 + ((i * 7) % 28);
+          const dur = (2.1 + (i % 4) * 0.55).toFixed(2);
+          const delay = (-(i * 0.45)).toFixed(2);
+          return `<span class="fiber-wx-ember" style="left:${left}%;--ember-dur:${dur}s;--ember-delay:${delay}s;"></span>`;
+        }).join('');
+        return `<div class="fiber-wx-fire-glow" aria-hidden="true"></div><div class="fiber-wx-embers" aria-hidden="true">${embers}</div>`;
+      }
+      if (sceneId === 'camping' && (dayPhase === 'night' || dayPhase === 'dusk')) {
+        return '<div class="fiber-wx-lantern-glow" aria-hidden="true"></div>';
+      }
+      if (sceneId === 'camping' || sceneId === 'reading' || sceneId === 'picnic') {
+        const steamClass = sceneId === 'picnic' ? 'is-picnic' : sceneId === 'reading' ? 'is-reading' : 'is-camping';
+        return `<div class="fiber-wx-steam ${steamClass}" aria-hidden="true"><span></span><span></span><span></span></div>`;
+      }
+      return '';
+    }
+
+    function renderAmbientScene(sceneId, { condition = atmosphereRuntime.condition, dayPhase = atmosphereRuntime.dayPhase } = {}) {
+      const stage = document.getElementById('fiber-weather-stage');
+      const actorLayer = stage?.querySelector('.fiber-wx-actor-layer');
+      if (!actorLayer) return;
+      const spec = AMBIENT_SCENES[sceneId] || AMBIENT_SCENES.camping;
+      const isPublic = document.body.classList.contains('fiber-public-scene') || !currentSessionUser;
+      const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      const effectiveMotion = reducedMotion ? 'still' : spec.motion;
+      atmosphereRuntime.activeScene = spec.id;
+
+      const wrap = document.createElement('div');
+      wrap.className = `fiber-wx-actor fiber-wx-actor--${spec.id} motion-${effectiveMotion}`;
+      wrap.style.setProperty('--actor-w', `${spec.width}px`);
+      wrap.style.bottom = spec.bottom;
+
+      if (effectiveMotion === 'bike' || effectiveMotion === 'walk') {
+        const dir = Math.random() < 0.5 ? 'rtl' : 'ltr';
+        const dur = effectiveMotion === 'bike' ? (15 + Math.floor(Math.random() * 8)) : (19 + Math.floor(Math.random() * 8));
+        wrap.classList.add(dir === 'rtl' ? 'dir-rtl' : 'dir-ltr');
+        wrap.style.setProperty('--actor-dur', `${dur}s`);
+        wrap.dataset.cycleMs = String(dur * 1000);
+      } else {
+        const side = isPublic ? (Math.random() < 0.5 ? 'left' : 'right') : 'right';
+        const offset = isPublic ? (4 + Math.floor(Math.random() * 8)) : (3 + Math.floor(Math.random() * 7));
+        const flip = Math.random() < 0.35;
+        wrap.style[side] = `${offset}%`;
+        if (flip) wrap.classList.add('is-flipped');
+        wrap.dataset.cycleMs = String(18000 + Math.floor(Math.random() * 8000));
+      }
+
+      wrap.innerHTML = `${buildSceneFxMarkup(spec.id, dayPhase)}<img src="${spec.src}" alt="" />`;
+      const prevNodes = Array.from(actorLayer.querySelectorAll('.fiber-wx-actor'));
+      actorLayer.appendChild(wrap);
+      requestAnimationFrame(() => {
+        wrap.classList.add('is-visible');
+        prevNodes.forEach(node => {
+          node.classList.remove('is-visible');
+          node.classList.add('is-leaving');
+          setTimeout(() => { if (node.parentNode) node.remove(); }, 1100);
+        });
+      });
+
+      if (atmosphereRuntime.sceneTimer) {
+        clearTimeout(atmosphereRuntime.sceneTimer);
+        atmosphereRuntime.sceneTimer = null;
+      }
+      if (!reducedMotion) {
+        const nextDelay = Number(wrap.dataset.cycleMs) || 22000;
+        atmosphereRuntime.sceneTimer = setTimeout(() => {
+          const uiStyle = document.documentElement.dataset.uistyle;
+          const pub = document.body.classList.contains('fiber-public-scene');
+          if (!pub && uiStyle === 'classic') return;
+          if (document.hidden) {
+            atmosphereRuntime.sceneTimer = setTimeout(() => {
+              const r = getResolvedAtmosphere();
+              renderAmbientScene(pickRandomScene(r.condition, r.dayPhase, atmosphereRuntime.activeScene), r);
+            }, 8000);
+            return;
+          }
+          const r = getResolvedAtmosphere();
+          renderAmbientScene(pickRandomScene(r.condition, r.dayPhase, atmosphereRuntime.activeScene), r);
+        }, nextDelay);
+      }
+    }
+
+    function ensureWeatherStageDOM(condition, dayPhase = atmosphereRuntime.dayPhase || 'day') {
+      const stage = document.getElementById('fiber-weather-stage');
+      if (!stage) return;
+      if (!stage.dataset.mounted) {
+        stage.dataset.mounted = '1';
+        stage.innerHTML = `
+          <img class="fiber-wx-bg" src="/assets/glass-theme/autumn-bg-v2.jpg" alt="" />
+          <div class="fiber-wx-sky"></div>
+          <div class="fiber-wx-stars"></div>
+          <div class="fiber-wx-actor-layer"></div>
+          <div class="fiber-wx-vignette"></div>
+          <div class="fiber-wx-particles"></div>`;
+      }
+      if (atmosphereRuntime.renderedCondition !== condition || atmosphereRuntime.renderedDayPhase !== dayPhase) {
+        atmosphereRuntime.renderedCondition = condition;
+        atmosphereRuntime.renderedDayPhase = dayPhase;
+        const particlesEl = stage.querySelector('.fiber-wx-particles');
+        if (particlesEl) particlesEl.innerHTML = buildWeatherParticlesMarkup(condition, dayPhase);
+      }
+      const allowedPool = getAmbientScenePool(condition, dayPhase);
+      if (!atmosphereRuntime.activeScene || !allowedPool.includes(atmosphereRuntime.activeScene)) {
+        renderAmbientScene(pickRandomScene(condition, dayPhase, atmosphereRuntime.activeScene), { condition, dayPhase });
+      }
+    }
+
+    function getResolvedAtmosphere() {
+      const engine = window.FiberOpsWeatherTheme;
+      const hour = new Date().getHours();
+      if (!engine) {
+        return {
+          mode: atmosphereRuntime.mode || 'auto',
+          condition: atmosphereRuntime.condition || 'clear',
+          conditionLabel: 'Clear Sky',
+          icon: 'sun',
+          dayPhase: atmosphereRuntime.dayPhase || (hour >= 20 || hour < 5 ? 'night' : 'dusk'),
+          dayPhaseLabel: 'Evening Dusk',
+          recommendedBaseTheme: (hour >= 20 || hour < 5) ? 'dark' : 'light',
+          tempC: atmosphereRuntime.tempC,
+          locationLabel: atmosphereRuntime.locationLabel || 'Local Time',
+          description: atmosphereRuntime.description || 'Clear sky'
+        };
+      }
+      return engine.normalizeAtmosphereState(atmosphereRuntime, hour);
+    }
+
+    function buildDynamicWeatherCardInner(resolved, isGlassInteractive) {
+      const tempText = resolved.tempC !== null ? `${resolved.tempC}°` : '';
+      const subParts = [resolved.dayPhaseLabel, resolved.locationLabel].filter(Boolean).join(' · ');
+      return `
+        <span class="fiber-wx-live-orb" aria-hidden="true">
+          <i data-lucide="${esc(resolved.icon)}" class="w-4 h-4"></i>
+        </span>
+        <span class="fiber-wx-live-copy">
+          <span class="fiber-wx-live-top">
+            ${tempText ? `<strong class="fiber-wx-live-temp">${esc(tempText)}</strong>` : ''}
+            <span class="fiber-wx-live-cond">${esc(resolved.conditionLabel)}</span>
+            ${resolved.mode === 'auto' ? '<span class="fiber-wx-live-dot" title="Live weather sync"></span>' : ''}
+          </span>
+          <span class="fiber-wx-live-sub">${esc(subParts)}</span>
+        </span>
+        ${isGlassInteractive ? '<i data-lucide="sliders-horizontal" class="fiber-wx-live-cue w-3.5 h-3.5" aria-hidden="true"></i>' : ''}
+      `;
+    }
+
+    function syncAtmosphereControlsUI(resolved) {
+      const tempPart = resolved.tempC !== null ? `${resolved.tempC}°C` : '';
+      const shortLabel = [resolved.conditionLabel, tempPart, resolved.dayPhaseLabel].filter(Boolean).join(' · ');
+      const loginBtn = document.getElementById('login-weather-btn');
+      if (loginBtn) {
+        loginBtn.innerHTML = `<i data-lucide="${esc(resolved.icon)}" class="w-4 h-4"></i><span>${esc(shortLabel)}</span>`;
+        loginBtn.title = `${resolved.locationLabel}: ${resolved.description} (${resolved.mode === 'manual' ? 'Custom Preview' : 'Auto Live'})`;
+        if (window.lucide) lucide.createIcons({ nodes: [loginBtn] });
+      }
+      const signupBtn = document.getElementById('signup-weather-btn');
+      if (signupBtn) {
+        signupBtn.innerHTML = `<i data-lucide="${esc(resolved.icon)}" class="w-4 h-4"></i><span>${esc(shortLabel)}</span>`;
+        if (window.lucide) lucide.createIcons({ nodes: [signupBtn] });
+      }
+      const headerCard = document.getElementById('header-weather-btn');
+      if (headerCard) {
+        const isGlass = getUiStyle() === 'glass';
+        headerCard.dataset.wxTone = resolved.condition;
+        headerCard.dataset.wxPhase = resolved.dayPhase;
+        headerCard.classList.toggle('is-interactive', isGlass);
+        headerCard.classList.toggle('is-readonly', !isGlass);
+        headerCard.setAttribute('role', isGlass ? 'button' : 'status');
+        if (isGlass) {
+          headerCard.setAttribute('tabindex', '0');
+          headerCard.title = `${resolved.locationLabel} · ${resolved.description}${tempPart ? ` (${tempPart})` : ''} — click to adjust weather & time theme`;
+          headerCard.setAttribute('aria-label', `${resolved.conditionLabel} ${tempPart} ${resolved.dayPhaseLabel}. Click to adjust weather theme.`);
+        } else {
+          headerCard.removeAttribute('tabindex');
+          headerCard.title = `${resolved.locationLabel} · ${resolved.description}${tempPart ? ` (${tempPart})` : ''}`;
+          headerCard.setAttribute('aria-label', `Live weather: ${resolved.conditionLabel} ${tempPart} ${resolved.dayPhaseLabel}`);
+        }
+        headerCard.innerHTML = buildDynamicWeatherCardInner(resolved, isGlass);
+        if (window.lucide) lucide.createIcons({ nodes: [headerCard] });
+      }
+      const subtitleEl = document.getElementById('fiber-glass-weather-subtitle');
+      if (subtitleEl) {
+        subtitleEl.textContent = `${resolved.locationLabel} · ${resolved.description}${tempPart ? ` · ${tempPart}` : ''} · ${resolved.dayPhaseLabel}`;
+      }
+      if (atmosphereRuntime.popoverOpen) renderWeatherThemePopoverContents(resolved);
+    }
+
+    function applyAtmosphereTheme({ syncBaseTheme = false } = {}) {
+      const engine = window.FiberOpsWeatherTheme;
+      const resolved = getResolvedAtmosphere();
+      if (syncBaseTheme) {
+        applyTheme(resolved.recommendedBaseTheme, false);
+      }
+      const activeTheme = getTheme();
+      const root = document.documentElement;
+      root.dataset.weather = resolved.condition;
+      root.dataset.dayphase = resolved.dayPhase;
+
+      if (engine) {
+        const p = engine.getAtmospherePalette(resolved.condition, resolved.dayPhase, activeTheme);
+        const s = root.style;
+        s.setProperty('--wx-base-canvas', p.baseCanvas);
+        s.setProperty('--wx-bg-filter', p.bgFilter);
+        s.setProperty('--wx-sky-overlay', p.skyOverlay);
+        s.setProperty('--wx-login-card-bg', p.loginCardBg);
+        s.setProperty('--wx-login-card-border', p.loginCardBorder);
+        s.setProperty('--wx-login-card-border-soft', p.loginCardBorderSoft);
+        s.setProperty('--wx-login-card-shadow', p.loginCardShadow);
+        s.setProperty('--wx-login-input-bg', p.loginInputBg);
+        s.setProperty('--wx-login-input-ink', p.loginInputInk);
+        s.setProperty('--wx-login-input-placeholder', p.loginInputPlaceholder);
+        s.setProperty('--wx-login-heading', p.loginHeadingColor);
+        s.setProperty('--wx-login-ink', p.loginInkColor || p.loginHeadingColor);
+        s.setProperty('--wx-login-sub', p.loginSubColor);
+        s.setProperty('--wx-login-link', p.loginLinkColor);
+        s.setProperty('--wx-login-item-bg', p.loginItemBg || 'rgba(255, 255, 255, 0.68)');
+        s.setProperty('--wx-accent', p.accent);
+        s.setProperty('--wx-accent-hover', p.accentHover);
+        s.setProperty('--wx-glass-header', p.glassHeaderBg);
+        s.setProperty('--wx-glass-sidebar', p.glassSidebarBg);
+        s.setProperty('--wx-glass-card', p.glassCardBg);
+        s.setProperty('--wx-glass-card-soft', p.glassCardSoftBg);
+        s.setProperty('--wx-glass-modal', p.glassModalBg);
+        s.setProperty('--wx-glass-border', p.glassBorder);
+        s.setProperty('--wx-glass-border-soft', p.glassBorderSoft);
+        s.setProperty('--wx-glass-shadow', p.glassShadow);
+        s.setProperty('--wx-glass-input', p.glassInputBg);
+
+        if (!hasExplicitAccentOverride()) {
+          s.setProperty('--fiber-accent', p.accent);
+          s.setProperty('--fiber-accent-hover', p.accentHover);
+          s.setProperty('--fiber-accent-soft', p.accentSoft);
+          s.setProperty('--fiber-accent-border', p.accentBorder);
+          s.setProperty('--fiber-accent-text', p.accentText);
+          s.setProperty('--fiber-accent-text-dark', p.accentTextDark);
+          s.setProperty('--fiber-accent-grad', p.accentGrad);
+        } else {
+          ['--fiber-accent', '--fiber-accent-hover', '--fiber-accent-soft', '--fiber-accent-border', '--fiber-accent-text', '--fiber-accent-text-dark', '--fiber-accent-grad'].forEach(prop => {
+            s.removeProperty(prop);
+          });
+        }
+      }
+
+      ensureWeatherStageDOM(resolved.condition, resolved.dayPhase);
+      syncAtmosphereControlsUI(resolved);
+      return resolved;
+    }
+
+    async function fetchLocalWeather({ coords = null, force = false } = {}) {
+      const now = Date.now();
+      if (!force && !coords && atmosphereRuntime.lastFetchedAt && (now - atmosphereRuntime.lastFetchedAt) < 10 * 60 * 1000) {
+        return;
+      }
+      const tz = (() => {
+        try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; }
+      })();
+      const hour = new Date().getHours();
+      const params = new URLSearchParams();
+      if (tz) params.set('tz', tz);
+      params.set('hour', String(hour));
+      const useCoords = coords || atmosphereRuntime.coords;
+      if (useCoords && Number.isFinite(useCoords.lat) && Number.isFinite(useCoords.lon)) {
+        params.set('lat', String(useCoords.lat));
+        params.set('lon', String(useCoords.lon));
+      } else if (currentSessionUser && currentSessionUser.location) {
+        params.set('location', String(currentSessionUser.location));
+      }
+      try {
+        const resp = await fetch(`/api/weather/local?${params.toString()}`, { cache: 'no-store' });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (!data || !data.ok) return;
+        atmosphereRuntime.liveCondition = data.condition || 'clear';
+        atmosphereRuntime.liveDayPhase = data.dayPhase || atmosphereRuntime.liveDayPhase;
+        atmosphereRuntime.tempC = Number.isFinite(Number(data.tempC)) ? Math.round(Number(data.tempC)) : atmosphereRuntime.tempC;
+        atmosphereRuntime.windKmh = Number.isFinite(Number(data.windKmh)) ? Math.round(Number(data.windKmh)) : atmosphereRuntime.windKmh;
+        atmosphereRuntime.locationLabel = data.locationLabel || atmosphereRuntime.locationLabel;
+        atmosphereRuntime.description = data.description || atmosphereRuntime.description;
+        atmosphereRuntime.source = data.source || 'server';
+        atmosphereRuntime.lastFetchedAt = now;
+        if (coords) atmosphereRuntime.coords = coords;
+        saveStoredAtmosphere();
+        const manualThemeChosen = localStorage.getItem('fiberops-theme-manual') === '1';
+        applyAtmosphereTheme({ syncBaseTheme: atmosphereRuntime.mode === 'auto' && !manualThemeChosen });
+      } catch (_) {
+        // Offline / fallback already handled by default normalized state
+      }
+    }
+
+    function requestBrowserWeatherLocation() {
+      if (!navigator.geolocation) {
+        showToast('Geolocation is not supported in this browser.', 'warn');
+        return;
+      }
+      showToast('Detecting local weather for your location…', 'info');
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          const coords = {
+            lat: Number(pos.coords.latitude.toFixed(4)),
+            lon: Number(pos.coords.longitude.toFixed(4))
+          };
+          atmosphereRuntime.mode = 'auto';
+          try { localStorage.removeItem('fiberops-theme-manual'); } catch (_) {}
+          fetchLocalWeather({ coords, force: true }).then(() => {
+            showToast(`Synced weather for ${atmosphereRuntime.locationLabel}.`, 'success');
+          });
+        },
+        () => {
+          fetchLocalWeather({ force: true });
+          showToast('Location permission declined — synced via timezone instead.', 'info');
+        },
+        { enableHighAccuracy: false, timeout: 6000, maximumAge: 600000 }
+      );
+    }
+
+    function setManualAtmosphere({ condition = null, dayPhase = null, mode = null } = {}) {
+      if (mode === 'auto') {
+        atmosphereRuntime.mode = 'auto';
+        try { localStorage.removeItem('fiberops-theme-manual'); } catch (_) {}
+        saveStoredAtmosphere();
+        applyAtmosphereTheme({ syncBaseTheme: true });
+        void fetchLocalWeather({ force: true });
+        return;
+      }
+      const current = getResolvedAtmosphere();
+      atmosphereRuntime.mode = 'manual';
+      atmosphereRuntime.condition = condition || current.condition;
+      atmosphereRuntime.dayPhase = dayPhase || current.dayPhase;
+      try { localStorage.removeItem('fiberops-theme-manual'); } catch (_) {}
+      saveStoredAtmosphere();
+      applyAtmosphereTheme({ syncBaseTheme: true });
+    }
+
+    function closeWeatherThemePopover() {
+      atmosphereRuntime.popoverOpen = false;
+      const pop = document.getElementById('weather-theme-popover');
+      if (pop) pop.classList.add('hidden');
+    }
+
+    function renderWeatherThemePopoverContents(resolved = getResolvedAtmosphere()) {
+      const pop = document.getElementById('weather-theme-popover');
+      const engine = window.FiberOpsWeatherTheme;
+      if (!pop || !engine) return;
+      const tempText = resolved.tempC !== null ? `${resolved.tempC}°C` : '';
+      pop.innerHTML = `
+        <div class="flex items-start justify-between gap-2 pb-3 border-b border-slate-300/40">
+          <div class="min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-wider opacity-70">Atmosphere &amp; Time Theme</p>
+            <h4 class="text-sm font-bold truncate mt-0.5">${esc(resolved.locationLabel)}${tempText ? ` · ${esc(tempText)}` : ''}</h4>
+            <p class="text-[11px] opacity-75 truncate">${esc(resolved.description)} · ${resolved.mode === 'auto' ? 'Live Sync' : 'Custom Preview'}</p>
+          </div>
+          <button type="button" id="wx-pop-close" class="p-1.5 rounded-lg hover:bg-slate-500/15" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div class="flex items-center gap-2 my-3">
+          <button type="button" id="wx-mode-auto-btn" class="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-semibold border ${resolved.mode === 'auto' ? 'is-active' : ''} fiber-wx-chip">
+            <i data-lucide="radio" class="w-3.5 h-3.5"></i><span>Auto Live</span>
+          </button>
+          <button type="button" id="wx-gps-btn" class="py-1.5 px-2.5 rounded-lg text-xs font-semibold border fiber-wx-chip" title="Detect local weather via GPS">
+            <i data-lucide="map-pin" class="w-3.5 h-3.5"></i><span>Use GPS</span>
+          </button>
+          <button type="button" id="wx-refresh-btn" class="py-1.5 px-2.5 rounded-lg text-xs font-semibold border fiber-wx-chip" title="Refresh weather now">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+        <div class="space-y-2.5">
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-wider opacity-70 mb-1.5">Weather Condition</p>
+            <div class="fiber-wx-chip-grid">
+              ${engine.WEATHER_CONDITIONS.map(w => `
+                <button type="button" data-wx-cond="${esc(w.id)}" class="fiber-wx-chip ${resolved.condition === w.id ? 'is-active' : ''}">
+                  <i data-lucide="${esc(w.icon)}" class="w-3.5 h-3.5"></i><span class="truncate">${esc(w.label)}</span>
+                </button>`).join('')}
+            </div>
+          </div>
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-wider opacity-70 mb-1.5">Time of Day</p>
+            <div class="grid grid-cols-2 gap-1.5">
+              ${engine.DAY_PHASES.map(ph => `
+                <button type="button" data-wx-phase="${esc(ph.id)}" class="fiber-wx-chip ${resolved.dayPhase === ph.id ? 'is-active' : ''}">
+                  <span>${esc(ph.label)}</span>
+                </button>`).join('')}
+            </div>
+          </div>
+        </div>`;
+      if (window.lucide) lucide.createIcons({ nodes: [pop] });
+    }
+
+    function bindWeatherThemePopoverDelegation(pop) {
+      if (!pop || pop.dataset.wxDelegated === '1') return;
+      pop.dataset.wxDelegated = '1';
+      pop.addEventListener('click', event => {
+        event.stopPropagation();
+        const target = event.target instanceof Element ? event.target.closest('button') : null;
+        if (!target || !pop.contains(target)) return;
+        if (target.id === 'wx-pop-close') {
+          closeWeatherThemePopover();
+        } else if (target.id === 'wx-mode-auto-btn') {
+          setManualAtmosphere({ mode: 'auto' });
+        } else if (target.id === 'wx-gps-btn') {
+          requestBrowserWeatherLocation();
+        } else if (target.id === 'wx-refresh-btn') {
+          fetchLocalWeather({ force: true });
+        } else if (target.dataset.wxCond) {
+          setManualAtmosphere({ condition: target.dataset.wxCond });
+        } else if (target.dataset.wxPhase) {
+          setManualAtmosphere({ dayPhase: target.dataset.wxPhase });
+        }
+      });
+    }
+
+    function openWeatherThemePopover(anchorEl = null) {
+      let pop = document.getElementById('weather-theme-popover');
+      if (!pop) {
+        pop = document.createElement('div');
+        pop.id = 'weather-theme-popover';
+        pop.className = 'hidden';
+        pop.setAttribute('role', 'dialog');
+        pop.setAttribute('aria-label', 'Local weather and time theme');
+        pop.setAttribute('data-processing', 'ignore');
+        bindWeatherThemePopoverDelegation(pop);
+        document.body.appendChild(pop);
+      } else {
+        bindWeatherThemePopoverDelegation(pop);
+      }
+      if (atmosphereRuntime.popoverOpen && !pop.classList.contains('hidden')) {
+        closeWeatherThemePopover();
+        return;
+      }
+      atmosphereRuntime.popoverOpen = true;
+      pop.classList.remove('hidden');
+      if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+        const rect = anchorEl.getBoundingClientRect();
+        const rightOffset = Math.max(12, window.innerWidth - rect.right);
+        pop.style.top = `${Math.min(window.innerHeight - 360, rect.bottom + 8)}px`;
+        pop.style.right = `${rightOffset}px`;
+      } else {
+        pop.style.top = '64px';
+        pop.style.right = '16px';
+      }
+      renderWeatherThemePopoverContents();
+    }
+
+    function initAtmosphereEngine() {
+      if (atmosphereRuntime.initialized) return;
+      atmosphereRuntime.initialized = true;
+      document.documentElement.dataset.uistyle = currentSessionUser ? getUiStyle() : 'glass';
+      const saved = readStoredAtmosphere();
+      if (saved) {
+        atmosphereRuntime.mode = saved.mode === 'manual' ? 'manual' : 'auto';
+        atmosphereRuntime.condition = saved.condition || 'clear';
+        atmosphereRuntime.dayPhase = saved.dayPhase || 'dusk';
+        atmosphereRuntime.liveCondition = saved.liveCondition || 'clear';
+        atmosphereRuntime.liveDayPhase = saved.liveDayPhase || 'dusk';
+        atmosphereRuntime.tempC = Number.isFinite(Number(saved.tempC)) ? Number(saved.tempC) : null;
+        atmosphereRuntime.locationLabel = saved.locationLabel || 'Local Time';
+        atmosphereRuntime.description = saved.description || 'Clear sky';
+        atmosphereRuntime.coords = saved.coords || null;
+        atmosphereRuntime.lastFetchedAt = Number(saved.lastFetchedAt || 0);
+      } else if (window.FiberOpsWeatherTheme) {
+        const hour = new Date().getHours();
+        const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; } })();
+        const fallback = window.FiberOpsWeatherTheme.inferFallbackWeather({ hour, timeZone: tz });
+        atmosphereRuntime.liveCondition = fallback.condition;
+        atmosphereRuntime.liveDayPhase = window.FiberOpsWeatherTheme.resolveDayPhase(hour);
+        atmosphereRuntime.condition = fallback.condition;
+        atmosphereRuntime.dayPhase = atmosphereRuntime.liveDayPhase;
+        atmosphereRuntime.description = fallback.description;
+        atmosphereRuntime.tempC = fallback.tempC;
+      }
+
+      const manualThemeChosen = localStorage.getItem('fiberops-theme-manual') === '1';
+      applyAtmosphereTheme({ syncBaseTheme: atmosphereRuntime.mode === 'auto' && !manualThemeChosen });
+      void fetchLocalWeather({ force: true });
+
+      document.addEventListener('click', event => {
+        if (!atmosphereRuntime.popoverOpen) return;
+        const pop = document.getElementById('weather-theme-popover');
+        if (!pop || !(event.target instanceof Node) || !event.target.isConnected || pop.contains(event.target) || event.target.closest?.('#weather-theme-popover')) return;
+        const trigger = event.target.closest?.('#login-weather-btn, #signup-weather-btn, #header-weather-btn');
+        if (trigger) return;
+        closeWeatherThemePopover();
+      });
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && atmosphereRuntime.popoverOpen) closeWeatherThemePopover();
+      });
+      window.setInterval(() => {
+        if (atmosphereRuntime.mode === 'auto' && window.FiberOpsWeatherTheme) {
+          atmosphereRuntime.liveDayPhase = window.FiberOpsWeatherTheme.resolveDayPhase(new Date().getHours());
+          applyAtmosphereTheme({ syncBaseTheme: localStorage.getItem('fiberops-theme-manual') !== '1' });
+        }
+        void fetchLocalWeather();
+      }, 60 * 1000);
     }
 
     const PROFILE_BANNER_PRESETS = [
@@ -2215,10 +2937,16 @@
         badge.className = `px-2 py-0.5 rounded-md text-[10px] font-bold ${prefs.enabled ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}`;
       }
       modalCard.querySelectorAll('[data-accent-pick]').forEach(btn => {
-        const active = btn.dataset.accentPick === activeAccent;
+        const active = hasExplicitAccentOverride() && btn.dataset.accentPick === activeAccent;
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-pressed', String(active));
       });
+      const autoAccentBtn = modalCard.querySelector('#personalization-accent-auto-btn');
+      if (autoAccentBtn) {
+        const isAutoAccent = !hasExplicitAccentOverride();
+        autoAccentBtn.classList.toggle('is-active', isAutoAccent);
+        autoAccentBtn.setAttribute('aria-pressed', String(isAutoAccent));
+      }
       modalCard.querySelectorAll('[data-profile-comp-type]').forEach(btn => {
         btn.classList.toggle('is-active', btn.dataset.profileCompType === prefs.type);
       });
@@ -2246,12 +2974,23 @@
       if (resetBannerBtn) {
         resetBannerBtn.classList.toggle('hidden', bannerPref.mode === 'accent');
       }
+      const activeStyle = getUiStyle();
+      modalCard.querySelectorAll('[data-uistyle-tab]').forEach(tab => {
+        const active = tab.dataset.uistyleTab === activeStyle;
+        tab.classList.toggle('is-active', active);
+        tab.setAttribute('aria-selected', String(active));
+      });
+      modalCard.querySelector('#personalization-glass-panel')?.classList.toggle('hidden', activeStyle !== 'glass');
+      modalCard.querySelector('#personalization-classic-panel')?.classList.toggle('hidden', activeStyle !== 'classic');
     }
 
     function openPersonalizationModal(focusSection = '') {
       const prefs = companionRuntime.prefs;
       const xpInLevel = (prefs.xp || 0) % 100;
       const activeAccent = getAccentTheme();
+      const autoAccentActive = !hasExplicitAccentOverride();
+      const activeStyle = getUiStyle();
+      const resolvedAtm = getResolvedAtmosphere();
       const user = getCurrentUser();
       const shiftCfg = SHIFT_BREAK_SCHEDULES[user?.shift] || SHIFT_BREAK_SCHEDULES.General;
       const bannerPref = getProfileBannerPref();
@@ -2262,12 +3001,53 @@
             <div>
               <p class="text-xs font-bold uppercase tracking-wider text-blue-600">Workspace &amp; Profile Style</p>
               <h3 class="font-bold text-slate-900 text-lg mt-0.5">Personalization</h3>
-              <p class="text-xs text-slate-500 mt-0.5">Choose your app color theme, customize your profile hero banner, and configure your companion.</p>
+              <p class="text-xs text-slate-500 mt-0.5">Switch between Classic and Glassy themes for your account, plus banner and companion settings.</p>
             </div>
             <div class="flex items-center gap-2">
               <button type="button" id="profile-companion-toggle" class="px-3.5 py-2 rounded-lg text-xs font-bold ${prefs.enabled ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'bg-blue-600 hover:bg-blue-700 text-white'}">${prefs.enabled ? 'Turn Companion Off' : 'Turn Companion On'}</button>
               <button type="button" id="close-personalization-modal" class="p-2 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
             </div>
+          </div>
+
+          <div class="space-y-2.5">
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">Workspace Visual Theme (Saved to Your Profile)</label>
+            <div class="fiber-style-tabs" role="tablist" aria-label="Workspace visual theme">
+              <button type="button" role="tab" data-uistyle-tab="classic" data-processing="ignore" aria-selected="${activeStyle === 'classic' ? 'true' : 'false'}" class="fiber-style-tab ${activeStyle === 'classic' ? 'is-active' : ''}">
+                <span class="fiber-style-tab-swatch fiber-style-tab-swatch--classic" aria-hidden="true"></span>
+                <span class="min-w-0">
+                  <span class="block text-xs font-bold">Classic</span>
+                  <span class="block text-[11px] opacity-75 truncate">Original solid Horizon layout · live weather readout only</span>
+                </span>
+              </button>
+              <button type="button" role="tab" data-uistyle-tab="glass" data-processing="ignore" aria-selected="${activeStyle === 'glass' ? 'true' : 'false'}" class="fiber-style-tab ${activeStyle === 'glass' ? 'is-active' : ''}">
+                <span class="fiber-style-tab-swatch fiber-style-tab-swatch--glass" aria-hidden="true"></span>
+                <span class="min-w-0">
+                  <span class="block text-xs font-bold">Glassy</span>
+                  <span class="block text-[11px] opacity-75 truncate">Frosted glass + live weather, leaves &amp; dynamic scenes</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div id="personalization-glass-panel" class="${activeStyle === 'glass' ? '' : 'hidden '}rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-wider text-blue-600">Glassy Live Atmosphere</p>
+              <p class="text-sm font-bold text-slate-900 mt-0.5">${esc(resolvedAtm.locationLabel)}${resolvedAtm.tempC !== null ? ` · ${resolvedAtm.tempC}°C` : ''} · ${esc(resolvedAtm.conditionLabel)} · ${esc(resolvedAtm.dayPhaseLabel)}</p>
+              <p class="text-[11px] text-slate-500 mt-0.5">${resolvedAtm.mode === 'auto' ? 'Synced automatically with local weather and time. Media stays cached locally.' : 'Using custom weather & time preview. Media stays cached locally.'}</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" id="personalization-open-wx-btn" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Customize Weather &amp; Time</button>
+              ${resolvedAtm.mode === 'manual' ? '<button type="button" id="personalization-reset-wx-btn" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100">Reset Auto</button>' : ''}
+            </div>
+          </div>
+
+          <div id="personalization-classic-panel" class="${activeStyle === 'classic' ? '' : 'hidden '}rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Classic Workspace</p>
+              <p class="text-sm font-bold text-slate-900 mt-0.5">Maximum contrast with original opaque cards</p>
+              <p class="text-[11px] text-slate-500 mt-0.5">Live weather readout stays visible on your dashboard without extra scene controls.</p>
+            </div>
+            <button type="button" id="personalization-switch-glass-btn" data-processing="ignore" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Switch to Glassy</button>
           </div>
 
           <div id="personalization-banner-section" class="space-y-3">
@@ -2317,13 +3097,16 @@
           </div>
 
           <div class="border-t border-slate-200 pt-4">
-            <div class="flex items-center justify-between mb-2">
-              <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">App Color Theme (20 Options)</label>
-              <span class="text-[11px] font-semibold text-slate-500">Applies across the whole app</span>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">App Color Theme (Weather Sync or 20 Options)</label>
+              <button type="button" id="personalization-accent-auto-btn" aria-pressed="${autoAccentActive ? 'true' : 'false'}" class="fiber-accent-swatch ${autoAccentActive ? 'is-active' : ''}" style="width:auto;padding:5px 10px;">
+                <span class="fiber-accent-dot" style="background:linear-gradient(135deg,#8f2c24,#2563eb);"></span>
+                <span>Auto (Sync with Weather &amp; Time)</span>
+              </button>
             </div>
             <div class="fiber-accent-grid">
               ${ACCENT_THEMES.map(theme => `
-                <button type="button" data-accent-pick="${theme.id}" aria-pressed="${activeAccent === theme.id ? 'true' : 'false'}" class="fiber-accent-swatch ${activeAccent === theme.id ? 'is-active' : ''}">
+                <button type="button" data-accent-pick="${theme.id}" aria-pressed="${!autoAccentActive && activeAccent === theme.id ? 'true' : 'false'}" class="fiber-accent-swatch ${!autoAccentActive && activeAccent === theme.id ? 'is-active' : ''}">
                   <span class="fiber-accent-dot" style="background:${theme.color};"></span>
                   <span class="truncate">${esc(theme.label)}</span>
                 </button>
@@ -2371,6 +3154,30 @@
       document.getElementById('close-personalization-modal')?.addEventListener('click', () => closeModal(true));
       document.getElementById('done-personalization-modal')?.addEventListener('click', () => closeModal(true));
       document.getElementById('profile-companion-toggle')?.addEventListener('click', () => setCompanionEnabled(!companionRuntime.prefs.enabled));
+      document.querySelectorAll('#modal-root [data-uistyle-tab]').forEach(tab => {
+        tab.onclick = () => {
+          const next = tab.dataset.uistyleTab === 'classic' ? 'classic' : 'glass';
+          applyUiStyle(next, true);
+          showToast(next === 'glass' ? 'Glass Theme enabled for your account.' : 'Classic Theme enabled for your account.', 'success');
+        };
+      });
+      document.getElementById('personalization-switch-glass-btn')?.addEventListener('click', () => {
+        applyUiStyle('glass', true);
+        showToast('Glass Theme enabled for your account.', 'success');
+      });
+      document.getElementById('personalization-open-wx-btn')?.addEventListener('click', () => {
+        closeModal(true);
+        openWeatherThemePopover(document.getElementById('header-weather-btn') || document.getElementById('profile-personalization-action'));
+      });
+      document.getElementById('personalization-reset-wx-btn')?.addEventListener('click', () => {
+        setManualAtmosphere({ mode: 'auto' });
+        closeModal(true);
+        showToast('Atmosphere synced back to live weather and time.', 'success');
+      });
+      document.getElementById('personalization-accent-auto-btn')?.addEventListener('click', () => {
+        applyAccentTheme('auto-weather', true);
+        showToast('Accent color synced dynamically with Weather & Time.', 'success');
+      });
       document.querySelectorAll('#modal-root [data-accent-pick]').forEach(btn => {
         btn.onclick = () => {
           applyAccentTheme(btn.dataset.accentPick, true);
@@ -3428,6 +4235,7 @@
       ensureChatShellMounted();
       void fetchChatMessages({ silent: true });
       applyAccentTheme(getAccentTheme(), false);
+      applyUiStyle(getUiStyle(), false);
       if (data.state && data.user && data.user.id) {
         void writeBrowserStateCache(data.user.id, data.state);
       }
@@ -3482,6 +4290,7 @@
     }
 
     async function initializeApp() {
+      initAtmosphereEngine();
       renderBootSplash();
       registerPwaServiceWorker().catch(error => console.warn('FiberOps PWA service worker unavailable:', error.message));
       loadPwaPushConfig().catch(() => { cachedPwaPushConfig = { enabled: false, publicKey: '' }; });
@@ -5097,6 +5906,8 @@
 
     function preparePublicAppLayout() {
       destroyCharts();
+      document.body.classList.add('fiber-public-scene');
+      document.documentElement.dataset.uistyle = 'glass';
       const app = document.getElementById('app');
       // The Horizon workspace turns #app into a two-column CSS grid. Public/auth
       // screens must explicitly opt out of that shell so login/setup content uses
@@ -5260,12 +6071,14 @@
             </div>
             <div class="relative mt-5"><div class="flex items-center justify-between text-[11px] text-blue-100 mb-1.5"><span>Personal completion</span><span data-todo-progress-label>${completed.length} of ${all.length} tasks</span></div><div class="h-2.5 rounded-full bg-white/15 overflow-hidden"><div data-todo-progress class="fiber-todo-progress h-full rounded-full" style="width:${completion}%"></div></div></div>
           </div>
-          <div class="flex justify-end"><button type="button" id="add-personal-todo" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">+ Add Personal Task</button></div>
-          <div class="flex flex-col lg:flex-row gap-3 lg:items-center lg:justify-between">
-            <div class="flex flex-wrap gap-2">
+          <div class="fiber-todo-toolbar fiber-page-head flex flex-col lg:flex-row gap-3 lg:items-center lg:justify-between">
+            <div class="flex flex-wrap items-center gap-2">
               ${[['active',`Active (${active.length})`],['completed',`Completed (${completed.length})`],['all',`All (${all.length})`]].map(([key,label]) => `<button type="button" data-todo-filter="${key}" class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${state.todoFilter === key ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/15' : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'}">${label}</button>`).join('')}
             </div>
-            <div class="relative w-full lg:max-w-sm"><i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i><input id="todo-search-input" type="search" autocomplete="off" spellcheck="false" value="${esc(state.todoSearchQuery || '')}" placeholder="Search your tasks or projects..." class="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm" /></div>
+            <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto">
+              <div class="relative flex-1 lg:w-72"><i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i><input id="todo-search-input" type="search" autocomplete="off" spellcheck="false" value="${esc(state.todoSearchQuery || '')}" placeholder="Search your tasks or projects..." class="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-sm" /></div>
+              <button type="button" id="add-personal-todo" class="shrink-0 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold whitespace-nowrap">+ Add Personal Task</button>
+            </div>
           </div>
           ${filtered.length ? `<div class="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-3">${filtered.map(({job,task}) => `
             <article class="fiber-todo-card bg-white rounded-2xl border border-slate-200 p-4 sm:p-5" data-todo-task-card="${esc(task.id)}" data-job-id="${esc(job.id)}">
@@ -5274,7 +6087,7 @@
               <p data-todo-note="${esc(task.id)}" class="text-xs ${task.note ? 'text-slate-600' : 'text-slate-400'} mt-3 line-clamp-2">${task.note ? `<span class="font-semibold">Latest note:</span> ${esc(task.note)}` : 'No additional notes.'}</p>
               <div class="flex justify-between items-center mt-4"><span data-todo-updated="${esc(task.id)}" class="text-[10px] text-slate-400">${task.updatedAt ? `Updated ${esc(new Date(task.updatedAt).toLocaleString())}` : 'Awaiting first update'}</span><button type="button" data-open-todo-task data-job-id="${esc(job.id)}" data-task-name="${esc(task.name)}" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-blue-600 text-white text-xs font-semibold">Open task <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i></button></div>
             </article>`).join('')}</div>` : `
-            <div class="bg-white rounded-3xl border border-dashed border-slate-300 p-10 sm:p-14 text-center">
+            <div class="fiber-todo-empty bg-white rounded-3xl border border-dashed border-slate-300 p-10 sm:p-14 text-center">
               <div class="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 mx-auto flex items-center justify-center"><i data-lucide="clipboard-check" class="w-8 h-8"></i></div>
               <h3 class="text-lg font-bold text-slate-900 mt-4">${q ? 'No matching tasks' : state.todoFilter === 'completed' ? 'No completed tasks yet' : 'Your task list is clear'}</h3>
               <p class="text-sm text-slate-500 mt-1">${q ? 'Try another search term.' : 'Tasks assigned to you will appear here automatically.'}</p>
@@ -5332,7 +6145,7 @@
         </section>
       `).join('');
       return `<section class="fiber-module-page current-work-page space-y-5">
-        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="current-work-kicker text-[10px] tracking-[.22em] uppercase font-bold">Employee workload · Live assignments</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Current Work</h2><p class="text-sm text-slate-500 mt-1">Active, non-completed tasks grouped by employee with their related job details.</p></div><div class="w-full sm:w-auto"><input id="current-work-search" type="search" autocomplete="off" placeholder="Search employee, job or task…" class="current-work-search w-full sm:w-72 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"></div></div>
+        <div class="fiber-page-head flex flex-wrap items-end justify-between gap-3"><div><p class="current-work-kicker text-[10px] tracking-[.22em] uppercase font-bold">Employee workload · Live assignments</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Current Work</h2><p class="text-sm text-slate-500 mt-1">Active, non-completed tasks grouped by employee with their related job details.</p></div><div class="w-full sm:w-auto"><input id="current-work-search" type="search" autocomplete="off" placeholder="Search employee, job or task…" class="current-work-search w-full sm:w-72 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"></div></div>
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-3"><div class="current-work-kpi rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Employees with work</p><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${activeEmployeeCount}</p></div><div class="current-work-kpi rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Active tasks</p><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${totalTasks}</p></div><div class="current-work-kpi hidden sm:block rounded-2xl border border-slate-200 bg-white p-4"><p class="text-[10px] uppercase tracking-wide text-slate-500">Employees shown</p><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${employeeGroups.length}</p></div></div>
         ${rows || '<div class="current-work-empty-card rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">No employee records are available.</div>'}
       </section>`;
@@ -5561,123 +6374,164 @@
     function renderLoginPage() {
       resetChatState();
       const app = preparePublicAppLayout();
-      const waveSvgPaths = `
-        <path class="fiber-orbis-wave-path-secondary" d="M0,0 L70,0 C114,96 22,190 76,288 C122,374 42,468 78,560 L0,560 Z"></path>
-        <path class="fiber-orbis-wave-path-primary" d="M0,0 L56,0 C98,96 12,188 62,286 C108,376 28,468 62,560 L0,560 Z"></path>`;
+      const resolvedAtm = applyAtmosphereTheme({ syncBaseTheme: false });
+      const tempPart = resolvedAtm.tempC !== null ? `${resolvedAtm.tempC}°C` : '';
+      const weatherChipLabel = [resolvedAtm.conditionLabel, tempPart, resolvedAtm.dayPhaseLabel].filter(Boolean).join(' · ');
+      const weatherSubLine = `${resolvedAtm.locationLabel} · ${resolvedAtm.description}${tempPart ? ` · ${tempPart}` : ''} · ${resolvedAtm.dayPhaseLabel}`;
+
       app.innerHTML = `
-        <section class="fiber-aurora-login" aria-label="FiberOps sign in">
-          <div class="fiber-orbis-backdrop" aria-hidden="true">
-            <span class="fiber-orbis-sphere sphere-lg"></span>
-            <span class="fiber-orbis-sphere sphere-sm"></span>
+        <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps sign in">
+          <div class="fiber-glass-brand-pill" aria-label="FiberOps Workspace">
+            <img src="/assets/fiberops-logo.png" alt="" class="w-6 h-6 rounded-full object-cover" />
+            <span>FiberOps</span>
           </div>
-          <button id="login-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
-          <main class="fiber-aurora-stage">
-            <section id="fiber-orbis-card" class="fiber-orbis-card" aria-labelledby="fiber-login-title">
-              <!-- Left pane (revealed when swapped): App Install & Access Info -->
-              <div class="fiber-orbis-pane fiber-orbis-pane--access" aria-label="Install app and access help">
-                <div class="fiber-aurora-heading">
-                  <p class="fiber-aurora-kicker">FiberOps Workspace</p>
-                  <h2>App &amp; access</h2>
-                  <p>Install FiberOps on your phone or request workspace credentials from your administrator.</p>
-                </div>
-                <ul class="fiber-orbis-access-steps">
-                  <li>
-                    <strong>New account or password reset</strong>
-                    <span>Employee IDs and temporary passwords are issued by your FiberOps administrator.</span>
-                  </li>
-                  <li>
-                    <strong>Install on mobile or desktop</strong>
-                    <span>Open the QR setup flow to pin FiberOps to your home screen and enable alerts.</span>
-                  </li>
-                </ul>
-                <button id="fiber-login-install-btn" type="button" class="fiber-orbis-install-btn"><i data-lucide="smartphone" class="w-4 h-4"></i><span>Install FiberOps / Scan QR</span></button>
-                <button type="button" class="fiber-orbis-inline-swap" data-open-signup><i data-lucide="user-plus" class="w-3.5 h-3.5"></i><span>New user? Apply for access</span></button>
-                <button type="button" class="fiber-orbis-inline-swap" data-orbis-swap="signin"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i><span>Back to sign in</span></button>
-              </div>
+          <div class="fiber-glass-top-bar" data-processing="ignore">
+            <button id="login-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
+              <i data-lucide="${esc(resolvedAtm.icon)}" class="w-4 h-4"></i><span>${esc(weatherChipLabel)}</span>
+            </button>
+            <button id="login-theme-toggle" type="button" class="fiber-glass-pill-btn" aria-label="Switch day or night mode">
+              <i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>
+            </button>
+          </div>
 
-              <!-- Right pane (default visible): Sign In Form -->
-              <div class="fiber-orbis-pane fiber-orbis-pane--signin">
-                <div class="fiber-aurora-heading">
-                  <h1 id="fiber-login-title">Sign in</h1>
-                </div>
-                ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
-                <form id="page-login-form" class="fiber-aurora-form" novalidate>
-                  <div class="fiber-aurora-field">
-                    <label for="fiber-login-project">Project Workspace</label>
-                    <div class="fiber-aurora-input-wrap"><i data-lucide="folder-git-2" aria-hidden="true"></i><select id="fiber-login-project" name="projectId" required aria-label="Choose project workspace"><option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option></select></div>
-                  </div>
-                  <div class="fiber-aurora-field">
-                    <label for="fiber-login-employee">Employee ID</label>
-                    <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" /></div>
-                  </div>
-                  <div class="fiber-aurora-field">
-                    <label for="fiber-login-password">Password</label>
-                    <div class="fiber-aurora-input-wrap"><i data-lucide="lock-keyhole" aria-hidden="true"></i><input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" /><button type="button" id="fiber-login-password-toggle" class="fiber-aurora-eye" aria-label="Show password"><i data-lucide="eye" class="w-4 h-4"></i></button></div>
-                  </div>
-                  <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
-                </form>
-                ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
-                <div class="fiber-aurora-footer">
-                  <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" id="login-forgot-password-btn">Forgot password?</button>
-                  <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-open-signup>New user? Apply / Sign up</button>
-                  <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-orbis-swap="access">Need help? →</button>
-                </div>
+          <section id="fiber-orbis-card" class="fiber-orbis-card" data-glass-card="true" aria-labelledby="fiber-login-title">
+            <div class="fiber-frost-veil" aria-hidden="true"></div>
+            <div class="fiber-glass-pane-stack">
+            <!-- Primary Sign In Pane (exact Glassmorphism card styling from uploaded design) -->
+            <div class="fiber-orbis-pane fiber-orbis-pane--signin fiber-glass-pane fiber-glass-pane--signin" data-glass-pane="signin" aria-hidden="false">
+              <div class="fiber-glass-header">
+                <h1 id="fiber-login-title" class="fiber-glass-title">Sign In</h1>
+                <p id="fiber-glass-weather-subtitle" class="fiber-glass-subtitle">${esc(weatherSubLine)}</p>
               </div>
+              ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
+              <form id="page-login-form" class="fiber-aurora-form" style="display:flex;flex-direction:column;gap:14px;" novalidate>
+                <div>
+                  <label for="fiber-login-project" class="fiber-glass-field-label">Project Workspace</label>
+                  <div class="fiber-aurora-input-wrap">
+                    <select id="fiber-login-project" name="projectId" required aria-label="Choose project workspace">
+                      <option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="fiber-aurora-input-wrap">
+                  <input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Employee ID" aria-label="Employee ID" />
+                </div>
+                <div class="fiber-aurora-input-wrap">
+                  <input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Password" aria-label="Password" />
+                  <button type="button" id="fiber-login-password-toggle" class="fiber-login-password-toggle" data-processing="ignore" aria-label="Show password">
+                    <i data-lucide="eye" class="w-4 h-4"></i>
+                  </button>
+                </div>
+                <button id="login-submit-btn" type="submit" class="fiber-glass-submit">
+                  <span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span>
+                  <span class="login-btn-label">Login</span>
+                </button>
+              </form>
+              <div class="fiber-glass-group">
+                <button type="button" class="fiber-glass-link" id="login-forgot-password-btn">Forget Password</button>
+                <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Signup</button>
+              </div>
+              ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
+              <div class="fiber-glass-secondary-row">
+                <button type="button" class="fiber-glass-subtle-btn" data-orbis-swap="access" data-processing="ignore">
+                  <i data-lucide="smartphone" class="w-3.5 h-3.5"></i><span>Install App &amp; Help</span>
+                </button>
+              </div>
+            </div>
 
-              <!-- Liquid sliding wave overlay panel -->
-              <aside class="fiber-orbis-liquid" aria-label="Switch panel">
-                <div class="fiber-orbis-wave-fill" aria-hidden="true">
-                  <div class="fiber-orbis-wave-ribbon"></div>
-                  <svg class="fiber-orbis-wave-svg fiber-orbis-wave-svg--right" viewBox="0 0 120 560" preserveAspectRatio="none" aria-hidden="true">${waveSvgPaths}</svg>
-                  <svg class="fiber-orbis-wave-svg fiber-orbis-wave-svg--left" viewBox="0 0 120 560" preserveAspectRatio="none" aria-hidden="true">${waveSvgPaths}</svg>
-                </div>
-                <div class="fiber-orbis-liquid-inner">
-                  <div class="fiber-orbis-liquid-copy fiber-orbis-liquid-copy--access">
-                    <div class="fiber-orbis-logo-badge"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
-                    <h2>Hello, welcome back</h2>
-                    <p>New to this device or need access help? Open the quick guide and QR installer.</p>
-                    <button type="button" class="fiber-orbis-swap-btn" data-orbis-swap="access"><span>App &amp; access</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
-                  </div>
-                  <div class="fiber-orbis-liquid-copy fiber-orbis-liquid-copy--signin">
-                    <div class="fiber-orbis-logo-badge"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
-                    <h2>Ready to sign in?</h2>
-                    <p>Keep your jobs, shifts, and delivery timelines in sync with your team.</p>
-                    <button type="button" class="fiber-orbis-swap-btn" data-orbis-swap="signin"><i data-lucide="arrow-left" class="w-4 h-4"></i><span>Sign in</span></button>
-                  </div>
-                </div>
-              </aside>
-            </section>
-          </main>
+            <!-- Secondary App Install & Access Info Pane -->
+            <div class="fiber-orbis-pane fiber-orbis-pane--access fiber-glass-pane fiber-glass-pane--access" data-glass-pane="access" aria-label="Install app and access help" aria-hidden="true">
+              <div class="fiber-glass-header">
+                <h2 class="fiber-glass-title" style="font-size:1.75rem !important;">App &amp; Access</h2>
+                <p class="fiber-glass-subtitle">Install FiberOps or request workspace access</p>
+              </div>
+              <ul class="space-y-3" style="margin:0;padding:0;list-style:none;">
+                <li class="fiber-glass-info-item">
+                  <strong>New account or reset</strong>
+                  <span>Employee IDs and temporary passwords are issued by your FiberOps administrator.</span>
+                </li>
+                <li class="fiber-glass-info-item">
+                  <strong>Install on phone or desktop</strong>
+                  <span>Scan the QR installer to pin FiberOps to your home screen and enable notifications.</span>
+                </li>
+              </ul>
+              <button id="fiber-login-install-btn" type="button" class="fiber-glass-submit">
+                <i data-lucide="smartphone" class="w-4 h-4"></i><span>Install FiberOps / Scan QR</span>
+              </button>
+              <div class="fiber-glass-group" style="padding-top:2px;">
+                <button type="button" class="fiber-glass-link" data-orbis-swap="signin" data-processing="ignore">← Back to Sign In</button>
+                <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Apply for Access</button>
+              </div>
+            </div>
+            </div>
+          </section>
         </section>`;
       applyTheme(getTheme(), false);
+      applyAtmosphereTheme({ syncBaseTheme: false });
       if (window.lucide) lucide.createIcons({ nodes: [app] });
       if (window.FiberOpsProjects) void window.FiberOpsProjects.populateLoginProjectSelect('fiber-login-project');
 
       const orbisCard = document.getElementById('fiber-orbis-card');
+      const paneStack = orbisCard?.querySelector('.fiber-glass-pane-stack');
       const accessPane = orbisCard?.querySelector('.fiber-orbis-pane--access');
       const signinPane = orbisCard?.querySelector('.fiber-orbis-pane--signin');
-      let swapTimer = null;
-      const setOrbisSide = side => {
-        if (!orbisCard) return;
-        const showAccess = side === 'access';
-        const currentlySwapped = orbisCard.classList.contains('is-swapped');
-        orbisCard.classList.add('fiber-no-enter-anim');
-        if (currentlySwapped !== showAccess) {
-          orbisCard.classList.remove('is-animating');
-          void orbisCard.offsetWidth;
-          orbisCard.classList.add('is-animating');
-          if (swapTimer) clearTimeout(swapTimer);
-          swapTimer = setTimeout(() => orbisCard.classList.remove('is-animating'), 760);
+      let frostTimers = [];
+      const clearFrostTimers = () => {
+        frostTimers.forEach(t => clearTimeout(t));
+        frostTimers = [];
+      };
+      const applyPaneVisibility = showAccess => {
+        orbisCard?.classList.toggle('is-swapped', showAccess);
+        if (accessPane) {
+          accessPane.setAttribute('aria-hidden', String(!showAccess));
+          accessPane.inert = !showAccess;
         }
-        orbisCard.classList.toggle('is-swapped', showAccess);
-        if (accessPane) accessPane.setAttribute('aria-hidden', String(!showAccess));
-        if (signinPane) signinPane.setAttribute('aria-hidden', String(showAccess));
-        if (!showAccess) {
-          setTimeout(() => document.getElementById('fiber-login-employee')?.focus({ preventScroll: true }), 260);
+        if (signinPane) {
+          signinPane.setAttribute('aria-hidden', String(showAccess));
+          signinPane.inert = showAccess;
         }
       };
-      if (accessPane) accessPane.setAttribute('aria-hidden', 'true');
-      if (signinPane) signinPane.setAttribute('aria-hidden', 'false');
+      const setOrbisSide = side => {
+        if (!orbisCard) return;
+        clearFrostTimers();
+        const showAccess = side === 'access';
+        const targetPane = showAccess ? accessPane : signinPane;
+        const currentPane = showAccess ? signinPane : accessPane;
+        const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reducedMotion || !paneStack || !targetPane) {
+          applyPaneVisibility(showAccess);
+          orbisCard.classList.remove('is-frosting');
+          if (paneStack) paneStack.style.height = '';
+          if (!showAccess) document.getElementById('fiber-login-employee')?.focus({ preventScroll: true });
+          return;
+        }
+        const fromHeight = Math.max(currentPane?.offsetHeight || 0, paneStack.offsetHeight || 0);
+        if (fromHeight > 0) paneStack.style.height = `${fromHeight}px`;
+        // Step 1: bring the frosted glass veil over the card first
+        orbisCard.classList.add('is-frosting');
+        // Step 2: once frosted, switch content & smoothly resize container
+        frostTimers.push(setTimeout(() => {
+          applyPaneVisibility(showAccess);
+          const toHeight = targetPane.scrollHeight;
+          if (toHeight > 0) {
+            requestAnimationFrame(() => {
+              paneStack.style.height = `${toHeight}px`;
+            });
+          }
+        }, 190));
+        // Step 3: lift frost layer to reveal cleanly aligned content
+        frostTimers.push(setTimeout(() => {
+          orbisCard.classList.remove('is-frosting');
+        }, 270));
+        frostTimers.push(setTimeout(() => {
+          paneStack.style.height = '';
+          if (!showAccess) {
+            document.getElementById('fiber-login-employee')?.focus({ preventScroll: true });
+          }
+        }, 620));
+      };
+      if (accessPane) { accessPane.setAttribute('aria-hidden', 'true'); accessPane.inert = true; }
+      if (signinPane) { signinPane.setAttribute('aria-hidden', 'false'); signinPane.inert = false; }
       app.querySelectorAll('[data-orbis-swap]').forEach(btn => {
         btn.addEventListener('click', () => setOrbisSide(btn.getAttribute('data-orbis-swap')));
       });
@@ -5685,6 +6539,10 @@
         btn.addEventListener('click', () => {
           renderSignupPage();
         });
+      });
+
+      document.getElementById('login-weather-btn')?.addEventListener('click', event => {
+        openWeatherThemePopover(event.currentTarget);
       });
 
       const loginThemeToggle = document.getElementById('login-theme-toggle');
@@ -5699,6 +6557,7 @@
       };
       if (loginThemeToggle) loginThemeToggle.onclick = () => {
         const nextTheme = getTheme() === 'dark' ? 'light' : 'dark';
+        try { localStorage.setItem('fiberops-theme-manual', '1'); } catch (_) {}
         applyTheme(nextTheme, true);
         syncLoginThemeLabel();
       };
@@ -5876,20 +6735,24 @@
       };
 
       const renderForm = () => {
+        const resolvedAtm = getResolvedAtmosphere();
+        const tempPart = resolvedAtm.tempC !== null ? `${resolvedAtm.tempC}°C` : '';
+        const weatherChipLabel = [resolvedAtm.conditionLabel, tempPart, resolvedAtm.dayPhaseLabel].filter(Boolean).join(' · ');
         app.innerHTML = `
-          <section class="fiber-aurora-login" aria-label="FiberOps new user signup">
-            <div class="fiber-orbis-backdrop" aria-hidden="true">
-              <span class="fiber-orbis-sphere sphere-lg"></span>
-              <span class="fiber-orbis-sphere sphere-sm"></span>
+          <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps new user signup">
+            <div class="fiber-glass-top-bar" data-processing="ignore">
+              <button id="signup-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
+                <i data-lucide="${esc(resolvedAtm.icon)}" class="w-4 h-4"></i><span>${esc(weatherChipLabel)}</span>
+              </button>
+              <button id="signup-theme-toggle" type="button" class="fiber-glass-pill-btn" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
             </div>
-            <button id="signup-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
             <main class="fiber-aurora-stage">
-              <section class="fiber-signup-card" aria-labelledby="fiber-signup-title">
+              <section class="fiber-signup-card" data-glass-card="true" aria-labelledby="fiber-signup-title">
                 <div class="fiber-signup-brand">
                   <div class="fiber-signup-logo"><img src="/assets/fiberops-logo.png" alt="FiberOps logo"></div>
                   <div>
-                    <p class="fiber-aurora-kicker" style="margin-bottom:2px;">FiberOps · New Account</p>
-                    <h1 id="fiber-signup-title" style="color:var(--orbis-ink);font-size:24px;line-height:1.15;font-weight:800;letter-spacing:-.03em;margin:0;">Apply for access</h1>
+                    <p class="fiber-glass-field-label" style="margin-bottom:2px;">FiberOps · New Account</p>
+                    <h1 id="fiber-signup-title" class="fiber-glass-title" style="text-align:left;font-size:1.75rem !important;">Apply for access</h1>
                   </div>
                 </div>
                 <p style="color:var(--orbis-muted);font-size:13px;line-height:1.5;margin:0 0 18px;">Complete the application below to receive your one-time password (OTP). Your account will be created as a <strong>User</strong> with login revoked until an Admin approves it.</p>
@@ -5926,8 +6789,10 @@
             </main>
           </section>`;
         applyTheme(getTheme(), false);
+        applyAtmosphereTheme({ syncBaseTheme: false });
         if (window.lucide) lucide.createIcons({ nodes: [app] });
         bindThemeToggle();
+        document.getElementById('signup-weather-btn')?.addEventListener('click', event => openWeatherThemePopover(event.currentTarget));
         document.getElementById('signup-back-login')?.addEventListener('click', goBackToLogin);
         bindInitialsSuggestion(
           document.getElementById('fiber-signup-name'),
@@ -5987,14 +6852,15 @@
         const otp = String(data.otp || '');
         const summaryText = `FiberOps Account Application\nName: ${usr.name || ''}\nEmployee ID: ${usr.employeeId || ''}\nInitials: ${usr.initials || ''}\nLocation: ${usr.location || ''}\nOne-Time Password (OTP): ${otp}`;
         app.innerHTML = `
-          <section class="fiber-aurora-login" aria-label="FiberOps signup confirmation">
-            <div class="fiber-orbis-backdrop" aria-hidden="true">
-              <span class="fiber-orbis-sphere sphere-lg"></span>
-              <span class="fiber-orbis-sphere sphere-sm"></span>
+          <section class="fiber-aurora-login" data-glass-scene="true" aria-label="FiberOps signup confirmation">
+            <div class="fiber-glass-top-bar">
+              <button id="signup-weather-btn" type="button" class="fiber-glass-pill-btn" aria-label="Weather and time theme">
+                <i data-lucide="sun" class="w-4 h-4"></i><span>Weather Theme</span>
+              </button>
+              <button id="signup-theme-toggle" type="button" class="fiber-glass-pill-btn" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
             </div>
-            <button id="signup-theme-toggle" type="button" class="fiber-aurora-theme-toggle" aria-label="Switch day or night mode"><i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span></button>
             <main class="fiber-aurora-stage">
-              <section class="fiber-signup-card" aria-labelledby="fiber-signup-done-title" style="display:grid;gap:16px;">
+              <section class="fiber-signup-card" data-glass-card="true" aria-labelledby="fiber-signup-done-title" style="display:grid;gap:16px;">
                 <div class="fiber-signup-brand" style="margin-bottom:0;">
                   <div class="fiber-signup-logo" style="background:rgba(16,185,129,.14);border-color:rgba(16,185,129,.35);color:#10b981;"><i data-lucide="check-circle-2" class="w-6 h-6"></i></div>
                   <div>
@@ -6027,8 +6893,10 @@
             </main>
           </section>`;
         applyTheme(getTheme(), false);
+        applyAtmosphereTheme({ syncBaseTheme: false });
         if (window.lucide) lucide.createIcons({ nodes: [app] });
         bindThemeToggle();
+        document.getElementById('signup-weather-btn')?.addEventListener('click', event => openWeatherThemePopover(event.currentTarget));
         document.getElementById('copy-signup-otp')?.addEventListener('click', () => copyText(otp));
         document.getElementById('copy-signup-all')?.addEventListener('click', () => copyText(summaryText));
         document.getElementById('signup-done-login')?.addEventListener('click', goBackToLogin);
@@ -6188,6 +7056,52 @@
       if (mobileButton) {
         mobileButton.innerHTML = selected === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day Mode</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night Mode</span>';
         if (window.lucide) lucide.createIcons({ nodes: [mobileButton] });
+      }
+      ['login-theme-toggle', 'signup-theme-toggle'].forEach(tid => {
+        const pillBtn = document.getElementById(tid);
+        if (pillBtn) {
+          pillBtn.innerHTML = selected === 'dark'
+            ? '<i data-lucide="sun" class="w-4 h-4"></i><span>Day mode</span>'
+            : '<i data-lucide="moon" class="w-4 h-4"></i><span>Night mode</span>';
+          pillBtn.setAttribute('aria-pressed', String(selected !== 'dark'));
+          pillBtn.title = selected === 'dark' ? 'Switch to Day mode' : 'Switch to Night mode';
+          if (window.lucide) lucide.createIcons({ nodes: [pillBtn] });
+        }
+      });
+      if (typeof applyAtmosphereTheme === 'function' && atmosphereRuntime.initialized) {
+        // Recompute glass variables for the selected light/dark polarity without recursive loop
+        const engine = window.FiberOpsWeatherTheme;
+        const resolved = getResolvedAtmosphere();
+        if (engine) {
+          const p = engine.getAtmospherePalette(resolved.condition, resolved.dayPhase, selected);
+          const s = document.documentElement.style;
+          s.setProperty('--wx-base-canvas', p.baseCanvas);
+          s.setProperty('--wx-bg-filter', p.bgFilter);
+          s.setProperty('--wx-sky-overlay', p.skyOverlay);
+          s.setProperty('--wx-login-card-bg', p.loginCardBg);
+          s.setProperty('--wx-login-card-border', p.loginCardBorder);
+          s.setProperty('--wx-login-card-border-soft', p.loginCardBorderSoft);
+          s.setProperty('--wx-login-card-shadow', p.loginCardShadow);
+          s.setProperty('--wx-login-input-bg', p.loginInputBg);
+          s.setProperty('--wx-login-input-ink', p.loginInputInk);
+          s.setProperty('--wx-login-input-placeholder', p.loginInputPlaceholder);
+          s.setProperty('--wx-login-heading', p.loginHeadingColor);
+          s.setProperty('--wx-login-ink', p.loginInkColor || p.loginHeadingColor);
+          s.setProperty('--wx-login-sub', p.loginSubColor);
+          s.setProperty('--wx-login-link', p.loginLinkColor);
+          s.setProperty('--wx-login-item-bg', p.loginItemBg || 'rgba(255, 255, 255, 0.68)');
+          s.setProperty('--wx-accent', p.accent);
+          s.setProperty('--wx-accent-hover', p.accentHover);
+          s.setProperty('--wx-glass-header', p.glassHeaderBg);
+          s.setProperty('--wx-glass-sidebar', p.glassSidebarBg);
+          s.setProperty('--wx-glass-card', p.glassCardBg);
+          s.setProperty('--wx-glass-card-soft', p.glassCardSoftBg);
+          s.setProperty('--wx-glass-modal', p.glassModalBg);
+          s.setProperty('--wx-glass-border', p.glassBorder);
+          s.setProperty('--wx-glass-border-soft', p.glassBorderSoft);
+          s.setProperty('--wx-glass-shadow', p.glassShadow);
+          s.setProperty('--wx-glass-input', p.glassInputBg);
+        }
       }
       updateChartTheme(selected);
       if (animate) window.setTimeout(() => document.documentElement.classList.remove('fiber-theme-transition'), 650);
@@ -6823,7 +7737,9 @@
       const canManageShifts = u.role === 'Admin' || u.role === 'Moderator';
 
       const app = document.getElementById('app');
+      document.body.classList.remove('fiber-public-scene');
       app.classList.remove('fiber-public-page');
+      applyUiStyle(getUiStyle(), false);
       const sidebarCollapsed = Boolean(state.sidebarCollapsed);
       app.classList.toggle('fiber-sidebar-collapsed', sidebarCollapsed);
       app.classList.remove('fiber-mobile-open');
@@ -7135,6 +8051,7 @@
       lastRenderedTab = state.activeTab;
 
       applyTheme(getTheme(), false);
+      applyAtmosphereTheme({ syncBaseTheme: false });
       applyTableDensity(getTableDensity());
       if (window.lucide) lucide.createIcons({ nodes: [app] });
       bindEvents();
@@ -7222,9 +8139,11 @@
       const isAdmin = getCurrentUser()?.role === 'Admin';
       const groupingButtons = [['none', 'None'], ['city', 'City'], ['county', 'County'], ['state', 'State']].map(([key, label]) => `<button type="button" data-guideline-group="${key}" aria-pressed="${groupBy === key ? 'true' : 'false'}" class="px-3.5 py-2 rounded-xl border text-xs font-semibold transition ${groupBy === key ? 'bg-blue-600 text-white border-blue-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'}">${label}</button>`).join('');
       return `<section class="fiber-module-page fiber-guidelines-page space-y-5">
-        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] tracking-[.22em] uppercase text-blue-600 font-bold">Knowledge base · Field reference</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Guidelines</h2><p class="text-sm text-slate-500 mt-1">County, city and village standards, websites and special requirements.</p></div><div class="flex flex-wrap gap-2">${canManageGuidelines() ? '<button id="guideline-add" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">＋ Add Guideline</button>' : ''}<button type="button" id="guidelines-export" class="px-3 py-2.5 rounded-xl border border-blue-200 bg-white text-blue-700 text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Export All Fields</button>${isAdmin ? '<button type="button" id="guidelines-backup" class="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold"><i data-lucide="shield-check" class="w-3.5 h-3.5 inline mr-1"></i>Backup</button><button type="button" id="guidelines-restore" class="px-3 py-2.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-bold"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button><input id="guidelines-restore-file" type="file" accept="application/json,.json" class="hidden"><button type="button" id="guidelines-clean" class="px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean Database</button>' : ''}</div></div>
-        <div class="flex flex-wrap items-center gap-2"><span class="text-xs font-bold text-slate-500 mr-1">Categorize:</span>${groupingButtons}</div>
-        <div class="flex flex-wrap gap-3"><input id="guideline-search" placeholder="Search all fields, including Special Requirements…" class="flex-1 min-w-[220px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"><select id="guideline-favorite-filter" class="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs"><option value="all">All Guidelines</option><option value="favorites">Important Guidelines</option></select><span class="px-3 py-2.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold">${items.length} Guidelines</span></div>
+        <div class="fiber-page-head space-y-3.5">
+          <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] tracking-[.22em] uppercase text-blue-600 font-bold">Knowledge base · Field reference</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Guidelines</h2><p class="text-sm text-slate-500 mt-1">County, city and village standards, websites and special requirements.</p></div><div class="flex flex-wrap gap-2">${canManageGuidelines() ? '<button id="guideline-add" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">＋ Add Guideline</button>' : ''}<button type="button" id="guidelines-export" class="px-3 py-2.5 rounded-xl border border-blue-200 bg-white text-blue-700 text-xs font-bold"><i data-lucide="download" class="w-3.5 h-3.5 inline mr-1"></i>Export All Fields</button>${isAdmin ? '<button type="button" id="guidelines-backup" class="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold"><i data-lucide="shield-check" class="w-3.5 h-3.5 inline mr-1"></i>Backup</button><button type="button" id="guidelines-restore" class="px-3 py-2.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-bold"><i data-lucide="upload" class="w-3.5 h-3.5 inline mr-1"></i>Restore</button><input id="guidelines-restore-file" type="file" accept="application/json,.json" class="hidden"><button type="button" id="guidelines-clean" class="px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold"><i data-lucide="trash-2" class="w-3.5 h-3.5 inline mr-1"></i>Clean Database</button>' : ''}</div></div>
+          <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70"><span class="text-xs font-bold text-slate-500 mr-1">Categorize:</span>${groupingButtons}</div>
+          <div class="flex flex-wrap gap-3"><input id="guideline-search" placeholder="Search all fields, including Special Requirements…" class="flex-1 min-w-[220px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"><select id="guideline-favorite-filter" class="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs"><option value="all">All Guidelines</option><option value="favorites">Important Guidelines</option></select><span class="px-3 py-2.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold">${items.length} Guidelines</span></div>
+        </div>
         <div id="guideline-card-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">${cards || '<div class="fiber-empty-state col-span-full"><p class="font-semibold">No guidelines added yet</p><p class="text-sm mt-1">Admin or Moderator can add the first guideline.</p></div>'}</div>
       </section>`;
     }
@@ -9096,9 +10015,9 @@ function openGuidelineForm(id = null) {
       const logs = state.activityLogs || [];
       return `
         <div class="space-y-4">
-          <div class="flex items-center justify-between gap-3 flex-wrap">
+          <div class="fiber-page-head flex items-center justify-between gap-3 flex-wrap">
             <div>
-              <h2 class="text-base font-bold text-slate-900">Real-Time Activity Log</h2>
+              <h2 class="text-base sm:text-lg font-bold text-slate-900">Real-Time Activity Log</h2>
               <p class="text-xs text-slate-500">Every status update, file path change, revert, and shift punch is recorded with user attribution.</p>
             </div>
             <button id="export-activity-csv" class="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold">
@@ -9931,7 +10850,7 @@ function openGuidelineForm(id = null) {
       const unscheduled = deliveries.filter(event => event.unscheduled).length;
       const riskJobs = state.jobs.filter(job => ['Overdue','High','Medium'].includes(riskForJob(job)));
       return `<section class="space-y-5 min-w-0">
-        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-600 dark:text-emerald-400">Delivery operations</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Delivery Calendar</h2><p class="text-sm font-semibold text-blue-700 dark:text-blue-300">${esc(formatMonthLabel(monthKey))}</p><p class="text-sm text-slate-500 dark:text-slate-400">Open due commitments and completed delivery history. Weeks run Monday through Sunday.</p></div><div class="flex items-center gap-2"><button data-calendar-nav="-1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Previous</button><button data-calendar-nav="0" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Today</button><button data-calendar-nav="1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Next</button></div></div>
+        <div class="fiber-page-head flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-600 dark:text-emerald-400">Delivery operations</p><h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Delivery Calendar</h2><p class="text-sm font-semibold text-blue-700 dark:text-blue-300">${esc(formatMonthLabel(monthKey))}</p><p class="text-sm text-slate-500 dark:text-slate-400">Open due commitments and completed delivery history. Weeks run Monday through Sunday.</p></div><div class="flex items-center gap-2"><button data-calendar-nav="-1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Previous</button><button data-calendar-nav="0" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Today</button><button data-calendar-nav="1" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-medium">Next</button></div></div>
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3"><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">Delivered jobs</p><p class="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">${deliveries.length}</p></div><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">On time</p><p class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">${onTime}</p></div><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">Overdue</p><p class="text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1">${overdue}</p></div><div class="fiber-data-panel bg-white border border-slate-200 rounded-xl p-4"><p class="text-xs text-slate-500 dark:text-slate-400">No due date at delivery</p><p class="text-2xl font-bold text-slate-700 dark:text-slate-200 mt-1">${unscheduled}</p></div></div>
         ${riskJobs.length ? `<section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl p-4 space-y-3"><div><h3 class="font-bold text-slate-900 dark:text-slate-100">Overdue & Delivery Risk</h3><p class="text-xs text-slate-500 dark:text-slate-400">Open jobs past due or approaching their deadlines with incomplete work.</p></div><div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">${riskJobs.map(job=>`<div class="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-3 flex items-center justify-between gap-2"><div class="min-w-0"><p class="text-xs font-bold text-slate-900 dark:text-slate-100">${esc(job.projectNumber)}</p><p class="text-[11px] text-slate-500 dark:text-slate-400">${esc(job.cityName)}, ${esc(job.state)} · Due ${esc(job.dueDate)}</p></div><span class="shrink-0 text-[10px] font-bold px-2 py-1 rounded-full ${riskForJob(job)==='Overdue'?'bg-rose-100 text-rose-700':riskForJob(job)==='High'?'bg-orange-100 text-orange-700':'bg-amber-100 text-amber-700'}">${riskForJob(job)==='Overdue'?'Overdue':`${riskForJob(job)} Risk`}</span><button type="button" data-calendar-open-job="${esc(job.id)}" class="shrink-0 text-xs text-blue-700 dark:text-blue-300 font-semibold">Open</button></div>`).join('')}</div></section>` : ''}${renderCalendarLegend()}<section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl p-3 sm:p-5"><div class="flex items-center justify-between gap-3 mb-4"><h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatMonthLabel(monthKey))}</h3><span class="text-xs text-slate-500 dark:text-slate-400">${deliveries.length} deliveries</span></div>${renderCalendarMonthGrid(monthKey, 'delivered')}</section>
         <section class="fiber-data-panel bg-white border border-slate-200 rounded-2xl overflow-hidden"><div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700"><h3 class="font-bold text-slate-900 dark:text-slate-100">Delivery records</h3><p class="text-xs text-slate-500 dark:text-slate-400">Only jobs currently marked Delivered appear here. If a job is reopened or moved to another status, it is removed from live delivery totals; its previous status transitions remain available in Activity Logs. Task completion and job status Completed do not count as delivery.</p></div><div class="overflow-x-auto"><table class="fiber-mobile-cards w-full min-w-[700px] text-xs text-slate-700 dark:text-slate-200"><thead class="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase"><tr><th class="p-3 text-left">Delivered</th><th class="p-3 text-left">Project #</th><th class="p-3 text-left">Due date at delivery</th><th class="p-3 text-left">Performance</th><th class="p-3 text-left">Submitted by</th><th class="p-3 text-left">Open</th></tr></thead><tbody class="bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">${deliveries.map(event => `<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60"><td data-label="Delivered" data-mobile-span="full" class="p-3">${esc(formatDT(event.timestamp))}</td><td data-label="Project #" class="p-3 font-semibold text-slate-900 dark:text-slate-100">${esc(event.projectNumber)}</td><td data-label="Due Date" class="p-3">${esc(event.dueDate || 'Unscheduled')}</td><td data-label="Performance" class="p-3"><span class="px-2 py-1 rounded-full ${event.overdue ? 'bg-rose-100 text-rose-700' : event.onTime ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}">${event.overdue ? 'Overdue' : event.onTime ? 'On time' : 'Unscheduled'}</span></td><td data-label="Submitted by" class="p-3">${esc(event.employee)}</td><td data-label="Actions" data-mobile-span="full" class="p-3">${event.jobId ? `<button data-calendar-open-job="${esc(event.jobId)}" class="text-blue-700 dark:text-blue-300 font-semibold">Open</button>` : 'Historical job'}</td></tr>`).join('') || '<tr><td colspan="6" class="p-8 text-center text-slate-500 dark:text-slate-400">No jobs were delivered in this month.</td></tr>'}</tbody></table></div></section>
@@ -10365,7 +11284,7 @@ function openGuidelineForm(id = null) {
       const headings = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
       return `<section class="space-y-4 min-w-0">
-        <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="fiber-page-head flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">Leave Calendar</h2>
             <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${manager ? 'Click any date to manage team leave or attendance.' : 'Click any date to mark or update your Paid Leave / Comp Off.'}</p>
@@ -10638,7 +11557,7 @@ function openGuidelineForm(id = null) {
                 <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs text-slate-500">Completion</p><p data-profile-completion-pct class="text-2xl font-bold text-slate-900 mt-1">${mine.length ? Math.round(done / mine.length * 100) : 0}%</p></div>
                 <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs text-slate-500">Shift</p><p class="text-lg font-bold text-slate-900 mt-2">${esc(u.shift || 'Not set')}</p></div>
               </div>
-              <div class="flex flex-wrap gap-2 mt-6"><button id="profile-avatar-action" class="px-4 py-2.5 rounded-xl border border-blue-200 text-blue-700 text-sm font-semibold"><i data-lucide="user-round" class="w-4 h-4 inline mr-1"></i>Choose Avatar</button><button id="profile-password-action" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"><i data-lucide="key-round" class="w-4 h-4 inline mr-1"></i>Change Password</button><button type="button" id="profile-personalization-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-sm font-semibold"><i data-lucide="palette" class="w-4 h-4 inline mr-1"></i>Personalization</button><button id="profile-todo-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold"><i data-lucide="list-checks" class="w-4 h-4 inline mr-1"></i>Open My To-Do</button></div>
+              <div class="flex flex-wrap gap-2 mt-6"><button id="profile-avatar-action" class="px-4 py-2.5 rounded-xl border border-blue-200 text-blue-700 text-sm font-semibold"><i data-lucide="user-round" class="w-4 h-4 inline mr-1"></i>Choose Avatar</button><button id="profile-password-action" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"><i data-lucide="key-round" class="w-4 h-4 inline mr-1"></i>Change Password</button><button type="button" id="profile-personalization-action" data-processing="ignore" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-sm font-semibold"><i data-lucide="palette" class="w-4 h-4 inline mr-1"></i>Personalization</button><button id="profile-todo-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold"><i data-lucide="list-checks" class="w-4 h-4 inline mr-1"></i>Open My To-Do</button></div>
             </div>
           </div>
           <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><h3 class="font-bold text-slate-900">Account information</h3><dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm"><div><dt class="text-xs text-slate-500">Employee name</dt><dd class="font-semibold mt-1">${esc(u.name)}</dd></div><div><dt class="text-xs text-slate-500">Employee ID</dt><dd class="font-semibold font-mono mt-1">${esc(u.employeeId)}</dd></div><div><dt class="text-xs text-slate-500">Account role</dt><dd class="font-semibold mt-1">${esc(u.role)}</dd></div><div><dt class="text-xs text-slate-500">Assigned shift</dt><dd class="font-semibold mt-1">${esc(u.shift || 'Not set')}</dd></div><div><dt class="text-xs text-slate-500">LinkedIn ID</dt><dd class="font-semibold mt-1">${u.linkedinId ? `<span class="font-mono text-xs break-all">${esc(u.linkedinId)}</span>` : '<span class="text-slate-400 font-normal">Not linked</span>'}</dd></div>${u.email ? `<div><dt class="text-xs text-slate-500">Email</dt><dd class="font-semibold mt-1 break-all">${esc(u.email)}</dd></div>` : ''}</dl></div>
@@ -10864,7 +11783,7 @@ function openGuidelineForm(id = null) {
 
       return `
         <div class="space-y-5">
-          <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="fiber-page-head flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-lg font-bold text-slate-900">${canManageUsers ? 'Admin Panel — User Management & Shifts' : 'Moderator — Shift Assignments'}</h2>
               <p class="text-xs text-slate-500">${canManageUsers ? 'Create user accounts, manage roles, balance team workload, assign shifts, or manage workspace backups.' : 'Assign Morning, General, Evening, or Night shifts to team members.'}</p>
@@ -11374,11 +12293,20 @@ function openGuidelineForm(id = null) {
         render({ fromTabSwitch: true });
       };
       const themeBtn = document.getElementById('theme-toggle-btn');
-      if (themeBtn) { applyTheme(getTheme(), false); themeBtn.onclick = () => applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true); }
+      if (themeBtn) {
+        applyTheme(getTheme(), false);
+        themeBtn.onclick = () => {
+          try { localStorage.setItem('fiberops-theme-manual', '1'); } catch (_) {}
+          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+        };
+      }
       const mobileThemeBtn = document.getElementById('mobile-theme-toggle-btn');
       if (mobileThemeBtn && mobileThemeBtn.dataset.shellBound !== '1') {
         mobileThemeBtn.dataset.shellBound = '1';
-        mobileThemeBtn.onclick = () => applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+        mobileThemeBtn.onclick = () => {
+          try { localStorage.setItem('fiberops-theme-manual', '1'); } catch (_) {}
+          applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+        };
       }
       const selfPasswordBtn = document.getElementById('self-password-btn');
       if (selfPasswordBtn) selfPasswordBtn.onclick = openSelfPasswordModal;
@@ -13160,6 +14088,9 @@ function openGuidelineForm(id = null) {
         ? getMyTodoTasks().filter(item => item.task.status !== 'Completed').length
         : 0;
       const doubtTasks = Number(metrics.doubtTasks || 0);
+      const resolvedAtm = getResolvedAtmosphere();
+      const isGlassUi = getUiStyle() === 'glass';
+      const atmTempPart = resolvedAtm.tempC !== null ? `${resolvedAtm.tempC}°C` : '';
       return `
         <section id="dashboard-greeting-panel" class="fiber-greeting-panel" aria-label="Welcome and live team messages">
           <div class="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
@@ -13178,12 +14109,13 @@ function openGuidelineForm(id = null) {
                 </div>
               </div>
             </div>
-            ${(todoPending > 0 || doubtTasks > 0) ? `
-              <div class="flex flex-wrap items-center gap-2 shrink-0">
-                ${todoPending > 0 ? `<button type="button" id="dash-greeting-todo-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer"><i data-lucide="list-checks" class="w-3.5 h-3.5"></i><span>My To-Do (${todoPending})</span></button>` : ''}
-                ${doubtTasks > 0 ? `<button type="button" id="dash-greeting-doubt-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-700 dark:text-amber-300 text-xs font-semibold transition cursor-pointer"><i data-lucide="alert-circle" class="w-3.5 h-3.5"></i><span>${doubtTasks} Doubt${doubtTasks === 1 ? '' : 's'}</span></button>` : ''}
+            <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div id="header-weather-btn" data-processing="ignore" data-wx-tone="${esc(resolvedAtm.condition)}" data-wx-phase="${esc(resolvedAtm.dayPhase)}" class="fiber-weather-live-card ${isGlassUi ? 'is-interactive' : 'is-readonly'}" role="${isGlassUi ? 'button' : 'status'}" ${isGlassUi ? 'tabindex="0"' : ''} title="${esc(resolvedAtm.locationLabel)} · ${esc(resolvedAtm.description)}${atmTempPart ? ` (${esc(atmTempPart)})` : ''}" aria-label="${isGlassUi ? `${esc(resolvedAtm.conditionLabel)} ${esc(atmTempPart)} ${esc(resolvedAtm.dayPhaseLabel)}. Click to adjust weather theme.` : `Live weather: ${esc(resolvedAtm.conditionLabel)} ${esc(atmTempPart)} ${esc(resolvedAtm.dayPhaseLabel)}`}">
+                ${buildDynamicWeatherCardInner(resolvedAtm, isGlassUi)}
               </div>
-            ` : ''}
+              ${todoPending > 0 ? `<button type="button" id="dash-greeting-todo-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer"><i data-lucide="list-checks" class="w-3.5 h-3.5"></i><span>My To-Do (${todoPending})</span></button>` : ''}
+              ${doubtTasks > 0 ? `<button type="button" id="dash-greeting-doubt-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-700 dark:text-amber-300 text-xs font-semibold transition cursor-pointer"><i data-lucide="alert-circle" class="w-3.5 h-3.5"></i><span>${doubtTasks} Doubt${doubtTasks === 1 ? '' : 's'}</span></button>` : ''}
+            </div>
           </div>
         </section>
       `;
@@ -13230,6 +14162,21 @@ function openGuidelineForm(id = null) {
       if (!panel) {
         stopDashboardGreetingCycle();
         return;
+      }
+      const weatherBtn = document.getElementById('header-weather-btn');
+      if (weatherBtn) {
+        weatherBtn.onclick = event => {
+          if (getUiStyle() !== 'glass') return;
+          openWeatherThemePopover(event.currentTarget);
+        };
+        weatherBtn.onkeydown = event => {
+          if (getUiStyle() !== 'glass') return;
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openWeatherThemePopover(event.currentTarget);
+          }
+        };
+        syncAtmosphereControlsUI(getResolvedAtmosphere());
       }
       const todoBtn = document.getElementById('dash-greeting-todo-btn');
       const doubtBtn = document.getElementById('dash-greeting-doubt-btn');
