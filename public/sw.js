@@ -1,7 +1,7 @@
 'use strict';
 
-const CACHE_VERSION = 'fiberops-shell-v2.4.7.42';
-const ASSET_CACHE_NAME = 'fiberops-assets-v2.4.7.42';
+const CACHE_VERSION = 'fiberops-shell-v2.4.7.45';
+const ASSET_CACHE_NAME = 'fiberops-assets-v2.4.7.45';
 const MEDIA_CACHE_NAME = 'fiberops-media-v4';
 const IMMUTABLE_MEDIA_URLS = [
   '/assets/fiberops-logo.png',
@@ -22,14 +22,15 @@ const PRECACHE_URLS = [
   '/tailwind-config.js?v=2.4.7.32',
   '/output-path.js?v=2.4.6.0',
   '/calendar-utils.js?v=2.4.7.33',
+  '/attendance-utils.js?v=2.4.7.45',
   '/processing-indicator.js?v=2.4.6.1',
   '/engagement.js?v=2.4.7.33',
   '/projects.js?v=2.4.7.37',
-  '/project-summary.js?v=2.4.7.34',
+  '/project-summary.js?v=2.4.7.45',
   '/marketplace.js?v=2.4.7.41',
   '/drive.js?v=2.4.7.32',
   '/weather-theme.js?v=2.4.7.32',
-  '/app.js?v=2.4.7.42'
+  '/app.js?v=2.4.7.45'
 ];
 
 function isPersistentMediaAsset(url) {

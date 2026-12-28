@@ -4232,8 +4232,6 @@
 
     function updateShellChrome(u, openPunch, todoCount) {
       updateSyncIndicator();
-      const jobCountEl = document.getElementById('header-job-count');
-      if (jobCountEl) jobCountEl.textContent = `${state.jobs.length} jobs`;
       updateNotificationBadgeUI();
       updateHeaderTodoCount();
       const punchBtn = document.getElementById('punch-btn');
@@ -4985,7 +4983,46 @@
       return `${year}-${month}-${day}`;
     }
 
-    function formatHours(hours) { const total = Math.round(Number(hours || 0) * 60); return `${Math.floor(total / 60)}h ${total % 60}m`; }
+    function attendanceUtilsApi() {
+      if (window.FiberOpsAttendanceUtils) return window.FiberOpsAttendanceUtils;
+      const toMins = h => Math.max(0, Math.round((Number(h) || 0) * 60));
+      const fmtMins = m => {
+        const total = Math.max(0, Math.round(Number(m) || 0));
+        return `${Math.floor(total / 60)}h ${String(total % 60).padStart(2, '0')}m`;
+      };
+      return {
+        formatMinutesHM: fmtMins,
+        formatHoursHM: h => fmtMins(toMins(h)),
+        getScheduledMinutes: (entry, forceShift) => {
+          if (!forceShift && Number(entry?.scheduledHours) > 0) return toMins(entry.scheduledHours);
+          return toMins((SHIFTS[entry?.shift] || SHIFTS.General).hours);
+        },
+        getAttendanceWorkedMinutes: (rec, nowMs = null) => {
+          const inMs = Date.parse(rec?.punchIn || '');
+          const outMs = rec?.punchOut ? Date.parse(rec.punchOut) : NaN;
+          if (Number.isFinite(inMs) && Number.isFinite(outMs)) return Math.max(0, Math.round((outMs - inMs) / 60000));
+          if (nowMs !== null && Number.isFinite(inMs) && !rec?.punchOut) return Math.max(0, Math.floor((Number(nowMs) - inMs) / 60000));
+          return toMins(rec?.workedHours);
+        },
+        getAttendanceOvertimeMinutes: (rec, nowMs = null) => {
+          const inMs = Date.parse(rec?.punchIn || '');
+          const outMs = rec?.punchOut ? Date.parse(rec.punchOut) : NaN;
+          const sched = Number(rec?.scheduledHours) > 0 ? toMins(rec.scheduledHours) : toMins((SHIFTS[rec?.shift] || SHIFTS.General).hours);
+          if (Number.isFinite(inMs) && Number.isFinite(outMs)) {
+            const otMs = rec?.overtimeStartedAt ? Date.parse(rec.overtimeStartedAt) : NaN;
+            if (Number.isFinite(otMs)) return Math.max(0, Math.round((outMs - otMs) / 60000));
+            return Math.max(0, Math.round((outMs - inMs) / 60000) - sched);
+          }
+          if (nowMs !== null && Number.isFinite(inMs) && !rec?.punchOut) return Math.max(0, Math.floor((Number(nowMs) - inMs) / 60000) - sched);
+          return toMins(rec?.overtimeHours);
+        }
+      };
+    }
+
+    function formatMinutesHM(totalMinutes) { return attendanceUtilsApi().formatMinutesHM(totalMinutes); }
+    function formatHours(hours) { return attendanceUtilsApi().formatHoursHM(hours); }
+    function getAttendanceWorkedMinutes(record, nowMs = null) { return attendanceUtilsApi().getAttendanceWorkedMinutes(record, nowMs); }
+    function getAttendanceOvertimeMinutes(record, nowMs = null, options = {}) { return attendanceUtilsApi().getAttendanceOvertimeMinutes(record, nowMs, options); }
 
     const MONITORING_UPDATE_ACTION_RE = /Task|Query|Doubt|Job Status|File Path/i;
 
@@ -5761,20 +5798,35 @@
         logActivity('Punch In', 'Attendance', `${u.shift} Shift`, '—', 'Punched In', '', '');
         saveState();
         render();
-        showToast(`Punched In (${u.shift} Shift — ${shiftCfg.hours}h scheduled)`);
+        showToast(`Punched In (${u.shift} Shift — ${formatHours(shiftCfg.hours)} scheduled)`);
         notifyCompanionAfterPunchIn(u);
       } else {
-        const now = new Date();
-        const inTime = new Date(open.punchIn);
-        const diffHours = Math.max(0, (now - inTime) / 3600000);
-        const ot = open.overtimeStartedAt ? Math.max(0, (now - new Date(open.overtimeStartedAt)) / 3600000) : Math.max(0, diffHours - open.scheduledHours);
-        open.punchOut = now.toISOString();
-        open.workedHours = Number(diffHours.toFixed(2));
-        open.overtimeHours = Number(ot.toFixed(2));
-        logActivity('Punch Out', 'Attendance', `${open.shift} Shift`, 'Punched In', 'Punched Out', '', `Worked: ${open.workedHours}h, OT: ${open.overtimeHours}h`);
+        const nowIso = new Date().toISOString();
+        const closedFields = attendanceUtilsApi().computeClosedAttendanceFields
+          ? attendanceUtilsApi().computeClosedAttendanceFields(open, nowIso, { useShiftSchedule: true })
+          : (() => {
+              const workedMinutes = Math.max(0, Math.round((Date.parse(nowIso) - Date.parse(open.punchIn)) / 60000));
+              const schedMinutes = attendanceUtilsApi().getScheduledMinutes(open, true);
+              const otStartMs = open.overtimeStartedAt ? Date.parse(open.overtimeStartedAt) : NaN;
+              const overtimeMinutes = Number.isFinite(otStartMs)
+                ? Math.max(0, Math.round((Date.parse(nowIso) - otStartMs) / 60000))
+                : Math.max(0, workedMinutes - schedMinutes);
+              return {
+                workedHours: Number((workedMinutes / 60).toFixed(2)),
+                overtimeHours: Number((overtimeMinutes / 60).toFixed(2)),
+                workedMinutes,
+                overtimeMinutes
+              };
+            })();
+        open.punchOut = nowIso;
+        open.workedHours = closedFields.workedHours;
+        open.overtimeHours = closedFields.overtimeHours;
+        const workedLabel = formatMinutesHM(closedFields.workedMinutes);
+        const otLabel = formatMinutesHM(closedFields.overtimeMinutes);
+        logActivity('Punch Out', 'Attendance', `${open.shift} Shift`, 'Punched In', 'Punched Out', '', `Worked: ${workedLabel}, OT: ${otLabel}`);
         saveState();
         render();
-        showToast(`Punched Out — Worked ${open.workedHours}h (OT: ${open.overtimeHours}h)`);
+        showToast(`Punched Out — Worked ${workedLabel} (OT: ${otLabel})`);
       }
     }
 
@@ -6214,6 +6266,9 @@
       list.forEach(destroyOne);
       if (window.Chart && window.Chart.instances && typeof window.Chart.instances === 'object') {
         Object.values(window.Chart.instances).forEach(destroyOne);
+      }
+      if (window.FiberOpsProjectSummary && typeof window.FiberOpsProjectSummary.destroySummaryCharts === 'function') {
+        window.FiberOpsProjectSummary.destroySummaryCharts();
       }
     }
 
@@ -7725,6 +7780,9 @@
         }
       }
       chartInstances = liveCharts;
+      if (window.FiberOpsProjectSummary && typeof window.FiberOpsProjectSummary.updateChartTheme === 'function') {
+        window.FiberOpsProjectSummary.updateChartTheme(selected);
+      }
     }
 
     let mobileMoreOpen = false;
@@ -8778,8 +8836,8 @@
               </button>
               ${isStoreUser ? '' : `<div id="fiber-quicklinks-menu" class="fiber-quicklinks-popover hidden" role="menu" aria-label="FiberOps Quick Links"></div>`}
               <div class="min-w-0">
-                <div class="flex items-center gap-2"><h1 class="fiber-brand-title truncate">${isStoreUser ? esc(u.name || 'Store') : 'FiberOps'}</h1><span class="fiber-brand-version">${isStoreUser ? 'STORE' : 'WORKSPACE'}</span></div>
-                <p class="fiber-brand-status">${isStoreUser ? `<span>Store ID · ${esc(u.storeId || u.employeeId)}</span>` : `<span id="sync-status-dot" class="fiber-sync-dot ${savesPending > 0 ? 'is-pending' : connectionState === 'connected' ? 'is-connected' : connectionState === 'degraded' ? 'is-degraded' : 'is-pending'}"></span><span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : connectionState === 'degraded' ? 'Sync issue' : 'Reconnecting…'}</span><span class="fiber-brand-separator">·</span><span id="header-job-count">${state.jobs.length} jobs</span>`}</p>
+                <div class="flex items-center gap-2"><h1 class="fiber-brand-title truncate">${isStoreUser ? esc(u.name || 'Store') : 'FiberOps'}</h1>${isStoreUser ? `<span class="fiber-brand-version">STORE</span>` : ''}</div>
+                <p class="fiber-brand-status">${isStoreUser ? `<span>Store ID · ${esc(u.storeId || u.employeeId)}</span>` : `<span id="sync-status-dot" class="fiber-sync-dot ${savesPending > 0 ? 'is-pending' : connectionState === 'connected' ? 'is-connected' : connectionState === 'degraded' ? 'is-degraded' : 'is-pending'}"></span><span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : connectionState === 'degraded' ? 'Sync issue' : 'Reconnecting…'}</span>`}</p>
               </div>
             </div>
 
@@ -10983,19 +11041,14 @@ function openGuidelineForm(id = null) {
     let shiftPresenceGlobalListenersBound = false;
 
     function formatDurationHM(hoursValue) {
-      const totalMinutes = Math.max(0, Math.floor((Number(hoursValue) || 0) * 60));
-      const hours = Math.floor(totalMinutes / 60);
-      const mins = totalMinutes % 60;
-      return `${hours}h ${String(mins).padStart(2, '0')}m`;
+      return formatHours(hoursValue);
     }
 
     function formatShiftElapsed(startIso) {
       const startMs = Date.parse(startIso || '');
       if (!Number.isFinite(startMs)) return 'Active';
       const totalMinutes = Math.max(0, Math.floor((Date.now() - startMs) / 60000));
-      const hours = Math.floor(totalMinutes / 60);
-      const mins = totalMinutes % 60;
-      return `${hours}h ${String(mins).padStart(2, '0')}m`;
+      return formatMinutesHM(totalMinutes);
     }
 
     function getShiftScheduledHours(entry) {
@@ -11007,18 +11060,24 @@ function openGuidelineForm(id = null) {
     function getOpenAttendanceMeta(entry, nowMs = Date.now()) {
       const startMs = Date.parse(entry?.punchIn || '');
       const scheduledHours = getShiftScheduledHours(entry);
-      const elapsedHours = Number.isFinite(startMs) ? Math.max(0, (nowMs - startMs) / 3600000) : 0;
-      const overtimeHours = Math.max(0, elapsedHours - scheduledHours);
-      const isOverdue = Number.isFinite(startMs) && elapsedHours > scheduledHours;
-      const isCriticalOverdue = isOverdue && overtimeHours >= 2;
+      const scheduledMinutes = attendanceUtilsApi().getScheduledMinutes(entry);
+      const elapsedMinutes = Number.isFinite(startMs) ? Math.max(0, Math.floor((nowMs - startMs) / 60000)) : 0;
+      const overtimeMinutes = Math.max(0, elapsedMinutes - scheduledMinutes);
+      const elapsedHours = elapsedMinutes / 60;
+      const overtimeHours = overtimeMinutes / 60;
+      const isOverdue = Number.isFinite(startMs) && elapsedMinutes > scheduledMinutes;
+      const isCriticalOverdue = isOverdue && overtimeMinutes >= 120;
       return {
         scheduledHours,
+        scheduledMinutes,
         elapsedHours,
+        elapsedMinutes,
         overtimeHours,
+        overtimeMinutes,
         isOverdue,
         isCriticalOverdue,
-        elapsedLabel: Number.isFinite(startMs) ? formatDurationHM(elapsedHours) : 'Active',
-        overtimeLabel: formatDurationHM(overtimeHours)
+        elapsedLabel: Number.isFinite(startMs) ? formatMinutesHM(elapsedMinutes) : 'Active',
+        overtimeLabel: formatMinutesHM(overtimeMinutes)
       };
     }
 
@@ -11480,24 +11539,27 @@ function openGuidelineForm(id = null) {
                   <th class="px-4 py-3">Shift</th>
                   <th class="px-4 py-3">Punch In</th>
                   <th class="px-4 py-3">Punch Out</th>
-                  <th class="px-4 py-3">Worked (hrs)</th>
-                  <th class="px-4 py-3">Overtime (hrs)</th>
+                  <th class="px-4 py-3">Worked</th>
+                  <th class="px-4 py-3">Overtime</th>
                   ${canViewAll ? '<th class="px-4 py-3 text-right">Action</th>' : ''}
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
-                ${logs.map(a => `
+                ${logs.map(a => {
+                  const workedMins = a.punchOut ? getAttendanceWorkedMinutes(a) : 0;
+                  const otMins = a.punchOut ? getAttendanceOvertimeMinutes(a) : 0;
+                  return `
                   <tr class="hover:bg-slate-50">
                     <td data-label="Date" class="px-4 py-2.5 font-medium">${esc(a.date)}</td>
                     <td data-label="User" class="px-4 py-2.5 font-semibold text-slate-800">${esc(a.userName)}</td>
                     <td data-label="Shift" class="px-4 py-2.5">${esc(a.shift)}</td>
                     <td data-label="Punch In" class="px-4 py-2.5">${formatDT(a.punchIn)}</td>
                     <td data-label="Punch Out" class="px-4 py-2.5">${a.punchOut ? formatDT(a.punchOut) : '<span class="text-emerald-600 font-semibold">Active</span>'}</td>
-                    <td data-label="Worked (hrs)" class="px-4 py-2.5 font-semibold">${a.punchOut ? a.workedHours.toFixed(2) : '—'}</td>
-                    <td data-label="Overtime (hrs)" class="px-4 py-2.5 font-bold ${a.overtimeHours > 0 ? 'text-amber-700' : 'text-slate-500'}">${a.punchOut ? a.overtimeHours.toFixed(2) : '—'}</td>
+                    <td data-label="Worked" class="px-4 py-2.5 font-semibold tabular-nums">${a.punchOut ? formatMinutesHM(workedMins) : '—'}</td>
+                    <td data-label="Overtime" class="px-4 py-2.5 font-bold tabular-nums ${otMins > 0 ? 'text-amber-700' : 'text-slate-500'}">${a.punchOut ? formatMinutesHM(otMins) : '—'}</td>
                     ${canViewAll ? `<td data-label="Actions" data-mobile-span="full" class="px-4 py-2.5 text-right"><button type="button" data-correct-attendance="${esc(a.id)}" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-slate-50">Correct</button></td>` : ''}
-                  </tr>
-                `).join('')}
+                  </tr>`;
+                }).join('')}
               </tbody>
             </table>
           </div>
@@ -11527,15 +11589,41 @@ function openGuidelineForm(id = null) {
               <label class="text-xs font-semibold text-slate-600">Punch In<input name="punchIn" type="datetime-local" required value="${esc(toLocalDateTimeValue(record.punchIn))}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></label>
               <label class="text-xs font-semibold text-slate-600">Punch Out<input name="punchOut" type="datetime-local" value="${esc(toLocalDateTimeValue(record.punchOut))}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></label>
             </div>
+            <div id="attendance-correction-preview" class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2 tabular-nums"></div>
             <label class="block text-xs font-semibold text-slate-600">Correction reason (required)<textarea name="reason" minlength="8" maxlength="1000" required rows="3" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="Explain why this attendance record needs correction"></textarea></label>
-            <p class="text-[11px] text-amber-700 bg-amber-50 rounded-lg p-3">The original values and correction reason will be preserved in Activity Log. Worked hours and overtime are recalculated by the server.</p>
+            <p class="text-[11px] text-amber-700 bg-amber-50 rounded-lg p-3">The original values and correction reason will be preserved in Activity Log. Worked time and overtime are recalculated by the server.</p>
             <div class="flex justify-end gap-2"><button type="button" id="attendance-correction-cancel" class="px-3 py-2 rounded-lg border border-slate-200 text-sm">Cancel</button><button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold">Save Correction</button></div>
           </form>
         </div>`);
       const close = () => closeModal();
       document.getElementById('attendance-correction-close').onclick = close;
       document.getElementById('attendance-correction-cancel').onclick = close;
-      document.getElementById('attendance-correction-form').onsubmit = async event => {
+      const correctionForm = document.getElementById('attendance-correction-form');
+      const previewEl = document.getElementById('attendance-correction-preview');
+      const updatePreview = () => {
+        if (!correctionForm || !previewEl) return;
+        const shiftName = String(correctionForm.elements.shift?.value || record.shift || 'General');
+        const schedMins = attendanceUtilsApi().getScheduledMinutes({ shift: shiftName }, true);
+        const inVal = String(correctionForm.elements.punchIn?.value || '');
+        const outVal = String(correctionForm.elements.punchOut?.value || '');
+        const inMs = inVal ? Date.parse(new Date(inVal).toISOString()) : NaN;
+        const outMs = outVal ? Date.parse(new Date(outVal).toISOString()) : NaN;
+        if (!outVal) {
+          previewEl.innerHTML = `<span>Shift standard: <strong>${esc(formatMinutesHM(schedMins))}</strong></span><span class="text-emerald-700 font-semibold">Open / active session</span>`;
+          return;
+        }
+        if (!Number.isFinite(inMs) || !Number.isFinite(outMs) || outMs < inMs) {
+          previewEl.innerHTML = `<span class="text-rose-600 font-semibold">Punch-out must be later than punch-in.</span><span>Shift standard: <strong>${esc(formatMinutesHM(schedMins))}</strong></span>`;
+          return;
+        }
+        const workedMins = Math.max(0, Math.round((outMs - inMs) / 60000));
+        const otMins = Math.max(0, workedMins - schedMins);
+        previewEl.innerHTML = `<span>Worked: <strong class="text-slate-900">${esc(formatMinutesHM(workedMins))}</strong></span><span>Shift: <strong>${esc(formatMinutesHM(schedMins))}</strong></span><span>Overtime: <strong class="${otMins > 0 ? 'text-amber-700' : 'text-slate-700'}">${esc(formatMinutesHM(otMins))}</strong></span>`;
+      };
+      updatePreview();
+      correctionForm?.addEventListener('input', updatePreview);
+      correctionForm?.addEventListener('change', updatePreview);
+      correctionForm.onsubmit = async event => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
         const punchIn = new Date(String(form.get('punchIn')));
@@ -11914,9 +12002,13 @@ function openGuidelineForm(id = null) {
       for (const log of (state.attendanceLogs || [])) {
         if (!log || !log.userId || !String(log.date || '').startsWith(monthKey)) continue;
         const k = `${log.userId}|${log.date}`;
-        const prev = attMap.get(k) || { workedHours: 0, overtimeHours: 0, count: 0, firstIn: '', lastOut: '' };
-        prev.workedHours += Number(log.workedHours || 0);
-        prev.overtimeHours += Number(log.overtimeHours || 0);
+        const prev = attMap.get(k) || { workedHours: 0, overtimeHours: 0, workedMinutes: 0, overtimeMinutes: 0, count: 0, firstIn: '', lastOut: '' };
+        const wMins = log.punchOut ? getAttendanceWorkedMinutes(log) : 0;
+        const oMins = log.punchOut ? getAttendanceOvertimeMinutes(log) : 0;
+        prev.workedMinutes += wMins;
+        prev.overtimeMinutes += oMins;
+        prev.workedHours += wMins / 60;
+        prev.overtimeHours += oMins / 60;
         prev.count += 1;
         if (!prev.firstIn || log.punchIn < prev.firstIn) prev.firstIn = log.punchIn;
         if (log.punchOut && (!prev.lastOut || log.punchOut > prev.lastOut)) prev.lastOut = log.punchOut;
@@ -11930,7 +12022,7 @@ function openGuidelineForm(id = null) {
       }
 
       const rows = employees.map(emp => {
-        const totals = { present: 0, wfh: 0, paidLeave: 0, compOff: 0, absent: 0, workedHours: 0, overtimeHours: 0 };
+        const totals = { present: 0, wfh: 0, paidLeave: 0, compOff: 0, absent: 0, workedHours: 0, overtimeHours: 0, workedMinutes: 0, overtimeMinutes: 0 };
         const cells = days.map(day => {
           const k = `${emp.id}|${day.key}`;
           const att = attMap.get(k) || null;
@@ -11939,8 +12031,10 @@ function openGuidelineForm(id = null) {
           const isOff = day.isWeeklyOff;
 
           if (att) {
-            totals.workedHours += att.workedHours;
-            totals.overtimeHours += att.overtimeHours;
+            totals.workedMinutes += att.workedMinutes;
+            totals.overtimeMinutes += att.overtimeMinutes;
+            totals.workedHours += att.workedMinutes / 60;
+            totals.overtimeHours += att.overtimeMinutes / 60;
           }
 
           let code = '';
@@ -11974,12 +12068,12 @@ function openGuidelineForm(id = null) {
               cssClass = `fiber-sheet-cell-${entry.type}`;
               tooltip += ` · ${meta.label}${entry.note ? `: ${entry.note}` : ''}`;
             }
-            if (att) tooltip += ` (Punched ${formatHours(att.workedHours)})`;
+            if (att) tooltip += ` (Punched ${formatMinutesHM(att.workedMinutes)})`;
           } else if (att) {
             code = isOff ? 'P*' : 'P';
             cssClass = isOff ? 'fiber-sheet-cell-PH' : 'fiber-sheet-cell-P';
             totals.present += 1;
-            tooltip += ` · Present${isOff ? ` (${offLabel} — Weekly Off)` : ''} · Worked ${formatHours(att.workedHours)}${att.overtimeHours > 0 ? ` · OT ${formatHours(att.overtimeHours)}` : ''}`;
+            tooltip += ` · Present${isOff ? ` (${offLabel} — Weekly Off)` : ''} · Worked ${formatMinutesHM(att.workedMinutes)}${att.overtimeMinutes > 0 ? ` · OT ${formatMinutesHM(att.overtimeMinutes)}` : ''}`;
           } else if (isOff) {
             code = 'OFF';
             cssClass = 'fiber-sheet-cell-OFF';
@@ -12240,8 +12334,8 @@ function openGuidelineForm(id = null) {
         'Paid Leave',
         'Comp Off',
         'Absent',
-        'Worked Hours',
-        'Overtime Hours'
+        'Worked Time',
+        'Overtime'
       ];
       const csvRows = rows.map(({ emp, cells, totals }) => [
         emp.employeeId || '',
@@ -12253,8 +12347,8 @@ function openGuidelineForm(id = null) {
         totals.paidLeave,
         totals.compOff,
         totals.absent,
-        totals.workedHours.toFixed(2),
-        totals.overtimeHours.toFixed(2)
+        formatMinutesHM(totals.workedMinutes),
+        formatMinutesHM(totals.overtimeMinutes)
       ]);
       downloadCSV(`attendance_leave_sheet_${monthKey}.csv`, headers, csvRows);
     }
@@ -12373,8 +12467,8 @@ function openGuidelineForm(id = null) {
                   <th class="fiber-sheet-sum-head" title="Paid Leave">PL</th>
                   <th class="fiber-sheet-sum-head" title="Comp Off">CO</th>
                   <th class="fiber-sheet-sum-head" title="Absent Working Days">A</th>
-                  <th class="fiber-sheet-sum-head" title="Total Worked Hours">Hrs</th>
-                  <th class="fiber-sheet-sum-head" title="Total Overtime Hours">OT</th>
+                  <th class="fiber-sheet-sum-head" title="Total Worked Time">Worked</th>
+                  <th class="fiber-sheet-sum-head" title="Total Overtime">OT</th>
                 </tr>
               </thead>
               <tbody>
@@ -12392,8 +12486,8 @@ function openGuidelineForm(id = null) {
                     <td class="fiber-sheet-sum-cell text-indigo-700 dark:text-indigo-400">${totals.paidLeave}</td>
                     <td class="fiber-sheet-sum-cell text-amber-700 dark:text-amber-400">${totals.compOff}</td>
                     <td class="fiber-sheet-sum-cell text-rose-600 dark:text-rose-400">${totals.absent}</td>
-                    <td class="fiber-sheet-sum-cell">${totals.workedHours.toFixed(1)}</td>
-                    <td class="fiber-sheet-sum-cell text-blue-700 dark:text-blue-400">${totals.overtimeHours.toFixed(1)}</td>
+                    <td class="fiber-sheet-sum-cell tabular-nums whitespace-nowrap">${formatMinutesHM(totals.workedMinutes)}</td>
+                    <td class="fiber-sheet-sum-cell text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap">${formatMinutesHM(totals.overtimeMinutes)}</td>
                   </tr>
                 `).join('') : `<tr><td colspan="${sheetDays.length + 8}" class="p-8 text-center text-slate-500 dark:text-slate-400">No matching employees found for this filter.</td></tr>`}
               </tbody>
@@ -13225,6 +13319,7 @@ function openGuidelineForm(id = null) {
       }
       if (state.activeTab === 'project-summary' && window.FiberOpsProjectSummary) {
         window.FiberOpsProjectSummary.bindProjectSummaryEvents();
+        window.FiberOpsProjectSummary.mountSummaryCharts?.();
       }
       if (window.FiberOpsMarketplace) {
         window.FiberOpsMarketplace.bindMarketplaceEvents();
@@ -13879,12 +13974,12 @@ function openGuidelineForm(id = null) {
           entry.userName,
           entry.shift,
           entry.punchIn,
-          meta.elapsedHours.toFixed(2),
-          meta.scheduledHours.toFixed(2),
-          meta.isOverdue ? meta.overtimeHours.toFixed(2) : '0.00',
+          meta.elapsedLabel,
+          formatMinutesHM(meta.scheduledMinutes),
+          meta.isOverdue ? meta.overtimeLabel : '0h 00m',
           meta.isOverdue ? 'Over Shift' : 'Active'
         ]);
-        downloadCSV('active_shift_sessions.csv', ['Date', 'User', 'Shift', 'Punch In', 'Elapsed Hours', 'Scheduled Hours', 'Overtime Hours', 'Status'], rows);
+        downloadCSV('active_shift_sessions.csv', ['Date', 'User', 'Shift', 'Punch In', 'Elapsed Time', 'Scheduled Time', 'Overtime', 'Status'], rows);
       });
 
       document.getElementById('presence-action-copy-summary')?.addEventListener('click', () => {
@@ -13978,8 +14073,17 @@ function openGuidelineForm(id = null) {
           const scopedLogs = canViewAll
             ? (state.attendanceLogs || []).filter(a => a && (!memberSet || memberSet.has(a.userId)))
             : (state.attendanceLogs || []).filter(a => a && a.userId === u?.id);
-          const rows = scopedLogs.map(a => [a.date, a.userName, a.shift, a.punchIn, a.punchOut || 'Active', a.workedHours, a.scheduledHours, a.overtimeHours]);
-          downloadCSV('attendance_overtime_report.csv', ['Date', 'User', 'Shift', 'Punch In', 'Punch Out', 'Worked Hours', 'Scheduled Hours', 'Overtime Hours'], rows);
+          const rows = scopedLogs.map(a => [
+            a.date,
+            a.userName,
+            a.shift,
+            a.punchIn,
+            a.punchOut || 'Active',
+            a.punchOut ? formatMinutesHM(getAttendanceWorkedMinutes(a)) : 'Active',
+            formatMinutesHM(attendanceUtilsApi().getScheduledMinutes(a)),
+            a.punchOut ? formatMinutesHM(getAttendanceOvertimeMinutes(a)) : '0h 00m'
+          ]);
+          downloadCSV('attendance_overtime_report.csv', ['Date', 'User', 'Shift', 'Punch In', 'Punch Out', 'Worked Time', 'Scheduled Time', 'Overtime'], rows);
         };
       }
 

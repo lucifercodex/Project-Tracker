@@ -69,16 +69,17 @@ function buildAdminProjectSummary(db, options = {}) {
   const monthPlan = forecastPlans.find(p => p && p.month === monthKey) || null;
   const nextPlan = forecastPlans.find(p => p && p.month === nextMonthKey) || null;
 
-  const userById = new Map(allUsers.map(u => [u.id, u]));
+  const orgUsers = allUsers.filter(u => u && u.role !== 'Store');
+  const userById = new Map(orgUsers.map(u => [u.id, u]));
   const leaveTodayByUser = new Map();
   for (const rec of allLeaves) {
-    if (rec && rec.date === todayKey && rec.type && rec.type !== 'P') {
+    if (rec && rec.date === todayKey && rec.type && rec.type !== 'P' && userById.has(rec.userId)) {
       leaveTodayByUser.set(rec.userId, rec.type);
     }
   }
   const openPunchUserIds = new Set();
   for (const att of allAttendance) {
-    if (att && att.date === todayKey && !att.punchOut) {
+    if (att && att.date === todayKey && !att.punchOut && userById.has(att.userId)) {
       openPunchUserIds.add(att.userId);
     }
   }
@@ -119,13 +120,14 @@ function buildAdminProjectSummary(db, options = {}) {
     sumProjectTargets: 0,
     nextWorkspaceMonthlyTarget: Number(nextPlan?.monthlyTarget || 0),
     plannedItemsCount: Array.isArray(monthPlan?.plannedJobs) ? monthPlan.plannedJobs.length : 0,
-    totalUsersCount: allUsers.length,
-    activeUsersCount: allUsers.filter(u => u && u.enabled !== false).length,
+    totalUsersCount: orgUsers.length,
+    activeUsersCount: orgUsers.filter(u => u && u.enabled !== false).length,
     outTodayTotal: leaveTodayByUser.size,
     punchedInTotal: openPunchUserIds.size
   };
 
   const uniqueMemberIds = new Set();
+  const uniqueActiveProjectMemberIds = new Set();
   const projectsSummary = [];
 
   for (const project of allProjects) {
@@ -217,7 +219,10 @@ function buildAdminProjectSummary(db, options = {}) {
       const stat = ensureEmpStat(memberId);
       if (stat) {
         stat.isExplicitMember = true;
-        if (stat.enabled) uniqueMemberIds.add(memberId);
+        if (stat.enabled) {
+          uniqueMemberIds.add(memberId);
+          if (!isArchivedProject) uniqueActiveProjectMemberIds.add(memberId);
+        }
       }
     }
 
@@ -482,10 +487,20 @@ function buildAdminProjectSummary(db, options = {}) {
       return a.name.localeCompare(b.name);
     });
 
-    const explicitMembersCount = employees.filter(e => e.isExplicitMember && e.enabled).length;
+    const activeProjectEmployees = employees.filter(e => e.enabled && (e.isExplicitMember || e.assignedOpenTasks > 0 || e.completedTasks > 0));
+    const activeAssignedList = employees.filter(e => e.isExplicitMember && e.enabled);
+    const explicitMembersCount = activeAssignedList.length;
+    const activeResourcesCount = activeProjectEmployees.length;
     const activeContributorsCount = employees.filter(e => e.enabled && (e.assignedOpenTasks > 0 || e.completedTasks > 0)).length;
     const outTodayCount = employees.filter(e => e.enabled && e.awayToday).length;
     const punchedInCount = employees.filter(e => e.enabled && e.punchedInToday).length;
+    const offlineActiveCount = Math.max(0, activeResourcesCount - punchedInCount - outTodayCount);
+    const activeRoleCounts = { Admin: 0, Moderator: 0, User: 0 };
+    for (const resEmp of activeProjectEmployees) {
+      if (resEmp.role === 'Admin') activeRoleCounts.Admin += 1;
+      else if (resEmp.role === 'Moderator') activeRoleCounts.Moderator += 1;
+      else activeRoleCounts.User += 1;
+    }
 
     let healthState = 'nominal';
     if (isArchivedProject) {
@@ -585,10 +600,13 @@ function buildAdminProjectSummary(db, options = {}) {
       },
       team: {
         assignedMembersCount: explicitMembersCount,
+        activeResourcesCount,
         totalTrackedCount: employees.length,
         activeContributorsCount,
         outTodayCount,
         punchedInCount,
+        offlineActiveCount,
+        activeRoleCounts,
         unassignedOpenTasks,
         employees
       },
@@ -612,6 +630,7 @@ function buildAdminProjectSummary(db, options = {}) {
   portfolio.otpPct = portfolioOtpSample > 0 ? Math.round((portfolio.onTimeDeliveredCount / portfolioOtpSample) * 100) : null;
   portfolio.taskCompletionPct = portfolio.totalTasks > 0 ? Math.round((portfolio.completedTasks / portfolio.totalTasks) * 100) : 0;
   portfolio.uniqueAssignedMembersCount = uniqueMemberIds.size;
+  portfolio.activeProjectResourcesCount = uniqueActiveProjectMemberIds.size;
 
   return {
     generatedAt: now.toISOString(),

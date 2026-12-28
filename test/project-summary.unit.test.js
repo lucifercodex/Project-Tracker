@@ -64,6 +64,7 @@ test('buildAdminProjectSummary computes cross-project portfolio, jobs, delivery,
       { id: 'u_mod_a', employeeId: 'MODA', name: 'Maya Alpha', role: 'Moderator', shift: 'Morning', location: 'India', enabled: true },
       { id: 'u_emp_a', employeeId: 'EMPA', name: 'Ravi Alpha', role: 'User', shift: 'Evening', location: 'USA', enabled: true },
       { id: 'u_emp_b', employeeId: 'EMPB', name: 'Neha Beta', role: 'User', shift: 'Night', location: 'India', enabled: true },
+      { id: 'u_store', employeeId: 'STORE-1', storeId: 'STORE-1', name: 'Corner Hardware', role: 'Store', shift: '', location: 'India', enabled: true },
       { id: 'u_off', employeeId: 'OFF1', name: 'Inactive Emp', role: 'User', shift: 'General', location: 'India', enabled: false }
     ],
     projects: [
@@ -261,6 +262,8 @@ test('buildAdminProjectSummary computes cross-project portfolio, jobs, delivery,
   assert.equal(summary.portfolio.deliveredInMonth, 2); // ZPP-101 + BETA-202 delivered in Dec
   assert.equal(summary.portfolio.sumProjectTargets, 6);
   assert.equal(summary.portfolio.uniqueAssignedMembersCount, 4); // 4 enabled users linked across projects
+  assert.equal(summary.portfolio.activeProjectResourcesCount, 4); // 4 enabled org resources active across active projects (Store excluded)
+  assert.equal(summary.portfolio.activeUsersCount, 4); // Store user excluded from workforce activeUsersCount
   assert.equal(summary.portfolio.punchedInTotal, 1);
   assert.equal(summary.portfolio.outTodayTotal, 1);
 
@@ -283,6 +286,8 @@ test('buildAdminProjectSummary computes cross-project portfolio, jobs, delivery,
   assert.equal(zpp.forecast.deliveredInMonth, 1);
   assert.equal(zpp.forecast.plannedItemsCount, 1);
   assert.equal(zpp.team.unassignedOpenTasks, 1);
+  assert.equal(zpp.team.activeResourcesCount, 3);
+  assert.deepEqual(zpp.team.activeRoleCounts, { Admin: 1, Moderator: 1, User: 1 });
   assert.equal(zpp.team.punchedInCount, 1);
   assert.equal(zpp.vital.kudosTotal, 1);
   assert.equal(zpp.vital.todayCheckinsCount, 1);
@@ -516,4 +521,11 @@ test('Frontend wires Project Summary in Administration and project-wise Leave/At
   assert.match(appJs, /function getActiveProjectMemberIdSet\(/);
   assert.match(appJs, /getActiveProjectMemberIdSet\(\)/);
   assert.match(summaryJs, /\/api\/admin\/project-summary/);
+  assert.match(summaryJs, /data-ps-main-tab="portfolio"/);
+  assert.match(summaryJs, /data-ps-project-tab=/);
+  assert.match(summaryJs, /ps-chart-portfolio-jobs/);
+  assert.match(summaryJs, /ps-chart-portfolio-resources/);
+  assert.match(summaryJs, /ps-chart-proj-job-status/);
+  assert.match(summaryJs, /data-no-column-tools="true"/);
+  assert.doesNotMatch(summaryJs, /Open Tasks|Completed Tasks|% tasks|tpl tasks/);
 });

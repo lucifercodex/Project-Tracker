@@ -18,6 +18,7 @@ const QRCode = require('qrcode');
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
 const { validateForecastPlans, validMonth } = require('./forecast-planning');
 const { buildAdminProjectSummary } = require('./project-summary');
+const attendanceUtils = require('./public/attendance-utils');
 const { cleanGuideline } = require('./guidelines');
 const {
   CHAT_RETENTION_DAYS,
@@ -156,7 +157,7 @@ const JOB_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed', 'Delivered']);
 const ROLES = new Set(['Admin', 'Moderator', 'User', 'Store']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
-const SHIFT_SCHEDULED_HOURS = { Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 };
+const SHIFT_SCHEDULED_HOURS = attendanceUtils.SHIFT_SCHEDULED_HOURS;
 const USER_LOCATIONS = new Set(['Berhampur', 'Bhubaneshwar', 'Balasore', 'Delhi']);
 
 
@@ -1227,7 +1228,7 @@ function validateIncomingState(db, incoming, actor) {
   const oldAttendance = new Map(db.attendanceLogs.map(a => [a.id, a]));
   const newAttendance = new Map(incoming.attendanceLogs.map(a => [a.id, a]));
   if (newAttendance.size !== incoming.attendanceLogs.length) return 'Duplicate attendance record IDs are not allowed.';
-  const shiftHours = { Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 };
+  const shiftHours = SHIFT_SCHEDULED_HOURS;
   for (const oldEntry of db.attendanceLogs) {
     const next = newAttendance.get(oldEntry.id);
     if (!next) return 'Attendance records cannot be removed through workspace updates. Use the audited Admin attendance correction workflow.';
@@ -1247,12 +1248,14 @@ function validateIncomingState(db, incoming, actor) {
       const punchOutMs = Date.parse(next.punchOut || '');
       if (!Number.isFinite(punchOutMs) || Math.abs(Date.now() - punchOutMs) > 5 * 60 * 1000) return 'Punch-out must be recorded at the current time.';
       if (!incoming.activityLogs.some(log => log.action === 'Punch Out' && log.userName === actor.name && log.userRole === actor.role)) return 'Punch-out requires a Punch Out activity record.';
-      const worked = Math.max(0, (punchOutMs - Date.parse(oldEntry.punchIn)) / 3600000);
-      next.workedHours = Number(worked.toFixed(2));
-      next.scheduledHours = shiftHours[oldEntry.shift] || shiftHours.General;
-      const overtimeStartMs = next.overtimeStartedAt ? Date.parse(next.overtimeStartedAt) : NaN;
-      const calculatedOvertime = Number.isFinite(overtimeStartMs) ? Math.max(0, (punchOutMs - overtimeStartMs) / 3600000) : Math.max(0, worked - next.scheduledHours);
-      next.overtimeHours = Number(calculatedOvertime.toFixed(2));
+      const closedFields = attendanceUtils.computeClosedAttendanceFields(
+        { ...oldEntry, overtimeStartedAt: next.overtimeStartedAt, scheduledHours: shiftHours[oldEntry.shift] || shiftHours.General },
+        next.punchOut,
+        { useShiftSchedule: true }
+      );
+      next.workedHours = closedFields.workedHours;
+      next.scheduledHours = closedFields.scheduledHours;
+      next.overtimeHours = closedFields.overtimeHours;
       next.userName = actor.name;
     }
   }
@@ -3916,14 +3919,28 @@ app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Mode
       }
     }
     const previous = { date: record.date, shift: record.shift, punchIn: record.punchIn, punchOut: record.punchOut || null };
-    const worked = punchOut ? Math.max(0, (Date.parse(punchOut) - Date.parse(punchIn)) / 3600000) : 0;
-    const scheduled = ({ Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 })[shift];
-    Object.assign(record, {
-      date, shift, punchIn, punchOut,
-      workedHours: Number(worked.toFixed(2)),
-      scheduledHours: scheduled,
-      overtimeHours: Number(Math.max(0, worked - scheduled).toFixed(2))
-    });
+    if (punchOut) {
+      const closedFields = attendanceUtils.computeClosedAttendanceFields(
+        { ...record, shift, punchIn },
+        punchOut,
+        { useShiftSchedule: true, ignoreOvertimeExtension: true }
+      );
+      Object.assign(record, {
+        date, shift, punchIn, punchOut,
+        workedHours: closedFields.workedHours,
+        scheduledHours: closedFields.scheduledHours,
+        overtimeHours: closedFields.overtimeHours
+      });
+    } else {
+      Object.assign(record, {
+        date, shift, punchIn, punchOut: null,
+        workedHours: 0,
+        scheduledHours: attendanceUtils.getScheduledHoursValue(shift),
+        overtimeHours: 0
+      });
+    }
+    delete record.overtimeStartedAt;
+    delete record.overtimeExtensionAcknowledgedAt;
     appendActivity(latest, actor, 'Attendance Corrected', 'Attendance', `${record.userName} (${record.date})`, JSON.stringify(previous), JSON.stringify({ date, shift, punchIn, punchOut }), '', reason);
     return { actor };
   });
@@ -4113,21 +4130,12 @@ app.delete('/api/leaves/:id', requireAuth, asyncRoute(async (req, res) => {
 }));
 
 function computeClosedAttendanceFields(record, punchOutIso) {
-  const punchInMs = Date.parse(record.punchIn);
-  const punchOutMs = Date.parse(punchOutIso);
-  const scheduled = Number.isFinite(Number(record.scheduledHours)) && Number(record.scheduledHours) > 0
-    ? Number(record.scheduledHours)
-    : (SHIFT_SCHEDULED_HOURS[record.shift] || SHIFT_SCHEDULED_HOURS.General);
-  const worked = Math.max(0, (punchOutMs - punchInMs) / 3600000);
-  const overtimeStartMs = record.overtimeStartedAt ? Date.parse(record.overtimeStartedAt) : NaN;
-  const overtime = Number.isFinite(overtimeStartMs)
-    ? Math.max(0, (punchOutMs - overtimeStartMs) / 3600000)
-    : Math.max(0, worked - scheduled);
+  const closed = attendanceUtils.computeClosedAttendanceFields(record, punchOutIso);
   return {
-    punchOut: punchOutIso,
-    workedHours: Number(worked.toFixed(2)),
-    scheduledHours: scheduled,
-    overtimeHours: Number(overtime.toFixed(2))
+    punchOut: closed.punchOut,
+    workedHours: closed.workedHours,
+    scheduledHours: closed.scheduledHours,
+    overtimeHours: closed.overtimeHours
   };
 }
 
