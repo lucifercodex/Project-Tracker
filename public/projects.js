@@ -131,12 +131,20 @@
           body: JSON.stringify({ projectId: nextId })
         });
         if (res && res.state) {
+          if (typeof resetProjectScopedCaches === 'function') resetProjectScopedCaches();
           applyServerState(res.state, true);
           if (typeof tabPanelCache !== 'undefined' && tabPanelCache.clear) tabPanelCache.clear();
+          if (typeof writeBrowserStateCache === 'function' && activeUser()?.id) {
+            void writeBrowserStateCache(activeUser().id, res.state, {});
+          }
           state.selectedJobId = null;
           state.jobViewMode = 'list';
           render();
-          if (window.FiberOpsEngagement) window.FiberOpsEngagement.handleSocketUpdate();
+          if (window.FiberOpsEngagement && typeof window.FiberOpsEngagement.resetForProjectSwitch === 'function') {
+            window.FiberOpsEngagement.resetForProjectSwitch();
+          } else if (window.FiberOpsEngagement) {
+            window.FiberOpsEngagement.handleSocketUpdate();
+          }
           safeToast(`Switched to ${res.state.activeProject?.name || 'project'}.`);
         }
       } catch (err) {

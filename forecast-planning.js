@@ -3,7 +3,7 @@
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH_ONLY = /^\d{4}-\d{2}$/;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
-const PLAN_FIELDS = new Set(['month', 'monthlyTarget', 'weeklyTargets', 'plannedJobs', 'updatedAt', 'updatedBy']);
+const PLAN_FIELDS = new Set(['month', 'monthlyTarget', 'weeklyTargets', 'plannedJobs', 'projectTargets', 'updatedAt', 'updatedBy']);
 const WEEK_FIELDS = new Set(['weekStart', 'targetCount']);
 const JOB_FIELDS = new Set(['id', 'title', 'projectNumber', 'plannedDate', 'notes']);
 const { currentDeliveredJobLogs } = require('./public/calendar-utils');
@@ -56,6 +56,18 @@ function validateForecastPlans(plans, previousPlans = [], role = 'User') {
       if (typeof (job.projectNumber || '') !== 'string' || (job.projectNumber || '').length > 100) return 'Invalid planned project number.';
       if (!validDateOnly(job.plannedDate) || job.plannedDate.slice(0, 7) !== plan.month) return `Planned jobs must have a date inside ${plan.month}.`;
       if (typeof (job.notes || '') !== 'string' || (job.notes || '').length > 2000) return 'Planned job notes cannot exceed 2,000 characters.';
+    }
+    if (plan.projectTargets !== undefined) {
+      if (!plan.projectTargets || typeof plan.projectTargets !== 'object' || Array.isArray(plan.projectTargets)) {
+        return `Invalid per-project targets for ${plan.month}.`;
+      }
+      const entries = Object.entries(plan.projectTargets);
+      if (entries.length > 200) return `Too many per-project targets for ${plan.month}.`;
+      for (const [pid, count] of entries) {
+        if (!ID.test(pid) || !Number.isInteger(count) || count < 0 || count > 50000) {
+          return `Invalid per-project target for ${pid} in ${plan.month}.`;
+        }
+      }
     }
     if (plan.updatedAt !== undefined && (typeof plan.updatedAt !== 'string' || !Number.isFinite(Date.parse(plan.updatedAt)))) return 'Invalid forecast update timestamp.';
     if (plan.updatedBy !== undefined && (typeof plan.updatedBy !== 'string' || plan.updatedBy.length > 100)) return 'Invalid forecast editor.';

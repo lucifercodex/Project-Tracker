@@ -72,17 +72,23 @@ function calendarHolidayLabel(dateKey) {
 function currentDeliveredJobLogs(logs = [], jobs = []) {
   if (!Array.isArray(logs) || !Array.isArray(jobs)) return [];
   const jobsByProject = new Map();
+  const jobsByProjectAndNumber = new Map();
   for (const job of jobs) {
     const key = String(job?.projectNumber || '').trim().toLocaleLowerCase();
-    if (key) jobsByProject.set(key, job);
+    if (!key) continue;
+    const pid = String(job?.projectId || '').trim();
+    if (pid) jobsByProjectAndNumber.set(`${pid}::${key}`, job);
+    if (!jobsByProject.has(key)) jobsByProject.set(key, job);
   }
 
   const latestByJob = new Map();
   for (const log of logs) {
     if (!log || log.action !== 'Job Status Updated' || log.newStatus !== 'Delivered' || (log.taskName && log.taskName !== 'Job Level')) continue;
     const key = String(log.projectNumber || '').trim().toLocaleLowerCase();
-    const job = jobsByProject.get(key);
+    const logPid = String(log.projectId || '').trim();
+    const job = (logPid && jobsByProjectAndNumber.get(`${logPid}::${key}`)) || jobsByProject.get(key);
     if (!job || job.status !== 'Delivered') continue;
+    if (logPid && job.projectId && logPid !== String(job.projectId).trim()) continue;
     const timestamp = Date.parse(log.timestamp || '');
     if (!Number.isFinite(timestamp)) continue;
     const jobKey = String(job.id || key);

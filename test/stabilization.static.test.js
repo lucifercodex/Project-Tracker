@@ -11,7 +11,7 @@ const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
 
  test('API state is role-scoped for attendance and filtered employee updates preserve unseen team data', () => {
   assert.match(server, /attendanceForViewer\(db\.attendanceLogs, viewer\)/);
-  assert.match(server, /activityLogs: activityLogsForViewer\(db\.activityLogs, viewer\)/);
+  assert.match(server, /activityLogs: filterActivityLogsForProject\(\s*activityLogsForViewer\(db\.activityLogs, viewer\)/);
   assert.match(server, /mergeAttendanceForEmployee\(db\.attendanceLogs, state && state\.attendanceLogs, req\.auth\.user\)/);
   assert.match(fs.readFileSync(path.join(root, 'state-security.js'), 'utf8'), /Employees may submit only their own attendance records/);
 });

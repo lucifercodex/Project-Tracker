@@ -1,5 +1,8 @@
 'use strict';
 
+const { DEFAULT_PROJECT_ID } = require('./projects');
+const { filterActivityLogsForProject } = require('./state-security');
+
 const KUDOS_TAGS = ['Unblocker', 'Quality Catch', 'Fast Turnaround', 'Great Teamwork'];
 const WORKLOAD_STATUSES = ['clear', 'steady', 'swamped'];
 const IDEA_STATUSES = ['new', 'reviewing', 'planned', 'shipped'];
@@ -42,6 +45,10 @@ function cleanSingleLine(value, max = 160) {
   return cleanText(value, max).replace(/[\r\n]+/g, ' ');
 }
 
+function normalizeProjectId(value) {
+  return cleanSingleLine(value, 100) || DEFAULT_PROJECT_ID;
+}
+
 function emptyTeamEngagement() {
   return {
     kudos: [],
@@ -61,6 +68,7 @@ function normalizeKudosItem(raw) {
   const tag = KUDOS_TAGS.includes(raw.tag) ? raw.tag : KUDOS_TAGS[0];
   return {
     id,
+    projectId: normalizeProjectId(raw.projectId),
     fromUserId,
     fromName: cleanSingleLine(raw.fromName || 'Teammate', 100),
     toUserId,
@@ -79,6 +87,7 @@ function normalizeCheckinItem(raw) {
   const status = WORKLOAD_STATUSES.includes(raw.status) ? raw.status : 'steady';
   return {
     id: cleanSingleLine(raw.id || `chk_${userId}_${date}`, 120),
+    projectId: normalizeProjectId(raw.projectId),
     userId,
     userName: cleanSingleLine(raw.userName || 'Teammate', 100),
     date,
@@ -96,6 +105,7 @@ function normalizeHandoffItem(raw) {
   if (!id || !userId || !note) return null;
   return {
     id,
+    projectId: normalizeProjectId(raw.projectId),
     userId,
     userName: cleanSingleLine(raw.userName || 'Teammate', 100),
     shift: cleanSingleLine(raw.shift || 'General', 30),
@@ -126,6 +136,7 @@ function normalizePollItem(raw) {
   if (!id || !question || options.length < 2) return null;
   return {
     id,
+    projectId: normalizeProjectId(raw.projectId),
     question,
     options,
     createdBy: cleanSingleLine(raw.createdBy || '', 100),
@@ -146,6 +157,7 @@ function normalizeIdeaItem(raw) {
     : [];
   return {
     id,
+    projectId: normalizeProjectId(raw.projectId),
     title,
     details: cleanText(raw.details || '', 600),
     status,
@@ -194,10 +206,27 @@ function buildEngagementSummary(db, viewer, now = new Date(), activeProjectId = 
   const timeZone = process.env.APP_TIME_ZONE || 'Asia/Kolkata';
   const today = dateKeyInZone(now, timeZone);
   const weekCutoffMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
-  const engagement = normalizeTeamEngagement(db && db.teamEngagement);
-  const users = Array.isArray(db && db.users) ? db.users.filter(u => u && u.enabled !== false) : [];
+  const targetProjectId = normalizeProjectId(activeProjectId);
+  const projects = Array.isArray(db && db.projects) ? db.projects : [];
+  const project = projects.find(p => p && p.id === targetProjectId) || null;
+  const hasMemberScope = Boolean(project && Array.isArray(project.memberUserIds));
+  const memberSet = hasMemberScope ? new Set(project.memberUserIds) : null;
+
+  const allEngagement = normalizeTeamEngagement(db && db.teamEngagement);
+  const inProject = item => item && normalizeProjectId(item.projectId) === targetProjectId;
+  const engagement = {
+    kudos: allEngagement.kudos.filter(inProject),
+    checkins: allEngagement.checkins.filter(inProject),
+    handoffs: allEngagement.handoffs.filter(inProject),
+    polls: allEngagement.polls.filter(inProject),
+    ideas: allEngagement.ideas.filter(inProject)
+  };
+
+  const allUsers = Array.isArray(db && db.users) ? db.users.filter(u => u && u.enabled !== false) : [];
+  const projectMembers = hasMemberScope ? allUsers.filter(u => memberSet.has(u.id)) : allUsers;
+  const teamUsers = hasMemberScope ? allUsers.filter(u => memberSet.has(u.id) || u.role === 'Admin') : allUsers;
   const allJobs = Array.isArray(db && db.jobs) ? db.jobs : [];
-  const jobs = activeProjectId ? allJobs.filter(j => j && (!j.projectId || j.projectId === activeProjectId)) : allJobs;
+  const jobs = allJobs.filter(j => j && normalizeProjectId(j.projectId) === targetProjectId);
   const leaves = Array.isArray(db && db.leaveRecords) ? db.leaveRecords : [];
   const guidelines = Array.isArray(db && db.guidelines) ? db.guidelines : [];
 
@@ -205,17 +234,17 @@ function buildEngagementSummary(db, viewer, now = new Date(), activeProjectId = 
   const todayCheckins = engagement.checkins.filter(item => item.date === today);
   const myCheckin = viewer ? todayCheckins.find(item => item.userId === viewer.id) || null : null;
 
-  // Compute today's team availability summary (display name + leave code only; no private notes).
-  const userNameById = new Map(users.map(u => [u.id, u.name]));
+  // Compute today's team availability summary scoped to members of the active project (display name + leave code only; no private notes).
+  const userNameById = new Map(allUsers.map(u => [u.id, u.name]));
   const outToday = leaves
-    .filter(entry => entry && entry.date === today && entry.type !== 'P')
+    .filter(entry => entry && entry.date === today && entry.type !== 'P' && (!memberSet || memberSet.has(entry.userId)))
     .map(entry => ({
       userId: entry.userId,
       userName: entry.userName || userNameById.get(entry.userId) || 'Teammate',
       type: entry.type
     }));
 
-  // Collective team metrics (team-wide, non-competitive).
+  // Collective team metrics (scoped to the active project, non-competitive).
   let deliveredThisWeek = 0;
   let activeOtpRisk = 0;
   let openDoubtCount = 0;
@@ -242,10 +271,10 @@ function buildEngagementSummary(db, viewer, now = new Date(), activeProjectId = 
     ...DEFAULT_MICRO_TIPS
   ];
 
-  // Clean Delivery Streak: consecutive days ending today without an OTP miss recorded in activity logs.
+  // Clean Delivery Streak: consecutive days ending today without an OTP miss recorded in this project's activity logs.
   const missedDates = new Set();
-  const logs = Array.isArray(db && db.activityLogs) ? db.activityLogs : [];
-  for (const log of logs) {
+  const projectLogs = filterActivityLogsForProject(db && db.activityLogs, allJobs, targetProjectId, DEFAULT_PROJECT_ID, { includeGlobal: false });
+  for (const log of projectLogs) {
     if (log && /otp miss/i.test(String(log.action || '') + ' ' + String(log.note || ''))) {
       const key = dateKeyInZone(new Date(log.timestamp || now), timeZone);
       missedDates.add(key);
@@ -263,6 +292,9 @@ function buildEngagementSummary(db, viewer, now = new Date(), activeProjectId = 
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 
   return {
+    projectId: targetProjectId,
+    projectName: project ? project.name : '',
+    projectCode: project ? project.code : '',
     today,
     tags: KUDOS_TAGS,
     workloadStatuses: WORKLOAD_STATUSES,
@@ -287,7 +319,8 @@ function buildEngagementSummary(db, viewer, now = new Date(), activeProjectId = 
       .slice(0, 25),
     outToday,
     microTips: [...new Set(microTips)].slice(0, 12),
-    teamCount: users.length
+    teamCount: projectMembers.length,
+    teamUsers: teamUsers.map(u => ({ id: u.id, name: u.name, role: u.role || 'User' }))
   };
 }
 
@@ -324,6 +357,7 @@ module.exports = {
   normalizeIdeaItem,
   canManageEngagementItem,
   validateEngagementBackup,
+  normalizeProjectId,
   buildEngagementSummary,
   awardCompanionXp
 };

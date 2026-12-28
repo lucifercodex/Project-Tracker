@@ -1641,11 +1641,15 @@
       if (!userId || !serverStateSnapshot) return;
       const payload = {
         userId: String(userId),
+        activeProjectId: String(serverStateSnapshot.activeProjectId || state.activeProjectId || ''),
         revision: Number(serverStateSnapshot.revision || 0),
         savedAt: Date.now(),
         hashes: hashes && typeof hashes === 'object' ? hashes : cachedSectionHashes,
         state: {
           revision: serverStateSnapshot.revision,
+          activeProjectId: serverStateSnapshot.activeProjectId || state.activeProjectId || '',
+          activeProject: serverStateSnapshot.activeProject || state.activeProject || null,
+          projects: serverStateSnapshot.projects || state.projects || [],
           users: serverStateSnapshot.users || [],
           viewPreferences: serverStateSnapshot.viewPreferences || {},
           jobs: serverStateSnapshot.jobs || [],
@@ -1698,19 +1702,35 @@
 
     async function syncWorkspaceDelta() {
       if (!currentSessionUser) return false;
+      const reqProjectId = String(state.activeProjectId || '');
       const sinceRev = Number(state.revision || 0);
       const params = new URLSearchParams({ sinceRevision: String(sinceRev) });
+      if (reqProjectId) params.set('projectId', reqProjectId);
       if (cachedSectionHashes && Object.keys(cachedSectionHashes).length) {
         params.set('hashes', JSON.stringify(cachedSectionHashes));
       }
       try {
         const res = await apiRequest(`/api/state/sync?${params.toString()}`);
         if (!res || !res.ok) return false;
+        const liveProjectId = String(state.activeProjectId || '');
+        if (reqProjectId && liveProjectId && liveProjectId !== reqProjectId) return false;
         if (res.unchanged) return true;
+        if (res.activeProjectId && liveProjectId && res.activeProjectId !== liveProjectId) {
+          cachedSectionHashes = {};
+          return false;
+        }
         if (res.sectionHashes && typeof res.sectionHashes === 'object') {
           cachedSectionHashes = res.sectionHashes;
         }
-        const merged = { ...state, revision: res.revision, ...(res.meta || {}), ...(res.sections || {}) };
+        const merged = {
+          ...state,
+          revision: res.revision,
+          ...(res.activeProjectId ? { activeProjectId: res.activeProjectId } : {}),
+          ...(res.activeProject ? { activeProject: res.activeProject } : {}),
+          ...(Array.isArray(res.projects) ? { projects: res.projects } : {}),
+          ...(res.meta || {}),
+          ...(res.sections || {})
+        };
         applyServerState(merged, true);
         void writeBrowserStateCache(currentSessionUser.id, merged, cachedSectionHashes);
         return true;
@@ -4024,7 +4044,7 @@
     }
 
     const VIEW_STATE_STORAGE_PREFIX = 'fiberops-view-state:v1:';
-    const VALID_VIEW_TABS = new Set(['profile', 'jobs', 'current-work', 'guidelines', 'todo', 'dashboard', 'calendar', 'leave-calendar', 'forecast', 'activity', 'attendance', 'admin']);
+    const VALID_VIEW_TABS = new Set(['profile', 'jobs', 'current-work', 'guidelines', 'todo', 'dashboard', 'calendar', 'leave-calendar', 'forecast', 'project-summary', 'activity', 'attendance', 'admin']);
     let pendingViewScrollRestore = null;
 
     function viewStateStorageKey(userId) {
@@ -4074,8 +4094,11 @@
       catch (_) { return false; }
       if (!saved || saved.version !== 1) return false;
       const prefs = state.viewPreferences && typeof state.viewPreferences === 'object' ? state.viewPreferences : {};
+      const isAdminUser = currentSessionUser.role === 'Admin';
       const canOpenAdmin = ['Admin', 'Moderator'].includes(currentSessionUser.role);
-      const safeTab = VALID_VIEW_TABS.has(saved.activeTab) && (saved.activeTab !== 'admin' || canOpenAdmin)
+      const safeTab = VALID_VIEW_TABS.has(saved.activeTab)
+        && (saved.activeTab !== 'admin' || canOpenAdmin)
+        && (saved.activeTab !== 'project-summary' || isAdminUser)
         ? saved.activeTab : 'dashboard';
       state.activeTab = safeTab;
       state.selectedJobId = saved.selectedJobId && state.jobs.some(job => job.id === saved.selectedJobId) ? saved.selectedJobId : null;
@@ -4122,8 +4145,10 @@
       todo: ['jobs', 'users', 'personalTasks'],
       dashboard: ['jobs', 'users', 'attendanceLogs', 'forecastPlans', 'activityLogs'],
       calendar: ['jobs', 'activityLogs', 'users'],
+      'leave-calendar': ['users', 'attendanceLogs', 'leaveRecords', 'jobs'],
       forecast: ['forecastPlans', 'jobs', 'activityLogs', 'users'],
-      attendance: ['attendanceLogs', 'users'],
+      'project-summary': ['users', 'jobs', 'attendanceLogs', 'forecastPlans', 'activityLogs', 'leaveRecords'],
+      attendance: ['attendanceLogs', 'users', 'jobs'],
       guidelines: ['guidelines', 'users'],
       activity: ['activityLogs', 'users'],
       messages: ['users', 'jobs'],
@@ -4223,7 +4248,7 @@
       });
       const moreBtn = document.getElementById('fiber-mobile-more-btn');
       if (moreBtn) {
-        const moreActive = ['current-work', 'calendar', 'forecast', 'attendance', 'guidelines', 'activity', 'admin', 'profile'].includes(state.activeTab);
+        const moreActive = ['current-work', 'calendar', 'leave-calendar', 'forecast', 'attendance', 'guidelines', 'project-summary', 'activity', 'admin', 'profile'].includes(state.activeTab);
         moreBtn.classList.toggle('is-active', moreActive || mobileMoreOpen);
       }
       const mobileMoreProfile = document.getElementById('fiber-mobile-more-profile');
@@ -4303,9 +4328,9 @@
       socket.on('help:post:created', payload => handleHelpPostCreated(payload));
       socket.on('help:post:updated', payload => handleHelpPostUpdated(payload));
       socket.on('help:post:deleted', payload => handleHelpPostDeleted(payload));
-      socket.on('engagement:updated', () => {
+      socket.on('engagement:updated', payload => {
         if (window.FiberOpsEngagement && typeof window.FiberOpsEngagement.handleSocketUpdate === 'function') {
-          window.FiberOpsEngagement.handleSocketUpdate();
+          window.FiberOpsEngagement.handleSocketUpdate(payload);
         }
       });
       socket.on('notifications:sync', payload => {
@@ -4316,6 +4341,7 @@
       });
       socket.on('state:sync', serverState => {
         if (!serverState || !Array.isArray(serverState.jobs) || savesPending > 0) return;
+        if (serverState.activeProjectId && state.activeProjectId && serverState.activeProjectId !== state.activeProjectId) return;
         if (Number(serverState.revision || 0) <= Number(state.revision || 0)) return;
         const previousState = state;
         const taskChanges = collectTaskOnlyChanges(previousState, serverState);
@@ -4389,6 +4415,16 @@
       tabPanelCache.clear();
       tabScrollPositions.clear();
       lastRenderedTab = null;
+    }
+
+    function resetProjectScopedCaches() {
+      cachedSectionHashes = {};
+      _deliveryEventsCache = null;
+      clearTabPanelCache();
+      destroyCharts();
+      if (window.FiberOpsProjectSummary && typeof window.FiberOpsProjectSummary.invalidateCache === 'function') {
+        window.FiberOpsProjectSummary.invalidateCache();
+      }
     }
 
     function tabCacheKey(tabId, canCreateJob, canManageUsers, canManageShifts) {
@@ -4520,10 +4556,13 @@
         }
         if (session.authenticated) {
           const cached = session.user?.id ? await readBrowserStateCache(session.user.id) : null;
-          if (cached && cached.hashes) cachedSectionHashes = cached.hashes;
+          const serverPid = String(session.state?.activeProjectId || '');
+          const cacheMatchesProject = Boolean(cached && (!serverPid || cached.activeProjectId === serverPid));
+          if (cacheMatchesProject && cached.hashes) cachedSectionHashes = cached.hashes;
+          else cachedSectionHashes = {};
           setAuthenticated(session, { restoreView: true });
           render();
-          if (cached && Number(cached.revision || 0) !== Number(session.state?.revision || 0)) {
+          if (cached && cacheMatchesProject && Number(cached.revision || 0) !== Number(session.state?.revision || 0)) {
             void syncWorkspaceDelta();
           }
           promptInstallOrRebindOnPhone();
@@ -4902,10 +4941,35 @@
 
     const MONITORING_UPDATE_ACTION_RE = /Task|Query|Doubt|Job Status|File Path/i;
 
+    const NON_PROJECT_ACTIVITY_LABELS = new Set(['', 'Attendance', 'Admin', 'Users', 'Shifts', 'Security', 'System', 'Guidelines']);
+    function projectWorkActivityLogs() {
+      const targetPid = String(state.activeProjectId || '').trim();
+      const jobs = Array.isArray(state.jobs) ? state.jobs : [];
+      const activeNumbers = new Set(jobs.map(j => String(j?.projectNumber || '').trim().toLocaleLowerCase()).filter(Boolean));
+      const logs = Array.isArray(state.activityLogs) ? state.activityLogs : [];
+      return logs.filter(log => {
+        if (!log) return false;
+        const logPid = typeof log.projectId === 'string' ? log.projectId.trim() : '';
+        if (logPid) return !targetPid || logPid === targetPid;
+        const pn = String(log.projectNumber || '').trim();
+        if (NON_PROJECT_ACTIVITY_LABELS.has(pn)) return false;
+        const pnKey = pn.toLocaleLowerCase();
+        if (activeNumbers.size > 0 && !activeNumbers.has(pnKey) && targetPid && targetPid !== 'proj-ziply-permit') return false;
+        return true;
+      });
+    }
+
     function buildEmployeeMetrics() {
       const metrics = new Map();
-      state.users.forEach(user => metrics.set(user.name, { name: user.name, employeeId: user.employeeId, role: user.role, updates: 0, completed: 0, queries: 0, lastActive: '', _lastActiveMs: -Infinity }));
-      state.activityLogs.forEach(log => {
+      const activeProject = state.activeProject || (window.FiberOpsProjects?.getActiveProject?.() || null);
+      const memberSet = Array.isArray(activeProject?.memberUserIds) ? new Set(activeProject.memberUserIds) : null;
+      const scopedLogs = projectWorkActivityLogs();
+      const activeNames = new Set(scopedLogs.map(log => log.userName).filter(Boolean));
+      state.users.forEach(user => {
+        if (memberSet && !memberSet.has(user.id) && !activeNames.has(user.name)) return;
+        metrics.set(user.name, { name: user.name, employeeId: user.employeeId, role: user.role, updates: 0, completed: 0, queries: 0, lastActive: '', _lastActiveMs: -Infinity });
+      });
+      scopedLogs.forEach(log => {
         const name = log.userName || 'Unknown';
         let item = metrics.get(name);
         if (!item) {
@@ -5012,7 +5076,8 @@
     // =========================================================================
     function logActivity(action, projectNumber, taskName, oldStatus, newStatus, filePath, note) {
       const u = getCurrentUser();
-      state.activityLogs.unshift({
+      const nonProject = projectNumber === 'Attendance' || ['Punch In', 'Punch Out', 'Shift Extended for Overtime'].includes(action);
+      const entry = {
         id: 'act-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
         timestamp: new Date().toISOString(),
         userName: u.name,
@@ -5024,7 +5089,9 @@
         newStatus: newStatus || '—',
         filePath: filePath || '',
         note: note || ''
-      });
+      };
+      if (!nonProject && state.activeProjectId) entry.projectId = state.activeProjectId;
+      state.activityLogs.unshift(entry);
     }
 
     function openLoginModal() {
@@ -8453,7 +8520,7 @@
         }
         updateShellChrome(u, openPunch, todoCount);
 
-        const cacheableTab = activeTab !== 'dashboard';
+        const cacheableTab = activeTab !== 'dashboard' && activeTab !== 'project-summary';
         const nextCacheKey = cacheableTab ? tabCacheKey(activeTab, canCreateJob, canManageUsers, canManageShifts) : '';
         const cachedEntry = cacheableTab && options.fromTabSwitch ? tabPanelCache.get(activeTab) : null;
         if (cachedEntry && cachedEntry.key === nextCacheKey && cachedEntry.nodes && cachedEntry.nodes.length) {
@@ -8482,6 +8549,7 @@
           ${activeTab === 'activity' ? renderActivityTab() : ''}
           ${activeTab === 'attendance' ? renderAttendanceTab() : ''}
           ${activeTab === 'messages' ? renderMessagesTab() : ''}
+          ${activeTab === 'project-summary' ? (window.FiberOpsProjectSummary?.renderProjectSummaryTab() || '') : ''}
           ${activeTab === 'admin' ? renderAdminTab(canManageUsers, canManageShifts) : ''}
         `;
 
@@ -8556,6 +8624,7 @@
           ${state.activeTab === 'activity' ? renderActivityTab() : ''}
           ${state.activeTab === 'attendance' ? renderAttendanceTab() : ''}
           ${state.activeTab === 'messages' ? renderMessagesTab() : ''}
+          ${state.activeTab === 'project-summary' ? (window.FiberOpsProjectSummary?.renderProjectSummaryTab() || '') : ''}
           ${state.activeTab === 'admin' ? renderAdminTab(canManageUsers, canManageShifts) : ''}
       `;
       const navProfile = { id: 'profile', label: 'My Profile' };
@@ -8577,6 +8646,7 @@
           { id: 'guidelines', label: 'Guidelines', detail: 'Knowledge library', icon: 'book-open-check' }
         ]},
         { label: 'Administration', items: [
+          ...(canManageUsers ? [{ id: 'project-summary', label: 'Project Summary', detail: 'All projects overview', icon: 'layers' }] : []),
           { id: 'activity', label: 'Activity Logs', detail: 'Workspace history', icon: 'history' },
           ...(canManageShifts ? [{ id: 'admin', label: canManageUsers ? 'Admin Panel' : 'Assign Shifts', detail: 'Users and controls', icon: 'shield-check' }] : [])
         ]}
@@ -8661,7 +8731,7 @@
         ${(() => {
           const chatCount = Number(chatState.unreadTotal || 0);
           const chatBadge = chatCount > 99 ? '99+' : String(chatCount);
-          const moreActive = ['current-work', 'calendar', 'leave-calendar', 'forecast', 'attendance', 'guidelines', 'activity', 'admin', 'profile'].includes(state.activeTab);
+          const moreActive = ['current-work', 'calendar', 'leave-calendar', 'forecast', 'attendance', 'guidelines', 'project-summary', 'activity', 'admin', 'profile'].includes(state.activeTab);
           const moreItems = [
             { id: 'current-work', label: 'Current Work', icon: 'briefcase-business' },
             { id: 'calendar', label: 'Delivery Calendar', icon: 'calendar-days' },
@@ -8669,6 +8739,7 @@
             { id: 'forecast', label: 'Forecast & Planning', icon: 'calendar-range' },
             { id: 'attendance', label: 'Shifts & Overtime', icon: 'clock-3' },
             { id: 'guidelines', label: 'Guidelines', icon: 'book-open-check' },
+            ...(canManageUsers ? [{ id: 'project-summary', label: 'Project Summary', icon: 'layers' }] : []),
             { id: 'activity', label: 'Activity Logs', icon: 'history' },
             ...(canManageShifts ? [{ id: 'admin', label: canManageUsers ? 'Admin Panel' : 'Assign Shifts', icon: 'shield-check' }] : []),
             { id: 'profile', label: 'My Profile', icon: 'user-round' }
@@ -10245,7 +10316,7 @@ function openGuidelineForm(id = null) {
           ${greetingPanelHtml}
           <div id="fiber-team-pulse-slot"></div>
           <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
-            <div><div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-500"></span><span class="text-[10px] font-bold uppercase tracking-[.16em] text-emerald-700">Live analytics</span></div><h2 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-950 mt-1">Monitoring & Performance</h2><p class="text-xs sm:text-sm text-slate-500 mt-1">Operational overview across jobs, delivery, task execution and employee activity.</p></div>
+            <div><div class="flex flex-wrap items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-500"></span><span class="text-[10px] font-bold uppercase tracking-[.16em] text-emerald-700">Live analytics</span>${(() => { const p = state.activeProject || window.FiberOpsProjects?.getActiveProject?.() || null; return p && p.name ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold tracking-wide">${esc(p.code ? `${p.code} · ${p.name}` : p.name)}</span>` : ''; })()}</div><h2 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-950 mt-1">Monitoring & Performance</h2><p class="text-xs sm:text-sm text-slate-500 mt-1">Project-scoped overview across jobs, delivery, task execution and employee activity.</p></div>
             <button id="export-dashboard-csv" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-sm"><i data-lucide="download" class="w-4 h-4"></i> Export ${selectedMode.label} CSV</button>
           </div>
 
@@ -10631,9 +10702,10 @@ function openGuidelineForm(id = null) {
           })
         });
       } else if (state.dashboardMode === 'employee') {
+        const scopedLogs = projectWorkActivityLogs();
         const employees = buildEmployeeMetrics().slice(0, 25);
-        mount('dash-employee-productivity', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Tasks Completed', data: employees.map(employee => employee.completed), backgroundColor: palette.green, borderRadius: 4 }, { label: 'Tracked Updates', data: employees.map(employee => employee.updates), backgroundColor: palette.blue, borderRadius: 4 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } }, y: { grid: { display: false } } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const user = state.users.find(item => item.name === name); if (user) openMonitoringTaskDrilldown(`${name} · Assigned Tasks`, monitoringTaskRefs(task => task.assignedTo === user.id)); else openMonitoringActivityDrilldown(`${name} · Activity`, state.activityLogs.filter(log => log.userName === name)); }) });
-        mount('dash-employee-queries', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Doubts / Queries', data: employees.map(employee => employee.queries), backgroundColor: palette.amber, borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } }, y: { grid: { display: false } } }, plugins: { legend: { display: false } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const logs = state.activityLogs.filter(log => log.userName === name && (['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || ''))); openMonitoringActivityDrilldown(`${name} · Doubts & Queries`, logs); }) });
+        mount('dash-employee-productivity', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Tasks Completed', data: employees.map(employee => employee.completed), backgroundColor: palette.green, borderRadius: 4 }, { label: 'Tracked Updates', data: employees.map(employee => employee.updates), backgroundColor: palette.blue, borderRadius: 4 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } }, y: { grid: { display: false } } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const user = state.users.find(item => item.name === name); if (user) openMonitoringTaskDrilldown(`${name} · Assigned Tasks`, monitoringTaskRefs(task => task.assignedTo === user.id)); else openMonitoringActivityDrilldown(`${name} · Activity`, scopedLogs.filter(log => log.userName === name)); }) });
+        mount('dash-employee-queries', 'bar', { labels: employees.map(employee => employee.name), datasets: [{ label: 'Doubts / Queries', data: employees.map(employee => employee.queries), backgroundColor: palette.amber, borderRadius: 5 }] }, { indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } }, y: { grid: { display: false } } }, plugins: { legend: { display: false } }, ...monitoringChartClickOptions((active, chart) => { const name = chart.data.labels[active.index]; const logs = scopedLogs.filter(log => log.userName === name && (['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || ''))); openMonitoringActivityDrilldown(`${name} · Doubts & Queries`, logs); }) });
       } else {
         const weekly = state.dashboardMode === 'weekly';
         const nowKey = dateKeyInAppTime(new Date());
@@ -10671,7 +10743,7 @@ function openGuidelineForm(id = null) {
         const activeStatuses = new Set(['Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client']);
         const deliveryEvents = getJobDeliveryEvents();
         const activeProjectSets = buckets.map(() => new Set());
-        const logs = state.activityLogs;
+        const logs = projectWorkActivityLogs();
         for (let l = 0; l < logs.length; l++) {
           const log = logs[l];
           const eventDate = dateKeyInAppTime(log.timestamp || '');
@@ -10694,9 +10766,9 @@ function openGuidelineForm(id = null) {
           if (index >= 0) delivered[index]++;
         }
         activeProjectSets.forEach((set, index) => { inProgress[index] = set.size; });
-        mount('dash-period-trend', 'line', { labels: buckets.map(bucket => bucket.label), datasets: [ { label: 'Tasks Completed', data: completed, borderColor: palette.green, backgroundColor: 'rgba(16,185,129,.12)', fill: true, tension: .35, pointRadius: 3, pointHoverRadius: 5 }, { label: 'Doubts / Queries', data: queries, borderColor: palette.amber, backgroundColor: 'rgba(245,158,11,.08)', fill: false, tension: .35, pointRadius: 3 } ] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; const label = chart.data.datasets[active.datasetIndex]?.label || 'Activity'; let logs = state.activityLogs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); if (label === 'Doubts / Queries') logs = logs.filter(log => ['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || '')); else if (label === 'Tasks Completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label}`, logs); }) });
-        mount('dash-period-workload', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'Tracked work updates', data: updates, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Tasks completed', data: completed, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; let logs = state.activityLogs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (label === 'Tasks completed') logs = logs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label || 'Workload Activity'}`, logs); }) });
-        mount('dash-delivery-trend', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'In Progress', data: inProgress, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Delivered', data: delivered, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (!bucket) return; let jobs = []; if (label === 'Delivered') { const ids = new Set(deliveryEvents.filter(event => event.deliveryDate >= bucket.startKey && event.deliveryDate < bucket.endKey).map(event => event.jobId).filter(Boolean)); jobs = state.jobs.filter(job => ids.has(job.id) && job.status === 'Delivered'); } else { const projectNumbers = new Set(); state.activityLogs.forEach(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); if (eventDate < bucket.startKey || eventDate >= bucket.endKey || !['Job Created', 'Job Status Updated'].includes(log.action)) return; if (label === 'In Progress' && activeStatuses.has(log.newStatus)) projectNumbers.add(log.projectNumber); }); jobs = state.jobs.filter(job => projectNumbers.has(job.projectNumber)); } openMonitoringJobDrilldown(`${bucket.label} · ${label} Jobs`, jobs); }) });
+        mount('dash-period-trend', 'line', { labels: buckets.map(bucket => bucket.label), datasets: [ { label: 'Tasks Completed', data: completed, borderColor: palette.green, backgroundColor: 'rgba(16,185,129,.12)', fill: true, tension: .35, pointRadius: 3, pointHoverRadius: 5 }, { label: 'Doubts / Queries', data: queries, borderColor: palette.amber, backgroundColor: 'rgba(245,158,11,.08)', fill: false, tension: .35, pointRadius: 3 } ] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; const label = chart.data.datasets[active.datasetIndex]?.label || 'Activity'; let matchedLogs = logs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); if (label === 'Doubts / Queries') matchedLogs = matchedLogs.filter(log => ['Have Doubt', 'Need Query Raise'].includes(log.newStatus) || /Doubt|Query/i.test(log.action || '')); else if (label === 'Tasks Completed') matchedLogs = matchedLogs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label}`, matchedLogs); }) });
+        mount('dash-period-workload', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'Tracked work updates', data: updates, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Tasks completed', data: completed, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; if (!bucket) return; let matchedLogs = logs.filter(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); return eventDate >= bucket.startKey && eventDate < bucket.endKey; }); const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (label === 'Tasks completed') matchedLogs = matchedLogs.filter(log => log.action === 'Task Completed' || (log.newStatus === 'Completed' && log.taskName !== 'Job Level')); openMonitoringActivityDrilldown(`${bucket.label} · ${label || 'Workload Activity'}`, matchedLogs); }) });
+        mount('dash-delivery-trend', 'bar', { labels: buckets.map(bucket => bucket.label), datasets: [{ label: 'In Progress', data: inProgress, backgroundColor: palette.blue, borderRadius: 5 }, { label: 'Delivered', data: delivered, backgroundColor: palette.green, borderRadius: 5 }] }, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: themeGridColor } } }, ...monitoringChartClickOptions((active, chart) => { const bucket = buckets[active.index]; const label = chart.data.datasets[active.datasetIndex]?.label || ''; if (!bucket) return; let jobs = []; if (label === 'Delivered') { const ids = new Set(deliveryEvents.filter(event => event.deliveryDate >= bucket.startKey && event.deliveryDate < bucket.endKey).map(event => event.jobId).filter(Boolean)); jobs = state.jobs.filter(job => ids.has(job.id) && job.status === 'Delivered'); } else { const projectNumbers = new Set(); logs.forEach(log => { const eventDate = dateKeyInAppTime(log.timestamp || ''); if (eventDate < bucket.startKey || eventDate >= bucket.endKey || !['Job Created', 'Job Status Updated'].includes(log.action)) return; if (label === 'In Progress' && activeStatuses.has(log.newStatus)) projectNumbers.add(log.projectNumber); }); jobs = state.jobs.filter(job => projectNumbers.has(job.projectNumber)); } openMonitoringJobDrilldown(`${bucket.label} · ${label} Jobs`, jobs); }) });
       }
     }
 
@@ -10781,10 +10853,37 @@ function openGuidelineForm(id = null) {
       };
     }
 
+    function getActiveProjectMemberIdSet(includeTaskAssignees = true) {
+      const activeProject = state.activeProject || (window.FiberOpsProjects?.getActiveProject?.() || null);
+      if (!activeProject || !Array.isArray(activeProject.memberUserIds)) return null;
+      const memberSet = new Set(activeProject.memberUserIds);
+      if (includeTaskAssignees) {
+        for (const job of (state.jobs || [])) {
+          for (const task of (job?.tasks || [])) {
+            if (task?.assignedTo) memberSet.add(task.assignedTo);
+          }
+        }
+      }
+      return memberSet;
+    }
+
+    function getActiveProjectScopeLabel() {
+      const activeProject = state.activeProject || (window.FiberOpsProjects?.getActiveProject?.() || null);
+      if (!activeProject) return '';
+      const name = String(activeProject.name || '').trim();
+      const code = String(activeProject.code || '').trim();
+      if (!name && !code) return '';
+      return code ? `${name} (${code})` : name;
+    }
+
     function getClockedInEntries(nowMs = Date.now()) {
+      const u = getCurrentUser();
+      const canViewAll = u?.role === 'Admin' || u?.role === 'Moderator';
+      const memberSet = canViewAll ? getActiveProjectMemberIdSet() : null;
       const openByUserId = new Map();
       (state.attendanceLogs || []).forEach(entry => {
         if (!entry || entry.punchOut || !entry.userId) return;
+        if (memberSet && !memberSet.has(entry.userId)) return;
         const prev = openByUserId.get(entry.userId);
         if (!prev || String(entry.punchIn || '') > String(prev.punchIn || '')) openByUserId.set(entry.userId, entry);
       });
@@ -11016,7 +11115,9 @@ function openGuidelineForm(id = null) {
     }
 
     function renderShiftPresencePanel(u, canViewAll) {
-      const activeUsers = (state.users || []).filter(user => user.enabled !== false);
+      const memberSet = canViewAll ? getActiveProjectMemberIdSet() : null;
+      const projectLabel = getActiveProjectScopeLabel();
+      const activeUsers = (state.users || []).filter(user => user && user.enabled !== false && (!memberSet || memberSet.has(user.id)));
       const shiftRosterCounts = Object.keys(SHIFTS).reduce((acc, key) => ({ ...acc, [key]: 0 }), {});
       activeUsers.forEach(user => {
         const key = SHIFTS[user.shift] ? user.shift : 'General';
@@ -11035,6 +11136,7 @@ function openGuidelineForm(id = null) {
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <h3 class="text-sm font-bold text-slate-900">Clocked In Now <span class="tabular-nums text-blue-600">(${clockedInAll.length})</span></h3>
+                  ${projectLabel ? `<span class="text-[11px] font-semibold text-slate-500">· ${esc(projectLabel)} (${activeUsers.length} team)</span>` : ''}
                   ${overdueEntries.length ? `<span class="text-xs font-semibold text-amber-700 tabular-nums">· ${overdueEntries.length} over shift</span>` : ''}
                 </div>
                 <p class="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 tabular-nums">
@@ -11167,7 +11269,11 @@ function openGuidelineForm(id = null) {
     function renderAttendanceTab() {
       const u = getCurrentUser();
       const canViewAll = u.role === 'Admin' || u.role === 'Moderator';
-      const logs = canViewAll ? state.attendanceLogs : state.attendanceLogs.filter(a => a.userId === u.id);
+      const memberSet = canViewAll ? getActiveProjectMemberIdSet() : null;
+      const projectLabel = getActiveProjectScopeLabel();
+      const logs = canViewAll
+        ? (state.attendanceLogs || []).filter(a => a && (!memberSet || memberSet.has(a.userId)))
+        : (state.attendanceLogs || []).filter(a => a && a.userId === u.id);
       const shiftInfo = SHIFTS[u.shift] || SHIFTS.General;
 
       return `
@@ -11175,7 +11281,7 @@ function openGuidelineForm(id = null) {
           <div class="bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 class="text-base font-bold text-slate-900">Your Assigned Shift: ${esc(shiftInfo.label)}</h2>
-              <p class="text-xs text-slate-500 mt-0.5">Standard working hours: <strong>${formatHours(shiftInfo.hours)}</strong>. Any time beyond ${formatHours(shiftInfo.hours)} is automatically logged as Overtime.</p>
+              <p class="text-xs text-slate-500 mt-0.5">Standard working hours: <strong>${formatHours(shiftInfo.hours)}</strong>. Any time beyond ${formatHours(shiftInfo.hours)} is automatically logged as Overtime.${canViewAll && projectLabel ? ` Showing logs for <strong>${esc(projectLabel)}</strong>.` : ''}</p>
             </div>
             ${canViewAll ? `
               <button id="export-ot-csv" class="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold">
@@ -11397,7 +11503,8 @@ function openGuidelineForm(id = null) {
 
     let _deliveryEventsCache = null;
     function getJobDeliveryEvents() {
-      const logs = state.activityLogs || [];
+      const activeProjectId = String(state.activeProjectId || '');
+      const logs = projectWorkActivityLogs();
       const jobs = state.jobs || [];
       const timeZone = state.appTimeZone || 'Asia/Kolkata';
       const lastLog = logs.length ? logs[logs.length - 1] : null;
@@ -11408,12 +11515,13 @@ function openGuidelineForm(id = null) {
       }
       if (
         _deliveryEventsCache
+        && _deliveryEventsCache.projectId === activeProjectId
         && _deliveryEventsCache.logsLen === logs.length
         && _deliveryEventsCache.lastLogId === (lastLog?.id || '')
         && _deliveryEventsCache.lastLogTs === (lastLog?.timestamp || '')
         && _deliveryEventsCache.timeZone === timeZone
         && _deliveryEventsCache.statusSig === statusSig
-        && _deliveryEventsCache.logsRef === logs
+        && _deliveryEventsCache.rawLogsRef === state.activityLogs
         && _deliveryEventsCache.jobsRef === jobs
       ) {
         return _deliveryEventsCache.events;
@@ -11429,7 +11537,8 @@ function openGuidelineForm(id = null) {
       }).filter(event => event.deliveryDate && event.job?.status === 'Delivered')
         .sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate) || String(a.projectNumber).localeCompare(String(b.projectNumber)));
       _deliveryEventsCache = {
-        logsRef: logs,
+        projectId: activeProjectId,
+        rawLogsRef: state.activityLogs,
         jobsRef: jobs,
         logsLen: logs.length,
         lastLogId: lastLog?.id || '',
@@ -11613,13 +11722,14 @@ function openGuidelineForm(id = null) {
     function buildMonthlyAttendanceLeaveSheet(monthKey) {
       const viewer = getCurrentUser();
       const manager = canManageLeaves();
+      const memberSet = manager ? getActiveProjectMemberIdSet() : null;
       const searchQ = String(state.leaveSheetSearch || '').trim().toLowerCase();
       const shiftFilter = String(state.leaveSheetShiftFilter || 'All');
       const todayKey = dateKeyInAppTime(new Date());
       const days = monthDayKeys(monthKey);
 
       const baseUsers = manager
-        ? (state.users || []).filter(u => u && u.enabled !== false)
+        ? (state.users || []).filter(u => u && u.enabled !== false && (!memberSet || memberSet.has(u.id)))
         : (viewer ? [viewer] : []);
 
       const employees = baseUsers.filter(u => {
@@ -11737,22 +11847,35 @@ function openGuidelineForm(id = null) {
       const viewer = getCurrentUser();
       if (!viewer) return;
       const manager = canManageLeaves();
-      const activeUsers = (state.users || []).filter(u => u && u.enabled !== false);
+      const memberSet = manager ? getActiveProjectMemberIdSet() : null;
+      const projectLabel = getActiveProjectScopeLabel();
+      const activeUsers = (state.users || []).filter(u => u && u.enabled !== false && (!memberSet || memberSet.has(u.id)));
       const monthKey = validMonthKey(state.leaveMonthKey) ? state.leaveMonthKey : currentMonthKey();
       const todayKey = dateKeyInAppTime(new Date());
       const defaultDate = /^\d{4}-\d{2}-\d{2}$/.test(preselectDate)
         ? preselectDate
         : (todayKey.startsWith(monthKey) ? todayKey : `${monthKey}-01`);
-      const defaultUserId = manager ? (preselectUserId || activeUsers[0]?.id || viewer.id) : viewer.id;
+      const preselectValid = preselectUserId && activeUsers.some(u => u.id === preselectUserId);
+      const defaultUserId = manager ? (preselectValid ? preselectUserId : (activeUsers[0]?.id || '')) : viewer.id;
+      const noProjectMembers = manager && !activeUsers.length;
       openModal(`
         <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6">
           <div class="flex items-center justify-between gap-3 mb-4">
             <div>
               <h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${manager ? 'Mark Leave / Attendance' : 'Mark My Leave'}</h3>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(formatMonthLabel(monthKey))}${manager ? '' : ` · ${esc(viewer.name)}`}</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(formatMonthLabel(monthKey))}${manager && projectLabel ? ` · ${esc(projectLabel)}` : (manager ? '' : ` · ${esc(viewer.name)}`)}</p>
             </div>
             <button type="button" id="close-modal-btn" class="text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
           </div>
+          ${noProjectMembers ? `
+            <div class="rounded-xl border border-amber-200 bg-amber-50/70 dark:bg-amber-950/30 dark:border-amber-800/60 p-4 text-xs text-amber-800 dark:text-amber-300 space-y-2">
+              <p class="font-semibold">No team members assigned to ${esc(projectLabel || 'this project')} yet.</p>
+              <p>Assign employees to this project in Admin → Projects before marking team leave or attendance here.</p>
+            </div>
+            <div class="flex justify-end pt-4">
+              <button type="button" id="cancel-mark-leave" class="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm">Close</button>
+            </div>
+          ` : `
           <form id="mark-leave-form" class="space-y-3.5">
             ${manager ? `
               <div>
@@ -11793,6 +11916,7 @@ function openGuidelineForm(id = null) {
               <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Save</button>
             </div>
           </form>
+          `}
         </div>
       `);
       document.getElementById('close-modal-btn')?.addEventListener('click', closeModal);
@@ -11829,19 +11953,23 @@ function openGuidelineForm(id = null) {
       const viewer = getCurrentUser();
       if (!viewer) return;
       const manager = canManageLeaves();
-      const dayEntries = (state.leaveRecords || []).filter(r => r && r.date === dateKey);
-      const activeUsers = (state.users || []).filter(u => u && u.enabled !== false);
-      const targetDefaultId = manager ? (preselectUserId || activeUsers[0]?.id || viewer.id) : viewer.id;
+      const memberSet = manager ? getActiveProjectMemberIdSet() : null;
+      const projectLabel = getActiveProjectScopeLabel();
+      const dayEntries = (state.leaveRecords || []).filter(r => r && r.date === dateKey && (manager ? (!memberSet || memberSet.has(r.userId)) : r.userId === viewer.id));
+      const activeUsers = (state.users || []).filter(u => u && u.enabled !== false && (!memberSet || memberSet.has(u.id)));
+      const preselectValid = preselectUserId && activeUsers.some(u => u.id === preselectUserId);
+      const targetDefaultId = manager ? (preselectValid ? preselectUserId : (activeUsers[0]?.id || '')) : viewer.id;
       const existingForPreselect = dayEntries.find(r => r.userId === targetDefaultId) || null;
       const ownBlockedByAttendance = !manager && existingForPreselect && !['PL', 'CO'].includes(existingForPreselect.type);
       const offLabel = getWeeklyOffLabel(dateKey);
+      const noProjectMembers = manager && !activeUsers.length;
 
       openModal(`
         <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-lg w-full p-5 sm:p-6 space-y-4">
           <div class="flex items-start justify-between gap-3">
             <div>
               <h3 class="text-lg font-bold text-slate-900 dark:text-slate-100">${esc(formatCalendarDay(dateKey))}</h3>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${offLabel ? `${esc(offLabel)} · Weekly Off (still open for Present/WFH)` : (manager ? 'Manage team leave & attendance' : 'Your leave entry for this day')}</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${offLabel ? `${esc(offLabel)} · Weekly Off (still open for Present/WFH)` : (manager ? `Manage leave & attendance${projectLabel ? ` · ${esc(projectLabel)}` : ''}` : 'Your leave entry for this day')}</p>
             </div>
             <button type="button" id="close-modal-btn" class="text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
           </div>
@@ -11863,7 +11991,9 @@ function openGuidelineForm(id = null) {
               }).join('')}
             </div>
           ` : '<p class="text-xs text-slate-500 dark:text-slate-400 py-3 px-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">No entries marked for this date.</p>'}
-          ${ownBlockedByAttendance ? `
+          ${noProjectMembers ? `
+            <p class="text-xs text-amber-700 dark:text-amber-300 border-t border-slate-200 dark:border-slate-700 pt-3">No team members assigned to ${esc(projectLabel || 'this project')} yet. Assign members in Admin → Projects first.</p>
+          ` : ownBlockedByAttendance ? `
             <p class="text-xs text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-700 pt-3">Attendance marked as <strong>${esc(LEAVE_TYPE_META[existingForPreselect.type]?.label || existingForPreselect.type)}</strong> can only be updated by an Admin or Moderator.</p>
           ` : `
             <form id="quick-leave-form" class="border-t border-slate-200 dark:border-slate-700 pt-4 space-y-2.5">
@@ -11963,7 +12093,10 @@ function openGuidelineForm(id = null) {
     function renderLeaveCalendarTab() {
       const monthKey = validMonthKey(state.leaveMonthKey) ? state.leaveMonthKey : currentMonthKey();
       const todayKey = dateKeyInAppTime(new Date());
+      const viewer = getCurrentUser();
       const manager = canManageLeaves();
+      const memberSet = manager ? getActiveProjectMemberIdSet() : null;
+      const projectLabel = getActiveProjectScopeLabel();
       const days = monthCalendarDays(monthKey);
       const { days: sheetDays, rows: sheetRows } = buildMonthlyAttendanceLeaveSheet(monthKey);
       const totalPaidLeave = sheetRows.reduce((sum, r) => sum + r.totals.paidLeave, 0);
@@ -11976,7 +12109,7 @@ function openGuidelineForm(id = null) {
         <div class="fiber-page-head flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">Leave Calendar</h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${manager ? 'Click any date to manage team leave or attendance.' : 'Click any date to mark or update your Paid Leave / Comp Off.'}</p>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${manager ? `Click any date to manage team leave or attendance${projectLabel ? ` · Scoped to ${esc(projectLabel)} (${sheetRows.length} employee${sheetRows.length === 1 ? '' : 's'})` : ''}.` : 'Click any date to mark or update your Paid Leave / Comp Off.'}</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <div class="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
@@ -12003,7 +12136,7 @@ function openGuidelineForm(id = null) {
             <div class="fiber-calendar-grid grid grid-cols-7 gap-1.5">
               ${headings.map((label, idx) => `<div class="text-center text-[10px] font-semibold uppercase tracking-wider pb-1.5 ${idx >= 5 ? 'text-slate-400 dark:text-slate-500' : 'text-slate-500 dark:text-slate-400'}">${label}</div>`).join('')}
               ${days.map(day => {
-                const dayEntries = (state.leaveRecords || []).filter(r => r && r.date === day.key);
+                const dayEntries = (state.leaveRecords || []).filter(r => r && r.date === day.key && (manager ? (!memberSet || memberSet.has(r.userId)) : (viewer && r.userId === viewer.id)));
                 const offLabel = getWeeklyOffLabel(day.key);
                 const cellClasses = [
                   'fiber-leave-cell',
@@ -12045,7 +12178,7 @@ function openGuidelineForm(id = null) {
           <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 class="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">Monthly Attendance &amp; Leave Sheet</h3>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">${esc(formatMonthLabel(monthKey))} · <strong>P*</strong> / <strong>WFH*</strong> = present on an off day.</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">${esc(formatMonthLabel(monthKey))}${manager && projectLabel ? ` · ${esc(projectLabel)}` : ''} · <strong>P*</strong> / <strong>WFH*</strong> = present on an off day.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               ${manager ? `
@@ -12791,6 +12924,9 @@ function openGuidelineForm(id = null) {
           window.FiberOpsProjects.bindAdminProjectsEvents();
         }
       }
+      if (state.activeTab === 'project-summary' && window.FiberOpsProjectSummary) {
+        window.FiberOpsProjectSummary.bindProjectSummaryEvents();
+      }
       bindShellOnce('companion-toggle-btn', () => setCompanionEnabled(!companionRuntime.prefs.enabled));
       bindShellOnce('fiber-install-center-btn', openPwaInstallCenter);
       bindShellOnce('fiber-brand-quicklinks-btn', event => {
@@ -12862,8 +12998,14 @@ function openGuidelineForm(id = null) {
       document.querySelectorAll('[data-tab]').forEach(b => {
         b.onclick = () => {
           closeMobileNavigation();
-          if (state.activeTab === b.dataset.tab) return;
-          state.activeTab = b.dataset.tab;
+          const nextTab = b.dataset.tab;
+          const curUser = getCurrentUser();
+          if (nextTab === 'project-summary' && curUser?.role !== 'Admin') {
+            showToast('Project Summary is available to Administrators only.', 'error');
+            return;
+          }
+          if (state.activeTab === nextTab) return;
+          state.activeTab = nextTab;
           notifyCompanionUserAction();
           saveState(false);
           render({ fromTabSwitch: true });
@@ -13377,7 +13519,7 @@ function openGuidelineForm(id = null) {
             downloadCSV('employee_productivity_report.csv', ['Employee', 'Employee ID', 'Role', 'Tracked Updates', 'Tasks Completed', 'Doubts / Queries', 'Last Activity'], rows);
           } else if (state.dashboardMode === 'weekly' || state.dashboardMode === 'monthly') {
             const cutoff = state.dashboardMode === 'weekly' ? Date.now() - 7 * 86400000 : Date.now() - 183 * 86400000;
-            const rows = state.activityLogs.filter(a => Date.parse(a.timestamp) >= cutoff).map(a => [a.timestamp, a.userName, a.action, a.projectNumber, a.taskName, a.oldStatus, a.newStatus, a.note]);
+            const rows = projectWorkActivityLogs().filter(a => Date.parse(a.timestamp) >= cutoff).map(a => [a.timestamp, a.userName, a.action, a.projectNumber, a.taskName, a.oldStatus, a.newStatus, a.note]);
             downloadCSV(`${state.dashboardMode}_activity_report.csv`, ['Timestamp', 'Employee', 'Action', 'Project #', 'Task', 'Old Status', 'New Status', 'Note'], rows);
           } else {
             const rows = state.jobs.filter(j => state.dashboardMode !== 'delivery' || j.dueDate).map(j => {
@@ -13518,7 +13660,13 @@ function openGuidelineForm(id = null) {
       const expOt = document.getElementById('export-ot-csv');
       if (expOt) {
         expOt.onclick = () => {
-          const rows = state.attendanceLogs.map(a => [a.date, a.userName, a.shift, a.punchIn, a.punchOut || 'Active', a.workedHours, a.scheduledHours, a.overtimeHours]);
+          const u = getCurrentUser();
+          const canViewAll = u?.role === 'Admin' || u?.role === 'Moderator';
+          const memberSet = canViewAll ? getActiveProjectMemberIdSet() : null;
+          const scopedLogs = canViewAll
+            ? (state.attendanceLogs || []).filter(a => a && (!memberSet || memberSet.has(a.userId)))
+            : (state.attendanceLogs || []).filter(a => a && a.userId === u?.id);
+          const rows = scopedLogs.map(a => [a.date, a.userName, a.shift, a.punchIn, a.punchOut || 'Active', a.workedHours, a.scheduledHours, a.overtimeHours]);
           downloadCSV('attendance_overtime_report.csv', ['Date', 'User', 'Shift', 'Punch In', 'Punch Out', 'Worked Hours', 'Scheduled Hours', 'Overtime Hours'], rows);
         };
       }
@@ -17997,6 +18145,7 @@ function openGuidelineForm(id = null) {
           if (targetTab) {
             state.activeTab = targetTab;
             if (targetTab === 'admin' && !canManageUsersCheck(u) && u.role !== 'Moderator') state.activeTab = 'dashboard';
+            if (targetTab === 'project-summary' && u?.role !== 'Admin') state.activeTab = 'dashboard';
             persistViewPreferences();
             render();
           }

@@ -9,14 +9,15 @@ const { same, mergeNewEntries } = require('./activity-history');
 const { passwordValidationError } = require('./password-policy');
 const { requiredTaskAuditActions } = require('./task-audit');
 const { validateBackupEnvelope, validateBackupData } = require('./backup-validation');
-const { attendanceForViewer, leavesForViewer, activityLogsForViewer, mergeAttendanceForEmployee } = require('./state-security');
+const { attendanceForViewer, leavesForViewer, activityLogsForViewer, mergeAttendanceForEmployee, filterActivityLogsForProject } = require('./state-security');
 const { createAssignmentNotifications, backfillExistingAssignments, pendingAssignmentNotifications, acknowledgeAssignmentNotifications } = require('./assignment-notifications');
 const { processSmartNotifications, acknowledgeSmartNotifications } = require('./smart-notifications');
 const { processShiftPushReminders, isShiftReminderStillRelevant } = require('./shift-reminders');
 const { upsertPushSubscription, listUserPushDevices, removePushDevice, unbindPushSession, unbindPushUser, prunePushSubscriptions, activePushSubscriptionsForNotification, buildPushPayload } = require('./push-notifications');
 const QRCode = require('qrcode');
 const { createXlsxWorkbook, MIME_XLSX } = require('./excel-export');
-const { validateForecastPlans } = require('./forecast-planning');
+const { validateForecastPlans, validMonth } = require('./forecast-planning');
+const { buildAdminProjectSummary } = require('./project-summary');
 const { cleanGuideline } = require('./guidelines');
 const {
   CHAT_RETENTION_DAYS,
@@ -65,6 +66,7 @@ const {
   cleanSingleLine,
   normalizeTeamEngagement,
   canManageEngagementItem,
+  normalizeProjectId,
   buildEngagementSummary,
   awardCompanionXp
 } = require('./engagement');
@@ -307,6 +309,7 @@ function publicUser(user) {
 function publicState(db, viewer = null, requestedProjectId = null) {
   ensureProjectsState(db);
   const isAdmin = Boolean(viewer && viewer.role === 'Admin');
+  const isManager = Boolean(viewer && (viewer.role === 'Admin' || viewer.role === 'Moderator'));
   const activeProject = viewer
     ? resolveSessionProject(db, requestedProjectId ? { activeProjectId: requestedProjectId } : null, viewer)
     : (db.projects[0] || null);
@@ -331,7 +334,7 @@ function publicState(db, viewer = null, requestedProjectId = null) {
   return {
     revision: db.revision,
     activeProjectId,
-    activeProject: activeProject ? publicProjectSummary(activeProject, jobCountByProject.get(activeProject.id) || 0, isAdmin) : null,
+    activeProject: activeProject ? publicProjectSummary(activeProject, jobCountByProject.get(activeProject.id) || 0, isManager) : null,
     projects: projectsPayload,
     users: db.users.map(u => ({
       ...publicUser(u),
@@ -339,7 +342,12 @@ function publicState(db, viewer = null, requestedProjectId = null) {
     })),
     viewPreferences: viewer && db.userPreferences && db.userPreferences[viewer.id] ? db.userPreferences[viewer.id] : {},
     jobs: scopedJobs,
-    activityLogs: activityLogsForViewer(db.activityLogs, viewer),
+    activityLogs: filterActivityLogsForProject(
+      activityLogsForViewer(db.activityLogs, viewer),
+      db.jobs,
+      activeProjectId,
+      DEFAULT_PROJECT_ID
+    ),
     ...(isAdmin ? { adminAuditLogs: Array.isArray(db.adminAuditLogs) ? db.adminAuditLogs.slice(0, 500) : [] } : {}),
     // Attendance is private by default. Only managers receive the full team view.
     attendanceLogs: attendanceForViewer(db.attendanceLogs, viewer),
@@ -510,12 +518,14 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-function appendActivity(db, actor, action, projectNumber, taskName, oldStatus, newStatus, filePath = '', note = '') {
-  db.activityLogs.unshift({
+function appendActivity(db, actor, action, projectNumber, taskName, oldStatus, newStatus, filePath = '', note = '', projectId = '') {
+  const entry = {
     id: 'act-' + crypto.randomUUID(), timestamp: new Date().toISOString(),
     userName: actor.name, userRole: actor.role, action, projectNumber, taskName,
     oldStatus, newStatus, filePath, note
-  });
+  };
+  if (projectId && typeof projectId === 'string') entry.projectId = projectId;
+  db.activityLogs.unshift(entry);
 }
 
 function appendAdminAudit(db, actor, action, details = '') {
@@ -821,10 +831,18 @@ function emitHelpEvent(eventName, payload, db = readDB()) {
   }
 }
 
-function emitEngagementEvent(db = readDB()) {
+function emitEngagementEvent(db = readDB(), projectId = '') {
+  const targetPid = projectId ? normalizeProjectId(projectId) : '';
   for (const socket of io.sockets.sockets.values()) {
     const user = getActiveSocketUser(socket, db);
-    if (user) socket.emit('engagement:updated', { revision: db.revision, updatedAt: new Date().toISOString() });
+    if (!user) continue;
+    const sockPid = sessionProjectIdFor(db, socket.data.sessionTokenHash, user);
+    if (targetPid && sockPid !== targetPid) continue;
+    socket.emit('engagement:updated', {
+      projectId: sockPid,
+      revision: db.revision,
+      updatedAt: new Date().toISOString()
+    });
   }
 }
 
@@ -3301,7 +3319,8 @@ app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async 
         job.status,
         'Permanently Deleted',
         job.outputFilePath || job.inputDataPath || '',
-        `Permanently deleted by ${actor.name}; ${Array.isArray(job.tasks) ? job.tasks.length : 0} task records removed. Historical activity retained.`
+        `Permanently deleted by ${actor.name}; ${Array.isArray(job.tasks) ? job.tasks.length : 0} task records removed. Historical activity retained.`,
+        job.projectId || DEFAULT_PROJECT_ID
       );
       latest.jobs.splice(jobIndex, 1);
       latest.assignmentNotifications = (latest.assignmentNotifications || []).filter(item => item.jobId !== job.id);
@@ -3317,7 +3336,7 @@ app.delete('/api/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async 
   }
   const { db, outcome } = result;
   if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
-  const next = publicState(db, outcome.actor);
+  const next = publicState(db, outcome.actor, sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor));
   emitStateSync(db);
   for (const notification of outcome.removedPendingNotifications) {
     for (const socket of io.sockets.sockets.values()) {
@@ -3338,14 +3357,14 @@ app.patch('/api/jobs/:id/archive', requireAuth, requireRole('Admin', 'Moderator'
     const wasArchived = Boolean(job.archivedAt);
     if (wasArchived === willArchive) return { skipWrite: true, status: 200, actor };
     job.archivedAt = willArchive ? new Date().toISOString() : null;
-    appendActivity(latest, actor, willArchive ? 'Job Archived' : 'Job Restored', job.projectNumber, 'Job', wasArchived ? 'Archived' : 'Active', willArchive ? 'Archived' : 'Active');
+    appendActivity(latest, actor, willArchive ? 'Job Archived' : 'Job Restored', job.projectNumber, 'Job', wasArchived ? 'Archived' : 'Active', willArchive ? 'Archived' : 'Active', '', '', job.projectId || DEFAULT_PROJECT_ID);
     return { actor };
   });
   if (outcome.skipWrite) {
-    if (outcome.status === 200) return res.json({ ok: true, state: publicState(db, outcome.actor) });
+    if (outcome.status === 200) return res.json({ ok: true, state: publicState(db, outcome.actor, sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
     return res.status(outcome.status).json({ ok: false, error: outcome.error });
   }
-  const next = publicState(db, outcome.actor);
+  const next = publicState(db, outcome.actor, sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor));
   emitStateSync(db);
   res.json({ ok: true, state: next });
 }));
@@ -3397,7 +3416,8 @@ app.patch('/api/jobs/:id/otp-remark', requireAuth, requireRole('Admin', 'Moderat
         previousRemark ? 'Remark set' : 'No remark',
         remark ? 'Remark saved' : 'Remark cleared',
         '',
-        remark || 'OTP miss remark cleared.'
+        remark || 'OTP miss remark cleared.',
+        job.projectId || DEFAULT_PROJECT_ID
       );
       return { actor };
     });
@@ -3411,10 +3431,10 @@ app.patch('/api/jobs/:id/otp-remark', requireAuth, requireRole('Admin', 'Moderat
   }
   const { db, outcome } = result;
   if (outcome.skipWrite) {
-    if (outcome.status === 200) return res.json({ ok: true, state: publicState(db, outcome.actor) });
+    if (outcome.status === 200) return res.json({ ok: true, state: publicState(db, outcome.actor, sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
     return res.status(outcome.status).json({ ok: false, error: outcome.error });
   }
-  const next = publicState(db, outcome.actor);
+  const next = publicState(db, outcome.actor, sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor));
   emitStateSync(db);
   res.json({ ok: true, state: next });
 }));
@@ -3632,10 +3652,18 @@ app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Mode
     return res.status(400).json({ ok: false, error: 'Provide a valid date, shift and punch-in/punch-out time range.' });
   }
   const { db, outcome } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor || !['Admin', 'Moderator'].includes(actor.role)) return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can correct attendance.' };
     const record = latest.attendanceLogs.find(item => item.id === req.params.id);
     if (!record) return { skipWrite: true, status: 404, error: 'Attendance record not found.' };
+    if (actor.role === 'Moderator') {
+      const pid = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
+      const proj = (latest.projects || []).find(p => p && p.id === pid);
+      if (proj && Array.isArray(proj.memberUserIds) && !proj.memberUserIds.includes(record.userId) && record.userId !== actor.id) {
+        return { skipWrite: true, status: 403, error: 'Moderators can only correct attendance for employees in their active project.' };
+      }
+    }
     const previous = { date: record.date, shift: record.shift, punchIn: record.punchIn, punchOut: record.punchOut || null };
     const worked = punchOut ? Math.max(0, (Date.parse(punchOut) - Date.parse(punchIn)) / 3600000) : 0;
     const scheduled = ({ Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 })[shift];
@@ -3650,7 +3678,8 @@ app.patch('/api/attendance/:id/correct', requireAuth, requireRole('Admin', 'Mode
   });
   if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
   emitStateSync(db);
-  res.json({ ok: true, state: publicState(db, outcome.actor), message: 'Attendance correction saved and recorded in Activity Log.' });
+  const pid = sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor);
+  res.json({ ok: true, state: publicState(db, outcome.actor, pid), message: 'Attendance correction saved and recorded in Activity Log.' });
 }));
 
 const VALID_LEAVE_TYPES = new Set(['PL', 'CO', 'P', 'WFH']);
@@ -3707,6 +3736,7 @@ app.post('/api/leaves', requireAuth, asyncRoute(async (req, res) => {
   if (range.error) return res.status(400).json({ ok: false, error: range.error });
 
   const { db, outcome } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Authentication required.' };
     const isManager = ['Admin', 'Moderator'].includes(actor.role);
@@ -3718,6 +3748,13 @@ app.post('/api/leaves', requireAuth, asyncRoute(async (req, res) => {
     }
     if (!isManager && !SELF_SERVICE_LEAVE_TYPES.has(type)) {
       return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can mark Present or Work From Home attendance.' };
+    }
+    if (actor.role === 'Moderator' && targetUserId !== actor.id) {
+      const pid = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
+      const proj = (latest.projects || []).find(p => p && p.id === pid);
+      if (proj && Array.isArray(proj.memberUserIds) && !proj.memberUserIds.includes(targetUserId)) {
+        return { skipWrite: true, status: 403, error: 'Moderators can only mark leave or attendance for employees in their active project.' };
+      }
     }
 
     const targetUser = (latest.users || []).find(u => u && u.id === targetUserId);
@@ -3771,12 +3808,13 @@ app.post('/api/leaves', requireAuth, asyncRoute(async (req, res) => {
 
   if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
   emitStateSync(db);
+  const pid = sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor);
   res.status(201).json({
     ok: true,
     count: outcome.count,
     added: outcome.added,
     updated: outcome.updated,
-    state: publicState(db, outcome.actor),
+    state: publicState(db, outcome.actor, pid),
     message: `Marked ${LEAVE_TYPE_LABELS[type] || type} for ${outcome.targetName} (${outcome.count} day${outcome.count === 1 ? '' : 's'}).`
   });
 }));
@@ -3786,6 +3824,7 @@ app.delete('/api/leaves/:id', requireAuth, asyncRoute(async (req, res) => {
   if (!leaveId) return res.status(400).json({ ok: false, error: 'Leave record ID is required.' });
 
   const { db, outcome } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Authentication required.' };
     const isManager = ['Admin', 'Moderator'].includes(actor.role);
@@ -3795,6 +3834,13 @@ app.delete('/api/leaves/:id', requireAuth, asyncRoute(async (req, res) => {
     const target = list[idx];
     if (!isManager && target.userId !== actor.id) {
       return { skipWrite: true, status: 403, error: 'You can only remove your own leave entries.' };
+    }
+    if (actor.role === 'Moderator' && target.userId !== actor.id) {
+      const pid = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
+      const proj = (latest.projects || []).find(p => p && p.id === pid);
+      if (proj && Array.isArray(proj.memberUserIds) && !proj.memberUserIds.includes(target.userId)) {
+        return { skipWrite: true, status: 403, error: 'Moderators can only remove entries for employees in their active project.' };
+      }
     }
     if (!isManager && !SELF_SERVICE_LEAVE_TYPES.has(target.type)) {
       return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can remove attendance entries.' };
@@ -3807,9 +3853,10 @@ app.delete('/api/leaves/:id', requireAuth, asyncRoute(async (req, res) => {
 
   if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
   emitStateSync(db);
+  const pid = sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor);
   res.json({
     ok: true,
-    state: publicState(db, outcome.actor),
+    state: publicState(db, outcome.actor, pid),
     message: `Removed ${outcome.removed.type} for ${outcome.removed.userName} on ${outcome.removed.date}.`
   });
 }));
@@ -3845,6 +3892,7 @@ app.post('/api/attendance/force-punch-out-overdue', requireAuth, requireRole('Ad
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const { db, outcome } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor || !['Admin', 'Moderator'].includes(actor.role)) {
       return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can force punch out active shifts.' };
@@ -3852,8 +3900,12 @@ app.post('/api/attendance/force-punch-out-overdue', requireAuth, requireRole('Ad
     if (logoutSessions && actor.role !== 'Admin') {
       return { skipWrite: true, status: 403, error: 'Only Admin can force logout active login sessions.' };
     }
+    const pid = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
+    const proj = (latest.projects || []).find(p => p && p.id === pid);
+    const projectMemberIds = proj && Array.isArray(proj.memberUserIds) ? new Set(proj.memberUserIds) : null;
     const overdueRecords = (latest.attendanceLogs || []).filter(entry => {
       if (!entry || entry.punchOut || !entry.userId) return false;
+      if (projectMemberIds && !projectMemberIds.has(entry.userId) && entry.userId !== actor.id) return false;
       const punchInMs = Date.parse(entry.punchIn || '');
       if (!Number.isFinite(punchInMs)) return false;
       const scheduled = Number.isFinite(Number(entry.scheduledHours)) && Number(entry.scheduledHours) > 0
@@ -3862,7 +3914,7 @@ app.post('/api/attendance/force-punch-out-overdue', requireAuth, requireRole('Ad
       return ((nowMs - punchInMs) / 3600000) > scheduled;
     });
     if (!overdueRecords.length) {
-      return { skipWrite: true, status: 409, error: 'No over-punched-in members are currently active.' };
+      return { skipWrite: true, status: 409, error: 'No over-punched-in members are currently active in this project.' };
     }
     const disconnectUserIds = new Set();
     let skippedSelf = false;
@@ -3906,12 +3958,13 @@ app.post('/api/attendance/force-punch-out-overdue', requireAuth, requireRole('Ad
   const parts = [`Force punched out ${outcome.closedCount} over-punched-in member${outcome.closedCount === 1 ? '' : 's'}.`];
   if (outcome.disconnectUserIds.length) parts.push(`Signed out ${outcome.disconnectUserIds.length} active session${outcome.disconnectUserIds.length === 1 ? '' : 's'}.`);
   if (outcome.skippedSelf) parts.push('Your own Admin login session was kept active.');
+  const overduePid = sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor);
   res.json({
     ok: true,
     count: outcome.closedCount,
     loggedOutCount: outcome.disconnectUserIds.length,
     skippedSelf: outcome.skippedSelf,
-    state: publicState(db, outcome.actor),
+    state: publicState(db, outcome.actor, overduePid),
     message: parts.join(' ')
   });
 }));
@@ -3932,6 +3985,7 @@ app.post('/api/attendance/:id/force-punch-out', requireAuth, requireRole('Admin'
     return res.status(400).json({ ok: false, error: 'Provide a valid punch-out time up to the current time.' });
   }
   const { db, outcome } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor || !['Admin', 'Moderator'].includes(actor.role)) {
       return { skipWrite: true, status: 403, error: 'Only Admin or Moderator can force punch out active shifts.' };
@@ -3941,6 +3995,13 @@ app.post('/api/attendance/:id/force-punch-out', requireAuth, requireRole('Admin'
     }
     const record = (latest.attendanceLogs || []).find(item => item && item.id === req.params.id);
     if (!record) return { skipWrite: true, status: 404, error: 'Attendance record not found.' };
+    if (actor.role === 'Moderator') {
+      const pid = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
+      const proj = (latest.projects || []).find(p => p && p.id === pid);
+      if (proj && Array.isArray(proj.memberUserIds) && !proj.memberUserIds.includes(record.userId) && record.userId !== actor.id) {
+        return { skipWrite: true, status: 403, error: 'Moderators can only force punch out employees in their active project.' };
+      }
+    }
     if (record.punchOut) return { skipWrite: true, status: 409, error: 'This shift session is already punched out.' };
     if (punchOutMs < Date.parse(record.punchIn)) {
       return { skipWrite: true, status: 400, error: 'Punch-out time cannot be earlier than punch-in.' };
@@ -3976,10 +4037,11 @@ app.post('/api/attendance/:id/force-punch-out', requireAuth, requireRole('Admin'
     });
   }
   emitStateSync(db);
+  const forcePid = sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor);
   res.json({
     ok: true,
     loggedOut: Boolean(outcome.disconnectUserId),
-    state: publicState(db, outcome.actor),
+    state: publicState(db, outcome.actor, forcePid),
     message: outcome.disconnectUserId
       ? `${outcome.recordName} was force punched out and signed out.`
       : `${outcome.recordName} was force punched out.`
@@ -4805,6 +4867,80 @@ app.delete('/api/admin/projects/:id', requireAuth, asyncRoute(async (req, res) =
   res.json({ ok: true, state: publicState(db, outcome.actor, pid) });
 }));
 
+app.get('/api/admin/project-summary', requireAuth, asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  const actor = activeSessionUser(db, req.auth.session.tokenHash);
+  if (!actor) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
+  if (actor.role !== 'Admin') {
+    return res.status(403).json({ ok: false, error: 'Only Administrators can view the cross-project summary.' });
+  }
+  const month = cleanSingleLine(req.query && req.query.month ? String(req.query.month) : '', 10);
+  const summary = buildAdminProjectSummary(db, {
+    month: validMonth(month) ? month : undefined
+  });
+  res.json({ ok: true, summary });
+}));
+
+app.patch('/api/admin/project-summary/forecast', requireAuth, asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const projectId = cleanSingleLine(body.projectId, 100);
+  const month = cleanSingleLine(body.month, 10);
+  const rawTarget = body.monthlyTarget;
+  const targetVal = (rawTarget === '' || rawTarget === null || rawTarget === undefined)
+    ? null
+    : Number(rawTarget);
+  if (!projectId) return res.status(400).json({ ok: false, error: 'Project ID is required.' });
+  if (!validMonth(month)) return res.status(400).json({ ok: false, error: 'Forecast month must use YYYY-MM format.' });
+  if (targetVal !== null && (!Number.isInteger(targetVal) || targetVal < 0 || targetVal > 50000)) {
+    return res.status(400).json({ ok: false, error: 'Monthly project forecast target must be a whole number from 0 to 50,000.' });
+  }
+
+  const { db, outcome } = await mutateDB(latest => {
+    ensureProjectsState(latest);
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    if (actor.role !== 'Admin') {
+      return { skipWrite: true, status: 403, error: 'Only Administrators can set per-project forecast targets.' };
+    }
+    const project = latest.projects.find(p => p && p.id === projectId);
+    if (!project) return { skipWrite: true, status: 404, error: 'Project not found.' };
+    if (!Array.isArray(latest.forecastPlans)) latest.forecastPlans = [];
+    let plan = latest.forecastPlans.find(p => p && p.month === month);
+    if (!plan) {
+      plan = {
+        month,
+        monthlyTarget: 0,
+        weeklyTargets: [],
+        plannedJobs: [],
+        projectTargets: {},
+        updatedAt: new Date().toISOString(),
+        updatedBy: actor.name || ''
+      };
+      latest.forecastPlans.push(plan);
+    }
+    if (!plan.projectTargets || typeof plan.projectTargets !== 'object' || Array.isArray(plan.projectTargets)) {
+      plan.projectTargets = {};
+    }
+    if (targetVal === null) {
+      delete plan.projectTargets[projectId];
+    } else {
+      plan.projectTargets[projectId] = targetVal;
+    }
+    plan.updatedAt = new Date().toISOString();
+    plan.updatedBy = actor.name || '';
+    latest.forecastPlans.sort((a, b) => String(a.month || '').localeCompare(String(b.month || '')));
+    appendAdminAudit(latest, actor, 'Project Forecast Updated', project.name, `${month}: target set to ${targetVal === null ? 'Auto (due-based)' : targetVal}`);
+    return { actor, project };
+  }, { keys: ['forecastPlans', 'adminAuditLogs'] });
+
+  if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
+  emitStateSync(db);
+  const pid = sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor);
+  const summary = buildAdminProjectSummary(db, { month });
+  res.json({ ok: true, summary, state: publicState(db, outcome.actor, pid) });
+}));
+
 // =========================================================================
 // TEAM ENGAGEMENT (TEAM PULSE) ROUTES
 // =========================================================================
@@ -4824,16 +4960,23 @@ app.post('/api/engagement/kudos', requireAuth, rateLimit(20, 60 * 1000), asyncRo
   if (!KUDOS_TAGS.includes(tag)) return res.status(400).json({ ok: false, error: 'Choose a valid recognition tag.' });
 
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     if (toUserId === actor.id) return { skipWrite: true, status: 400, error: 'Pick a teammate—you cannot send kudos to yourself.' };
     const recipient = (Array.isArray(latest.users) ? latest.users : []).find(u => u && u.id === toUserId && u.enabled !== false);
     if (!recipient) return { skipWrite: true, status: 404, error: 'Teammate account not found or inactive.' };
+    const project = (Array.isArray(latest.projects) ? latest.projects : []).find(p => p && p.id === projectId);
+    if (project && Array.isArray(project.memberUserIds) && recipient.role !== 'Admin' && !project.memberUserIds.includes(recipient.id)) {
+      return { skipWrite: true, status: 400, error: 'Choose a teammate who belongs to this project.' };
+    }
 
     const eng = normalizeTeamEngagement(latest.teamEngagement);
     const now = new Date().toISOString();
     const item = {
       id: `kudos_${crypto.randomUUID()}`,
+      projectId,
       fromUserId: actor.id,
       fromName: actor.name,
       toUserId: recipient.id,
@@ -4846,12 +4989,12 @@ app.post('/api/engagement/kudos', requireAuth, rateLimit(20, 60 * 1000), asyncRo
     eng.kudos = eng.kudos.slice(0, MAX_KUDOS);
     latest.teamEngagement = eng;
     awardCompanionXp(latest, recipient.id, 10);
-    return { item, actor };
+    return { item, actor, projectId };
   }, { keys: ['teamEngagement', 'userPreferences'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.status(201).json({ ok: true, item: outcome.item, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.status(201).json({ ok: true, item: outcome.item, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 app.post('/api/engagement/checkin', requireAuth, rateLimit(30, 60 * 1000), asyncRoute(async (req, res) => {
@@ -4863,13 +5006,16 @@ app.post('/api/engagement/checkin', requireAuth, rateLimit(30, 60 * 1000), async
   }
 
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     const eng = normalizeTeamEngagement(latest.teamEngagement);
     const today = dateKeyInZone(new Date());
     const now = new Date().toISOString();
     const entry = {
-      id: `chk_${actor.id}_${today}`,
+      id: `chk_${projectId}_${actor.id}_${today}`,
+      projectId,
       userId: actor.id,
       userName: actor.name,
       date: today,
@@ -4877,15 +5023,15 @@ app.post('/api/engagement/checkin', requireAuth, rateLimit(30, 60 * 1000), async
       note,
       updatedAt: now
     };
-    const rest = eng.checkins.filter(item => !(item.userId === actor.id && item.date === today));
+    const rest = eng.checkins.filter(item => !(item.userId === actor.id && item.date === today && normalizeProjectId(item.projectId) === projectId));
     eng.checkins = [entry, ...rest].slice(0, MAX_CHECKINS);
     latest.teamEngagement = eng;
-    return { entry, actor };
+    return { entry, actor, projectId };
   }, { keys: ['teamEngagement'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.json({ ok: true, checkin: outcome.entry, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.json({ ok: true, checkin: outcome.entry, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 app.post('/api/engagement/handoff', requireAuth, rateLimit(30, 60 * 1000), asyncRoute(async (req, res) => {
@@ -4894,12 +5040,15 @@ app.post('/api/engagement/handoff', requireAuth, rateLimit(30, 60 * 1000), async
   if (note.length < 3) return res.status(400).json({ ok: false, error: 'Write a brief handoff note (at least 3 characters).' });
 
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     const eng = normalizeTeamEngagement(latest.teamEngagement);
     const now = new Date();
     const item = {
       id: `hof_${crypto.randomUUID()}`,
+      projectId,
       userId: actor.id,
       userName: actor.name,
       shift: actor.shift || 'General',
@@ -4911,34 +5060,36 @@ app.post('/api/engagement/handoff', requireAuth, rateLimit(30, 60 * 1000), async
     eng.handoffs = eng.handoffs.slice(0, MAX_HANDOFFS);
     latest.teamEngagement = eng;
     awardCompanionXp(latest, actor.id, 5);
-    return { item, actor };
+    return { item, actor, projectId };
   }, { keys: ['teamEngagement', 'userPreferences'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.status(201).json({ ok: true, item: outcome.item, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.status(201).json({ ok: true, item: outcome.item, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 app.delete('/api/engagement/handoff/:id', requireAuth, asyncRoute(async (req, res) => {
   const targetId = cleanSingleLine(req.params.id, 100);
   if (!targetId) return res.status(400).json({ ok: false, error: 'Handoff note ID is required.' });
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     const eng = normalizeTeamEngagement(latest.teamEngagement);
-    const target = eng.handoffs.find(item => item.id === targetId);
+    const target = eng.handoffs.find(item => item.id === targetId && normalizeProjectId(item.projectId) === projectId);
     if (!target) return { skipWrite: true, status: 404, error: 'Handoff note not found.' };
     if (!canManageEngagementItem(actor, target.userId)) {
       return { skipWrite: true, status: 403, error: 'You can only delete your own handoff notes.' };
     }
     eng.handoffs = eng.handoffs.filter(item => item.id !== targetId);
     latest.teamEngagement = eng;
-    return { actor };
+    return { actor, projectId };
   }, { keys: ['teamEngagement'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.json({ ok: true, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.json({ ok: true, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 app.post('/api/engagement/polls', requireAuth, rateLimit(15, 60 * 1000), asyncRoute(async (req, res) => {
@@ -4950,11 +5101,14 @@ app.post('/api/engagement/polls', requireAuth, rateLimit(15, 60 * 1000), asyncRo
   if (options.length < 2) return res.status(400).json({ ok: false, error: 'Add at least 2 distinct poll options.' });
 
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     const eng = normalizeTeamEngagement(latest.teamEngagement);
     const poll = {
       id: `poll_${crypto.randomUUID()}`,
+      projectId,
       question,
       options: options.map((label, idx) => ({ id: `opt_${idx + 1}_${crypto.randomBytes(2).toString('hex')}`, label, voterIds: [] })),
       createdBy: actor.id,
@@ -4965,12 +5119,12 @@ app.post('/api/engagement/polls', requireAuth, rateLimit(15, 60 * 1000), asyncRo
     eng.polls.unshift(poll);
     eng.polls = eng.polls.slice(0, MAX_POLLS);
     latest.teamEngagement = eng;
-    return { poll, actor };
+    return { poll, actor, projectId };
   }, { keys: ['teamEngagement'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.status(201).json({ ok: true, poll: outcome.poll, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.status(201).json({ ok: true, poll: outcome.poll, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 app.post('/api/engagement/polls/:id/vote', requireAuth, rateLimit(40, 60 * 1000), asyncRoute(async (req, res) => {
@@ -4979,10 +5133,12 @@ app.post('/api/engagement/polls/:id/vote', requireAuth, rateLimit(40, 60 * 1000)
   if (!pollId || !optionId) return res.status(400).json({ ok: false, error: 'Poll and option are required.' });
 
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     const eng = normalizeTeamEngagement(latest.teamEngagement);
-    const poll = eng.polls.find(item => item.id === pollId);
+    const poll = eng.polls.find(item => item.id === pollId && normalizeProjectId(item.projectId) === projectId);
     if (!poll) return { skipWrite: true, status: 404, error: 'Poll not found.' };
     if (poll.closed) return { skipWrite: true, status: 400, error: 'This poll is closed.' };
     const targetOption = poll.options.find(opt => opt.id === optionId);
@@ -4992,34 +5148,36 @@ app.post('/api/engagement/polls/:id/vote', requireAuth, rateLimit(40, 60 * 1000)
     }
     targetOption.voterIds.push(actor.id);
     latest.teamEngagement = eng;
-    return { poll, actor };
+    return { poll, actor, projectId };
   }, { keys: ['teamEngagement'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.json({ ok: true, poll: outcome.poll, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.json({ ok: true, poll: outcome.poll, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 app.delete('/api/engagement/polls/:id', requireAuth, asyncRoute(async (req, res) => {
   const pollId = cleanSingleLine(req.params.id, 100);
   if (!pollId) return res.status(400).json({ ok: false, error: 'Poll ID is required.' });
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     const eng = normalizeTeamEngagement(latest.teamEngagement);
-    const poll = eng.polls.find(item => item.id === pollId);
+    const poll = eng.polls.find(item => item.id === pollId && normalizeProjectId(item.projectId) === projectId);
     if (!poll) return { skipWrite: true, status: 404, error: 'Poll not found.' };
     if (!canManageEngagementItem(actor, poll.createdBy)) {
       return { skipWrite: true, status: 403, error: 'You cannot delete this poll.' };
     }
     eng.polls = eng.polls.filter(item => item.id !== pollId);
     latest.teamEngagement = eng;
-    return { actor };
+    return { actor, projectId };
   }, { keys: ['teamEngagement'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.json({ ok: true, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.json({ ok: true, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 app.post('/api/engagement/ideas', requireAuth, rateLimit(20, 60 * 1000), asyncRoute(async (req, res) => {
@@ -5029,12 +5187,15 @@ app.post('/api/engagement/ideas', requireAuth, rateLimit(20, 60 * 1000), asyncRo
   if (title.length < 4) return res.status(400).json({ ok: false, error: 'Idea title must be at least 4 characters.' });
 
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     const eng = normalizeTeamEngagement(latest.teamEngagement);
     const now = new Date().toISOString();
     const idea = {
       id: `idea_${crypto.randomUUID()}`,
+      projectId,
       title,
       details,
       status: 'new',
@@ -5048,33 +5209,35 @@ app.post('/api/engagement/ideas', requireAuth, rateLimit(20, 60 * 1000), asyncRo
     eng.ideas = eng.ideas.slice(0, MAX_IDEAS);
     latest.teamEngagement = eng;
     awardCompanionXp(latest, actor.id, 8);
-    return { idea, actor };
+    return { idea, actor, projectId };
   }, { keys: ['teamEngagement', 'userPreferences'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.status(201).json({ ok: true, idea: outcome.idea, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.status(201).json({ ok: true, idea: outcome.idea, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 app.post('/api/engagement/ideas/:id/upvote', requireAuth, asyncRoute(async (req, res) => {
   const ideaId = cleanSingleLine(req.params.id, 100);
   if (!ideaId) return res.status(400).json({ ok: false, error: 'Idea ID is required.' });
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     const eng = normalizeTeamEngagement(latest.teamEngagement);
-    const idea = eng.ideas.find(item => item.id === ideaId);
+    const idea = eng.ideas.find(item => item.id === ideaId && normalizeProjectId(item.projectId) === projectId);
     if (!idea) return { skipWrite: true, status: 404, error: 'Idea not found.' };
     const exists = idea.upvoterIds.includes(actor.id);
     idea.upvoterIds = exists ? idea.upvoterIds.filter(uid => uid !== actor.id) : [...idea.upvoterIds, actor.id];
     idea.updatedAt = new Date().toISOString();
     latest.teamEngagement = eng;
-    return { idea, actor };
+    return { idea, actor, projectId };
   }, { keys: ['teamEngagement'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.json({ ok: true, idea: outcome.idea, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.json({ ok: true, idea: outcome.idea, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 app.patch('/api/engagement/ideas/:id/status', requireAuth, asyncRoute(async (req, res) => {
@@ -5084,13 +5247,15 @@ app.patch('/api/engagement/ideas/:id/status', requireAuth, asyncRoute(async (req
     return res.status(400).json({ ok: false, error: 'Invalid idea status.' });
   }
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
     if (actor.role !== 'Admin' && actor.role !== 'Moderator') {
       return { skipWrite: true, status: 403, error: 'Only Admins and Moderators can update idea status.' };
     }
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     const eng = normalizeTeamEngagement(latest.teamEngagement);
-    const idea = eng.ideas.find(item => item.id === ideaId);
+    const idea = eng.ideas.find(item => item.id === ideaId && normalizeProjectId(item.projectId) === projectId);
     if (!idea) return { skipWrite: true, status: 404, error: 'Idea not found.' };
     const wasShipped = idea.status === 'shipped';
     idea.status = status;
@@ -5099,34 +5264,36 @@ app.patch('/api/engagement/ideas/:id/status', requireAuth, asyncRoute(async (req
     if (!wasShipped && status === 'shipped' && idea.authorId) {
       awardCompanionXp(latest, idea.authorId, 25);
     }
-    return { idea, actor };
+    return { idea, actor, projectId };
   }, { keys: ['teamEngagement', 'userPreferences'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.json({ ok: true, idea: outcome.idea, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.json({ ok: true, idea: outcome.idea, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 app.delete('/api/engagement/ideas/:id', requireAuth, asyncRoute(async (req, res) => {
   const ideaId = cleanSingleLine(req.params.id, 100);
   if (!ideaId) return res.status(400).json({ ok: false, error: 'Idea ID is required.' });
   const { db, outcome, written } = await mutateDB(latest => {
+    ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const projectId = sessionProjectIdFor(latest, req.auth.session.tokenHash, actor);
     const eng = normalizeTeamEngagement(latest.teamEngagement);
-    const idea = eng.ideas.find(item => item.id === ideaId);
+    const idea = eng.ideas.find(item => item.id === ideaId && normalizeProjectId(item.projectId) === projectId);
     if (!idea) return { skipWrite: true, status: 404, error: 'Idea not found.' };
     if (!canManageEngagementItem(actor, idea.authorId)) {
       return { skipWrite: true, status: 403, error: 'You cannot delete this idea.' };
     }
     eng.ideas = eng.ideas.filter(item => item.id !== ideaId);
     latest.teamEngagement = eng;
-    return { actor };
+    return { actor, projectId };
   }, { keys: ['teamEngagement'] });
 
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
-  if (written) emitEngagementEvent(db);
-  res.json({ ok: true, engagement: buildEngagementSummary(db, outcome.actor, new Date(), sessionProjectIdFor(db, req.auth.session.tokenHash, outcome.actor)) });
+  if (written) emitEngagementEvent(db, outcome.projectId);
+  res.json({ ok: true, engagement: buildEngagementSummary(db, outcome.actor, new Date(), outcome.projectId) });
 }));
 
 function computeStateSectionHash(value) {
@@ -5142,13 +5309,16 @@ app.get('/api/state/sync', requireAuth, asyncRoute(async (req, res) => {
   const db = readDB();
   const actor = activeSessionUser(db, req.auth.session.tokenHash);
   if (!actor) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
+  const activeProjectId = sessionProjectIdFor(db, req.auth.session.tokenHash, actor);
+  const clientProjectId = cleanSingleLine(req.query.projectId || '', 100);
+  const projectChanged = Boolean(clientProjectId && clientProjectId !== activeProjectId);
   const sinceRevision = Number(req.query.sinceRevision);
-  if (Number.isFinite(sinceRevision) && sinceRevision === Number(db.revision)) {
-    return res.json({ ok: true, unchanged: true, revision: db.revision });
+  if (!projectChanged && Number.isFinite(sinceRevision) && sinceRevision === Number(db.revision)) {
+    return res.json({ ok: true, unchanged: true, revision: db.revision, activeProjectId });
   }
-  const full = publicState(db, actor);
+  const full = publicState(db, actor, activeProjectId);
   let clientHashes = {};
-  if (typeof req.query.hashes === 'string' && req.query.hashes.trim()) {
+  if (!projectChanged && typeof req.query.hashes === 'string' && req.query.hashes.trim()) {
     try {
       const parsed = JSON.parse(req.query.hashes);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) clientHashes = parsed;
@@ -5174,7 +5344,7 @@ app.get('/api/state/sync', requireAuth, asyncRoute(async (req, res) => {
     const val = full[key] !== undefined ? full[key] : [];
     const h = computeStateSectionHash(val);
     sectionHashes[key] = h;
-    if (clientHashes[key] !== h) {
+    if (projectChanged || clientHashes[key] !== h) {
       changedSections[key] = val;
       changedKeys.push(key);
     }
@@ -5183,6 +5353,9 @@ app.get('/api/state/sync', requireAuth, asyncRoute(async (req, res) => {
     ok: true,
     unchanged: false,
     revision: full.revision,
+    activeProjectId: full.activeProjectId,
+    activeProject: full.activeProject,
+    projects: full.projects,
     sectionHashes,
     changedKeys,
     sections: changedSections,
@@ -5303,10 +5476,17 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
       for (const previousTask of previousJob.tasks) {
         const nextTask = nextJob.tasks.find(item => item.id === previousTask.id);
         if (nextTask && !(previousTask.assignedTo || '') && nextTask.assignedTo === req.auth.user.id && previousTask.status !== nextTask.status) {
-          automaticClaims.push({ projectNumber: nextJob.projectNumber, taskName: nextTask.name });
+          automaticClaims.push({ projectNumber: nextJob.projectNumber, taskName: nextTask.name, projectId: nextJob.projectId || activeProjectId });
         }
       }
     }
+    const existingLogIds = new Set(db.activityLogs.map(a => a && a.id));
+    const nonProjectActions = new Set(['Punch In', 'Punch Out', 'Shift Extended for Overtime']);
+    const scopedActivityAdditions = (Array.isArray(effectiveState.activityLogs) ? effectiveState.activityLogs : []).map(log => {
+      if (!log || existingLogIds.has(log.id)) return log;
+      if (nonProjectActions.has(log.action) || log.projectNumber === 'Attendance') return log;
+      return { ...log, projectId: activeProjectId };
+    });
     db.jobs = clone(effectiveState.jobs);
     db.personalTasks = clone(effectiveState.personalTasks || db.personalTasks || []);
     db.assignmentNotifications = [...newAssignmentNotifications, ...(Array.isArray(db.assignmentNotifications) ? db.assignmentNotifications : [])];
@@ -5316,10 +5496,10 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     }
     // Activity history is server-owned and append-only. Merge only new entries;
     // never replace the authoritative history with a potentially stale browser copy.
-    db.activityLogs = clone(mergeNewEntries(db.activityLogs, effectiveState.activityLogs));
+    db.activityLogs = clone(mergeNewEntries(db.activityLogs, scopedActivityAdditions));
     for (const claim of automaticClaims) {
       appendActivity(db, req.auth.user, 'Task Auto-Assigned', claim.projectNumber, claim.taskName,
-        'Unassigned', req.auth.user.name, '', 'Automatically assigned to the first user who updated its status.');
+        'Unassigned', req.auth.user.name, '', 'Automatically assigned to the first user who updated its status.', claim.projectId);
     }
     db.attendanceLogs = clone(effectiveState.attendanceLogs);
     const previousForecastPlans = db.forecastPlans || [];

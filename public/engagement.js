@@ -3,6 +3,7 @@
   'use strict';
 
   const pulseState = {
+    projectId: '',
     data: null,
     loading: false,
     modalOpen: false,
@@ -69,16 +70,53 @@
     return Boolean(user && (user.role === 'Admin' || user.role === 'Moderator'));
   }
 
+  function currentProjectId() {
+    if (typeof state === 'object' && state && state.activeProjectId) return String(state.activeProjectId);
+    const active = window.FiberOpsProjects?.getActiveProject?.();
+    return active && active.id ? String(active.id) : '';
+  }
+
+  function currentProjectInfo(data) {
+    const active = window.FiberOpsProjects?.getActiveProject?.() || null;
+    const name = (data && data.projectName) || (active && active.name) || '';
+    const code = (data && data.projectCode) || (active && active.code) || '';
+    return { name, code, id: (data && data.projectId) || currentProjectId() };
+  }
+
+  function syncProjectContext() {
+    const pid = currentProjectId();
+    if (pid && pulseState.projectId && pulseState.projectId !== pid) {
+      pulseState.data = null;
+      pulseState.lastFetchAt = 0;
+    }
+    if (pid) pulseState.projectId = pid;
+    return pid;
+  }
+
   async function fetchEngagementSummary(force) {
     if (!activeUser()) return null;
-    if (pulseState.loading) return pulseState.data;
-    if (!force && pulseState.data && (Date.now() - pulseState.lastFetchAt) < 15000) {
+    const reqProjectId = syncProjectContext();
+    const projectMismatch = Boolean(pulseState.data && reqProjectId && pulseState.data.projectId && pulseState.data.projectId !== reqProjectId);
+    if (projectMismatch) {
+      pulseState.data = null;
+      pulseState.lastFetchAt = 0;
+    }
+    if (pulseState.loading && !force && !projectMismatch) return pulseState.data;
+    if (!force && !projectMismatch && pulseState.data && (Date.now() - pulseState.lastFetchAt) < 15000) {
       return pulseState.data;
     }
     pulseState.loading = true;
     try {
       const res = await apiRequest('/api/engagement/summary');
+      const liveProjectId = currentProjectId();
+      if (reqProjectId && liveProjectId && liveProjectId !== reqProjectId) {
+        return pulseState.data;
+      }
       if (res && res.engagement) {
+        if (liveProjectId && res.engagement.projectId && res.engagement.projectId !== liveProjectId) {
+          return pulseState.data;
+        }
+        pulseState.projectId = res.engagement.projectId || liveProjectId;
         pulseState.data = res.engagement;
         pulseState.lastFetchAt = Date.now();
         updateDashboardStrip();
@@ -109,13 +147,19 @@
     const openPolls = d && Array.isArray(d.polls) ? d.polls.filter(p => !p.closed).length : 0;
     const ideaCount = d && Array.isArray(d.ideas) ? d.ideas.length : 0;
 
+    const proj = currentProjectInfo(d);
+    const projBadge = proj.name
+      ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold tracking-wide max-w-[200px] truncate" title="Project-scoped Team Pulse: ${safeEsc(proj.name)}">${safeEsc(proj.code ? `${proj.code} · ${proj.name}` : proj.name)}</span>`
+      : '';
+
     return `
       <section id="fiber-team-pulse-strip" class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 min-w-0" aria-label="Team Pulse and Shift Brief">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0">
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <span class="w-2 h-2 rounded-full bg-blue-500"></span>
               <span class="text-[10px] font-bold uppercase tracking-[.16em] text-blue-700">Team Pulse</span>
+              ${projBadge}
             </div>
             <h3 class="text-sm sm:text-base font-bold text-slate-900 mt-0.5">Collective Progress, Availability &amp; Wins</h3>
           </div>
@@ -264,8 +308,10 @@
   function mountDashboardStrip() {
     const slot = document.getElementById('fiber-team-pulse-slot');
     if (!slot) return;
+    const prevPid = pulseState.projectId;
+    const pid = syncProjectContext();
     updateDashboardStrip();
-    fetchEngagementSummary(false);
+    fetchEngagementSummary(Boolean(pid && prevPid && prevPid !== pid));
   }
 
   function ensureModalContainer() {
@@ -304,7 +350,10 @@
   }
 
   function renderWinsTab(d, me) {
-    const teammates = (typeof state === 'object' && state && Array.isArray(state.users) ? state.users : [])
+    const sourceUsers = (d && Array.isArray(d.teamUsers))
+      ? d.teamUsers
+      : (typeof state === 'object' && state && Array.isArray(state.users) ? state.users : []);
+    const teammates = sourceUsers
       .filter(u => u && u.enabled !== false && (!me || u.id !== me.id))
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
     const tags = (d && d.tags) || ['Unblocker', 'Quality Catch', 'Fast Turnaround', 'Great Teamwork'];
@@ -572,12 +621,20 @@
     else if (pulseState.activeTab === 'ideas') bodyHtml = renderIdeasTab(d, me);
     else bodyHtml = renderWinsTab(d, me);
 
+    const proj = currentProjectInfo(d);
+    const modalProjBadge = proj.name
+      ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold">${safeEsc(proj.code ? `${proj.code} · ${proj.name}` : proj.name)}</span>`
+      : '';
+
     modal.innerHTML = `
       <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
         <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
           <div>
-            <h3 class="text-base sm:text-lg font-bold text-slate-900">Team Pulse</h3>
-            <p class="text-xs text-slate-500">Celebrate wins, coordinate handoffs, vote on polls, and share improvements.</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="text-base sm:text-lg font-bold text-slate-900">Team Pulse</h3>
+              ${modalProjBadge}
+            </div>
+            <p class="text-xs text-slate-500">Celebrate wins, coordinate handoffs, vote on polls, and share improvements for this project.</p>
           </div>
           <button type="button" id="pulse-close-btn" class="w-8 h-8 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center cursor-pointer" aria-label="Close Team Pulse">
             <i data-lucide="x" class="w-4 h-4"></i>
@@ -601,6 +658,9 @@
 
   function applyEngagementResponse(res, successMsg) {
     if (res && res.engagement) {
+      const livePid = currentProjectId();
+      if (livePid && res.engagement.projectId && res.engagement.projectId !== livePid) return;
+      pulseState.projectId = res.engagement.projectId || livePid;
       pulseState.data = res.engagement;
       pulseState.lastFetchAt = Date.now();
       updateDashboardStrip();
@@ -756,10 +816,24 @@
     });
   }
 
+  function resetForProjectSwitch() {
+    pulseState.projectId = currentProjectId();
+    pulseState.data = null;
+    pulseState.lastFetchAt = 0;
+    updateDashboardStrip();
+    if (pulseState.modalOpen) renderPulseModalBody();
+    return fetchEngagementSummary(true);
+  }
+
   window.FiberOpsEngagement = {
     mountDashboardStrip,
     openPulseModal,
     closePulseModal,
-    handleSocketUpdate: () => fetchEngagementSummary(true)
+    resetForProjectSwitch,
+    handleSocketUpdate: (payload) => {
+      const livePid = currentProjectId();
+      if (payload && payload.projectId && livePid && payload.projectId !== livePid) return null;
+      return fetchEngagementSummary(true);
+    }
   };
 })();

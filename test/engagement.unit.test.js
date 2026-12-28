@@ -107,3 +107,84 @@ test('validateEngagementBackup accepts valid or omitted data and rejects invalid
   assert.match(validateEngagementBackup('bad'), /invalid team engagement/i);
   assert.match(validateEngagementBackup({ kudos: 'not-array' }), /kudos/i);
 });
+
+test('buildEngagementSummary strictly isolates kudos, checkins, handoffs, polls, ideas, jobs, streak, and availability by project', () => {
+  const now = new Date('2026-12-27T10:00:00.000Z');
+  const today = '2026-12-27';
+  const db = {
+    projects: [
+      { id: 'proj-ziply-permit', name: 'Ziply Permit Project', code: 'ZPP', memberUserIds: ['u1', 'u2'] },
+      { id: 'proj-lld', name: 'LLD Design', code: 'LLD', memberUserIds: ['u1', 'u3'] }
+    ],
+    users: [
+      { id: 'u1', name: 'Ada', role: 'Admin', enabled: true },
+      { id: 'u2', name: 'Raj', role: 'User', enabled: true },
+      { id: 'u3', name: 'Priya', role: 'User', enabled: true }
+    ],
+    jobs: [
+      { id: 'j1', projectId: 'proj-ziply-permit', projectNumber: 'PRJ-1', status: 'Delivered', deliveredAt: '2026-12-26T08:00:00.000Z', tasks: [{ status: 'Have Doubt' }] },
+      { id: 'j2', projectId: 'proj-lld', projectNumber: 'PRJ-1', status: 'Production In Progress', dueDate: today, tasks: [] }
+    ],
+    leaveRecords: [
+      { userId: 'u2', userName: 'Raj', date: today, type: 'PL' },
+      { userId: 'u3', userName: 'Priya', date: today, type: 'WFH' }
+    ],
+    activityLogs: [
+      { id: 'l1', projectId: 'proj-ziply-permit', action: 'OTP Miss', timestamp: '2026-12-25T08:00:00.000Z', note: 'ZPP miss' },
+      { id: 'l2', projectId: 'proj-lld', action: 'OTP Miss', timestamp: '2026-12-26T08:00:00.000Z', note: 'LLD miss' }
+    ],
+    teamEngagement: {
+      kudos: [
+        { id: 'k-legacy', fromUserId: 'u1', fromName: 'Ada', toUserId: 'u2', toName: 'Raj', tag: 'Quality Catch', note: 'Legacy ZPP', createdAt: now.toISOString() },
+        { id: 'k-lld', projectId: 'proj-lld', fromUserId: 'u1', fromName: 'Ada', toUserId: 'u3', toName: 'Priya', tag: 'Unblocker', note: 'LLD win', createdAt: now.toISOString() }
+      ],
+      checkins: [
+        { id: 'chk-zpp', projectId: 'proj-ziply-permit', userId: 'u1', userName: 'Ada', date: today, status: 'clear', note: 'ZPP ready', updatedAt: now.toISOString() },
+        { id: 'chk-lld', projectId: 'proj-lld', userId: 'u1', userName: 'Ada', date: today, status: 'swamped', note: 'LLD busy', updatedAt: now.toISOString() }
+      ],
+      handoffs: [
+        { id: 'h-zpp', projectId: 'proj-ziply-permit', userId: 'u2', userName: 'Raj', shift: 'General', date: today, note: 'ZPP note', createdAt: now.toISOString() },
+        { id: 'h-lld', projectId: 'proj-lld', userId: 'u3', userName: 'Priya', shift: 'General', date: today, note: 'LLD note', createdAt: now.toISOString() }
+      ],
+      polls: [
+        { id: 'p-zpp', projectId: 'proj-ziply-permit', question: 'ZPP poll?', options: [{ id: 'a', label: 'Yes', voterIds: [] }, { id: 'b', label: 'No', voterIds: [] }], createdBy: 'u1', createdByName: 'Ada', createdAt: now.toISOString() },
+        { id: 'p-lld', projectId: 'proj-lld', question: 'LLD poll?', options: [{ id: 'a', label: 'Yes', voterIds: [] }, { id: 'b', label: 'No', voterIds: [] }], createdBy: 'u1', createdByName: 'Ada', createdAt: now.toISOString() }
+      ],
+      ideas: [
+        { id: 'i-zpp', projectId: 'proj-ziply-permit', title: 'ZPP shipped', status: 'shipped', authorId: 'u1', authorName: 'Ada', upvoterIds: ['u1'], createdAt: now.toISOString(), updatedAt: now.toISOString() },
+        { id: 'i-lld', projectId: 'proj-lld', title: 'LLD open', status: 'new', authorId: 'u3', authorName: 'Priya', upvoterIds: ['u3'], createdAt: now.toISOString(), updatedAt: now.toISOString() }
+      ]
+    }
+  };
+
+  const zpp = buildEngagementSummary(db, { id: 'u1', name: 'Ada' }, now, 'proj-ziply-permit');
+  assert.equal(zpp.projectCode, 'ZPP');
+  assert.equal(zpp.milestones.deliveredThisWeek, 1);
+  assert.equal(zpp.milestones.openDoubtCount, 1);
+  assert.equal(zpp.milestones.cleanStreakDays, 2);
+  assert.equal(zpp.milestones.kudosThisWeek, 1);
+  assert.equal(zpp.milestones.ideasShipped, 1);
+  assert.equal(zpp.kudos[0].id, 'k-legacy');
+  assert.equal(zpp.myCheckin.status, 'clear');
+  assert.equal(zpp.handoffs[0].id, 'h-zpp');
+  assert.equal(zpp.polls[0].id, 'p-zpp');
+  assert.equal(zpp.ideas[0].id, 'i-zpp');
+  assert.deepEqual(zpp.outToday.map(o => o.userName), ['Raj']);
+  assert.deepEqual(zpp.teamUsers.map(u => u.id).sort(), ['u1', 'u2']);
+
+  const lld = buildEngagementSummary(db, { id: 'u1', name: 'Ada' }, now, 'proj-lld');
+  assert.equal(lld.projectCode, 'LLD');
+  assert.equal(lld.milestones.deliveredThisWeek, 0);
+  assert.equal(lld.milestones.openDoubtCount, 0);
+  assert.equal(lld.milestones.activeOtpRisk, 1);
+  assert.equal(lld.milestones.cleanStreakDays, 1);
+  assert.equal(lld.milestones.kudosThisWeek, 1);
+  assert.equal(lld.milestones.ideasShipped, 0);
+  assert.equal(lld.kudos[0].id, 'k-lld');
+  assert.equal(lld.myCheckin.status, 'swamped');
+  assert.equal(lld.handoffs[0].id, 'h-lld');
+  assert.equal(lld.polls[0].id, 'p-lld');
+  assert.equal(lld.ideas[0].id, 'i-lld');
+  assert.deepEqual(lld.outToday.map(o => o.userName), ['Priya']);
+  assert.deepEqual(lld.teamUsers.map(u => u.id).sort(), ['u1', 'u3']);
+});
