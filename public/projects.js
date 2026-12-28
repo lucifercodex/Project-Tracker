@@ -98,12 +98,13 @@
   }
 
   function renderHeaderProjectBadge(user) {
+    if (!user || user.role === 'Store') return '';
     const active = getActiveProject();
-    if (!user || !active) return '';
-    if (user.role === 'Admin') {
-      const list = allProjects();
+    if (!active) return '';
+    const list = allProjects();
+    if (user.role === 'Admin' || list.length > 1) {
       return `
-        <div class="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/80 px-2 py-1" title="Admin Project Switcher">
+        <div class="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/80 px-2 py-1" title="${user.role === 'Admin' ? 'Admin Project Switcher' : 'Switch Active Project'}">
           <i data-lucide="folder-git-2" class="w-3.5 h-3.5 text-blue-600 shrink-0"></i>
           <select id="header-project-switcher" aria-label="Switch active project" class="bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none cursor-pointer pr-1 max-w-[170px] truncate">
             ${list.map(p => `<option value="${safeEsc(p.id)}" ${p.id === active.id ? 'selected' : ''}>${safeEsc(p.name)}${p.status === 'archived' ? ' (Archived)' : ''}</option>`).join('')}

@@ -462,6 +462,9 @@
         personalTasks: [],
         guidelines: [],
         appTimeZone: 'Asia/Kolkata',
+        storeEnabled: true,
+        storeUpdatedAt: '',
+        storeUpdatedBy: '',
         revision: 0,
         currentUserId: null,
         activeTab: 'dashboard',
@@ -515,6 +518,8 @@
     let state = createInitialState();
     let serverMaintenanceMode = false;
     let serverMaintenanceMeta = { updatedAt: '', updatedBy: '' };
+    let serverStoreEnabled = true;
+    let serverStoreMeta = { updatedAt: '', updatedBy: '' };
     const MAINTENANCE_ERROR_TEXT = '409 - Server maintenance is in the way.';
     let isRenderingMaintenanceLogout = false;
 
@@ -2971,6 +2976,8 @@
       const active = Boolean(companionRuntime.prefs.enabled);
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
+      const stateEl = btn.querySelector('[data-companion-state]');
+      if (stateEl) stateEl.textContent = active ? 'On' : 'Off';
       const label = companionRuntime.prefs.type === 'dog' ? '3D Dog' : companionRuntime.prefs.type === 'cat' ? '3D Cat' : 'Office Pin';
       btn.title = `${companionRuntime.prefs.name} (${label}) · Lv.${companionRuntime.prefs.level} · Click to toggle`;
     }
@@ -3157,6 +3164,7 @@
       const activeStyle = getUiStyle();
       const resolvedAtm = getResolvedAtmosphere();
       const user = getCurrentUser();
+      const isStoreUser = user?.role === 'Store';
       const shiftCfg = SHIFT_BREAK_SCHEDULES[user?.shift] || SHIFT_BREAK_SCHEDULES.General;
       const bannerPref = getProfileBannerPref();
       const bannerVisual = getProfileBannerVisual(bannerPref);
@@ -3298,7 +3306,7 @@
                 <input type="checkbox" id="profile-companion-follow" ${prefs.followCursor ? 'checked' : ''} class="rounded" />
                 <span>Follow cursor while roaming</span>
               </label>
-              <span class="text-[11px] text-slate-500">${esc(user?.shift || 'General')} shift · ${esc(shiftCfg.label)}</span>
+              <span class="text-[11px] text-slate-500">${isStoreUser ? `Store Portal · ${esc(user?.storeId || user?.employeeId || 'Partner')}` : `${esc(user?.shift || 'General')} shift · ${esc(shiftCfg.label)}`}</span>
             </div>
           </div>
 
@@ -3637,7 +3645,7 @@
 
     function openQrLoginModal() {
       stopQrLoginTimers();
-      const selectedProjectId = String(document.getElementById('fiber-login-project')?.value || '').trim();
+      const selectedProjectId = '';
       openModal(`
         <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
           <div class="flex items-start justify-between gap-3 mb-4">
@@ -3843,7 +3851,16 @@
       if (typeof source.maintenanceMode === 'boolean') serverMaintenanceMode = source.maintenanceMode;
       if (typeof source.maintenanceUpdatedAt === 'string') serverMaintenanceMeta.updatedAt = source.maintenanceUpdatedAt;
       if (typeof source.maintenanceUpdatedBy === 'string') serverMaintenanceMeta.updatedBy = source.maintenanceUpdatedBy;
+      if (typeof source.storeEnabled === 'boolean') serverStoreEnabled = source.storeEnabled;
+      if (typeof source.storeUpdatedAt === 'string') serverStoreMeta.updatedAt = source.storeUpdatedAt;
+      if (typeof source.storeUpdatedBy === 'string') serverStoreMeta.updatedBy = source.storeUpdatedBy;
     }
+    window.FiberOpsOpenPersonalization = (focusSection = '') => {
+      openPersonalizationModal(focusSection);
+    };
+    window.FiberOpsToggleCompanion = () => {
+      setCompanionEnabled(!companionRuntime.prefs.enabled);
+    };
     function isMaintenancePayload(status, data, msg = '') {
       if (data && data.maintenance === true) return true;
       return Number(status) === 409 && String(msg || (data && data.error) || '').includes('Server maintenance is in the way');
@@ -4028,7 +4045,7 @@
         adminUserSearch: typeof viewSource.adminUserSearch === 'string' ? viewSource.adminUserSearch : '',
         adminRoleFilter: viewSource.adminRoleFilter || 'All',
         adminLocationFilter: viewSource.adminLocationFilter || 'All',
-        adminAccessFilter: ['all','pending','revoked','active'].includes(viewSource.adminAccessFilter) ? viewSource.adminAccessFilter : 'all',
+        adminAccessFilter: ['all','pending','revoked','active','stores'].includes(viewSource.adminAccessFilter) ? viewSource.adminAccessFilter : 'all',
         selectedAdminUserIds: Array.isArray(viewSource.selectedAdminUserIds) ? viewSource.selectedAdminUserIds : [],
         tableDensity: resolvedTableDensity,
         sidebarCollapsed: resolvedSidebarCollapsed,
@@ -4180,7 +4197,7 @@
 
     function getChangedStateSlices(previous, next) {
       if (!previous || !next) return null;
-      const keys = ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'forecastPlans', 'personalTasks', 'guidelines', 'notifications', 'viewPreferences'];
+      const keys = ['users', 'jobs', 'activityLogs', 'adminAuditLogs', 'attendanceLogs', 'forecastPlans', 'personalTasks', 'guidelines', 'notifications', 'viewPreferences', 'storeEnabled'];
       const changed = [];
       for (const key of keys) {
         if (!fastDeepEqual(previous[key] ?? null, next[key] ?? null)) changed.push(key);
@@ -4223,18 +4240,22 @@
       if (punchBtn) {
         const punchedIn = Boolean(openPunch);
         const targetState = punchedIn ? 'in' : 'out';
+        const punchLabel = punchedIn ? 'Punch Out' : 'Punch In';
         if (punchBtn.dataset.punchState !== targetState) {
           punchBtn.dataset.punchState = targetState;
-          punchBtn.className = `fiber-punch-control ${punchedIn ? 'is-punched-in' : 'is-punched-out'}`;
-          punchBtn.innerHTML = `<i data-lucide="${punchedIn ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${punchedIn ? 'Punch Out' : 'Punch In'}</span>`;
+          punchBtn.className = `fiber-header-icon-control fiber-punch-control ${punchedIn ? 'is-punched-in' : 'is-punched-out'}`;
+          punchBtn.innerHTML = `<i data-lucide="${punchedIn ? 'log-out' : 'log-in'}" class="w-4 h-4"></i>`;
           if (window.lucide) lucide.createIcons({ nodes: [punchBtn] });
         }
+        if (punchBtn.title !== punchLabel) punchBtn.title = punchLabel;
+        if (punchBtn.getAttribute('aria-label') !== punchLabel) punchBtn.setAttribute('aria-label', punchLabel);
       }
       const switchBtn = document.getElementById('switch-user-btn');
       if (switchBtn && u) {
-        const nextTitle = `My Profile · ${u.name} · ${u.employeeId} · ${u.role}`;
+        const nextTitle = `${u.name} · ${u.employeeId} · ${u.role}`;
         if (switchBtn.title !== nextTitle) switchBtn.title = nextTitle;
-        switchBtn.setAttribute('aria-label', `Open My Profile for ${u.name}`);
+        switchBtn.setAttribute('aria-label', `Account menu for ${u.name}`);
+        switchBtn.setAttribute('aria-haspopup', 'menu');
         const avatarSig = `${u.avatar || ''}|${u.initials || ''}|${u.name || ''}`;
         if (switchBtn.dataset.avatarSig !== avatarSig) {
           switchBtn.dataset.avatarSig = avatarSig;
@@ -4339,7 +4360,31 @@
         state.notifications = payload.notifications;
         updateNotificationBadgeUI();
       });
+      socket.on('marketplace:sync', payload => {
+        if (payload && typeof payload.storeEnabled === 'boolean') {
+          const prev = serverStoreEnabled;
+          serverStoreEnabled = payload.storeEnabled;
+          state.storeEnabled = payload.storeEnabled;
+          if (!serverStoreEnabled && getCurrentUser()?.role === 'Store') {
+            showToast('Store & Marketplace has been turned off by an Administrator.', 'warn');
+            void fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).finally(() => {
+              currentSessionUser = null;
+              state = createInitialState();
+              renderLoginPage();
+            });
+            return;
+          }
+          if (prev !== serverStoreEnabled) {
+            if (!serverStoreEnabled && state.activeTab === 'marketplace') {
+              state.activeTab = 'dashboard';
+            }
+            render();
+          }
+        }
+        window.FiberOpsMarketplace?.handleSocketSync?.();
+      });
       socket.on('state:sync', serverState => {
+        if (getCurrentUser()?.role === 'Store') return;
         if (!serverState || !Array.isArray(serverState.jobs) || savesPending > 0) return;
         if (serverState.activeProjectId && state.activeProjectId && serverState.activeProjectId !== state.activeProjectId) return;
         if (Number(serverState.revision || 0) <= Number(state.revision || 0)) return;
@@ -4448,16 +4493,28 @@
       clearTabPanelCache();
       currentSessionUser = data.user;
       assignmentNotificationQueue = [];
+      window.FiberOpsMarketplace?.resetState?.();
       applyServerState(data.state, false);
-      if (options.restoreView) restoreViewState();
-      else {
-        state.activeTab = 'dashboard';
+      const isStoreSession = Boolean(data.user && data.user.role === 'Store');
+      const STORE_TABS = new Set(['store-dashboard', 'store-products', 'store-quotations', 'store-requests', 'store-profile']);
+      if (isStoreSession) {
+        if (options.restoreView) restoreViewState();
+        if (!STORE_TABS.has(state.activeTab)) state.activeTab = 'store-dashboard';
         persistViewState();
+        startSocket();
+        void window.FiberOpsMarketplace?.loadStorePortal?.(true);
+      } else {
+        if (options.restoreView) restoreViewState();
+        else {
+          state.activeTab = 'dashboard';
+          persistViewState();
+        }
+        if (STORE_TABS.has(state.activeTab)) state.activeTab = 'dashboard';
+        startSocket();
+        startShiftReminderMonitor();
+        ensureChatShellMounted();
+        void fetchChatMessages({ silent: true });
       }
-      startSocket();
-      startShiftReminderMonitor();
-      ensureChatShellMounted();
-      void fetchChatMessages({ silent: true });
       applyAccentTheme(getAccentTheme(), false);
       applyUiStyle(getUiStyle(), false);
       if (data.user && data.user.employeeId) {
@@ -5102,7 +5159,6 @@
             <button id="close-modal-btn" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
           </div>
           <form id="login-form" class="space-y-3">
-            <div><label class="block text-xs font-semibold text-slate-600 mb-1" for="modal-login-project">Project</label><select id="modal-login-project" name="projectId" required class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"><option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option></select></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Employee ID</label><input name="employeeId" required autocomplete="username" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase" /></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Password</label><input name="password" type="password" required autocomplete="current-password" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" /></div>
             <button type="submit" class="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold">Sign In</button>
@@ -5112,12 +5168,11 @@
       `);
       document.getElementById('close-modal-btn').onclick = closeModal;
       document.getElementById('modal-login-forgot-btn')?.addEventListener('click', () => openForgotPasswordModal());
-      if (window.FiberOpsProjects) void window.FiberOpsProjects.populateLoginProjectSelect('modal-login-project');
       document.getElementById('login-form').onsubmit = async e => {
         e.preventDefault();
         const fd = new FormData(e.target);
         try {
-          const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ employeeId: String(fd.get('employeeId')).trim(), password: fd.get('password'), projectId: String(fd.get('projectId') || '') }) });
+          const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ loginType: 'user', employeeId: String(fd.get('employeeId')).trim(), password: fd.get('password') }) });
           setAuthenticated(data);
           closeModal();
           render();
@@ -6203,6 +6258,8 @@
 
     function renderBootSplash() {
       const app = preparePublicAppLayout();
+      document.documentElement.dataset.uistyle = getUiStyle();
+      applyTheme(getTheme(), false);
       app.innerHTML = `
         <section class="fiber-boot-screen">
           <div class="fiber-boot-grid"></div>
@@ -6661,6 +6718,19 @@
       const baseAccent = (() => { try { return localStorage.getItem('fiberops-accent-theme') || 'auto-weather'; } catch (_) { return 'auto-weather'; } })();
       document.documentElement.dataset.uistyle = baseUiStyle;
 
+      const loginMode = serverStoreEnabled && preservedDraft?.loginMode === 'store' ? 'store' : 'user';
+      const isStoreMode = serverStoreEnabled && loginMode === 'store';
+      const modeSwitchMarkup = serverStoreEnabled ? `
+        <div class="fiber-login-mode-switch" role="tablist" aria-label="Choose login type">
+          <button type="button" class="fiber-login-mode-btn ${!isStoreMode ? 'is-active' : ''}" data-login-mode="user" role="tab" aria-selected="${!isStoreMode ? 'true' : 'false'}">
+            <i data-lucide="user-round" class="w-3.5 h-3.5"></i><span>User Login</span>
+          </button>
+          <button type="button" class="fiber-login-mode-btn ${isStoreMode ? 'is-active' : ''}" data-login-mode="store" role="tab" aria-selected="${isStoreMode ? 'true' : 'false'}">
+            <i data-lucide="store" class="w-3.5 h-3.5"></i><span>Store Login</span>
+          </button>
+        </div>
+      ` : '';
+
       if (isClassic) {
         const waveSvgPaths = `
           <path class="fiber-orbis-wave-path-secondary" d="M0,0 L70,0 C114,96 22,190 76,288 C122,374 42,468 78,560 L0,560 Z"></path>
@@ -6687,7 +6757,7 @@
                   <ul class="fiber-orbis-access-steps">
                     <li>
                       <strong>New account or password reset</strong>
-                      <span>Employee IDs and temporary passwords are issued by your FiberOps administrator.</span>
+                      <span>Employee IDs, Store IDs, and temporary passwords are issued by your FiberOps administrator.</span>
                     </li>
                     <li>
                       <strong>Install on mobile or desktop</strong>
@@ -6702,28 +6772,34 @@
                 <!-- Right pane (default visible): Sign In Form -->
                 <div class="fiber-orbis-pane fiber-orbis-pane--signin">
                   <div class="fiber-aurora-heading">
-                    <h1 id="fiber-login-title">Sign in</h1>
+                    <h1 id="fiber-login-title">${isStoreMode ? 'Store sign in' : 'Sign in'}</h1>
                   </div>
+                  ${modeSwitchMarkup}
                   ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
-                  <form id="page-login-form" class="fiber-aurora-form" novalidate>
-                    <div class="fiber-aurora-field">
-                      <label for="fiber-login-project">Project Workspace</label>
-                      <div class="fiber-aurora-input-wrap"><i data-lucide="folder-git-2" aria-hidden="true"></i><select id="fiber-login-project" name="projectId" required aria-label="Choose project workspace"><option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option></select></div>
-                    </div>
-                    <div class="fiber-aurora-field">
-                      <label for="fiber-login-employee">Employee ID</label>
-                      <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" /></div>
-                    </div>
+                  <form id="page-login-form" class="fiber-aurora-form" data-login-mode="${loginMode}" novalidate>
+                    ${isStoreMode ? `
+                      <div class="fiber-aurora-field">
+                        <label for="fiber-login-store">Store ID</label>
+                        <div class="fiber-aurora-input-wrap"><i data-lucide="store" aria-hidden="true"></i><input id="fiber-login-store" name="storeId" required autocomplete="username" placeholder="Enter your Store ID" /></div>
+                      </div>
+                    ` : `
+                      <div class="fiber-aurora-field">
+                        <label for="fiber-login-employee">Employee ID</label>
+                        <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" /></div>
+                      </div>
+                    `}
                     <div class="fiber-aurora-field">
                       <label for="fiber-login-password">Password</label>
                       <div class="fiber-aurora-input-wrap"><i data-lucide="lock-keyhole" aria-hidden="true"></i><input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" /><button type="button" id="fiber-login-password-toggle" class="fiber-aurora-eye" data-processing="ignore" aria-label="Show password"><i data-lucide="eye" class="w-4 h-4"></i></button></div>
                     </div>
-                    <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span><span class="login-btn-label">Sign in securely</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+                    <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span><span class="login-btn-label">${isStoreMode ? 'Sign in to store' : 'Sign in securely'}</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
                   </form>
-                  ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
+                  ${isStoreMode ? `<p class="fiber-login-store-hint">Manage products, inventory, quotations, and restock requests in your dedicated Store portal.</p>` : `${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}`}
                   <div class="fiber-aurora-footer">
-                    <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" id="login-forgot-password-btn">Forgot password?</button>
-                    <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-open-signup>New user? Apply / Sign up</button>
+                    ${isStoreMode ? '' : `
+                      <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" id="login-forgot-password-btn">Forgot password?</button>
+                      <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-open-signup>New user? Apply / Sign up</button>
+                    `}
                     <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-orbis-swap="access">Need help? →</button>
                   </div>
                 </div>
@@ -6780,23 +6856,23 @@
                 <!-- Primary Sign In Pane (exact Glassmorphism card styling from uploaded design) -->
                 <div class="fiber-orbis-pane fiber-orbis-pane--signin fiber-glass-pane fiber-glass-pane--signin" data-glass-pane="signin" aria-hidden="false">
                   <div class="fiber-glass-header">
-                    <h1 id="fiber-login-title" class="fiber-glass-title">Sign In</h1>
+                    <h1 id="fiber-login-title" class="fiber-glass-title">${isStoreMode ? 'Store Sign In' : 'Sign In'}</h1>
                     <p id="fiber-glass-weather-subtitle" class="fiber-glass-subtitle">${esc(weatherSubLine)}</p>
                   </div>
+                  ${modeSwitchMarkup}
                   ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
-                  <form id="page-login-form" class="fiber-aurora-form" style="display:flex;flex-direction:column;gap:14px;" novalidate>
-                    <div>
-                      <label for="fiber-login-project" class="fiber-glass-field-label">Project Workspace</label>
+                  <form id="page-login-form" class="fiber-aurora-form" data-login-mode="${loginMode}" style="display:flex;flex-direction:column;gap:14px;" novalidate>
+                    ${isStoreMode ? `
                       <div class="fiber-aurora-input-wrap">
-                        <select id="fiber-login-project" name="projectId" required aria-label="Choose project workspace">
-                          <option value="proj-ziply-permit">Ziply Permit Project (ZPP)</option>
-                        </select>
+                        <label for="fiber-login-store" class="sr-only">Store ID</label>
+                        <input id="fiber-login-store" name="storeId" required autocomplete="username" placeholder="Store ID" />
                       </div>
-                    </div>
-                    <div class="fiber-aurora-input-wrap">
-                      <label for="fiber-login-employee" class="sr-only">Employee ID</label>
-                      <input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Employee ID" />
-                    </div>
+                    ` : `
+                      <div class="fiber-aurora-input-wrap">
+                        <label for="fiber-login-employee" class="sr-only">Employee ID</label>
+                        <input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Employee ID" />
+                      </div>
+                    `}
                     <div class="fiber-aurora-input-wrap">
                       <label for="fiber-login-password" class="sr-only">Password</label>
                       <input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Password" />
@@ -6806,14 +6882,16 @@
                     </div>
                     <button id="login-submit-btn" type="submit" class="fiber-glass-submit">
                       <span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span>
-                      <span class="login-btn-label">Login</span>
+                      <span class="login-btn-label">${isStoreMode ? 'Store Login' : 'Login'}</span>
                     </button>
                   </form>
-                  <div class="fiber-glass-group">
-                    <button type="button" class="fiber-glass-link" id="login-forgot-password-btn">Forget Password</button>
-                    <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Signup</button>
-                  </div>
-                  ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
+                  ${isStoreMode ? `<p class="fiber-login-store-hint is-glass">Sign in with your Store ID to manage products, quotations, and restock requests.</p>` : `
+                    <div class="fiber-glass-group">
+                      <button type="button" class="fiber-glass-link" id="login-forgot-password-btn">Forget Password</button>
+                      <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Signup</button>
+                    </div>
+                    ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
+                  `}
                   <div class="fiber-glass-secondary-row">
                     <button type="button" class="fiber-glass-subtle-btn" data-orbis-swap="access" data-processing="ignore">
                       <i data-lucide="smartphone" class="w-3.5 h-3.5"></i><span>Install App &amp; Help</span>
@@ -6830,7 +6908,7 @@
                   <ul class="space-y-3" style="margin:0;padding:0;list-style:none;">
                     <li class="fiber-glass-info-item">
                       <strong>New account or reset</strong>
-                      <span>Employee IDs and temporary passwords are issued by your FiberOps administrator.</span>
+                      <span>Employee IDs, Store IDs, and temporary passwords are issued by your FiberOps administrator.</span>
                     </li>
                     <li class="fiber-glass-info-item">
                       <strong>Install on phone or desktop</strong>
@@ -6856,36 +6934,44 @@
       }
       if (preservedDraft) {
         const empEl = document.getElementById('fiber-login-employee');
+        const storeEl = document.getElementById('fiber-login-store');
         const pwEl = document.getElementById('fiber-login-password');
-        const projEl = document.getElementById('fiber-login-project');
         if (empEl && typeof preservedDraft.employeeId === 'string') empEl.value = preservedDraft.employeeId;
+        if (storeEl && typeof preservedDraft.storeId === 'string') storeEl.value = preservedDraft.storeId;
         if (pwEl && typeof preservedDraft.password === 'string') pwEl.value = preservedDraft.password;
-        if (projEl && preservedDraft.projectId) projEl.value = preservedDraft.projectId;
       }
 
       applyTheme(baseTheme, false);
       applyLoginThemePreview({ uiStyle: baseUiStyle, theme: baseTheme, accentTheme: baseAccent });
       if (window.lucide) lucide.createIcons({ nodes: [app] });
-      if (window.FiberOpsProjects) {
-        const p = window.FiberOpsProjects.populateLoginProjectSelect('fiber-login-project');
-        if (preservedDraft?.projectId && p && typeof p.then === 'function') {
-          void p.then(() => {
-            const projEl = document.getElementById('fiber-login-project');
-            if (projEl && Array.from(projEl.options).some(o => o.value === preservedDraft.projectId)) {
-              projEl.value = preservedDraft.projectId;
-            }
+
+      app.querySelectorAll('[data-login-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const nextMode = btn.getAttribute('data-login-mode') === 'store' ? 'store' : 'user';
+          if (nextMode === loginMode) return;
+          const draft = {
+            loginMode: nextMode,
+            employeeId: document.getElementById('fiber-login-employee')?.value || preservedDraft?.employeeId || '',
+            storeId: document.getElementById('fiber-login-store')?.value || preservedDraft?.storeId || '',
+            password: document.getElementById('fiber-login-password')?.value || ''
+          };
+          renderLoginPage(draft, { skipEnterAnim: true });
+          requestAnimationFrame(() => {
+            const target = document.getElementById(nextMode === 'store' ? 'fiber-login-store' : 'fiber-login-employee');
+            target?.focus({ preventScroll: true });
           });
-        }
-      }
+        });
+      });
 
       const loginLogoToggle = document.getElementById('login-theme-style-logo-btn');
       if (loginLogoToggle) {
         loginLogoToggle.addEventListener('click', () => {
           const nextStyle = isClassic ? 'glass' : 'classic';
           const draft = {
-            employeeId: document.getElementById('fiber-login-employee')?.value || '',
-            password: document.getElementById('fiber-login-password')?.value || '',
-            projectId: document.getElementById('fiber-login-project')?.value || ''
+            loginMode,
+            employeeId: document.getElementById('fiber-login-employee')?.value || preservedDraft?.employeeId || '',
+            storeId: document.getElementById('fiber-login-store')?.value || preservedDraft?.storeId || '',
+            password: document.getElementById('fiber-login-password')?.value || ''
           };
           try {
             localStorage.setItem('fiberops-login-uistyle', nextStyle);
@@ -6929,7 +7015,7 @@
           if (accessPane) accessPane.setAttribute('aria-hidden', String(!showAccess));
           if (signinPane) signinPane.setAttribute('aria-hidden', String(showAccess));
           if (!showAccess) {
-            setTimeout(() => document.getElementById('fiber-login-employee')?.focus({ preventScroll: true }), 260);
+            setTimeout(() => document.getElementById(isStoreMode ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true }), 260);
           }
         };
         if (accessPane) accessPane.setAttribute('aria-hidden', 'true');
@@ -6963,7 +7049,7 @@
             applyPaneVisibility(showAccess);
             orbisCard.classList.remove('is-frosting');
             if (paneStack) paneStack.style.height = '';
-            if (!showAccess) document.getElementById('fiber-login-employee')?.focus({ preventScroll: true });
+            if (!showAccess) document.getElementById(isStoreMode ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true });
             return;
           }
           const fromHeight = Math.max(currentPane?.offsetHeight || 0, paneStack.offsetHeight || 0);
@@ -6984,7 +7070,7 @@
           frostTimers.push(setTimeout(() => {
             paneStack.style.height = '';
             if (!showAccess) {
-              document.getElementById('fiber-login-employee')?.focus({ preventScroll: true });
+              document.getElementById(isStoreMode ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true });
             }
           }, 620));
         };
@@ -7074,7 +7160,11 @@
           }
         }, 180);
         try {
-          const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify({ employeeId: String(fd.get('employeeId')).trim(), password: fd.get('password'), projectId: String(fd.get('projectId') || '') }) });
+          const activeMode = form.dataset.loginMode === 'store' ? 'store' : 'user';
+          const bodyPayload = activeMode === 'store'
+            ? { loginType: 'store', storeId: String(fd.get('storeId') || '').trim(), password: fd.get('password') }
+            : { loginType: 'user', employeeId: String(fd.get('employeeId') || '').trim(), password: fd.get('password') };
+          const data = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify(bodyPayload) });
           clearInterval(progressTimer);
           if (fill) fill.style.width = '100%';
           if (buttonLabel) buttonLabel.textContent = 'Welcome';
@@ -7097,7 +7187,7 @@
           button.classList.remove('is-loading');
           if (fill) fill.style.width = '0%';
           button.disabled = false;
-          if (buttonLabel) buttonLabel.textContent = isClassic ? 'Sign in securely' : 'Login';
+          if (buttonLabel) buttonLabel.textContent = activeMode === 'store' ? (isClassic ? 'Sign in to store' : 'Store Login') : (isClassic ? 'Sign in securely' : 'Login');
           if (isMaintenancePayload(error.status, error.data, error.message)) {
             setMaintenanceMeta({ ...(error.data || {}), maintenanceMode: true });
             renderMaintenancePage({
@@ -7798,7 +7888,10 @@
       }
       const button = document.getElementById('theme-toggle-btn');
       if (button) {
-        button.innerHTML = selected === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i><span class="hidden sm:inline">Day</span>' : '<i data-lucide="moon" class="w-4 h-4"></i><span class="hidden sm:inline">Night</span>';
+        const label = selected === 'dark' ? 'Switch to Day mode' : 'Switch to Night mode';
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.innerHTML = selected === 'dark' ? '<i data-lucide="sun" class="w-4 h-4"></i>' : '<i data-lucide="moon" class="w-4 h-4"></i>';
         if (window.lucide) lucide.createIcons({ nodes: [button] });
       }
       const mobileButton = document.getElementById('mobile-theme-toggle-btn');
@@ -8487,10 +8580,18 @@
         renderSetPasswordPage(u);
         return;
       }
-      const openPunch = getOpenPunch(u.id);
-      const canCreateJob = u.role === 'Admin' || u.role === 'Moderator';
-      const canManageUsers = u.role === 'Admin';
-      const canManageShifts = u.role === 'Admin' || u.role === 'Moderator';
+      const isStoreUser = u.role === 'Store';
+      const STORE_TAB_IDS = ['store-dashboard', 'store-products', 'store-quotations', 'store-requests', 'store-profile'];
+      if (isStoreUser) {
+        if (!STORE_TAB_IDS.includes(state.activeTab)) state.activeTab = 'store-dashboard';
+      } else {
+        if (STORE_TAB_IDS.includes(state.activeTab)) state.activeTab = 'dashboard';
+        if (!serverStoreEnabled && state.activeTab === 'marketplace') state.activeTab = 'dashboard';
+      }
+      const openPunch = isStoreUser ? null : getOpenPunch(u.id);
+      const canCreateJob = !isStoreUser && (u.role === 'Admin' || u.role === 'Moderator');
+      const canManageUsers = !isStoreUser && u.role === 'Admin';
+      const canManageShifts = !isStoreUser && (u.role === 'Admin' || u.role === 'Moderator');
 
       const app = document.getElementById('app');
       document.body.classList.remove('fiber-public-scene');
@@ -8499,9 +8600,9 @@
       const sidebarCollapsed = Boolean(state.sidebarCollapsed);
       app.classList.toggle('fiber-sidebar-collapsed', sidebarCollapsed);
       app.classList.remove('fiber-mobile-open');
-      const todoCount = getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
-      const projectsSig = Array.isArray(state.projects) ? state.projects.map(p => `${p.id}:${p.name}:${p.status}`).join(',') : '';
-      const shellSignature = `${u.id}:${canManageUsers ? 1 : 0}:${canManageShifts ? 1 : 0}:${state.activeProjectId || ''}:${projectsSig}`;
+      const todoCount = isStoreUser ? 0 : getMyTodoTasks().filter(item => item.task.status !== 'Completed').length;
+      const projectsSig = isStoreUser ? 'store' : (Array.isArray(state.projects) ? state.projects.map(p => `${p.id}:${p.name}:${p.status}`).join(',') : '');
+      const shellSignature = `${u.id}:${isStoreUser ? 'S' : 'U'}:${canManageUsers ? 1 : 0}:${canManageShifts ? 1 : 0}:${serverStoreEnabled ? 1 : 0}:${state.activeProjectId || ''}:${projectsSig}`;
       const existingMain = document.getElementById('fiber-main-content');
       const shellMounted = Boolean(existingMain && app.dataset.shellSignature === shellSignature);
       if (shellMounted) {
@@ -8520,7 +8621,7 @@
         }
         updateShellChrome(u, openPunch, todoCount);
 
-        const cacheableTab = activeTab !== 'dashboard' && activeTab !== 'project-summary';
+        const cacheableTab = !isStoreUser && activeTab !== 'dashboard' && activeTab !== 'project-summary' && activeTab !== 'marketplace';
         const nextCacheKey = cacheableTab ? tabCacheKey(activeTab, canCreateJob, canManageUsers, canManageShifts) : '';
         const cachedEntry = cacheableTab && options.fromTabSwitch ? tabPanelCache.get(activeTab) : null;
         if (cachedEntry && cachedEntry.key === nextCacheKey && cachedEntry.nodes && cachedEntry.nodes.length) {
@@ -8536,11 +8637,18 @@
           return;
         }
 
-        const mainMarkup = `
+        const mainMarkup = `${isStoreUser ? `
+          ${activeTab === 'store-dashboard' ? (window.FiberOpsMarketplace?.renderStoreDashboardTab() || '') : ''}
+          ${activeTab === 'store-products' ? (window.FiberOpsMarketplace?.renderStoreProductsTab() || '') : ''}
+          ${activeTab === 'store-quotations' ? (window.FiberOpsMarketplace?.renderStoreQuotationsTab() || '') : ''}
+          ${activeTab === 'store-requests' ? (window.FiberOpsMarketplace?.renderStoreRequestsTab() || '') : ''}
+          ${activeTab === 'store-profile' ? (window.FiberOpsMarketplace?.renderStoreProfileTab() || '') : ''}
+        ` : `
           ${activeTab === 'profile' ? renderProfileTab() : ''}
           ${activeTab === 'jobs' ? renderJobsTab(canCreateJob) : ''}
           ${activeTab === 'current-work' ? renderCurrentWorkTab() : ''}
           ${activeTab === 'guidelines' ? renderGuidelinesTab() : ''}
+          ${activeTab === 'marketplace' ? (window.FiberOpsMarketplace?.renderMarketplaceTab() || '') : ''}
           ${activeTab === 'todo' ? renderTodoTab() : ''}
           ${activeTab === 'dashboard' ? renderDashboardTab() : ''}
           ${activeTab === 'calendar' ? renderCalendarTab() : ''}
@@ -8551,7 +8659,7 @@
           ${activeTab === 'messages' ? renderMessagesTab() : ''}
           ${activeTab === 'project-summary' ? (window.FiberOpsProjectSummary?.renderProjectSummaryTab() || '') : ''}
           ${activeTab === 'admin' ? renderAdminTab(canManageUsers, canManageShifts) : ''}
-        `;
+        `}`;
 
         const savedContainerScrolls = !switchingTab ? captureScrollPositions(existingMain) : [];
         const savedWindowScrollX = !switchingTab ? (window.scrollX || 0) : 0;
@@ -8611,11 +8719,18 @@
         return;
       }
 
-      const mainMarkup = `
+      const mainMarkup = isStoreUser ? `
+          ${state.activeTab === 'store-dashboard' ? (window.FiberOpsMarketplace?.renderStoreDashboardTab() || '') : ''}
+          ${state.activeTab === 'store-products' ? (window.FiberOpsMarketplace?.renderStoreProductsTab() || '') : ''}
+          ${state.activeTab === 'store-quotations' ? (window.FiberOpsMarketplace?.renderStoreQuotationsTab() || '') : ''}
+          ${state.activeTab === 'store-requests' ? (window.FiberOpsMarketplace?.renderStoreRequestsTab() || '') : ''}
+          ${state.activeTab === 'store-profile' ? (window.FiberOpsMarketplace?.renderStoreProfileTab() || '') : ''}
+      ` : `
           ${state.activeTab === 'profile' ? renderProfileTab() : ''}
           ${state.activeTab === 'jobs' ? renderJobsTab(canCreateJob) : ''}
           ${state.activeTab === 'current-work' ? renderCurrentWorkTab() : ''}
           ${state.activeTab === 'guidelines' ? renderGuidelinesTab() : ''}
+          ${state.activeTab === 'marketplace' ? (window.FiberOpsMarketplace?.renderMarketplaceTab() || '') : ''}
           ${state.activeTab === 'todo' ? renderTodoTab() : ''}
           ${state.activeTab === 'dashboard' ? renderDashboardTab() : ''}
           ${state.activeTab === 'calendar' ? renderCalendarTab() : ''}
@@ -8628,7 +8743,15 @@
           ${state.activeTab === 'admin' ? renderAdminTab(canManageUsers, canManageShifts) : ''}
       `;
       const navProfile = { id: 'profile', label: 'My Profile' };
-      const navGroups = [
+      const navGroups = isStoreUser ? [
+        { label: 'Store Portal', items: [
+          { id: 'store-dashboard', label: 'Store Dashboard', detail: 'Overview & alerts', icon: 'layout-dashboard' },
+          { id: 'store-products', label: 'Products & Stock', detail: 'Catalog, images & arrivals', icon: 'package' },
+          { id: 'store-quotations', label: 'Quotations', detail: 'Pricing & bulk quotes', icon: 'file-text' },
+          { id: 'store-requests', label: 'Product Requests', detail: 'Replies & restocks', icon: 'inbox' },
+          { id: 'store-profile', label: 'Store Profile', detail: 'Hours, phone & themes', icon: 'store' }
+        ]}
+      ] : [
         { label: 'Workspace', items: [
           { id: 'dashboard', label: 'Dashboard', detail: 'Monitoring & performance', icon: 'layout-dashboard' },
           { id: 'jobs', label: 'Jobs & Tasks', detail: 'Projects and assignments', icon: 'folder-kanban' },
@@ -8643,6 +8766,7 @@
           { id: 'attendance', label: 'Shifts & Overtime', detail: 'Attendance and shifts', icon: 'clock-3' }
         ]},
         { label: 'Resources', items: [
+          ...(serverStoreEnabled ? [{ id: 'marketplace', label: 'Marketplace', detail: 'Nearest stores & quotes', icon: 'store' }] : []),
           { id: 'guidelines', label: 'Guidelines', detail: 'Knowledge library', icon: 'book-open-check' }
         ]},
         { label: 'Administration', items: [
@@ -8657,17 +8781,18 @@
           <div class="fiber-topbar-inner w-full px-4 sm:px-6 xl:px-7 flex items-center justify-between gap-3">
             <div class="fiber-brand-group flex items-center gap-3 min-w-0">
               <button type="button" id="mobile-nav-toggle" class="fiber-mobile-nav-toggle" aria-label="Open navigation" aria-expanded="false" title="Open navigation"><i data-lucide="menu" class="w-5 h-5"></i></button>
-              <button type="button" id="fiber-brand-quicklinks-btn" class="fiber-brand-mark" aria-haspopup="menu" aria-expanded="false" aria-controls="fiber-quicklinks-menu" title="FiberOps Quick Links (Alt+Q)">
+              <button type="button" id="${isStoreUser ? 'fiber-store-brand-btn' : 'fiber-brand-quicklinks-btn'}" class="fiber-brand-mark" ${isStoreUser ? 'title="Store Portal"' : 'aria-haspopup="menu" aria-expanded="false" aria-controls="fiber-quicklinks-menu" title="FiberOps Quick Links (Alt+Q)"'}>
                 <span class="fiber-brand-orbit" aria-hidden="true"></span>
-                <img src="/assets/fiberops-logo.png" alt="FiberOps Quick Links" />
+                <img src="/assets/fiberops-logo.png" alt="FiberOps" />
               </button>
-              <div id="fiber-quicklinks-menu" class="fiber-quicklinks-popover hidden" role="menu" aria-label="FiberOps Quick Links"></div>
+              ${isStoreUser ? '' : `<div id="fiber-quicklinks-menu" class="fiber-quicklinks-popover hidden" role="menu" aria-label="FiberOps Quick Links"></div>`}
               <div class="min-w-0">
-                <div class="flex items-center gap-2"><h1 class="fiber-brand-title truncate">FiberOps</h1><span class="fiber-brand-version">WORKSPACE</span></div>
-                <p class="fiber-brand-status"><span id="sync-status-dot" class="fiber-sync-dot ${savesPending > 0 ? 'is-pending' : connectionState === 'connected' ? 'is-connected' : connectionState === 'degraded' ? 'is-degraded' : 'is-pending'}"></span><span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : connectionState === 'degraded' ? 'Sync issue' : 'Reconnecting…'}</span><span class="fiber-brand-separator">·</span><span id="header-job-count">${state.jobs.length} jobs</span></p>
+                <div class="flex items-center gap-2"><h1 class="fiber-brand-title truncate">${isStoreUser ? esc(u.name || 'Store') : 'FiberOps'}</h1><span class="fiber-brand-version">${isStoreUser ? 'STORE' : 'WORKSPACE'}</span></div>
+                <p class="fiber-brand-status">${isStoreUser ? `<span>Store ID · ${esc(u.storeId || u.employeeId)}</span>` : `<span id="sync-status-dot" class="fiber-sync-dot ${savesPending > 0 ? 'is-pending' : connectionState === 'connected' ? 'is-connected' : connectionState === 'degraded' ? 'is-degraded' : 'is-pending'}"></span><span id="sync-status-text">${savesPending > 0 ? 'Saving changes…' : connectionState === 'connected' ? 'Live sync connected' : connectionState === 'degraded' ? 'Sync issue' : 'Reconnecting…'}</span><span class="fiber-brand-separator">·</span><span id="header-job-count">${state.jobs.length} jobs</span>`}</p>
               </div>
             </div>
 
+            ${isStoreUser ? '' : `
             <div id="fiber-header-search-slot" class="fiber-header-search-slot">
               <button type="button" id="global-search-btn" title="Search FiberOps (Click to expand · Ctrl+K for popup)" aria-label="Search FiberOps" class="fiber-header-control fiber-search-control"><i data-lucide="search" class="w-4 h-4"></i><span>Search</span><kbd>Ctrl K</kbd></button>
               <div id="header-inline-search-box" class="fiber-header-inline-search hidden" role="combobox" aria-expanded="false" aria-owns="header-inline-search-results">
@@ -8677,17 +8802,17 @@
                 <button type="button" id="header-inline-search-close" class="fiber-header-inline-esc" aria-label="Collapse search" title="Collapse (Esc)">Esc</button>
               </div>
               <div id="header-inline-search-results" class="fiber-header-search-dropdown hidden" role="listbox" aria-label="Workspace search results"></div>
-            </div>
+            </div>`}
 
             <div class="fiber-header-actions flex items-center gap-2 min-w-0">
-              ${window.FiberOpsProjects ? window.FiberOpsProjects.renderHeaderProjectBadge(u) : ''}
-              <button type="button" id="companion-toggle-btn" title="Workspace Companion" class="fiber-header-icon-control ${companionRuntime.prefs.enabled ? 'is-active' : ''}" aria-label="Toggle Workspace Companion" aria-pressed="${companionRuntime.prefs.enabled ? 'true' : 'false'}"><i data-lucide="sparkles" class="w-4 h-4"></i></button>
-              <button type="button" id="fiber-install-center-btn" title="Install FiberOps & bind this device" class="fiber-header-icon-control" aria-label="Install FiberOps and manage devices"><i data-lucide="smartphone" class="w-4 h-4"></i></button>
-              <button type="button" id="help-drawer-btn" title="Help Guide & Community" class="fiber-header-icon-control relative" aria-label="Open Help Guide and Community"><i data-lucide="circle-help" class="w-4 h-4"></i><span id="help-open-badge" class="fiber-help-open-dot ${(helpState.posts || []).some(p => p && p.status === 'open') ? '' : 'hidden'}" aria-hidden="true"></span></button>
-              <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="bell" class="w-4 h-4"></i>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
-              ${canManageUsers ? `<button id="export-workspace-excel" class="fiber-header-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Excel</span></button>` : ''}
-              <button id="punch-btn" data-punch-state="${openPunch ? 'in' : 'out'}" class="fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i><span>${openPunch ? 'Punch Out' : 'Punch In'}</span></button>
-              <button id="switch-user-btn" type="button" data-avatar-sig="${esc(avatarSig)}" title="My Profile · ${esc(u.name)} · ${esc(u.employeeId)} · ${esc(u.role)}" aria-label="Open My Profile for ${esc(u.name)}" class="fiber-account-control fiber-account-avatar-only">${avatarMarkup(u, 'w-9 h-9')}</button>
+              ${!isStoreUser && window.FiberOpsProjects ? window.FiberOpsProjects.renderHeaderProjectBadge(u) : ''}
+              <button type="button" id="theme-toggle-btn" title="Switch theme" class="fiber-header-icon-control" aria-label="Switch theme"></button>
+              ${isStoreUser ? '' : `
+                <button type="button" id="notification-center-btn" title="Notification Centre" class="fiber-header-icon-control relative" aria-label="Notification Centre"><i data-lucide="bell" class="w-4 h-4"></i>${notificationCount() ? `<span class="fiber-notification-count">${notificationCount()}</span>` : ''}</button>
+                ${canManageUsers ? `<button type="button" id="export-workspace-excel" title="Export Excel" aria-label="Export Excel" class="fiber-header-icon-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i></button>` : ''}
+                <button type="button" id="punch-btn" data-punch-state="${openPunch ? 'in' : 'out'}" title="${openPunch ? 'Punch Out' : 'Punch In'}" aria-label="${openPunch ? 'Punch Out' : 'Punch In'}" class="fiber-header-icon-control fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i></button>
+              `}
+              <button id="switch-user-btn" type="button" data-avatar-sig="${esc(avatarSig)}" title="${esc(u.name)} · ${esc(u.employeeId)} · ${esc(u.role)}" aria-label="Account menu for ${esc(u.name)}" aria-haspopup="menu" aria-expanded="false" aria-controls="fiber-profile-menu" class="fiber-account-control fiber-account-avatar-only">${avatarMarkup(u, 'w-9 h-9')}</button>
               <span class="fiber-header-divider" aria-hidden="true"></span>
             </div>
           </div>
@@ -8696,7 +8821,7 @@
 
         <aside class="fiber-sidebar" aria-label="Primary navigation">
           <div class="fiber-sidebar-topline">
-            <span class="fiber-sidebar-caption">NAVIGATION</span>
+            <span class="fiber-sidebar-caption">${isStoreUser ? 'STORE MENU' : 'NAVIGATION'}</span>
             <button type="button" id="sidebar-collapse-toggle" data-sidebar-icon="${sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'}" class="fiber-sidebar-collapse" title="${sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}" aria-label="${sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}" aria-expanded="${sidebarCollapsed ? 'false' : 'true'}"><i data-lucide="${sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'}" class="w-4 h-4"></i></button>
           </div>
           <nav class="fiber-app-nav custom-scroll" aria-label="Main navigation">
@@ -8716,28 +8841,81 @@
               </section>
             `).join('')}
           </nav>
-          <div class="fiber-sidebar-footer">
-            <div class="fiber-sidebar-footer-actions" aria-label="Personal settings">
-              <button id="theme-toggle-btn" title="Switch day/night mode" class="fiber-sidebar-tool" aria-label="Switch theme"></button>
-              <button id="self-password-btn" title="Change your password" class="fiber-sidebar-tool" aria-label="Change password"><i data-lucide="key-round" class="w-4 h-4"></i></button>
-              <button id="signout-btn" title="Sign Out" class="fiber-sidebar-tool fiber-signout-control" aria-label="Sign out"><i data-lucide="power" class="w-4 h-4"></i></button>
-            </div>
+          <div class="fiber-sidebar-more-dock">
+            <button type="button" id="sidebar-more-btn" class="fiber-sidebar-link fiber-sidebar-more-btn" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="fiber-sidebar-more-menu">
+              <span class="fiber-sidebar-link-icon"><i data-lucide="more-vertical" class="w-[18px] h-[18px]"></i></span>
+              <span class="fiber-sidebar-link-text">More</span>
+              ${isStoreUser ? '' : `<span id="sidebar-more-open-badge" class="fiber-help-open-dot fiber-sidebar-more-dot ${(helpState.posts || []).some(p => p && p.status === 'open') ? '' : 'hidden'}" aria-hidden="true"></span>`}
+            </button>
           </div>
         </aside>
         <button type="button" id="fiber-sidebar-backdrop" class="fiber-sidebar-backdrop" aria-label="Close navigation"></button>
+        <div id="fiber-profile-menu" class="fiber-profile-menu hidden" role="menu" aria-label="Account shortcuts"></div>
+        <div id="fiber-sidebar-more-menu" class="fiber-profile-menu fiber-sidebar-more-menu hidden" role="menu" aria-label="${isStoreUser ? 'Store personalization tools' : 'More workspace tools'}">
+          <div class="fiber-profile-menu-list">
+            <button type="button" id="companion-toggle-btn" role="menuitem" title="Workspace Companion" class="fiber-profile-menu-item ${companionRuntime.prefs.enabled ? 'is-active' : ''}" aria-label="Toggle Workspace Companion" aria-pressed="${companionRuntime.prefs.enabled ? 'true' : 'false'}">
+              <i data-lucide="sparkles" class="w-4 h-4"></i>
+              <span>Workspace Companion</span>
+              <span data-companion-state class="fiber-sidebar-more-meta">${companionRuntime.prefs.enabled ? 'On' : 'Off'}</span>
+            </button>
+            ${isStoreUser ? `
+              <button type="button" id="store-more-personalization-btn" role="menuitem" title="Personalization & Themes" class="fiber-profile-menu-item" aria-label="Open Personalization and Themes">
+                <i data-lucide="palette" class="w-4 h-4"></i>
+                <span>Personalization &amp; Themes</span>
+              </button>
+            ` : `
+              <button type="button" id="fiber-install-center-btn" role="menuitem" title="Install FiberOps & bind this device" class="fiber-profile-menu-item" aria-label="Install FiberOps and manage devices">
+                <i data-lucide="smartphone" class="w-4 h-4"></i>
+                <span>Install &amp; Devices</span>
+              </button>
+              <button type="button" id="help-drawer-btn" role="menuitem" title="Help Guide & Community" class="fiber-profile-menu-item relative" aria-label="Open Help Guide and Community">
+                <i data-lucide="circle-help" class="w-4 h-4"></i>
+                <span>Help &amp; Community</span>
+                <span id="help-open-badge" class="fiber-help-open-dot fiber-sidebar-more-item-dot ${(helpState.posts || []).some(p => p && p.status === 'open') ? '' : 'hidden'}" aria-hidden="true"></span>
+              </button>
+            `}
+          </div>
+        </div>
 
         <main id="fiber-main-content" class="fiber-app-main min-w-0">${mainMarkup}</main>
 
         ${(() => {
+          if (isStoreUser) {
+            return `
+              <nav id="fiber-mobile-tabbar" class="fiber-mobile-tabbar" aria-label="Store bottom navigation">
+                <button type="button" data-tab="store-dashboard" class="fiber-mobile-tab ${state.activeTab === 'store-dashboard' ? 'is-active' : ''}" aria-current="${state.activeTab === 'store-dashboard' ? 'page' : 'false'}">
+                  <i data-lucide="layout-dashboard" class="w-5 h-5"></i>
+                  <span>Home</span>
+                </button>
+                <button type="button" data-tab="store-products" class="fiber-mobile-tab ${state.activeTab === 'store-products' ? 'is-active' : ''}" aria-current="${state.activeTab === 'store-products' ? 'page' : 'false'}">
+                  <i data-lucide="package" class="w-5 h-5"></i>
+                  <span>Products</span>
+                </button>
+                <button type="button" data-tab="store-quotations" class="fiber-mobile-tab ${state.activeTab === 'store-quotations' ? 'is-active' : ''}" aria-current="${state.activeTab === 'store-quotations' ? 'page' : 'false'}">
+                  <i data-lucide="file-text" class="w-5 h-5"></i>
+                  <span>Quotes</span>
+                </button>
+                <button type="button" data-tab="store-requests" class="fiber-mobile-tab ${state.activeTab === 'store-requests' ? 'is-active' : ''}" aria-current="${state.activeTab === 'store-requests' ? 'page' : 'false'}">
+                  <i data-lucide="inbox" class="w-5 h-5"></i>
+                  <span>Requests</span>
+                </button>
+                <button type="button" data-tab="store-profile" class="fiber-mobile-tab ${state.activeTab === 'store-profile' ? 'is-active' : ''}" aria-current="${state.activeTab === 'store-profile' ? 'page' : 'false'}">
+                  <i data-lucide="store" class="w-5 h-5"></i>
+                  <span>Profile</span>
+                </button>
+              </nav>
+            `;
+          }
           const chatCount = Number(chatState.unreadTotal || 0);
           const chatBadge = chatCount > 99 ? '99+' : String(chatCount);
-          const moreActive = ['current-work', 'calendar', 'leave-calendar', 'forecast', 'attendance', 'guidelines', 'project-summary', 'activity', 'admin', 'profile'].includes(state.activeTab);
+          const moreActive = ['current-work', 'calendar', 'leave-calendar', 'forecast', 'attendance', ...(serverStoreEnabled ? ['marketplace'] : []), 'guidelines', 'project-summary', 'activity', 'admin', 'profile'].includes(state.activeTab);
           const moreItems = [
             { id: 'current-work', label: 'Current Work', icon: 'briefcase-business' },
             { id: 'calendar', label: 'Delivery Calendar', icon: 'calendar-days' },
             { id: 'leave-calendar', label: 'Leave Calendar', icon: 'calendar-off' },
             { id: 'forecast', label: 'Forecast & Planning', icon: 'calendar-range' },
             { id: 'attendance', label: 'Shifts & Overtime', icon: 'clock-3' },
+            ...(serverStoreEnabled ? [{ id: 'marketplace', label: 'Marketplace', icon: 'store' }] : []),
             { id: 'guidelines', label: 'Guidelines', icon: 'book-open-check' },
             ...(canManageUsers ? [{ id: 'project-summary', label: 'Project Summary', icon: 'layers' }] : []),
             { id: 'activity', label: 'Activity Logs', icon: 'history' },
@@ -8816,7 +8994,7 @@
       if (window.lucide) lucide.createIcons({ nodes: [app] });
       bindEvents();
       const mountedMain = document.getElementById('fiber-main-content');
-      if (mountedMain && state.activeTab !== 'dashboard') {
+      if (mountedMain && !isStoreUser && state.activeTab !== 'dashboard' && state.activeTab !== 'marketplace') {
         tabPanelCache.set(state.activeTab, {
           key: tabCacheKey(state.activeTab, canCreateJob, canManageUsers, canManageShifts),
           nodes: Array.from(mountedMain.childNodes)
@@ -12459,28 +12637,39 @@ function openGuidelineForm(id = null) {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
-                <select name="role" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                <select name="role" id="create-user-role-select" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
                   <option value="User">User</option>
                   <option value="Moderator">Moderator</option>
                   <option value="Admin">Admin</option>
+                  <option value="Store">Store</option>
                 </select>
               </div>
-              <div>
+              <div id="create-user-location-wrap">
                 <label class="block text-xs font-semibold text-slate-600 mb-1">Location</label>
                 <select name="location" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
                   ${locationOptionsMarkup('', 'Select location')}
                 </select>
               </div>
             </div>
-            <div>
+            <div id="create-user-shift-wrap">
               <label class="block text-xs font-semibold text-slate-600 mb-1">Assigned Shift</label>
               <select name="shift" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
                 ${Object.keys(SHIFTS).map(st => `<option value="${st}">${SHIFTS[st].name}</option>`).join('')}
               </select>
             </div>
+            <div id="create-user-store-hours-wrap" class="hidden grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Opening Time</label>
+                <input type="time" name="openingTime" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Closing Time</label>
+                <input type="time" name="closingTime" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white" />
+              </div>
+            </div>
             <div class="flex items-center justify-end gap-2 pt-2">
               <button type="button" id="cancel-create-user" class="px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
-              <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm">Add User Account</button>
+              <button type="submit" id="create-user-submit-btn" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm">Add User Account</button>
             </div>
           </form>
         </div>
@@ -12489,6 +12678,26 @@ function openGuidelineForm(id = null) {
       document.getElementById('cancel-create-user')?.addEventListener('click', closeModal);
       const createUserForm = document.getElementById('create-user-form');
       if (createUserForm) {
+        const roleSel = createUserForm.querySelector('#create-user-role-select');
+        const idInput = createUserForm.querySelector('input[name="employeeId"]');
+        const idLabel = idInput ? idInput.previousElementSibling : null;
+        const nameLabel = createUserForm.querySelector('input[name="name"]')?.previousElementSibling;
+        const locWrap = createUserForm.querySelector('#create-user-location-wrap');
+        const shiftWrap = createUserForm.querySelector('#create-user-shift-wrap');
+        const hoursWrap = createUserForm.querySelector('#create-user-store-hours-wrap');
+        const submitLabelBtn = createUserForm.querySelector('#create-user-submit-btn');
+        const syncCreateRoleUI = () => {
+          const isStore = roleSel && roleSel.value === 'Store';
+          if (idLabel) idLabel.textContent = isStore ? 'Store ID *' : 'Employee ID *';
+          if (idInput) idInput.placeholder = isStore ? 'e.g. STORE-001' : 'e.g. EMP-106';
+          if (nameLabel) nameLabel.textContent = isStore ? 'Store Name *' : 'User Name *';
+          if (locWrap) locWrap.classList.toggle('hidden', isStore);
+          if (shiftWrap) shiftWrap.classList.toggle('hidden', isStore);
+          if (hoursWrap) hoursWrap.classList.toggle('hidden', !isStore);
+          if (submitLabelBtn) submitLabelBtn.textContent = isStore ? 'Add Store Account' : 'Add User Account';
+        };
+        roleSel?.addEventListener('change', syncCreateRoleUI);
+        syncCreateRoleUI();
         bindInitialsSuggestion(
           createUserForm.querySelector('input[name="name"]'),
           createUserForm.querySelector('input[name="initials"]'),
@@ -12502,13 +12711,20 @@ function openGuidelineForm(id = null) {
             submitBtn.textContent = 'Creating…';
           }
           const fd = new FormData(e.target);
+          const selectedRole = fd.get('role');
+          const codeVal = String(fd.get('employeeId')).trim().toUpperCase();
           const payload = {
             name: String(fd.get('name')).trim(),
-            employeeId: String(fd.get('employeeId')).trim().toUpperCase(),
+            employeeId: codeVal,
+            ...(selectedRole === 'Store' ? {
+              storeId: codeVal,
+              openingTime: String(fd.get('openingTime') || '').trim(),
+              closingTime: String(fd.get('closingTime') || '').trim()
+            } : {}),
             initials: String(fd.get('initials')).trim().toUpperCase(),
-            location: String(fd.get('location') || '').trim(),
-            role: fd.get('role'),
-            shift: fd.get('shift')
+            location: selectedRole === 'Store' ? '' : String(fd.get('location') || '').trim(),
+            role: selectedRole,
+            shift: selectedRole === 'Store' ? 'General' : fd.get('shift')
           };
           try {
             const data = await apiRequest('/api/users', { method: 'POST', body: JSON.stringify(payload) });
@@ -12537,6 +12753,7 @@ function openGuidelineForm(id = null) {
     function renderAdminBulkBarMarkup(canManageUsers, canManageShifts) {
       const count = (state.selectedAdminUserIds || []).length;
       if (!count) return '';
+      const onStoresTab = state.adminAccessFilter === 'stores';
       return `
         <div id="admin-bulk-bar" class="fiber-bulk-toolbar flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs">
           <div class="flex items-center gap-2 font-semibold text-blue-900 dark:text-blue-200">
@@ -12544,7 +12761,7 @@ function openGuidelineForm(id = null) {
             <span>selected</span>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            ${canManageShifts ? `
+            ${canManageShifts && !onStoresTab ? `
               <select id="admin-bulk-shift" aria-label="Bulk assign shift" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
                 <option value="">Assign Shift…</option>
                 ${Object.entries(SHIFTS).map(([key, info]) => `<option value="${key}">${info.name}</option>`).join('')}
@@ -12567,28 +12784,43 @@ function openGuidelineForm(id = null) {
     function renderAdminTab(canManageUsers, canManageShifts) {
       const currentU = getCurrentUser();
       const allUsers = usersSortedByName();
-      const pendingCount = allUsers.filter(u => u.enabled === false && u.pendingApproval).length;
-      const revokedCount = allUsers.filter(u => u.enabled === false && !u.pendingApproval).length;
-      const activeCount = allUsers.filter(u => u.enabled !== false).length;
+      const employeeUsers = allUsers.filter(u => u.role !== 'Store');
+      const storeUsers = allUsers.filter(u => u.role === 'Store');
+      const pendingCount = employeeUsers.filter(u => u.enabled === false && u.pendingApproval).length;
+      const revokedCount = employeeUsers.filter(u => u.enabled === false && !u.pendingApproval).length;
+      const activeCount = employeeUsers.filter(u => u.enabled !== false).length;
+      const storeCount = storeUsers.length;
       const activeSubTab = canManageUsers && ['users', 'projects', 'backups', 'audit'].includes(state.adminSubTab) ? state.adminSubTab : 'users';
       const searchVal = String(state.adminUserSearch || '').trim();
       const searchNeedle = searchVal.toLowerCase();
       const roleFilter = state.adminRoleFilter || 'All';
       const locationFilter = state.adminLocationFilter || 'All';
       const accessFilter = canManageUsers ? (state.adminAccessFilter || 'all') : 'all';
+      const isStoresView = canManageUsers && accessFilter === 'stores';
       const density = getTableDensity();
       const workloadMap = buildAdminUserWorkloadMap();
 
       const filteredUsers = allUsers.filter(usr => {
+        const usrIsStore = usr.role === 'Store';
+        if (isStoresView) {
+          if (!usrIsStore) return false;
+        } else if (roleFilter === 'Store') {
+          if (!usrIsStore) return false;
+        } else if (canManageUsers) {
+          if (usrIsStore) return false;
+        }
         if (searchNeedle) {
-          const haystack = `${usr.name || ''} ${usr.employeeId || ''} ${usr.initials || ''} ${usr.location || ''}`.toLowerCase();
+          const sp = usr.storeProfile || {};
+          const haystack = `${usr.name || ''} ${usr.employeeId || ''} ${usr.storeId || ''} ${usr.initials || ''} ${usr.location || ''} ${sp.phone || ''} ${sp.timing || ''}`.toLowerCase();
           if (!haystack.includes(searchNeedle)) return false;
         }
-        if (roleFilter !== 'All' && usr.role !== roleFilter) return false;
-        if (locationFilter === 'Unassigned') {
-          if (String(usr.location || '').trim()) return false;
-        } else if (locationFilter !== 'All' && usr.location !== locationFilter) {
-          return false;
+        if (!isStoresView && roleFilter !== 'All' && usr.role !== roleFilter) return false;
+        if (!isStoresView) {
+          if (locationFilter === 'Unassigned') {
+            if (String(usr.location || '').trim()) return false;
+          } else if (locationFilter !== 'All' && usr.location !== locationFilter) {
+            return false;
+          }
         }
         if (accessFilter === 'pending' && !(usr.enabled === false && usr.pendingApproval)) return false;
         if (accessFilter === 'revoked' && !(usr.enabled === false && !usr.pendingApproval)) return false;
@@ -12601,18 +12833,21 @@ function openGuidelineForm(id = null) {
       const selectedSet = new Set(state.selectedAdminUserIds);
       const selectedFilteredCount = filteredUsers.filter(u => selectedSet.has(u.id)).length;
       const allFilteredSelected = filteredUsers.length > 0 && selectedFilteredCount === filteredUsers.length;
-      const hasActiveFilters = Boolean(searchNeedle || roleFilter !== 'All' || locationFilter !== 'All' || accessFilter !== 'all');
+      const hasActiveFilters = Boolean(searchNeedle || (!isStoresView && roleFilter !== 'All') || (!isStoresView && locationFilter !== 'All') || accessFilter !== 'all');
+      const scopeTotal = isStoresView ? storeUsers.length : employeeUsers.length;
+      const storeFeatureOn = Boolean(serverStoreEnabled);
 
       return `
         <div class="space-y-5">
           <div class="fiber-page-head flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-lg font-bold text-slate-900">${canManageUsers ? 'Admin Panel — User Management & Shifts' : 'Moderator — Shift Assignments'}</h2>
-              <p class="text-xs text-slate-500">${canManageUsers ? 'Create user accounts, manage roles, balance team workload, assign shifts, or manage workspace backups.' : 'Assign Morning, General, Evening, or Night shifts to team members.'}</p>
+              <p class="text-xs text-slate-500">${canManageUsers ? 'Create employee or store accounts, manage roles, assign shifts, control Store & Marketplace visibility, or manage backups.' : 'Assign Morning, General, Evening, or Night shifts to team members.'}</p>
             </div>
             <div class="flex flex-wrap items-center gap-2 text-xs">
               ${pendingCount ? `<button type="button" data-admin-access-filter="pending" class="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 font-bold text-amber-800 dark:text-amber-200 tabular-nums hover:bg-amber-100 transition">Pending Approval: ${pendingCount}</button>` : ''}
-              <span class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700 tabular-nums">Total Users: ${allUsers.length}</span>
+              <span class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700 tabular-nums">Users: ${employeeUsers.length}</span>
+              ${storeCount ? `<span class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700 tabular-nums">Stores: ${storeCount}</span>` : ''}
               <div class="fiber-density-switch inline-flex items-center rounded-lg border border-slate-200 p-0.5 text-[11px] font-semibold" role="group" aria-label="Table row density">
                 <button type="button" data-set-density="comfortable" aria-pressed="${density === 'comfortable' ? 'true' : 'false'}" class="px-2.5 py-1 rounded-md ${density === 'comfortable' ? 'is-active' : ''}">Comfortable</button>
                 <button type="button" data-set-density="compact" aria-pressed="${density === 'compact' ? 'true' : 'false'}" class="px-2.5 py-1 rounded-md ${density === 'compact' ? 'is-active' : ''}">Compact</button>
@@ -12624,7 +12859,7 @@ function openGuidelineForm(id = null) {
           ${canManageUsers ? `
             <div class="fiber-admin-subtabs inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1" role="tablist" aria-label="Admin sections">
               <button type="button" role="tab" aria-selected="${activeSubTab === 'users'}" data-admin-subtab="users" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition ${activeSubTab === 'users' ? 'is-active' : ''}">
-                <i data-lucide="users" class="w-3.5 h-3.5"></i><span>Users</span><span class="opacity-75 tabular-nums">(${allUsers.length})</span>
+                <i data-lucide="users" class="w-3.5 h-3.5"></i><span>Users</span><span class="opacity-75 tabular-nums">(${employeeUsers.length})</span>
               </button>
               <button type="button" role="tab" aria-selected="${activeSubTab === 'projects'}" data-admin-subtab="projects" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition ${activeSubTab === 'projects' ? 'is-active' : ''}">
                 <i data-lucide="folder-git-2" class="w-3.5 h-3.5"></i><span>Projects</span><span class="opacity-75 tabular-nums">(${(state.projects || []).length})</span>
@@ -12646,56 +12881,77 @@ function openGuidelineForm(id = null) {
 
           <section class="${activeSubTab === 'users' ? 'space-y-4' : 'hidden space-y-4'}" aria-label="Users and shift assignments">
             ${canManageUsers ? `
-              <div class="fiber-maintenance-card ${state.maintenanceMode ? 'is-active' : ''} shadow-xs">
-                <div class="space-y-1 min-w-0">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <i data-lucide="${state.maintenanceMode ? 'alert-triangle' : 'shield-check'}" class="w-4 h-4 ${state.maintenanceMode ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}"></i>
-                    <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Maintenance Mode</h3>
-                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${state.maintenanceMode ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-800/60 dark:text-amber-100' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}">${state.maintenanceMode ? 'MAINTENANCE ON' : 'ONLINE'}</span>
+              <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <div class="fiber-maintenance-card ${state.maintenanceMode ? 'is-active' : ''} shadow-xs">
+                  <div class="space-y-1 min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <i data-lucide="${state.maintenanceMode ? 'alert-triangle' : 'shield-check'}" class="w-4 h-4 ${state.maintenanceMode ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}"></i>
+                      <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Maintenance Mode</h3>
+                      <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${state.maintenanceMode ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-800/60 dark:text-amber-100' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}">${state.maintenanceMode ? 'MAINTENANCE ON' : 'ONLINE'}</span>
+                    </div>
+                    <p class="text-xs text-slate-600 dark:text-slate-300">${state.maintenanceMode ? 'All non-Admin users are signed out and shown the full <strong>409 - Server maintenance is in the way.</strong> error page.' : 'Workspace sign-in is open to all active users. Enabling Maintenance Mode immediately signs out non-Admin users and shows the 409 Maintenance Error Page.'}</p>
+                    ${state.maintenanceUpdatedAt ? `<p class="text-[11px] text-slate-500 dark:text-slate-400">Last updated by ${esc(state.maintenanceUpdatedBy || 'Admin')} · ${formatDT(state.maintenanceUpdatedAt)}</p>` : ''}
                   </div>
-                  <p class="text-xs text-slate-600 dark:text-slate-300">${state.maintenanceMode ? 'All non-Admin users are signed out and shown the full <strong>409 - Server maintenance is in the way.</strong> error page.' : 'Workspace sign-in is open to all active users. Enabling Maintenance Mode immediately signs out non-Admin users and shows the 409 Maintenance Error Page.'}</p>
-                  ${state.maintenanceUpdatedAt ? `<p class="text-[11px] text-slate-500 dark:text-slate-400">Last updated by ${esc(state.maintenanceUpdatedBy || 'Admin')} · ${formatDT(state.maintenanceUpdatedAt)}</p>` : ''}
+                  <button type="button" id="toggle-maintenance-btn" class="px-4 py-2 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-2 transition ${state.maintenanceMode ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-500 hover:bg-amber-600 text-slate-950'}">
+                    <i data-lucide="${state.maintenanceMode ? 'power' : 'wrench'}" class="w-3.5 h-3.5"></i>
+                    <span>${state.maintenanceMode ? 'Disable Maintenance Mode' : 'Enable Maintenance Mode'}</span>
+                  </button>
                 </div>
-                <button type="button" id="toggle-maintenance-btn" class="px-4 py-2 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-2 transition ${state.maintenanceMode ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-500 hover:bg-amber-600 text-slate-950'}">
-                  <i data-lucide="${state.maintenanceMode ? 'power' : 'wrench'}" class="w-3.5 h-3.5"></i>
-                  <span>${state.maintenanceMode ? 'Disable Maintenance Mode' : 'Enable Maintenance Mode'}</span>
-                </button>
+
+                <div class="fiber-maintenance-card ${!storeFeatureOn ? 'is-active' : ''} shadow-xs">
+                  <div class="space-y-1 min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <i data-lucide="store" class="w-4 h-4 ${storeFeatureOn ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}"></i>
+                      <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Store &amp; Marketplace</h3>
+                      <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${storeFeatureOn ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-200'}">${storeFeatureOn ? 'ENABLED' : 'OFF'}</span>
+                    </div>
+                    <p class="text-xs text-slate-600 dark:text-slate-300">${storeFeatureOn ? 'The Store Login switch, Store Portal, and Marketplace icon are visible to everyone.' : 'Store Login, Store Portal, and the Marketplace icon are turned OFF universally for everyone.'}</p>
+                    ${serverStoreMeta.updatedAt ? `<p class="text-[11px] text-slate-500 dark:text-slate-400">Last updated by ${esc(serverStoreMeta.updatedBy || 'Admin')} · ${formatDT(serverStoreMeta.updatedAt)}</p>` : ''}
+                  </div>
+                  <button type="button" id="toggle-store-feature-btn" aria-pressed="${storeFeatureOn ? 'true' : 'false'}" class="px-4 py-2 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-2 transition ${storeFeatureOn ? 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900' : 'bg-blue-600 hover:bg-blue-700 text-white'}">
+                    <i data-lucide="power" class="w-3.5 h-3.5"></i>
+                    <span>${storeFeatureOn ? 'Turn Off Store' : 'Turn On Store'}</span>
+                  </button>
+                </div>
               </div>
             ` : ''}
 
             <div class="fiber-admin-user-directory lg:col-span-12 bg-white rounded-xl border border-slate-200 shadow-xs">
               <div class="px-4 sm:px-5 py-3.5 border-b border-slate-200 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <h3 class="text-sm font-bold text-slate-900">User Directory &amp; Shift Assignments</h3>
-                  <span class="text-[11px] text-slate-500 tabular-nums">Showing <strong>${filteredUsers.length}</strong> of <strong>${allUsers.length}</strong> user${allUsers.length === 1 ? '' : 's'}</span>
+                  <h3 class="text-sm font-bold text-slate-900">${isStoresView ? 'Store Directory &amp; Operating Hours' : 'User Directory &amp; Shift Assignments'}</h3>
+                  <span class="text-[11px] text-slate-500 tabular-nums">Showing <strong>${filteredUsers.length}</strong> of <strong>${scopeTotal}</strong> ${isStoresView ? `store${scopeTotal === 1 ? '' : 's'}` : `user${scopeTotal === 1 ? '' : 's'}`}</span>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2">
                   <div class="relative flex-1 min-w-[210px] max-w-sm">
                     <i data-lucide="search" class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
-                    <input id="admin-user-search" type="search" autocomplete="off" spellcheck="false" value="${esc(state.adminUserSearch || '')}" placeholder="Search name, Employee ID, or initials…" class="w-full pl-8 pr-8 py-1.5 border border-slate-300 rounded-lg text-xs" />
+                    <input id="admin-user-search" type="search" autocomplete="off" spellcheck="false" value="${esc(state.adminUserSearch || '')}" placeholder="${isStoresView ? 'Search store name, Store ID, or phone…' : 'Search name, Employee ID, or initials…'}" class="w-full pl-8 pr-8 py-1.5 border border-slate-300 rounded-lg text-xs" />
                     ${searchVal ? `<button type="button" id="admin-user-search-clear" aria-label="Clear search" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>` : ''}
                   </div>
-                  <select id="admin-role-filter" aria-label="Filter by role" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
-                    <option value="All" ${roleFilter === 'All' ? 'selected' : ''}>All Roles</option>
-                    <option value="Admin" ${roleFilter === 'Admin' ? 'selected' : ''}>Admin</option>
-                    <option value="Moderator" ${roleFilter === 'Moderator' ? 'selected' : ''}>Moderator</option>
-                    <option value="User" ${roleFilter === 'User' ? 'selected' : ''}>User</option>
-                  </select>
-                  <select id="admin-location-filter" aria-label="Filter by location" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
-                    <option value="All" ${locationFilter === 'All' ? 'selected' : ''}>All Locations</option>
-                    ${OFFICE_LOCATIONS.map(loc => `<option value="${esc(loc)}" ${locationFilter === loc ? 'selected' : ''}>${esc(loc)}</option>`).join('')}
-                    <option value="Unassigned" ${locationFilter === 'Unassigned' ? 'selected' : ''}>Unassigned</option>
-                  </select>
+                  ${!isStoresView ? `
+                    <select id="admin-role-filter" aria-label="Filter by role" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+                      <option value="All" ${roleFilter === 'All' ? 'selected' : ''}>All Roles</option>
+                      <option value="Admin" ${roleFilter === 'Admin' ? 'selected' : ''}>Admin</option>
+                      <option value="Moderator" ${roleFilter === 'Moderator' ? 'selected' : ''}>Moderator</option>
+                      <option value="User" ${roleFilter === 'User' ? 'selected' : ''}>User</option>
+                    </select>
+                    <select id="admin-location-filter" aria-label="Filter by location" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+                      <option value="All" ${locationFilter === 'All' ? 'selected' : ''}>All Locations</option>
+                      ${OFFICE_LOCATIONS.map(loc => `<option value="${esc(loc)}" ${locationFilter === loc ? 'selected' : ''}>${esc(loc)}</option>`).join('')}
+                      <option value="Unassigned" ${locationFilter === 'Unassigned' ? 'selected' : ''}>Unassigned</option>
+                    </select>
+                  ` : ''}
                   ${hasActiveFilters ? `<button type="button" id="admin-reset-filters" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50">Reset filters</button>` : ''}
                 </div>
 
                 ${canManageUsers ? `
                   <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick user access filters">
-                    <button type="button" data-admin-access-filter="all" class="fiber-quick-pill ${accessFilter === 'all' ? 'is-active' : ''}">All <span class="tabular-nums opacity-75">(${allUsers.length})</span></button>
+                    <button type="button" data-admin-access-filter="all" class="fiber-quick-pill ${accessFilter === 'all' ? 'is-active' : ''}">Users <span class="tabular-nums opacity-75">(${employeeUsers.length})</span></button>
                     <button type="button" data-admin-access-filter="pending" class="fiber-quick-pill ${accessFilter === 'pending' ? 'is-active is-amber' : ''}">Pending Approvals <span class="tabular-nums opacity-75">(${pendingCount})</span></button>
                     <button type="button" data-admin-access-filter="revoked" class="fiber-quick-pill ${accessFilter === 'revoked' ? 'is-active is-rose' : ''}">Revoked <span class="tabular-nums opacity-75">(${revokedCount})</span></button>
                     <button type="button" data-admin-access-filter="active" class="fiber-quick-pill ${accessFilter === 'active' ? 'is-active is-emerald' : ''}">Active <span class="tabular-nums opacity-75">(${activeCount})</span></button>
+                    <button type="button" data-admin-access-filter="stores" class="fiber-quick-pill ${accessFilter === 'stores' ? 'is-active' : ''}">Stores <span class="tabular-nums opacity-75">(${storeCount})</span></button>
                   </div>
                 ` : ''}
 
@@ -12705,6 +12961,56 @@ function openGuidelineForm(id = null) {
               </div>
 
               <div class="fiber-admin-table-scroll max-h-[68vh] overflow-auto custom-scroll rounded-b-xl">
+                ${isStoresView ? `
+                <table class="fiber-admin-user-table fiber-sticky-table w-full text-left text-xs" data-no-column-tools="true" data-no-row-anim="true">
+                  <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
+                    <tr>
+                      <th data-no-sort="true" class="w-10 px-3 py-3 text-center">
+                        <input id="admin-select-all-users" type="checkbox" aria-label="Select all visible stores" ${allFilteredSelected ? 'checked' : ''} class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer" />
+                      </th>
+                      <th class="px-4 py-3">Store Name</th>
+                      <th class="px-4 py-3">Store ID</th>
+                      <th class="px-4 py-3">Phone</th>
+                      <th class="px-4 py-3">Opening – Closing Time</th>
+                      <th class="px-4 py-3">Open Days</th>
+                      <th class="px-4 py-3">Login Access</th>
+                      <th data-no-sort="true" class="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${filteredUsers.length === 0 ? `
+                      <tr>
+                        <td colspan="8" class="px-4 py-10 text-center text-slate-500">
+                          No store accounts found. Use <strong>Add New User</strong> and select Account Type <strong>Store</strong> to add one.
+                        </td>
+                      </tr>
+                    ` : filteredUsers.map(usr => {
+                      const isSelected = selectedSet.has(usr.id);
+                      const sp = usr.storeProfile || {};
+                      const daysText = Array.isArray(sp.openDays) && sp.openDays.length ? sp.openDays.join(', ') : '—';
+                      return `
+                        <tr class="hover:bg-slate-50 ${isSelected ? 'bg-blue-50/50 dark:bg-blue-950/25' : ''}">
+                          <td data-label="Select" class="px-3 py-3 text-center">
+                            <input type="checkbox" data-select-admin-user="${usr.id}" aria-label="Select ${esc(usr.name)}" ${isSelected ? 'checked' : ''} class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer" />
+                          </td>
+                          <td data-label="Store Name" class="px-4 py-3 font-semibold text-slate-900"><span class="inline-flex items-center gap-2">${avatarMarkup(usr, 'w-8 h-8')}<span>${esc(usr.name)}</span></span></td>
+                          <td data-label="Store ID" class="px-4 py-3 font-mono text-slate-700 font-semibold">${esc(usr.storeId || usr.employeeId)}</td>
+                          <td data-label="Phone" class="px-4 py-3 text-slate-700 whitespace-nowrap">${sp.phone ? esc(sp.phone) : '<span class="text-slate-400">Not set</span>'}</td>
+                          <td data-label="Opening – Closing Time" class="px-4 py-3 text-slate-700 whitespace-nowrap font-medium">${sp.timing ? esc(sp.timing) : '<span class="text-slate-400">Hours not set</span>'}</td>
+                          <td data-label="Open Days" class="px-4 py-3 text-slate-600">${esc(daysText)}</td>
+                          <td data-label="Login Access" class="px-4 py-3"><span class="px-2 py-1 rounded-md text-[10px] font-bold ${usr.enabled === false ? (usr.pendingApproval ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700') : 'bg-emerald-100 text-emerald-700'}">${usr.enabled === false ? (usr.pendingApproval ? 'PENDING APPROVAL' : 'REVOKED') : 'ACTIVE'}</span></td>
+                          <td data-label="Actions" class="px-4 py-3 text-right whitespace-nowrap">
+                            <div class="relative inline-flex items-center justify-end gap-1.5">
+                              <button type="button" data-edit-user="${usr.id}" class="px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold">Edit</button>
+                              <button type="button" data-admin-menu-toggle="${usr.id}" aria-haspopup="menu" aria-expanded="false" aria-label="More actions for ${esc(usr.name)}" class="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center justify-center"><i data-lucide="more-horizontal" class="w-4 h-4"></i></button>
+                            </div>
+                          </td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
+                ` : `
                 <table class="fiber-admin-user-table fiber-sticky-table w-full text-left text-xs" data-no-column-tools="true" data-no-row-anim="true">
                   <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
                     <tr>
@@ -12752,6 +13058,7 @@ function openGuidelineForm(id = null) {
                                 <option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option>
                                 <option value="Moderator" ${usr.role === 'Moderator' ? 'selected' : ''}>Moderator</option>
                                 <option value="Admin" ${usr.role === 'Admin' ? 'selected' : ''}>Admin</option>
+                                <option value="Store" ${usr.role === 'Store' ? 'selected' : ''}>Store</option>
                               </select>
                             ` : `<span class="font-semibold">${esc(usr.role)}</span>`}
                           </td>
@@ -12783,6 +13090,7 @@ function openGuidelineForm(id = null) {
                     }).join('')}
                   </tbody>
                 </table>
+                `}
               </div>
             </div>
           </section>
@@ -12927,8 +13235,25 @@ function openGuidelineForm(id = null) {
       if (state.activeTab === 'project-summary' && window.FiberOpsProjectSummary) {
         window.FiberOpsProjectSummary.bindProjectSummaryEvents();
       }
-      bindShellOnce('companion-toggle-btn', () => setCompanionEnabled(!companionRuntime.prefs.enabled));
-      bindShellOnce('fiber-install-center-btn', openPwaInstallCenter);
+      if (window.FiberOpsMarketplace) {
+        window.FiberOpsMarketplace.bindMarketplaceEvents();
+      }
+      bindShellOnce('companion-toggle-btn', () => {
+        closeSidebarMoreMenu();
+        setCompanionEnabled(!companionRuntime.prefs.enabled);
+      });
+      bindShellOnce('store-more-personalization-btn', () => {
+        closeSidebarMoreMenu();
+        openPersonalizationModal();
+      });
+      bindShellOnce('fiber-install-center-btn', () => {
+        closeSidebarMoreMenu();
+        openPwaInstallCenter();
+      });
+      bindShellOnce('sidebar-more-btn', event => {
+        if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+        toggleSidebarMoreMenu();
+      });
       bindShellOnce('fiber-brand-quicklinks-btn', event => {
         if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
         toggleFiberQuickLinks();
@@ -13116,12 +13441,10 @@ function openGuidelineForm(id = null) {
         };
       });
       const switchBtn = document.getElementById('switch-user-btn');
-      if (switchBtn) switchBtn.onclick = () => {
+      if (switchBtn) switchBtn.onclick = event => {
+        if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
         closeMobileNavigation();
-        if (state.activeTab === 'profile') return;
-        state.activeTab = 'profile';
-        saveState(false);
-        render({ fromTabSwitch: true });
+        toggleProfileMenu();
       };
       const themeBtn = document.getElementById('theme-toggle-btn');
       if (themeBtn) {
@@ -13139,8 +13462,6 @@ function openGuidelineForm(id = null) {
           applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true, mobileThemeBtn);
         };
       }
-      const selfPasswordBtn = document.getElementById('self-password-btn');
-      if (selfPasswordBtn) selfPasswordBtn.onclick = openSelfPasswordModal;
       const mobileSelfPasswordBtn = document.getElementById('mobile-self-password-btn');
       if (mobileSelfPasswordBtn && mobileSelfPasswordBtn.dataset.shellBound !== '1') {
         mobileSelfPasswordBtn.dataset.shellBound = '1';
@@ -13802,6 +14123,8 @@ function openGuidelineForm(id = null) {
         const clickPointer = getEventPointer(event, buttonEl);
         const farewellMsg = getRandomLogoutMessage(getCurrentUser());
         closeFiberQuickLinks();
+        closeProfileMenu();
+        window.FiberOpsMarketplace?.resetState?.();
         stopDashboardGreetingCycle();
         resetChatState();
         resetHelpState();
@@ -13823,10 +14146,7 @@ function openGuidelineForm(id = null) {
         });
         showToast(farewellMsg, 'info');
       };
-      const signoutBtn = document.getElementById('signout-btn');
-      if (signoutBtn) {
-        signoutBtn.onclick = event => handleUserSignout(signoutBtn, event);
-      }
+      activeSignoutHandler = handleUserSignout;
       const mobileSignoutBtn = document.getElementById('mobile-signout-btn');
       if (mobileSignoutBtn && mobileSignoutBtn.dataset.shellBound !== '1') {
         mobileSignoutBtn.dataset.shellBound = '1';
@@ -13838,7 +14158,7 @@ function openGuidelineForm(id = null) {
         exportExcelButton.onclick = async () => {
           const originalLabel = exportExcelButton.innerHTML;
           exportExcelButton.disabled = true;
-          exportExcelButton.innerHTML = '<i data-lucide="loader-circle" class="w-3.5 h-3.5 animate-spin"></i><span>Preparing Excel…</span>';
+          exportExcelButton.innerHTML = '<i data-lucide="loader-circle" class="w-4 h-4 animate-spin"></i>';
           if (window.lucide) lucide.createIcons({ nodes: [exportExcelButton] });
           try {
             const response = await fetch('/api/export.xlsx', { credentials: 'same-origin' });
@@ -13875,7 +14195,10 @@ function openGuidelineForm(id = null) {
       document.getElementById('open-add-user-modal')?.addEventListener('click', openCreateUserModal);
 
       const helpBtn = document.getElementById('help-drawer-btn');
-      if (helpBtn) helpBtn.onclick = () => toggleHelpDrawer();
+      if (helpBtn) helpBtn.onclick = () => {
+        closeSidebarMoreMenu();
+        toggleHelpDrawer();
+      };
       ensureHelpDrawerMounted();
 
       document.querySelectorAll('[data-set-density]').forEach(button => {
@@ -14093,6 +14416,31 @@ function openGuidelineForm(id = null) {
           }
         };
       }
+      const toggleStoreFeatureBtn = document.getElementById('toggle-store-feature-btn');
+      if (toggleStoreFeatureBtn) {
+        toggleStoreFeatureBtn.onclick = async () => {
+          const nextEnabled = !Boolean(serverStoreEnabled);
+          const promptMsg = nextEnabled
+            ? 'Turn ON Store & Marketplace universally? Users will see the Marketplace icon and Store Login option again.'
+            : 'Turn OFF Store & Marketplace universally for everyone? This hides the Marketplace icon and disables Store Login and Store Portal access until turned back on.';
+          if (!confirm(promptMsg)) return;
+          toggleStoreFeatureBtn.disabled = true;
+          try {
+            const data = await apiRequest('/api/admin/store-visibility', { method: 'PATCH', body: JSON.stringify({ enabled: nextEnabled }) });
+            setMaintenanceMeta({
+              storeEnabled: Boolean(data.storeEnabled),
+              storeUpdatedAt: data.state?.storeUpdatedAt || new Date().toISOString(),
+              storeUpdatedBy: data.state?.storeUpdatedBy || (getCurrentUser()?.name || 'Admin')
+            });
+            applyServerState(data.state, true);
+            render();
+            showToast(data.message || (nextEnabled ? 'Store & Marketplace turned ON.' : 'Store & Marketplace turned OFF.'), nextEnabled ? 'success' : 'warn');
+          } catch (error) {
+            toggleStoreFeatureBtn.disabled = false;
+            showToast(error.message, 'error');
+          }
+        };
+      }
       document.querySelectorAll('[data-reset-device]').forEach(btn => {
         btn.onclick = async () => {
           const usr = state.users.find(u => u.id === btn.dataset.resetDevice);
@@ -14264,38 +14612,65 @@ function openGuidelineForm(id = null) {
       if (!usr) return;
       const currentUser = getCurrentUser();
       const selfEdit = usr.id === currentUser.id;
+      const isStoreInit = usr.role === 'Store';
+      const sp = usr.storeProfile || {};
       openModal(`
         <div class="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-6 sm:p-7 max-h-[90vh] overflow-y-auto">
           <div class="flex items-start justify-between gap-3 mb-5">
-            <div><div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mb-3"><i data-lucide="user-round-pen" class="w-5 h-5"></i></div><h3 class="text-lg font-bold text-slate-900">Edit Employee Details</h3><p class="text-xs text-slate-500 mt-1">Update this account without removing it or losing its history.</p></div>
+            <div><div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mb-3"><i data-lucide="${isStoreInit ? 'store' : 'user-round-pen'}" class="w-5 h-5"></i></div><h3 id="edit-user-modal-title" class="text-lg font-bold text-slate-900">${isStoreInit ? 'Edit Store Details' : 'Edit Employee Details'}</h3><p class="text-xs text-slate-500 mt-1">Update this account without removing it or losing its history.</p></div>
             <button type="button" id="cancel-edit-user-top" class="p-2 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
           <form id="edit-user-form" class="space-y-4">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label class="block sm:col-span-2"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Full Name *</span><input name="name" required minlength="2" maxlength="100" value="${esc(usr.name)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" /></label>
-              <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Employee ID *</span><input name="employeeId" required minlength="3" maxlength="40" value="${esc(usr.employeeId)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase" /></label>
+              <label class="block sm:col-span-2"><span id="edit-user-name-label" class="block text-xs font-semibold text-slate-600 mb-1.5">${isStoreInit ? 'Store Name *' : 'Full Name *'}</span><input name="name" required minlength="2" maxlength="100" value="${esc(usr.name)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" /></label>
+              <label class="block"><span id="edit-user-id-label" class="block text-xs font-semibold text-slate-600 mb-1.5">${isStoreInit ? 'Store ID *' : 'Employee ID *'}</span><input name="employeeId" required minlength="3" maxlength="40" value="${esc(isStoreInit ? (usr.storeId || usr.employeeId) : usr.employeeId)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase" /></label>
               <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Initials *</span><input name="initials" required minlength="1" maxlength="4" pattern="[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*" value="${esc(usr.initials)}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm uppercase" /></label>
-              <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Location</span><select name="location" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${locationOptionsMarkup(usr.location || '', 'Select location')}</select></label>
-              <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Account Role</span><select name="role" ${selfEdit ? 'disabled' : ''} class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white"><option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option><option value="Moderator" ${usr.role === 'Moderator' ? 'selected' : ''}>Moderator</option><option value="Admin" ${usr.role === 'Admin' ? 'selected' : ''}>Admin</option></select>${selfEdit ? '<span class="text-[10px] text-slate-400">You cannot change your own role.</span>' : ''}</label>
-              <label class="block sm:col-span-2"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Assigned Shift</span><select name="shift" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}</select></label>
+              <label id="edit-user-location-wrap" class="block ${isStoreInit ? 'hidden' : ''}"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Location</span><select name="location" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${locationOptionsMarkup(usr.location || '', 'Select location')}</select></label>
+              <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Account Role</span><select name="role" id="edit-user-role-select" ${selfEdit ? 'disabled' : ''} class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white"><option value="User" ${usr.role === 'User' ? 'selected' : ''}>User</option><option value="Moderator" ${usr.role === 'Moderator' ? 'selected' : ''}>Moderator</option><option value="Admin" ${usr.role === 'Admin' ? 'selected' : ''}>Admin</option><option value="Store" ${usr.role === 'Store' ? 'selected' : ''}>Store</option></select>${selfEdit ? '<span class="text-[10px] text-slate-400">You cannot change your own role.</span>' : ''}</label>
+              <label id="edit-user-shift-wrap" class="block sm:col-span-2 ${isStoreInit ? 'hidden' : ''}"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Assigned Shift</span><select name="shift" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">${Object.keys(SHIFTS).map(st => `<option value="${st}" ${usr.shift === st ? 'selected' : ''}>${SHIFTS[st].name}</option>`).join('')}</select></label>
+              <div id="edit-user-store-hours-wrap" class="sm:col-span-2 grid grid-cols-2 gap-3 ${isStoreInit ? '' : 'hidden'}">
+                <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Opening Time</span><input type="time" name="openingTime" value="${esc(sp.openingTime || '')}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white" /></label>
+                <label class="block"><span class="block text-xs font-semibold text-slate-600 mb-1.5">Closing Time</span><input type="time" name="closingTime" value="${esc(sp.closingTime || '')}" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white" /></label>
+              </div>
             </div>
-            <div class="rounded-xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs text-blue-800 flex gap-2"><i data-lucide="shield-check" class="w-4 h-4 shrink-0 mt-0.5"></i><span>The account ID stays unchanged. Existing task assignments, attendance, passwords and historical activity remain linked to this account.</span></div>
+            <div class="rounded-xl border border-blue-100 bg-blue-50 px-3.5 py-3 text-xs text-blue-800 flex gap-2"><i data-lucide="shield-check" class="w-4 h-4 shrink-0 mt-0.5"></i><span>The account ID stays unchanged. Existing records, passwords and historical activity remain linked to this account.</span></div>
             <div class="flex justify-end gap-2 pt-2"><button type="button" id="cancel-edit-user" class="px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-700">Cancel</button><button type="submit" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold">Save Changes</button></div>
           </form>
         </div>`);
       const form = document.getElementById('edit-user-form');
+      const roleSel = form.querySelector('#edit-user-role-select');
+      const syncEditRoleUI = () => {
+        const isSt = (roleSel ? roleSel.value : usr.role) === 'Store';
+        const titleEl = document.getElementById('edit-user-modal-title');
+        const nameLbl = document.getElementById('edit-user-name-label');
+        const idLbl = document.getElementById('edit-user-id-label');
+        if (titleEl) titleEl.textContent = isSt ? 'Edit Store Details' : 'Edit Employee Details';
+        if (nameLbl) nameLbl.textContent = isSt ? 'Store Name *' : 'Full Name *';
+        if (idLbl) idLbl.textContent = isSt ? 'Store ID *' : 'Employee ID *';
+        form.querySelector('#edit-user-location-wrap')?.classList.toggle('hidden', isSt);
+        form.querySelector('#edit-user-shift-wrap')?.classList.toggle('hidden', isSt);
+        form.querySelector('#edit-user-store-hours-wrap')?.classList.toggle('hidden', !isSt);
+      };
+      roleSel?.addEventListener('change', syncEditRoleUI);
       document.getElementById('cancel-edit-user').onclick = closeModal;
       document.getElementById('cancel-edit-user-top').onclick = closeModal;
       form.onsubmit = async event => {
         event.preventDefault();
         const fd = new FormData(form);
+        const nextRole = String(fd.get('role') || usr.role);
+        const codeVal = String(fd.get('employeeId') || '').trim().toUpperCase();
         const payload = {
           name: String(fd.get('name') || '').trim(),
-          employeeId: String(fd.get('employeeId') || '').trim().toUpperCase(),
+          employeeId: codeVal,
+          ...(nextRole === 'Store' ? {
+            storeId: codeVal,
+            openingTime: String(fd.get('openingTime') || '').trim(),
+            closingTime: String(fd.get('closingTime') || '').trim()
+          } : {}),
           initials: String(fd.get('initials') || '').trim().toUpperCase(),
-          location: String(fd.get('location') || '').trim(),
-          role: String(fd.get('role') || usr.role),
-          shift: String(fd.get('shift') || usr.shift)
+          location: nextRole === 'Store' ? '' : String(fd.get('location') || '').trim(),
+          role: nextRole,
+          shift: nextRole === 'Store' ? 'General' : String(fd.get('shift') || usr.shift)
         };
         const submit = form.querySelector('button[type="submit"]');
         submit.disabled = true;
@@ -14490,6 +14865,195 @@ function openGuidelineForm(id = null) {
       `;
     }
 
+    let profileMenuGlobalListenersBound = false;
+    let sidebarMoreMenuGlobalListenersBound = false;
+    let activeSignoutHandler = null;
+
+    function closeSidebarMoreMenu() {
+      const btn = document.getElementById('sidebar-more-btn');
+      const menu = document.getElementById('fiber-sidebar-more-menu');
+      if (menu) menu.classList.add('hidden');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function positionSidebarMoreMenu() {
+      const btn = document.getElementById('sidebar-more-btn');
+      const menu = document.getElementById('fiber-sidebar-more-menu');
+      if (!btn || !menu) return;
+      const rect = btn.getBoundingClientRect();
+      const bottom = Math.max(12, Math.round(window.innerHeight - rect.bottom));
+      const isNarrow = window.innerWidth <= 900;
+      if (isNarrow) {
+        menu.style.left = `${Math.max(12, Math.min(window.innerWidth - 244, Math.round(rect.left)))}px`;
+        menu.style.bottom = `${Math.max(12, Math.round(window.innerHeight - rect.top + 8))}px`;
+      } else {
+        menu.style.left = `${Math.max(12, Math.round(rect.right + 10))}px`;
+        menu.style.bottom = `${bottom}px`;
+      }
+      menu.style.top = 'auto';
+      menu.style.right = 'auto';
+    }
+
+    function toggleSidebarMoreMenu(forceState) {
+      const btn = document.getElementById('sidebar-more-btn');
+      const menu = document.getElementById('fiber-sidebar-more-menu');
+      if (!btn || !menu) return;
+      const isOpen = !menu.classList.contains('hidden');
+      const nextOpen = typeof forceState === 'boolean' ? forceState : !isOpen;
+      if (!nextOpen) {
+        closeSidebarMoreMenu();
+        return;
+      }
+      closeProfileMenu();
+      closeFiberQuickLinks();
+      closeInlineHeaderSearch?.();
+      menu.classList.remove('hidden');
+      positionSidebarMoreMenu();
+      btn.setAttribute('aria-expanded', 'true');
+      if (window.lucide) lucide.createIcons({ nodes: [menu] });
+      if (!sidebarMoreMenuGlobalListenersBound) {
+        sidebarMoreMenuGlobalListenersBound = true;
+        document.addEventListener('click', event => {
+          if (!event.target?.closest?.('#sidebar-more-btn, #fiber-sidebar-more-menu')) {
+            closeSidebarMoreMenu();
+          }
+        });
+        document.addEventListener('keydown', event => {
+          if (event.key === 'Escape') closeSidebarMoreMenu();
+        });
+        window.addEventListener('resize', () => {
+          const activeMenu = document.getElementById('fiber-sidebar-more-menu');
+          if (activeMenu && !activeMenu.classList.contains('hidden')) positionSidebarMoreMenu();
+        });
+      }
+    }
+
+    function closeProfileMenu() {
+      const btn = document.getElementById('switch-user-btn');
+      const menu = document.getElementById('fiber-profile-menu');
+      if (menu) menu.classList.add('hidden');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function positionProfileMenu() {
+      const btn = document.getElementById('switch-user-btn');
+      const menu = document.getElementById('fiber-profile-menu');
+      if (!btn || !menu) return;
+      const rect = btn.getBoundingClientRect();
+      const top = Math.round(rect.bottom + 8);
+      const right = Math.max(12, Math.round(window.innerWidth - rect.right));
+      menu.style.top = `${top}px`;
+      menu.style.right = `${right}px`;
+      menu.style.left = 'auto';
+    }
+
+    function renderProfileMenuMarkup() {
+      const u = getCurrentUser();
+      if (!u) return '';
+      const isStore = u.role === 'Store';
+      const profileTab = isStore ? 'store-profile' : 'profile';
+      const metaId = isStore ? (u.storeId || u.employeeId) : u.employeeId;
+      return `
+        <div class="fiber-profile-menu-head">
+          <div class="fiber-profile-menu-avatar">${avatarMarkup(u, 'w-9 h-9')}</div>
+          <div class="min-w-0">
+            <p class="fiber-profile-menu-name truncate">${esc(u.name)}</p>
+            <p class="fiber-profile-menu-meta truncate">${esc(metaId)} · ${esc(u.role)}</p>
+          </div>
+        </div>
+        <div class="fiber-profile-menu-divider" role="separator"></div>
+        <div class="fiber-profile-menu-list">
+          <button type="button" id="profile-menu-open" role="menuitem" class="fiber-profile-menu-item ${state.activeTab === profileTab ? 'is-active' : ''}">
+            <i data-lucide="${isStore ? 'store' : 'user-round'}" class="w-4 h-4"></i>
+            <span>${isStore ? 'Store Profile' : 'My Profile'}</span>
+          </button>
+          ${isStore ? `
+            <button type="button" id="profile-menu-personalization" role="menuitem" class="fiber-profile-menu-item">
+              <i data-lucide="palette" class="w-4 h-4"></i>
+              <span>Personalization &amp; Themes</span>
+            </button>
+          ` : ''}
+          <button type="button" id="profile-menu-password" role="menuitem" class="fiber-profile-menu-item">
+            <i data-lucide="key-round" class="w-4 h-4"></i>
+            <span>Change Password</span>
+          </button>
+        </div>
+        <div class="fiber-profile-menu-divider" role="separator"></div>
+        <div class="fiber-profile-menu-list">
+          <button type="button" id="profile-menu-logout" role="menuitem" class="fiber-profile-menu-item is-danger">
+            <i data-lucide="power" class="w-4 h-4"></i>
+            <span>Logout</span>
+          </button>
+        </div>
+      `;
+    }
+
+    function toggleProfileMenu(forceState) {
+      const btn = document.getElementById('switch-user-btn');
+      const menu = document.getElementById('fiber-profile-menu');
+      if (!btn || !menu) return;
+      const isOpen = !menu.classList.contains('hidden');
+      const nextOpen = typeof forceState === 'boolean' ? forceState : !isOpen;
+      if (!nextOpen) {
+        closeProfileMenu();
+        return;
+      }
+      closeFiberQuickLinks();
+      closeSidebarMoreMenu();
+      closeInlineHeaderSearch?.();
+      menu.innerHTML = renderProfileMenuMarkup();
+      menu.classList.remove('hidden');
+      positionProfileMenu();
+      btn.setAttribute('aria-expanded', 'true');
+      if (window.lucide) lucide.createIcons({ nodes: [menu] });
+      const openProfileBtn = document.getElementById('profile-menu-open');
+      if (openProfileBtn) openProfileBtn.onclick = () => {
+        closeProfileMenu();
+        const targetTab = getCurrentUser()?.role === 'Store' ? 'store-profile' : 'profile';
+        if (state.activeTab !== targetTab) {
+          state.activeTab = targetTab;
+          saveState(false);
+          render({ fromTabSwitch: true });
+        }
+      };
+      const persBtn = document.getElementById('profile-menu-personalization');
+      if (persBtn) persBtn.onclick = () => {
+        closeProfileMenu();
+        openPersonalizationModal();
+      };
+      const passwordBtn = document.getElementById('profile-menu-password');
+      if (passwordBtn) passwordBtn.onclick = () => {
+        closeProfileMenu();
+        openSelfPasswordModal();
+      };
+      const logoutBtn = document.getElementById('profile-menu-logout');
+      if (logoutBtn) logoutBtn.onclick = event => {
+        const anchorBtn = document.getElementById('switch-user-btn') || logoutBtn;
+        closeProfileMenu();
+        if (typeof activeSignoutHandler === 'function') {
+          activeSignoutHandler(anchorBtn, event);
+        } else {
+          const fallbackBtn = document.getElementById('mobile-signout-btn');
+          if (fallbackBtn) fallbackBtn.click();
+        }
+      };
+      if (!profileMenuGlobalListenersBound) {
+        profileMenuGlobalListenersBound = true;
+        document.addEventListener('click', event => {
+          if (!event.target?.closest?.('#switch-user-btn, #fiber-profile-menu')) {
+            closeProfileMenu();
+          }
+        });
+        document.addEventListener('keydown', event => {
+          if (event.key === 'Escape') closeProfileMenu();
+        });
+        window.addEventListener('resize', () => {
+          const activeMenu = document.getElementById('fiber-profile-menu');
+          if (activeMenu && !activeMenu.classList.contains('hidden')) positionProfileMenu();
+        });
+      }
+    }
+
     function toggleFiberQuickLinks(forceState) {
       const btn = document.getElementById('fiber-brand-quicklinks-btn');
       const menu = document.getElementById('fiber-quicklinks-menu');
@@ -14500,6 +15064,8 @@ function openGuidelineForm(id = null) {
         closeFiberQuickLinks();
         return;
       }
+      closeProfileMenu();
+      closeSidebarMoreMenu();
       closeInlineHeaderSearch?.();
       menu.innerHTML = renderFiberQuickLinksMarkup();
       menu.classList.remove('hidden');
@@ -17593,6 +18159,8 @@ function openGuidelineForm(id = null) {
       const openCount = (helpState.posts || []).filter(p => p && p.status === 'open').length;
       const badge = document.getElementById('help-open-badge');
       if (badge) badge.classList.toggle('hidden', openCount <= 0);
+      const moreBadge = document.getElementById('sidebar-more-open-badge');
+      if (moreBadge) moreBadge.classList.toggle('hidden', openCount <= 0);
       const countEl = document.getElementById('help-community-open-count');
       if (countEl) countEl.textContent = String(openCount);
     }

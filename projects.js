@@ -307,6 +307,7 @@ function ensureProjectsState(db) {
 
 function userCanAccessProject(user, project) {
   if (!user || !project) return false;
+  if (user.role === 'Store') return false;
   if (user.role === 'Admin') return true;
   if (project.status !== 'active') return false;
   return Array.isArray(project.memberUserIds) && project.memberUserIds.includes(user.id);
@@ -314,7 +315,7 @@ function userCanAccessProject(user, project) {
 
 function projectsForUser(db, user) {
   const list = Array.isArray(db && db.projects) ? db.projects : [];
-  if (!user) return [];
+  if (!user || user.role === 'Store') return [];
   if (user.role === 'Admin') return list;
   return list.filter(p => userCanAccessProject(user, p));
 }

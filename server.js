@@ -80,12 +80,32 @@ const {
   normalizeJobFields,
   ensureProjectsState,
   userCanAccessProject,
+  projectsForUser,
   resolveSessionProject,
   publicProjectSummary,
   loginProjectOptions,
   validateCustomFields,
   syncTemplateTasksToOpenJobs
 } = require('./projects');
+const {
+  ensureMarketplaceState,
+  buildStorePortalPayload,
+  buildMarketplaceFeedPayload,
+  updateStoreProfile,
+  createProduct: createMarketplaceProduct,
+  updateProduct: updateMarketplaceProduct,
+  deleteProduct: deleteMarketplaceProduct,
+  createQuotation: createMarketplaceQuotation,
+  updateQuotation: updateMarketplaceQuotation,
+  deleteQuotation: deleteMarketplaceQuotation,
+  toggleProductLike: toggleMarketplaceProductLike,
+  addProductComment: addMarketplaceProductComment,
+  deleteProductComment: deleteMarketplaceProductComment,
+  createProductRequest: createMarketplaceProductRequest,
+  replyProductRequest: replyMarketplaceProductRequest,
+  cleanTimeHHMM,
+  formatStoreTiming
+} = require('./marketplace');
 const { createTypedDataBackup, validateTypedDataBackup } = require('./admin-data-backups');
 const { currentDeliveredJobLogs } = require('./public/calendar-utils');
 const { mapWmoCodeToCondition, describeWmoCode, resolveDayPhase, inferFallbackWeather } = require('./public/weather-theme');
@@ -134,7 +154,7 @@ const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Re
 const TASK_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const JOB_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const JOB_STATUSES = new Set(['Not Started', 'Production In Progress', 'QC In Progress', 'Delivery Today', 'In Query', 'Hold By Client', 'Completed', 'Delivered']);
-const ROLES = new Set(['Admin', 'Moderator', 'User']);
+const ROLES = new Set(['Admin', 'Moderator', 'User', 'Store']);
 const SHIFTS = new Set(['Morning', 'General', 'Evening', 'Night']);
 const SHIFT_SCHEDULED_HOURS = { Morning: 8, General: 9.5, Evening: 8 + 10 / 60, Night: 8 };
 const USER_LOCATIONS = new Set(['Berhampur', 'Bhubaneshwar', 'Balasore', 'Delhi']);
@@ -280,12 +300,20 @@ function isMaintenanceMode(db = readDB()) {
   return Boolean(db && db.settings && db.settings.maintenanceMode);
 }
 
+function isStoreEnabled(db = readDB()) {
+  if (!db || !db.settings || typeof db.settings !== 'object') return true;
+  return db.settings.storeEnabled !== false;
+}
+
 function maintenanceMeta(db = readDB()) {
   const settings = db && db.settings && typeof db.settings === 'object' ? db.settings : {};
   return {
     maintenanceMode: Boolean(settings.maintenanceMode),
     maintenanceUpdatedAt: settings.maintenanceUpdatedAt ? String(settings.maintenanceUpdatedAt) : '',
-    maintenanceUpdatedBy: settings.maintenanceUpdatedBy ? String(settings.maintenanceUpdatedBy) : ''
+    maintenanceUpdatedBy: settings.maintenanceUpdatedBy ? String(settings.maintenanceUpdatedBy) : '',
+    storeEnabled: settings.storeEnabled !== false,
+    storeUpdatedAt: settings.storeUpdatedAt ? String(settings.storeUpdatedAt) : '',
+    storeUpdatedBy: settings.storeUpdatedBy ? String(settings.storeUpdatedBy) : ''
   };
 }
 
@@ -308,6 +336,31 @@ function publicUser(user) {
 
 function publicState(db, viewer = null, requestedProjectId = null) {
   ensureProjectsState(db);
+  if (viewer && viewer.role === 'Store') {
+    return {
+      revision: db.revision,
+      activeProjectId: '',
+      activeProject: null,
+      projects: [],
+      users: [publicUser(viewer)],
+      viewPreferences: db.userPreferences && db.userPreferences[viewer.id] ? db.userPreferences[viewer.id] : {},
+      jobs: [],
+      activityLogs: [],
+      attendanceLogs: [],
+      leaveRecords: [],
+      forecastPlans: [],
+      personalTasks: [],
+      guidelines: [],
+      notifications: [],
+      maintenanceMode: isMaintenanceMode(db),
+      maintenanceUpdatedAt: db.settings && db.settings.maintenanceUpdatedAt ? db.settings.maintenanceUpdatedAt : '',
+      maintenanceUpdatedBy: db.settings && db.settings.maintenanceUpdatedBy ? db.settings.maintenanceUpdatedBy : '',
+      storeEnabled: isStoreEnabled(db),
+      storeUpdatedAt: db.settings && db.settings.storeUpdatedAt ? db.settings.storeUpdatedAt : '',
+      storeUpdatedBy: db.settings && db.settings.storeUpdatedBy ? db.settings.storeUpdatedBy : '',
+      appTimeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata'
+    };
+  }
   const isAdmin = Boolean(viewer && viewer.role === 'Admin');
   const isManager = Boolean(viewer && (viewer.role === 'Admin' || viewer.role === 'Moderator'));
   const activeProject = viewer
@@ -322,9 +375,10 @@ function publicState(db, viewer = null, requestedProjectId = null) {
     const pid = (job && job.projectId) || DEFAULT_PROJECT_ID;
     jobCountByProject.set(pid, (jobCountByProject.get(pid) || 0) + 1);
   }
+  const accessibleProjects = viewer ? projectsForUser(db, viewer) : [];
   const projectsPayload = isAdmin
     ? db.projects.map(p => publicProjectSummary(p, jobCountByProject.get(p.id) || 0, true))
-    : (activeProject ? [{ id: activeProject.id, name: activeProject.name, code: activeProject.code, status: activeProject.status }] : []);
+    : accessibleProjects.map(p => ({ id: p.id, name: p.name, code: p.code, status: p.status }));
   const linkedByUser = new Map();
   for (const ident of Array.isArray(db.oauthIdentities) ? db.oauthIdentities : []) {
     if (!ident || !ident.userId || !ident.provider) continue;
@@ -336,10 +390,25 @@ function publicState(db, viewer = null, requestedProjectId = null) {
     activeProjectId,
     activeProject: activeProject ? publicProjectSummary(activeProject, jobCountByProject.get(activeProject.id) || 0, isManager) : null,
     projects: projectsPayload,
-    users: db.users.map(u => ({
-      ...publicUser(u),
-      linkedProviders: Array.from(linkedByUser.get(u.id) || [])
-    })),
+    users: db.users.map(u => {
+      const storeRec = (u && u.role === 'Store' && db.marketplace && db.marketplace.stores && db.marketplace.stores[u.id])
+        ? db.marketplace.stores[u.id]
+        : null;
+      return {
+        ...publicUser(u),
+        linkedProviders: Array.from(linkedByUser.get(u.id) || []),
+        ...(storeRec ? {
+          storeProfile: {
+            openingTime: storeRec.openingTime || '',
+            closingTime: storeRec.closingTime || '',
+            timing: storeRec.timing || '',
+            openDays: Array.isArray(storeRec.openDays) ? storeRec.openDays : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+            phone: storeRec.phone || '',
+            address: storeRec.address || ''
+          }
+        } : {})
+      };
+    }),
     viewPreferences: viewer && db.userPreferences && db.userPreferences[viewer.id] ? db.userPreferences[viewer.id] : {},
     jobs: scopedJobs,
     activityLogs: filterActivityLogsForProject(
@@ -359,6 +428,9 @@ function publicState(db, viewer = null, requestedProjectId = null) {
     maintenanceMode: isMaintenanceMode(db),
     maintenanceUpdatedAt: db.settings && db.settings.maintenanceUpdatedAt ? db.settings.maintenanceUpdatedAt : '',
     maintenanceUpdatedBy: db.settings && db.settings.maintenanceUpdatedBy ? db.settings.maintenanceUpdatedBy : '',
+    storeEnabled: isStoreEnabled(db),
+    storeUpdatedAt: db.settings && db.settings.storeUpdatedAt ? db.settings.storeUpdatedAt : '',
+    storeUpdatedBy: db.settings && db.settings.storeUpdatedBy ? db.settings.storeUpdatedBy : '',
     appTimeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata'
   };
 }
@@ -451,6 +523,29 @@ function requireAuth(req, res, next) {
     }
     if (auth.user.mustChangePassword && !['/api/auth/password', '/api/auth/logout'].includes(req.path)) {
       return res.status(428).json({ ok: false, error: 'Change your temporary password before using FiberOps.' });
+    }
+    if (auth.user.role === 'Store') {
+      const p = String(req.path || '');
+      const m = String(req.method || 'GET').toUpperCase();
+      const storeFeatureOn = isStoreEnabled(auth.db);
+      const allowedForStore =
+        p === '/api/auth/logout' ||
+        p === '/api/auth/password' ||
+        p === '/api/auth/me' ||
+        (p === '/api/state' && m === 'GET') ||
+        p === '/api/preferences' ||
+        p === '/api/user-preferences' ||
+        (storeFeatureOn && p.startsWith('/api/marketplace/'));
+      if (!allowedForStore) {
+        return res.status(403).json({
+          ok: false,
+          error: !storeFeatureOn && p.startsWith('/api/marketplace/')
+            ? 'Store & Marketplace is currently turned off by the Administrator.'
+            : 'Store accounts cannot access workspace projects or employee data.'
+        });
+      }
+    } else if (auth.user.role !== 'Admin' && String(req.path || '').startsWith('/api/marketplace/') && !isStoreEnabled(auth.db)) {
+      return res.status(403).json({ ok: false, error: 'Store & Marketplace is currently turned off by the Administrator.' });
     }
     req.auth = auth;
     next();
@@ -608,9 +703,19 @@ function getActiveSocketUser(socket, db = readDB()) {
 function emitStateSync(db) {
   for (const socket of io.sockets.sockets.values()) {
     const user = getActiveSocketUser(socket, db);
-    if (user) {
+    if (user && user.role !== 'Store') {
       const pid = sessionProjectIdFor(db, socket.data.sessionTokenHash, user);
       socket.emit('state:sync', publicState(db, user, pid));
+    }
+  }
+}
+
+function emitMarketplaceSync(db) {
+  const storeEnabled = isStoreEnabled(db);
+  for (const socket of io.sockets.sockets.values()) {
+    const user = getActiveSocketUser(socket, db);
+    if (user) {
+      socket.emit('marketplace:sync', { revision: db.revision, storeEnabled, at: new Date().toISOString() });
     }
   }
 }
@@ -618,7 +723,7 @@ function emitStateSync(db) {
 function emitNotificationsSync(db) {
   for (const socket of io.sockets.sockets.values()) {
     const user = getActiveSocketUser(socket, db);
-    if (!user) continue;
+    if (!user || user.role === 'Store') continue;
     const notifications = Array.isArray(db.notifications)
       ? db.notifications.filter(item => item.userId === user.id).slice(0, 300).map(item => { const { pushDelivery, ...safe } = item; return safe; })
       : [];
@@ -636,7 +741,7 @@ function emitToUserSockets(userId, eventName, payload, db = readDB()) {
 function emitChatEvent(eventName, payload, message, db = readDB()) {
   for (const socket of io.sockets.sockets.values()) {
     const user = getActiveSocketUser(socket, db);
-    if (user && canUserAccessMessage(user, message)) {
+    if (user && user.role !== 'Store' && canUserAccessMessage(user, message)) {
       socket.emit(eventName, payload);
     }
   }
@@ -1569,17 +1674,33 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
   try {
     await syncDBIfStale();
     let db = readDB();
-    const { employeeId, password, projectId: requestedProjectId } = req.body || {};
+    const { employeeId, storeId, loginType, password, projectId: requestedProjectId } = req.body || {};
+    const isStoreLogin = String(loginType || '').toLowerCase() === 'store' || Boolean(storeId && !employeeId);
+    const identifier = String(isStoreLogin ? (storeId || employeeId || '') : (employeeId || '')).trim().toLowerCase();
     ensureProjectsState(db);
-    const user = db.users.find(u => u.employeeId.toLowerCase() === String(employeeId || '').trim().toLowerCase());
+    if (!identifier) {
+      return res.status(400).json({ ok: false, error: isStoreLogin ? 'Please enter your Store ID.' : 'Please enter your Employee ID.' });
+    }
+    const user = db.users.find(u => {
+      const empMatch = u.employeeId && u.employeeId.toLowerCase() === identifier;
+      const storeMatch = u.storeId && u.storeId.toLowerCase() === identifier;
+      return isStoreLogin ? (u.role === 'Store' && (storeMatch || empMatch)) : (empMatch && u.role !== 'Store');
+    });
     if (!user) {
       if (isMaintenanceMode(db)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-      return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+      const wrongPortalMatch = db.users.find(u => (u.employeeId && u.employeeId.toLowerCase() === identifier) || (u.storeId && u.storeId.toLowerCase() === identifier));
+      if (wrongPortalMatch && !isStoreLogin && wrongPortalMatch.role === 'Store') {
+        return res.status(403).json({ ok: false, error: 'This is a Store ID. Please switch to the Store Login tab to sign in.' });
+      }
+      if (wrongPortalMatch && isStoreLogin && wrongPortalMatch.role !== 'Store') {
+        return res.status(403).json({ ok: false, error: 'This is an Employee ID. Please switch to the User Login tab to sign in.' });
+      }
+      return res.status(401).json({ ok: false, error: isStoreLogin ? 'Invalid Store ID or password.' : 'Invalid employee ID or password.' });
     }
     const valid = await verifyPassword(String(password || ''), user);
     if (!valid) {
       if (isMaintenanceMode(db)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
-      return res.status(401).json({ ok: false, error: 'Invalid employee ID or password.' });
+      return res.status(401).json({ ok: false, error: isStoreLogin ? 'Invalid Store ID or password.' : 'Invalid employee ID or password.' });
     }
     if (isMaintenanceMode(db) && user.role !== 'Admin') {
       return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
@@ -1592,18 +1713,28 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
           : 'Your login access has been revoked. Please contact an administrator.'
       });
     }
+    const isStoreAccount = user.role === 'Store';
+    if (isStoreAccount && !isStoreEnabled(db)) {
+      return res.status(403).json({ ok: false, error: 'Store portal is currently turned off by the Administrator.' });
+    }
     const cleanedProjectId = typeof requestedProjectId === 'string' ? requestedProjectId.trim() : '';
     let selectedProject = null;
-    if (cleanedProjectId) {
-      selectedProject = db.projects.find(p => p && p.id === cleanedProjectId && p.status === 'active') || null;
+    if (!isStoreAccount) {
+      if (cleanedProjectId) {
+        const candidate = db.projects.find(p => p && p.id === cleanedProjectId && p.status === 'active') || null;
+        if (candidate && userCanAccessProject(user, candidate)) {
+          selectedProject = candidate;
+        }
+      }
+      if (!selectedProject && user.lastActiveProjectId) {
+        const lastProj = db.projects.find(p => p && p.id === user.lastActiveProjectId && p.status === 'active') || null;
+        if (lastProj && userCanAccessProject(user, lastProj)) {
+          selectedProject = lastProj;
+        }
+      }
       if (!selectedProject) {
-        return res.status(400).json({ ok: false, error: 'Selected project was not found or is archived.' });
+        selectedProject = resolveSessionProject(db, null, user);
       }
-      if (!userCanAccessProject(user, selectedProject)) {
-        return res.status(403).json({ ok: false, error: `You do not have access to ${selectedProject.name}. Please choose your assigned project or contact an Admin.` });
-      }
-    } else {
-      selectedProject = resolveSessionProject(db, null, user);
       if (!selectedProject) {
         return res.status(403).json({ ok: false, error: 'Your account is not assigned to any active project yet. Please contact an Admin.' });
       }
@@ -1614,9 +1745,9 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
     const { db: latestDb, outcome } = await mutateDB(async latest => {
       ensureProjectsState(latest);
       const currentUser = latest.users.find(u => u.id === user.id);
-      if (!currentUser) return { skipWrite: true, status: 401, error: 'Invalid employee ID or password.' };
+      if (!currentUser) return { skipWrite: true, status: 401, error: isStoreLogin ? 'Invalid Store ID or password.' : 'Invalid employee ID or password.' };
       if (currentUser.passwordHash !== user.passwordHash && !await verifyPassword(String(password || ''), currentUser)) {
-        return { skipWrite: true, status: 401, error: 'Invalid employee ID or password.' };
+        return { skipWrite: true, status: 401, error: isStoreLogin ? 'Invalid Store ID or password.' : 'Invalid employee ID or password.' };
       }
       if (isMaintenanceMode(latest) && currentUser.role !== 'Admin') {
         return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
@@ -1630,9 +1761,16 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
             : 'Your login access has been revoked. Please contact an administrator.'
         };
       }
-      const targetProj = latest.projects.find(p => p && p.id === selectedProject.id);
-      if (!targetProj || !userCanAccessProject(currentUser, targetProj)) {
-        return { skipWrite: true, status: 403, error: 'You do not have access to the selected project.' };
+      let targetProjId = null;
+      if (currentUser.role !== 'Store') {
+        const targetProj = latest.projects.find(p => p && p.id === selectedProject.id);
+        const resolved = (targetProj && userCanAccessProject(currentUser, targetProj))
+          ? targetProj
+          : resolveSessionProject(latest, null, currentUser);
+        if (!resolved) {
+          return { skipWrite: true, status: 403, error: 'Your account is not assigned to any active project yet. Please contact an Admin.' };
+        }
+        targetProjId = resolved.id;
       }
       if (oldSession) unbindPushSession(latest, oldSession.session.tokenHash);
       latest.sessions = latest.sessions.filter(s => Date.parse(s.expiresAt) > Date.now() && (!oldSession || s.tokenHash !== oldSession.session.tokenHash));
@@ -1640,15 +1778,16 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
       latest.sessions.push({
         tokenHash,
         userId: currentUser.id,
-        activeProjectId: targetProj.id,
+        accountType: currentUser.role === 'Store' ? 'store' : 'user',
+        activeProjectId: targetProjId,
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
       });
-      return { currentUser, activeProjectId: targetProj.id };
+      return { currentUser, activeProjectId: targetProjId || '' };
     }, { keys: ['sessions', 'pushSubscriptions'] });
     if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
     setSessionCookie(res, token);
-    return res.json({ ok: true, user: publicUser(outcome.currentUser), state: publicState(latestDb, outcome.currentUser, outcome.activeProjectId) });
+    return res.json({ ok: true, user: publicUser(outcome.currentUser), state: publicState(latestDb, outcome.currentUser, outcome.activeProjectId || null) });
   } catch (error) {
     if (error && /Storage is not ready/i.test(String(error.message || ''))) {
       res.setHeader('Retry-After', '5');
@@ -2578,6 +2717,55 @@ app.patch('/api/admin/maintenance', requireAuth, requireRole('Admin'), asyncRout
   });
 }));
 
+app.patch('/api/admin/store-visibility', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const enabled = req.body && req.body.enabled;
+  if (typeof enabled !== 'boolean') {
+    return res.status(400).json({ ok: false, error: 'Store visibility enabled flag must be true or false.' });
+  }
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor || actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Administrator access is required.' };
+    const previous = isStoreEnabled(latest);
+    if (!latest.settings || typeof latest.settings !== 'object' || Array.isArray(latest.settings)) latest.settings = {};
+    latest.settings.storeEnabled = enabled;
+    latest.settings.storeUpdatedAt = new Date().toISOString();
+    latest.settings.storeUpdatedBy = actor.name;
+    if (previous !== enabled) {
+      appendActivity(
+        latest,
+        actor,
+        enabled ? 'Store & Marketplace Enabled' : 'Store & Marketplace Disabled',
+        'System',
+        'Marketplace & Store',
+        previous ? 'Enabled' : 'Disabled',
+        enabled ? 'Enabled' : 'Disabled',
+        '',
+        enabled
+          ? 'Turned Store Login, Store Portal, and Marketplace ON for everyone.'
+          : 'Turned Store Login, Store Portal, and Marketplace OFF universally for all users.'
+      );
+      appendAdminAudit(
+        latest,
+        actor,
+        enabled ? 'Store & Marketplace Enabled' : 'Store & Marketplace Disabled',
+        enabled ? 'Enabled Store & Marketplace globally.' : 'Disabled Store & Marketplace globally.'
+      );
+    }
+    return { actor, enabled };
+  });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitStateSync(db);
+  emitMarketplaceSync(db);
+  return res.json({
+    ok: true,
+    storeEnabled: outcome.enabled,
+    state: publicState(db, outcome.actor),
+    message: outcome.enabled
+      ? 'Store & Marketplace turned ON for everyone.'
+      : 'Store & Marketplace turned OFF for everyone.'
+  });
+}));
+
 app.get('/api/auth/session', (req, res) => {
   const db = readDB();
   const meta = maintenanceMeta(db);
@@ -2925,27 +3113,62 @@ app.post('/api/admin/guidelines/cleanup', requireAuth, requireRole('Admin'), asy
 app.post('/api/users', requireAuth, requireRole('Admin'), async (req, res) => {
   try {
     const db = req.auth.db;
-    const { name, employeeId, initials, role, shift, location } = req.body || {};
-    const emp = String(employeeId || '').trim().toUpperCase();
-    const cleanedLocation = location === undefined || location === null ? '' : String(location).trim();
-    if (!safeString(name, 100) || name.trim().length < 2 || !/^[A-Z0-9_-]{3,40}$/.test(emp)) return res.status(400).json({ ok: false, error: 'Please provide a valid name and employee ID.' });
-    if (!ROLES.has(role) || !SHIFTS.has(shift)) return res.status(400).json({ ok: false, error: 'Invalid role or shift.' });
+    const { name, employeeId, storeId, initials, role, shift, location } = req.body || {};
+    const isStoreRole = role === 'Store';
+    const rawCode = isStoreRole ? (storeId || employeeId) : employeeId;
+    const emp = String(rawCode || '').trim().toUpperCase();
+    const cleanedShift = isStoreRole ? 'General' : shift;
+    const cleanedLocation = isStoreRole || location === undefined || location === null ? '' : String(location).trim();
+    if (!safeString(name, 100) || name.trim().length < 2 || !/^[A-Z0-9_-]{3,40}$/.test(emp)) {
+      return res.status(400).json({ ok: false, error: isStoreRole ? 'Please provide a valid store name and Store ID.' : 'Please provide a valid name and employee ID.' });
+    }
+    if (!ROLES.has(role) || !SHIFTS.has(cleanedShift)) return res.status(400).json({ ok: false, error: 'Invalid role or shift.' });
     if (cleanedLocation && !USER_LOCATIONS.has(cleanedLocation)) return res.status(400).json({ ok: false, error: 'Please select a valid office location.' });
-    if (db.users.some(u => u.employeeId.toLowerCase() === emp.toLowerCase())) return res.status(409).json({ ok: false, error: 'Employee ID already exists.' });
+    if (db.users.some(u => u.employeeId.toLowerCase() === emp.toLowerCase() || (u.storeId && u.storeId.toLowerCase() === emp.toLowerCase()))) {
+      return res.status(409).json({ ok: false, error: isStoreRole ? 'Store ID already exists.' : 'Employee ID already exists.' });
+    }
     const temporaryPassword = crypto.randomBytes(12).toString('base64url');
     const hashes = await makePasswordHash(temporaryPassword);
     const { db: latestDB, outcome } = await mutateDB(latest => {
       const actor = activeSessionUser(latest, req.auth.session.tokenHash);
       if (!actor || actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Administrator access is required.' };
-      if (latest.users.some(u => u.employeeId.toLowerCase() === emp.toLowerCase())) return { skipWrite: true, status: 409, error: 'Employee ID already exists.' };
+      if (latest.users.some(u => u.employeeId.toLowerCase() === emp.toLowerCase() || (u.storeId && u.storeId.toLowerCase() === emp.toLowerCase()))) {
+        return { skipWrite: true, status: 409, error: isStoreRole ? 'Store ID already exists.' : 'Employee ID already exists.' };
+      }
       const user = {
-        id: 'usr-' + crypto.randomUUID(), employeeId: emp, name: name.trim(), initials: String(initials || name.trim().split(/\s+/).map(v => v[0]).join('').slice(0, 3)).toUpperCase(),
+        id: (isStoreRole ? 'str-' : 'usr-') + crypto.randomUUID(),
+        employeeId: emp,
+        ...(isStoreRole ? { storeId: emp } : {}),
+        name: name.trim(),
+        initials: String(initials || name.trim().split(/\s+/).map(v => v[0]).join('').slice(0, 3)).toUpperCase(),
         ...(cleanedLocation ? { location: cleanedLocation } : {}),
-        role, shift, enabled: true, mustChangePassword: true, createdAt: new Date().toISOString(),
+        role,
+        shift: cleanedShift,
+        enabled: true,
+        mustChangePassword: true,
+        createdAt: new Date().toISOString(),
         ...hashes
       };
       latest.users.push(user);
-      appendActivity(latest, actor, 'User Created', 'Admin', `${user.name} (${user.employeeId})`, '—', `${user.role} (${user.shift})`, '', `${cleanedLocation ? `Location: ${cleanedLocation}. ` : ''}Temporary password issued; change required at first sign-in.`);
+      if (isStoreRole) {
+        const mp = ensureMarketplaceState(latest);
+        const openT = cleanTimeHHMM(req.body && req.body.openingTime);
+        const closeT = cleanTimeHHMM(req.body && req.body.closingTime);
+        mp.stores[user.id] = {
+          storeUserId: user.id,
+          storeCode: emp,
+          storeName: name.trim(),
+          openingTime: openT,
+          closingTime: closeT,
+          timing: formatStoreTiming(openT, closeT),
+          openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+          phone: '',
+          address: '',
+          tagline: '',
+          updatedAt: new Date().toISOString()
+        };
+      }
+      appendActivity(latest, actor, isStoreRole ? 'Store Account Created' : 'User Created', 'Admin', `${user.name} (${user.employeeId})`, '—', isStoreRole ? 'Store' : `${user.role} (${user.shift})`, '', `${cleanedLocation ? `Location: ${cleanedLocation}. ` : ''}Temporary password issued; change required at first sign-in.`);
       return { actor, user };
     });
     if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
@@ -3171,12 +3394,44 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
     const roleChanged = before.role !== next.role;
     const shiftChanged = before.shift !== next.shift;
     const enabledChanged = before.enabled !== next.enabled;
-    const changed = profileChanged.length > 0 || avatarChanged || roleChanged || shiftChanged || enabledChanged || deviceReset;
+    const hasStoreHoursChange = next.role === 'Store' && (Object.hasOwn(changes, 'openingTime') || Object.hasOwn(changes, 'closingTime'));
+    const changed = profileChanged.length > 0 || avatarChanged || roleChanged || shiftChanged || enabledChanged || deviceReset || hasStoreHoursChange;
     if (!changed) return { skipWrite: true, status: 200, target, actor };
 
     const wasPendingApproval = Boolean(target.pendingApproval);
     const previousDeviceLabel = target.boundDeviceLabel || deviceLabelFromHash(target.boundDeviceIdHash);
     Object.assign(target, next);
+    if (roleChanged || hasStoreHoursChange) {
+      if (next.role === 'Store') {
+        target.storeId = target.employeeId;
+        const mp = ensureMarketplaceState(latest);
+        const cur = mp.stores[target.id] || {
+          storeUserId: target.id,
+          storeCode: target.employeeId,
+          storeName: target.name,
+          openingTime: '',
+          closingTime: '',
+          timing: '',
+          openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+          phone: '',
+          address: '',
+          tagline: ''
+        };
+        const nextOpen = Object.hasOwn(changes, 'openingTime') ? cleanTimeHHMM(changes.openingTime) : (cur.openingTime || '');
+        const nextClose = Object.hasOwn(changes, 'closingTime') ? cleanTimeHHMM(changes.closingTime) : (cur.closingTime || '');
+        mp.stores[target.id] = {
+          ...cur,
+          storeCode: target.employeeId,
+          storeName: cur.storeName || target.name,
+          openingTime: nextOpen,
+          closingTime: nextClose,
+          timing: formatStoreTiming(nextOpen, nextClose) || cur.timing || '',
+          updatedAt: new Date().toISOString()
+        };
+      } else {
+        delete target.storeId;
+      }
+    }
     if (enabledChanged && next.enabled && target.pendingApproval) {
       delete target.pendingApproval;
     }
@@ -4706,15 +4961,19 @@ app.post('/api/projects/switch', requireAuth, asyncRoute(async (req, res) => {
     ensureProjectsState(latest);
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
-    if (actor.role !== 'Admin') {
-      return { skipWrite: true, status: 403, error: 'Only Administrators can switch projects inside a session. Sign out to choose another assigned project.' };
+    if (actor.role === 'Store') {
+      return { skipWrite: true, status: 403, error: 'Store accounts cannot access workspace projects.' };
     }
     const target = latest.projects.find(p => p && p.id === targetId);
     if (!target) return { skipWrite: true, status: 404, error: 'Project not found.' };
+    if (!userCanAccessProject(actor, target)) {
+      return { skipWrite: true, status: 403, error: 'You do not have access to this project.' };
+    }
     const session = latest.sessions.find(s => s && s.tokenHash === req.auth.session.tokenHash);
     if (session) session.activeProjectId = target.id;
+    actor.lastActiveProjectId = target.id;
     return { actor, projectId: target.id, project: target };
-  }, { keys: ['sessions'] });
+  }, { keys: ['sessions', 'users'] });
   if (outcome.skipWrite) return res.status(outcome.status || 400).json({ ok: false, error: outcome.error });
   res.json({ ok: true, activeProjectId: outcome.projectId, state: publicState(db, outcome.actor, outcome.projectId) });
 }));
@@ -5368,12 +5627,260 @@ app.get('/api/state/sync', requireAuth, asyncRoute(async (req, res) => {
   });
 }));
 
+// =========================================================================
+// MARKETPLACE & STORE OPERATOR API (Strict Store / Workspace Isolation)
+// =========================================================================
+app.get('/api/marketplace/store', requireAuth, asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  const actor = activeSessionUser(db, req.auth.session.tokenHash);
+  if (!actor) return res.status(401).json({ ok: false, error: 'Please sign in again.' });
+  if (actor.role !== 'Store') {
+    return res.status(403).json({ ok: false, error: 'Only Store accounts can open the Store Operator portal.' });
+  }
+  return res.json({ ok: true, ...buildStorePortalPayload(db, actor) });
+}));
+
+app.put('/api/marketplace/store/profile', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    if (actor.role !== 'Store') return { skipWrite: true, status: 403, error: 'Only Store managers can edit store details.' };
+    try {
+      const profile = updateStoreProfile(latest, actor, req.body || {});
+      return { actor, profile };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.json({ ok: true, profile: outcome.profile, ...buildStorePortalPayload(db, outcome.actor) });
+}));
+
+app.post('/api/marketplace/store/products', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    if (actor.role !== 'Store') return { skipWrite: true, status: 403, error: 'Only Store accounts can add store products.' };
+    try {
+      const product = createMarketplaceProduct(latest, actor, req.body || {});
+      return { actor, product };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.status(201).json({ ok: true, product: outcome.product, ...buildStorePortalPayload(db, outcome.actor) });
+}));
+
+app.patch('/api/marketplace/store/products/:id', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    if (actor.role !== 'Store' && actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Only Store managers can edit products.' };
+    try {
+      const product = updateMarketplaceProduct(latest, actor, req.params.id, req.body || {});
+      return { actor, product };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.json({ ok: true, product: outcome.product, ...(outcome.actor.role === 'Store' ? buildStorePortalPayload(db, outcome.actor) : {}) });
+}));
+
+app.delete('/api/marketplace/store/products/:id', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    if (actor.role !== 'Store' && actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Only Store managers can delete products.' };
+    try {
+      deleteMarketplaceProduct(latest, actor, req.params.id);
+      return { actor };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.json({ ok: true, ...(outcome.actor.role === 'Store' ? buildStorePortalPayload(db, outcome.actor) : {}) });
+}));
+
+app.post('/api/marketplace/store/quotations', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    if (actor.role !== 'Store') return { skipWrite: true, status: 403, error: 'Only Store accounts can add quotations.' };
+    try {
+      const quotation = createMarketplaceQuotation(latest, actor, req.body || {});
+      return { actor, quotation };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.status(201).json({ ok: true, quotation: outcome.quotation, ...buildStorePortalPayload(db, outcome.actor) });
+}));
+
+app.patch('/api/marketplace/store/quotations/:id', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    if (actor.role !== 'Store' && actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Only Store managers can edit quotations.' };
+    try {
+      const quotation = updateMarketplaceQuotation(latest, actor, req.params.id, req.body || {});
+      return { actor, quotation };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.json({ ok: true, quotation: outcome.quotation, ...(outcome.actor.role === 'Store' ? buildStorePortalPayload(db, outcome.actor) : {}) });
+}));
+
+app.delete('/api/marketplace/store/quotations/:id', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    if (actor.role !== 'Store' && actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Only Store managers can delete quotations.' };
+    try {
+      deleteMarketplaceQuotation(latest, actor, req.params.id);
+      return { actor };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.json({ ok: true, ...(outcome.actor.role === 'Store' ? buildStorePortalPayload(db, outcome.actor) : {}) });
+}));
+
+app.get('/api/marketplace/feed', requireAuth, asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  const actor = activeSessionUser(db, req.auth.session.tokenHash);
+  if (!actor) return res.status(401).json({ ok: false, error: 'Please sign in again.' });
+  if (actor.role === 'Store') {
+    return res.status(403).json({ ok: false, error: 'Store accounts use the Store Operator portal.' });
+  }
+  return res.json({ ok: true, ...buildMarketplaceFeedPayload(db, actor) });
+}));
+
+app.post('/api/marketplace/products/:id/like', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    if (actor.role === 'Store') return { skipWrite: true, status: 403, error: 'Store accounts cannot like posts.' };
+    try {
+      const result = toggleMarketplaceProductLike(latest, actor, req.params.id);
+      return { actor, result };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.json({ ok: true, ...outcome.result });
+}));
+
+app.post('/api/marketplace/products/:id/comments', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    if (actor.role === 'Store') {
+      const mp = ensureMarketplaceState(latest);
+      const prod = mp.products.find(p => p && p.id === req.params.id);
+      if (!prod || prod.storeUserId !== actor.id) {
+        return { skipWrite: true, status: 403, error: 'You can only reply to comments on your own store products.' };
+      }
+    }
+    try {
+      const result = addMarketplaceProductComment(latest, actor, req.params.id, req.body && req.body.body);
+      return { actor, result };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.status(201).json({ ok: true, ...outcome.result });
+}));
+
+app.delete('/api/marketplace/products/:id/comments/:commentId', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    try {
+      const result = deleteMarketplaceProductComment(latest, actor, req.params.id, req.params.commentId);
+      return { actor, result };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.json({ ok: true, ...outcome.result });
+}));
+
+app.post('/api/marketplace/requests', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    if (actor.role === 'Store') return { skipWrite: true, status: 403, error: 'Store accounts cannot raise product requests.' };
+    try {
+      const requestItem = createMarketplaceProductRequest(latest, actor, req.body || {});
+      return { actor, requestItem };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  return res.status(201).json({ ok: true, request: outcome.requestItem, ...buildMarketplaceFeedPayload(db, outcome.actor) });
+}));
+
+app.post('/api/marketplace/requests/:id/reply', requireAuth, asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
+    try {
+      const result = replyMarketplaceProductRequest(latest, actor, req.params.id, req.body || {});
+      if (result.request && result.request.requesterId) {
+        if (!Array.isArray(latest.notifications)) latest.notifications = [];
+        latest.notifications.unshift({
+          id: 'ntf-' + crypto.randomUUID(),
+          userId: result.request.requesterId,
+          title: result.markedRestocked ? `Restocked: ${result.request.productName}` : `Store Reply: ${result.request.productName}`,
+          message: `${result.senderName}: ${result.replyText}`,
+          category: 'marketplace',
+          type: result.markedRestocked ? 'success' : 'info',
+          read: false,
+          createdAt: new Date().toISOString()
+        });
+        if (latest.notifications.length > 2000) latest.notifications = latest.notifications.slice(0, 2000);
+      }
+      return { actor, ...result };
+    } catch (err) {
+      return { skipWrite: true, status: err.status || 400, error: err.message };
+    }
+  }, { keys: ['marketplace', 'notifications'] });
+  if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  emitMarketplaceSync(db);
+  emitNotificationsSync(db);
+  return res.json({ ok: true, request: outcome.request, ...(outcome.actor.role === 'Store' ? buildStorePortalPayload(db, outcome.actor) : {}) });
+}));
+
 app.get('/api/state', requireAuth, asyncRoute(async (req, res) => {
   await syncDBIfStale();
   const db = readDB();
   const actor = activeSessionUser(db, req.auth.session.tokenHash);
   if (!actor) return res.status(401).json({ ok: false, error: 'Your session has expired. Please sign in again.' });
-  const activeProjectId = sessionProjectIdFor(db, req.auth.session.tokenHash, actor);
+  const activeProjectId = actor.role === 'Store' ? null : sessionProjectIdFor(db, req.auth.session.tokenHash, actor);
   res.json({ ok: true, state: publicState(db, actor, activeProjectId) });
 }));
 
@@ -5556,8 +6063,9 @@ io.on('connection', socket => {
     } catch (_) { socket.disconnect(true); next(new Error('unauthorized')); }
   });
 
+  const initialUserRole = socket.data && socket.data.user && socket.data.user.role;
   const initialUserId = socket.data && socket.data.user && socket.data.user.id;
-  if (initialUserId) {
+  if (initialUserId && initialUserRole !== 'Store') {
     const initialVisible = !(socket.handshake && socket.handshake.auth && socket.handshake.auth.tabVisible === false);
     socketPresence.set(socket.id, { userId: initialUserId, visible: initialVisible });
     syncPresenceForUser(initialUserId);
@@ -5576,7 +6084,7 @@ io.on('connection', socket => {
   socket.on('chat:typing', payload => {
     try {
       const active = getActiveSocketUser(socket, readDB());
-      if (!active || !payload || typeof payload !== 'object') return;
+      if (!active || active.role === 'Store' || !payload || typeof payload !== 'object') return;
       const channelId = String(payload.channelId || '').trim();
       if (!channelId || !canUserAccessChannel(active, channelId)) return;
       setUserTyping(socket, active, channelId, Boolean(payload.typing));
@@ -5587,7 +6095,7 @@ io.on('connection', socket => {
     void (async () => {
       try {
         const active = getActiveSocketUser(socket, readDB());
-        if (!active || !payload || typeof payload !== 'object') return;
+        if (!active || active.role === 'Store' || !payload || typeof payload !== 'object') return;
         const channelId = String(payload.channelId || '').trim();
         if (!channelId || !canUserAccessChannel(active, channelId)) return;
         const now = new Date().toISOString();

@@ -5,6 +5,7 @@ const path = require('path');
 const { postgresPoolOptions, elapsedMilliseconds } = require('./connectivity');
 const { emptyTeamEngagement, normalizeTeamEngagement } = require('./engagement');
 const { ensureProjectsState } = require('./projects');
+const { emptyMarketplace, normalizeMarketplace } = require('./marketplace');
 
 const MAX_BACKUPS = 10;
 const POSTGRES_LOCK_KEY = '731948205114';
@@ -35,6 +36,7 @@ function emptyDB() {
     chatDelivered: {},
     oauthIdentities: [],
     teamEngagement: emptyTeamEngagement(),
+    marketplace: emptyMarketplace(),
     sessions: [],
     settings: { maintenanceMode: false },
     createdAt: now,
@@ -50,6 +52,7 @@ function normalizeDB(value) {
   if (!db.chatReads || typeof db.chatReads !== 'object' || Array.isArray(db.chatReads)) db.chatReads = {};
   if (!db.chatDelivered || typeof db.chatDelivered !== 'object' || Array.isArray(db.chatDelivered)) db.chatDelivered = {};
   db.teamEngagement = normalizeTeamEngagement(db.teamEngagement);
+  db.marketplace = normalizeMarketplace(db.marketplace);
   ensureProjectsState(db);
   if (!db.userPreferences || typeof db.userPreferences !== 'object' || Array.isArray(db.userPreferences)) db.userPreferences = {};
   if (!db.settings || typeof db.settings !== 'object' || Array.isArray(db.settings)) db.settings = { maintenanceMode: false };
