@@ -554,9 +554,9 @@
                 ` : ''}
                 <form data-store-reply-form="${safeEsc(r.id)}" class="mt-3 flex flex-col sm:flex-row gap-2">
                   <input name="message" placeholder="Write a reply (e.g. Back in stock at 11 AM today)…" class="mp-input flex-1" />
-                  <div class="flex items-center gap-2 shrink-0">
-                    <button type="submit" name="action" value="reply" class="mp-btn mp-btn-secondary">Reply</button>
-                    <button type="submit" name="action" value="restocked" class="mp-btn mp-btn-emerald"><i data-lucide="check-circle-2" class="w-4 h-4"></i><span>Mark Restocked</span></button>
+                  <div class="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                    <button type="submit" name="action" value="reply" class="mp-btn mp-btn-secondary flex-1 sm:flex-none">Reply</button>
+                    <button type="submit" name="action" value="restocked" class="mp-btn mp-btn-emerald flex-1 sm:flex-none"><i data-lucide="check-circle-2" class="w-4 h-4"></i><span>Mark Restocked</span></button>
                   </div>
                 </form>
               </article>
@@ -641,7 +641,7 @@
               <p class="text-xs mp-muted mt-0.5">Switch between Classic and Dynamic Glass, Day and Night modes, accent colors, live atmosphere, and customize your Workspace Companion.</p>
             </div>
           </div>
-          <div class="flex flex-wrap items-center gap-2 pt-1">
+          <div class="mp-store-actions-row flex flex-wrap items-center gap-2 pt-1">
             <button type="button" id="mp-store-open-personalization" class="mp-btn mp-btn-primary">
               <i data-lucide="palette" class="w-4 h-4"></i><span>Personalization &amp; Themes</span>
             </button>

@@ -2142,8 +2142,19 @@
         text-transform: uppercase;
       }
       #app .fiber-admin-user-table tbody td[data-label="User Name"],
+      #app .fiber-admin-user-table tbody td[data-label="Store Name"],
+      #app .fiber-admin-user-table tbody td[data-label="Opening – Closing Time"],
+      #app .fiber-admin-user-table tbody td[data-label="Open Days"],
       #app .fiber-admin-user-table tbody td[data-label="Actions"] { grid-column: 1 / -1; }
-      #app .fiber-admin-user-table tbody td[data-label="User Name"] > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+      #app .fiber-admin-user-table tbody td[data-label="Select"] {
+        grid-column: 1 / -1;
+        flex-direction: row !important;
+        align-items: center !important;
+        gap: 6px !important;
+        padding: 4px 8px 2px !important;
+      }
+      #app .fiber-admin-user-table tbody td[data-label="User Name"] > span,
+      #app .fiber-admin-user-table tbody td[data-label="Store Name"] > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
       #app .fiber-admin-user-table tbody td[data-label="Account Role"] select,
       #app .fiber-admin-user-table tbody td[data-label="Shift"] select { width: 100%; max-width: 100%; }
       #app .fiber-admin-user-table tbody td[data-label="Actions"] { flex-direction: row !important; flex-wrap: wrap; align-items: center !important; gap: 5px !important; }
@@ -10713,6 +10724,207 @@
       border-color: #334155;
       color: #f1f5f9;
     }
+
+    /* Mobile-first polish for Store Portal, Marketplace, Admin cards & Login switcher */
+    .mp-seg::-webkit-scrollbar,
+    .mp-store-strip::-webkit-scrollbar {
+      display: none;
+    }
+    .mp-seg,
+    .mp-store-strip {
+      scrollbar-width: none;
+    }
+    @media (max-width: 900px) {
+      /* Store Portal has no header search slot — collapse dead second header row cleanly */
+      #app:not(.fiber-public-page):not(:has(.fiber-header-search-slot)) {
+        --horizon-header-height: 58px;
+      }
+      #app:not(.fiber-public-page):not(:has(.fiber-header-search-slot)) > .fiber-app-header > .fiber-topbar-inner {
+        grid-template-rows: minmax(0, 1fr) !important;
+        grid-template-areas: "brand actions" !important;
+        padding: 0 12px !important;
+      }
+    }
+    @media (max-width: 640px) {
+      .fiber-maintenance-card {
+        padding: 13px 14px;
+        gap: 10px;
+      }
+      .fiber-maintenance-card > button {
+        width: 100%;
+        justify-content: center;
+        min-height: 40px;
+      }
+      .fiber-quick-pill {
+        min-height: 34px;
+        padding: 6px 11px;
+        font-size: 11.5px;
+      }
+      .fiber-login-mode-btn {
+        min-height: 40px;
+        font-size: 12.5px;
+      }
+      #fiber-login-employee,
+      #fiber-login-store,
+      #fiber-login-password {
+        font-size: 16px !important;
+      }
+      #create-user-store-hours-wrap input[type="time"],
+      #edit-user-store-hours-wrap input[type="time"] {
+        min-height: 42px;
+        font-size: 16px;
+      }
+      .mp-page {
+        gap: 12px;
+        padding: 2px 0 22px;
+      }
+      .mp-hero {
+        padding: 14px 15px;
+        border-radius: 14px;
+        gap: 12px;
+      }
+      .mp-title {
+        font-size: 1.22rem;
+      }
+      .mp-subtitle {
+        font-size: 12px;
+      }
+      .mp-hero > .mp-btn,
+      .mp-hero > div.flex {
+        width: 100%;
+      }
+      .mp-hero > div.flex > .mp-btn {
+        flex: 1 1 0;
+        min-height: 40px;
+      }
+      .mp-setup-banner {
+        padding: 12px 14px;
+        gap: 10px;
+      }
+      .mp-setup-banner > .mp-btn {
+        width: 100%;
+        min-height: 40px;
+      }
+      .mp-kpi-grid {
+        gap: 9px;
+      }
+      .mp-kpi-card {
+        padding: 12px 13px;
+        border-radius: 12px;
+      }
+      .mp-kpi-val {
+        font-size: 1.35rem;
+      }
+      .mp-panel {
+        padding: 13px 14px;
+        border-radius: 13px;
+      }
+      .mp-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        padding: 10px;
+        border-radius: 13px;
+      }
+      .mp-search-wrap,
+      .mp-search-wrap--sm {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        flex: none;
+      }
+      .mp-seg {
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        width: 100%;
+        max-width: 100%;
+        gap: 4px;
+      }
+      .mp-seg-btn {
+        flex: 0 0 auto;
+        min-height: 36px;
+        padding: 7px 12px;
+      }
+      .mp-store-chip {
+        min-width: 148px;
+        max-width: 224px;
+        padding: 9px 12px;
+      }
+      .mp-product-grid,
+      .mp-quote-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+      }
+      .mp-card-body {
+        padding: 12px 13px;
+      }
+      .mp-input {
+        font-size: 16px;
+        min-height: 42px;
+      }
+      .mp-search-wrap .mp-input {
+        height: 42px !important;
+        min-height: 42px !important;
+        font-size: 16px !important;
+      }
+      .mp-btn {
+        min-height: 38px;
+      }
+      .mp-btn-sm {
+        min-height: 34px;
+      }
+      .mp-icon-btn,
+      .mp-qty-btn {
+        width: 34px;
+        height: 34px;
+      }
+      .mp-day-chip {
+        padding: 7px 11px;
+        min-height: 36px;
+      }
+      .mp-react-btn {
+        min-height: 36px;
+        padding: 6px 11px;
+      }
+      .mp-modal {
+        padding: 16px 15px;
+        max-height: 92dvh;
+        border-radius: 16px;
+      }
+      .mp-store-actions-row .mp-btn {
+        flex: 1 1 140px;
+        min-height: 40px;
+      }
+    }
+    @media (max-width: 560px) {
+      #app:not(.fiber-public-page):not(:has(.fiber-header-search-slot)) {
+        --horizon-header-height: 54px;
+      }
+      #app:not(.fiber-public-page):not(:has(.fiber-header-search-slot)) > .fiber-app-header > .fiber-topbar-inner {
+        grid-template-rows: minmax(0, 1fr) !important;
+        padding: 0 10px !important;
+      }
+      .mp-list-row {
+        flex-wrap: wrap;
+      }
+    }
+    @media (max-width: 380px) {
+      #create-user-store-hours-wrap,
+      #edit-user-store-hours-wrap {
+        grid-template-columns: minmax(0, 1fr) !important;
+      }
+      .mp-kpi-card {
+        padding: 10px 11px;
+      }
+      .mp-kpi-val {
+        font-size: 1.22rem;
+      }
+      .fiber-mobile-tab {
+        font-size: 9.5px;
+      }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -10731,9 +10943,9 @@
   <script src="/engagement.js?v=2.4.7.33" defer></script>
   <script src="/projects.js?v=2.4.7.37" defer></script>
   <script src="/project-summary.js?v=2.4.7.34" defer></script>
-  <script src="/marketplace.js?v=2.4.7.40" defer></script>
+  <script src="/marketplace.js?v=2.4.7.41" defer></script>
   <script src="/drive.js?v=2.4.7.32" defer></script>
   <script src="/weather-theme.js?v=2.4.7.32" defer></script>
-  <script src="/app.js?v=2.4.7.40" defer></script>
+  <script src="/app.js?v=2.4.7.42" defer></script>
 </body>
 </html>

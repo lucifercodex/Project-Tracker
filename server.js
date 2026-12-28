@@ -527,7 +527,6 @@ function requireAuth(req, res, next) {
     if (auth.user.role === 'Store') {
       const p = String(req.path || '');
       const m = String(req.method || 'GET').toUpperCase();
-      const storeFeatureOn = isStoreEnabled(auth.db);
       const allowedForStore =
         p === '/api/auth/logout' ||
         p === '/api/auth/password' ||
@@ -535,17 +534,15 @@ function requireAuth(req, res, next) {
         (p === '/api/state' && m === 'GET') ||
         p === '/api/preferences' ||
         p === '/api/user-preferences' ||
-        (storeFeatureOn && p.startsWith('/api/marketplace/'));
+        p.startsWith('/api/marketplace/');
       if (!allowedForStore) {
         return res.status(403).json({
           ok: false,
-          error: !storeFeatureOn && p.startsWith('/api/marketplace/')
-            ? 'Store & Marketplace is currently turned off by the Administrator.'
-            : 'Store accounts cannot access workspace projects or employee data.'
+          error: 'Store accounts cannot access workspace projects or employee data.'
         });
       }
-    } else if (auth.user.role !== 'Admin' && String(req.path || '').startsWith('/api/marketplace/') && !isStoreEnabled(auth.db)) {
-      return res.status(403).json({ ok: false, error: 'Store & Marketplace is currently turned off by the Administrator.' });
+    } else if (String(req.path || '').startsWith('/api/marketplace/') && !isStoreEnabled(auth.db)) {
+      return res.status(403).json({ ok: false, error: 'Marketplace is currently hidden by the Administrator.' });
     }
     req.auth = auth;
     next();
@@ -1714,9 +1711,6 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
       });
     }
     const isStoreAccount = user.role === 'Store';
-    if (isStoreAccount && !isStoreEnabled(db)) {
-      return res.status(403).json({ ok: false, error: 'Store portal is currently turned off by the Administrator.' });
-    }
     const cleanedProjectId = typeof requestedProjectId === 'string' ? requestedProjectId.trim() : '';
     let selectedProject = null;
     if (!isStoreAccount) {
@@ -2734,21 +2728,23 @@ app.patch('/api/admin/store-visibility', requireAuth, requireRole('Admin'), asyn
       appendActivity(
         latest,
         actor,
-        enabled ? 'Store & Marketplace Enabled' : 'Store & Marketplace Disabled',
+        enabled ? 'Marketplace Icon Shown' : 'Marketplace Icon Hidden',
         'System',
-        'Marketplace & Store',
-        previous ? 'Enabled' : 'Disabled',
-        enabled ? 'Enabled' : 'Disabled',
+        'Marketplace Icon',
+        previous ? 'Visible' : 'Hidden',
+        enabled ? 'Visible' : 'Hidden',
         '',
         enabled
-          ? 'Turned Store Login, Store Portal, and Marketplace ON for everyone.'
-          : 'Turned Store Login, Store Portal, and Marketplace OFF universally for all users.'
+          ? 'Shown the Marketplace icon for organizational users (Admins, Moderators, and Project Users). Store accounts remain active.'
+          : 'Hidden the Marketplace icon from organizational users (Admins, Moderators, and Project Users). Store accounts can still log in and use the Store Portal.'
       );
       appendAdminAudit(
         latest,
         actor,
-        enabled ? 'Store & Marketplace Enabled' : 'Store & Marketplace Disabled',
-        enabled ? 'Enabled Store & Marketplace globally.' : 'Disabled Store & Marketplace globally.'
+        enabled ? 'Marketplace Icon Shown' : 'Marketplace Icon Hidden',
+        enabled
+          ? 'Made Marketplace icon visible to organizational users.'
+          : 'Hid Marketplace icon from organizational users while keeping Store accounts active.'
       );
     }
     return { actor, enabled };
@@ -2761,8 +2757,8 @@ app.patch('/api/admin/store-visibility', requireAuth, requireRole('Admin'), asyn
     storeEnabled: outcome.enabled,
     state: publicState(db, outcome.actor),
     message: outcome.enabled
-      ? 'Store & Marketplace turned ON for everyone.'
-      : 'Store & Marketplace turned OFF for everyone.'
+      ? 'Marketplace icon is now visible to organizational users.'
+      : 'Marketplace icon is now hidden from organizational users. Store accounts can still sign in.'
   });
 }));
 

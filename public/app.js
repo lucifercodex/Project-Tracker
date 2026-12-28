@@ -4365,16 +4365,7 @@
           const prev = serverStoreEnabled;
           serverStoreEnabled = payload.storeEnabled;
           state.storeEnabled = payload.storeEnabled;
-          if (!serverStoreEnabled && getCurrentUser()?.role === 'Store') {
-            showToast('Store & Marketplace has been turned off by an Administrator.', 'warn');
-            void fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).finally(() => {
-              currentSessionUser = null;
-              state = createInitialState();
-              renderLoginPage();
-            });
-            return;
-          }
-          if (prev !== serverStoreEnabled) {
+          if (prev !== serverStoreEnabled && getCurrentUser()?.role !== 'Store') {
             if (!serverStoreEnabled && state.activeTab === 'marketplace') {
               state.activeTab = 'dashboard';
             }
@@ -6718,9 +6709,9 @@
       const baseAccent = (() => { try { return localStorage.getItem('fiberops-accent-theme') || 'auto-weather'; } catch (_) { return 'auto-weather'; } })();
       document.documentElement.dataset.uistyle = baseUiStyle;
 
-      const loginMode = serverStoreEnabled && preservedDraft?.loginMode === 'store' ? 'store' : 'user';
-      const isStoreMode = serverStoreEnabled && loginMode === 'store';
-      const modeSwitchMarkup = serverStoreEnabled ? `
+      const loginMode = preservedDraft?.loginMode === 'store' ? 'store' : 'user';
+      const isStoreMode = loginMode === 'store';
+      const modeSwitchMarkup = `
         <div class="fiber-login-mode-switch" role="tablist" aria-label="Choose login type">
           <button type="button" class="fiber-login-mode-btn ${!isStoreMode ? 'is-active' : ''}" data-login-mode="user" role="tab" aria-selected="${!isStoreMode ? 'true' : 'false'}">
             <i data-lucide="user-round" class="w-3.5 h-3.5"></i><span>User Login</span>
@@ -6729,7 +6720,7 @@
             <i data-lucide="store" class="w-3.5 h-3.5"></i><span>Store Login</span>
           </button>
         </div>
-      ` : '';
+      `;
 
       if (isClassic) {
         const waveSvgPaths = `
@@ -7159,8 +7150,8 @@
             buttonLabel.textContent = progress < 45 ? 'Verifying credentials…' : progress < 75 ? 'Opening session…' : 'Preparing workspace…';
           }
         }, 180);
+        const activeMode = form.dataset.loginMode === 'store' ? 'store' : 'user';
         try {
-          const activeMode = form.dataset.loginMode === 'store' ? 'store' : 'user';
           const bodyPayload = activeMode === 'store'
             ? { loginType: 'store', storeId: String(fd.get('storeId') || '').trim(), password: fd.get('password') }
             : { loginType: 'user', employeeId: String(fd.get('employeeId') || '').trim(), password: fd.get('password') };
@@ -12842,7 +12833,7 @@ function openGuidelineForm(id = null) {
           <div class="fiber-page-head flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-lg font-bold text-slate-900">${canManageUsers ? 'Admin Panel — User Management & Shifts' : 'Moderator — Shift Assignments'}</h2>
-              <p class="text-xs text-slate-500">${canManageUsers ? 'Create employee or store accounts, manage roles, assign shifts, control Store & Marketplace visibility, or manage backups.' : 'Assign Morning, General, Evening, or Night shifts to team members.'}</p>
+              <p class="text-xs text-slate-500">${canManageUsers ? 'Create employee or store accounts, manage roles, assign shifts, control Marketplace icon visibility, or manage backups.' : 'Assign Morning, General, Evening, or Night shifts to team members.'}</p>
             </div>
             <div class="flex flex-wrap items-center gap-2 text-xs">
               ${pendingCount ? `<button type="button" data-admin-access-filter="pending" class="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 font-bold text-amber-800 dark:text-amber-200 tabular-nums hover:bg-amber-100 transition">Pending Approval: ${pendingCount}</button>` : ''}
@@ -12902,15 +12893,15 @@ function openGuidelineForm(id = null) {
                   <div class="space-y-1 min-w-0">
                     <div class="flex flex-wrap items-center gap-2">
                       <i data-lucide="store" class="w-4 h-4 ${storeFeatureOn ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}"></i>
-                      <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Store &amp; Marketplace</h3>
-                      <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${storeFeatureOn ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-200'}">${storeFeatureOn ? 'ENABLED' : 'OFF'}</span>
+                      <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Marketplace Icon Visibility</h3>
+                      <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${storeFeatureOn ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-200'}">${storeFeatureOn ? 'VISIBLE' : 'HIDDEN'}</span>
                     </div>
-                    <p class="text-xs text-slate-600 dark:text-slate-300">${storeFeatureOn ? 'The Store Login switch, Store Portal, and Marketplace icon are visible to everyone.' : 'Store Login, Store Portal, and the Marketplace icon are turned OFF universally for everyone.'}</p>
+                    <p class="text-xs text-slate-600 dark:text-slate-300">${storeFeatureOn ? 'The Marketplace icon is shown to organizational users (Admins, Moderators, and Project Users). Store accounts always remain active.' : 'The Marketplace icon is hidden from organizational users (Admins, Moderators, and Project Users). Store accounts can still log in and manage their store.'}</p>
                     ${serverStoreMeta.updatedAt ? `<p class="text-[11px] text-slate-500 dark:text-slate-400">Last updated by ${esc(serverStoreMeta.updatedBy || 'Admin')} · ${formatDT(serverStoreMeta.updatedAt)}</p>` : ''}
                   </div>
                   <button type="button" id="toggle-store-feature-btn" aria-pressed="${storeFeatureOn ? 'true' : 'false'}" class="px-4 py-2 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-2 transition ${storeFeatureOn ? 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900' : 'bg-blue-600 hover:bg-blue-700 text-white'}">
-                    <i data-lucide="power" class="w-3.5 h-3.5"></i>
-                    <span>${storeFeatureOn ? 'Turn Off Store' : 'Turn On Store'}</span>
+                    <i data-lucide="${storeFeatureOn ? 'eye-off' : 'eye'}" class="w-3.5 h-3.5"></i>
+                    <span>${storeFeatureOn ? 'Hide Marketplace Icon' : 'Show Marketplace Icon'}</span>
                   </button>
                 </div>
               </div>
@@ -14421,8 +14412,8 @@ function openGuidelineForm(id = null) {
         toggleStoreFeatureBtn.onclick = async () => {
           const nextEnabled = !Boolean(serverStoreEnabled);
           const promptMsg = nextEnabled
-            ? 'Turn ON Store & Marketplace universally? Users will see the Marketplace icon and Store Login option again.'
-            : 'Turn OFF Store & Marketplace universally for everyone? This hides the Marketplace icon and disables Store Login and Store Portal access until turned back on.';
+            ? 'Show the Marketplace icon to organizational users (Admins, Moderators, and Project Users)?'
+            : 'Hide the Marketplace icon from organizational users (Admins, Moderators, and Project Users)? Store accounts will still be able to log in and use the Store Portal.';
           if (!confirm(promptMsg)) return;
           toggleStoreFeatureBtn.disabled = true;
           try {
@@ -14434,7 +14425,7 @@ function openGuidelineForm(id = null) {
             });
             applyServerState(data.state, true);
             render();
-            showToast(data.message || (nextEnabled ? 'Store & Marketplace turned ON.' : 'Store & Marketplace turned OFF.'), nextEnabled ? 'success' : 'warn');
+            showToast(data.message || (nextEnabled ? 'Marketplace icon shown for organizational users.' : 'Marketplace icon hidden from organizational users.'), nextEnabled ? 'success' : 'warn');
           } catch (error) {
             toggleStoreFeatureBtn.disabled = false;
             showToast(error.message, 'error');
