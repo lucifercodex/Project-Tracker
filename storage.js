@@ -346,8 +346,13 @@ class PostgresStorage {
     const params = [targetRevision, expectedRevision];
     let expr = 'payload';
     for (const key of uniqueKeys) {
+      const serializedValue = JSON.stringify(db[key]);
+      if (serializedValue === undefined) {
+        this.logger.warn?.(`PostgresStorage.patchKeys fell back to full write because key "${key}" is undefined.`);
+        return this.write(db);
+      }
       const keyIdx = params.push(key);
-      const valIdx = params.push(JSON.stringify(db[key]));
+      const valIdx = params.push(serializedValue);
       expr = `jsonb_set(${expr}, ARRAY[$${keyIdx}::text], $${valIdx}::jsonb, true)`;
     }
     const sql = `

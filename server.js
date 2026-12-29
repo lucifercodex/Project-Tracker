@@ -2770,7 +2770,7 @@ app.delete('/api/profile/oauth-identities/:provider', requireAuth, asyncRoute(as
       }
     }
     return { removed: latest.oauthIdentities.length < before, user: targetUser };
-  }, { keys: ['oauthIdentities', 'users', 'activities'] });
+  }, { keys: ['oauthIdentities', 'users', 'activityLogs'] });
   emitStateSync(db);
   res.json({ ok: true, removed: Boolean(outcome.removed), state: publicState(db, outcome.user || req.auth.user) });
 }));
@@ -2811,7 +2811,7 @@ app.patch('/api/profile/email', requireAuth, rateLimit(20, 15 * 60 * 1000), asyn
       check.email ? 'User updated their connected email address from Profile.' : 'User delinked their connected email address from Profile.'
     );
     return { actor, email: check.email };
-  }, { keys: ['users', 'activities'] });
+  }, { keys: ['users', 'activityLogs'] });
 
   if (outcome.skipWrite) {
     if (outcome.status === 200) {
@@ -2854,7 +2854,7 @@ app.delete('/api/profile/email', requireAuth, rateLimit(20, 15 * 60 * 1000), asy
       'User delinked their connected email address from Profile.'
     );
     return { actor };
-  }, { keys: ['users', 'activities'] });
+  }, { keys: ['users', 'activityLogs'] });
 
   if (outcome.skipWrite) {
     if (outcome.status === 200) {

@@ -191,3 +191,38 @@ test('file storage selects the newest safety backup even when reason labels sort
   assert.equal(latest.id, second.id);
   assert.notEqual(latest.id, first.id);
 });
+
+test('PostgresStorage.patchKeys never passes undefined values to jsonb_set and falls back to full write', async t => {
+  FakePgBackend.row = null;
+  FakePgBackend.tableExists = false;
+  FakePgBackend.safetyBackups = [];
+  const dataDir = temporaryDirectory();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const warnings = [];
+  const store = new PostgresStorage('postgresql://test', dataDir, { info() {}, warn: msg => warnings.push(msg), error() {} }, FakePgBackend);
+  await store.init();
+  const db = store.read();
+  db.revision = 1;
+  db.users.push({ id: 'usr-1', email: 'test@example.com' });
+  await store.patchKeys(db, ['users', 'nonexistentKey']);
+  assert.equal(FakePgBackend.row.revision, 1);
+  assert.equal(FakePgBackend.row.payload.users[0].email, 'test@example.com');
+  assert.ok(warnings.some(msg => msg.includes('nonexistentKey')));
+});
+
+test('all server.js mutateDB keys exist in emptyDB()', () => {
+  const validKeys = new Set(Object.keys(emptyDB()));
+  const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const lines = serverSource.split(/\r?\n/);
+  const invalid = [];
+  lines.forEach((line, index) => {
+    const match = line.match(/keys:\s*\[([^\]]+)\]/);
+    if (!match) return;
+    const keys = match[1].split(',').map(part => part.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
+    for (const key of keys) {
+      if (!validKeys.has(key)) invalid.push(`line ${index + 1}: ${key}`);
+    }
+  });
+  assert.deepEqual(invalid, []);
+});
+
