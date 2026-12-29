@@ -59,7 +59,11 @@
       if (!task?.assignedTo) return '';
       const assignee = getUserById(task.assignedTo);
       const name = assignee?.name || 'Unavailable employee';
-      return `<span class="fiber-task-assignee group relative inline-flex items-center" data-task-assignee="${esc(task.id)}" tabindex="0" aria-label="Assigned to ${esc(name)}" title="${esc(name)}">${avatarMarkup(assignee, size)}<span role="tooltip" class="pointer-events-none absolute z-30 bottom-full left-1/2 -translate-x-1/2 mb-2 whitespace-nowrap rounded-lg bg-slate-950 text-white text-[11px] font-semibold px-2.5 py-1.5 shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus:opacity-100 group-focus:visible transition">${esc(name)}</span></span>`;
+      const uid = assignee?.id || '';
+      const viewAttr = uid ? ` data-view-profile="${esc(uid)}" role="button"` : '';
+      const interactiveClass = uid ? ' fiber-clickable-profile' : '';
+      const ariaLabel = uid ? `View ${name}'s profile` : `Assigned to ${name}`;
+      return `<span class="fiber-task-assignee group relative inline-flex items-center${interactiveClass}" data-task-assignee="${esc(task.id)}"${viewAttr} tabindex="0" aria-label="${esc(ariaLabel)}" title="${esc(uid ? `${name} · View profile` : name)}">${avatarMarkup(assignee, size)}<span role="tooltip" class="pointer-events-none absolute z-30 bottom-full left-1/2 -translate-x-1/2 mb-2 whitespace-nowrap rounded-lg bg-slate-950 text-white text-[11px] font-semibold px-2.5 py-1.5 shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus:opacity-100 group-focus:visible transition">${esc(name)}</span></span>`;
     }
     function jobAssigneeAvatarsMarkup(job) {
       const ids = [...new Set((job.tasks || []).map(task => task.assignedTo).filter(Boolean))];
@@ -740,6 +744,7 @@
       description: 'Clear sky',
       source: 'local',
       coords: null,
+      manualLocation: null,
       lastFetchedAt: 0,
       renderedCondition: '',
       renderedDayPhase: '',
@@ -747,8 +752,51 @@
       sceneTimer: null,
       initialized: false,
       popoverOpen: false,
-      popoverAnchorEl: null
+      popoverAnchorEl: null,
+      locationSearchTimer: null,
+      locationSearchQuery: '',
+      locationSearchResults: []
     };
+
+    const WEATHER_LOCATION_STORAGE_KEY = 'fiberops-weather-location';
+    const WEATHER_LOCATION_PRESETS = [
+      { label: 'Berhampur', lat: 19.3149, lon: 84.7941 },
+      { label: 'Bhubaneswar', lat: 20.2961, lon: 85.8245 },
+      { label: 'Balasore', lat: 21.4934, lon: 86.9135 },
+      { label: 'New Delhi', lat: 28.6139, lon: 77.2090 }
+    ];
+
+    function normalizeManualWeatherLocation(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      const lat = Number(raw.lat);
+      const lon = Number(raw.lon);
+      const label = String(raw.label || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 80);
+      if (!label || !Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+        return null;
+      }
+      return { lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)), label };
+    }
+
+    function readStoredManualWeatherLocation() {
+      try {
+        const raw = localStorage.getItem(WEATHER_LOCATION_STORAGE_KEY);
+        if (!raw) return null;
+        return normalizeManualWeatherLocation(JSON.parse(raw));
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function saveStoredManualWeatherLocation(loc) {
+      try {
+        const normalized = normalizeManualWeatherLocation(loc);
+        if (normalized) {
+          localStorage.setItem(WEATHER_LOCATION_STORAGE_KEY, JSON.stringify(normalized));
+        } else {
+          localStorage.removeItem(WEATHER_LOCATION_STORAGE_KEY);
+        }
+      } catch (_) {}
+    }
 
     function readStoredAtmosphere() {
       try {
@@ -775,6 +823,7 @@
           description: atmosphereRuntime.description,
           source: atmosphereRuntime.source,
           coords: atmosphereRuntime.coords,
+          manualLocation: atmosphereRuntime.manualLocation,
           lastFetchedAt: atmosphereRuntime.lastFetchedAt
         }));
       } catch (_) {}
@@ -1143,10 +1192,11 @@
       const params = new URLSearchParams();
       if (tz) params.set('tz', tz);
       params.set('hour', String(hour));
-      const useCoords = coords || atmosphereRuntime.coords;
-      if (useCoords && Number.isFinite(useCoords.lat) && Number.isFinite(useCoords.lon)) {
+      const useCoords = coords || atmosphereRuntime.manualLocation || atmosphereRuntime.coords;
+      if (useCoords && Number.isFinite(Number(useCoords.lat)) && Number.isFinite(Number(useCoords.lon))) {
         params.set('lat', String(useCoords.lat));
         params.set('lon', String(useCoords.lon));
+        if (useCoords.label) params.set('label', String(useCoords.label).slice(0, 80));
       } else if (currentSessionUser && currentSessionUser.location) {
         params.set('location', String(currentSessionUser.location));
       }
@@ -1159,7 +1209,7 @@
         atmosphereRuntime.liveDayPhase = data.dayPhase || atmosphereRuntime.liveDayPhase;
         atmosphereRuntime.tempC = Number.isFinite(Number(data.tempC)) ? Math.round(Number(data.tempC)) : atmosphereRuntime.tempC;
         atmosphereRuntime.windKmh = Number.isFinite(Number(data.windKmh)) ? Math.round(Number(data.windKmh)) : atmosphereRuntime.windKmh;
-        atmosphereRuntime.locationLabel = data.locationLabel || atmosphereRuntime.locationLabel;
+        atmosphereRuntime.locationLabel = (useCoords && useCoords.label) || data.locationLabel || atmosphereRuntime.locationLabel;
         atmosphereRuntime.description = data.description || atmosphereRuntime.description;
         atmosphereRuntime.source = data.source || 'server';
         atmosphereRuntime.lastFetchedAt = now;
@@ -1170,6 +1220,50 @@
       } catch (_) {
         // Offline / fallback already handled by default normalized state
       }
+    }
+
+    async function searchWeatherLocations(query) {
+      const cleaned = String(query || '').trim();
+      if (cleaned.length < 2) return [];
+      try {
+        const resp = await fetch(`/api/weather/search?q=${encodeURIComponent(cleaned)}`, { cache: 'no-store' });
+        if (!resp.ok) return [];
+        const data = await resp.json().catch(() => null);
+        return data && data.ok && Array.isArray(data.results) ? data.results : [];
+      } catch (_) {
+        return WEATHER_LOCATION_PRESETS.filter(p => p.label.toLowerCase().includes(cleaned.toLowerCase()));
+      }
+    }
+
+    function setManualWeatherLocation(loc) {
+      const normalized = normalizeManualWeatherLocation(loc);
+      if (!normalized) return;
+      atmosphereRuntime.manualLocation = normalized;
+      atmosphereRuntime.coords = { lat: normalized.lat, lon: normalized.lon, label: normalized.label };
+      atmosphereRuntime.locationLabel = normalized.label;
+      atmosphereRuntime.locationSearchQuery = '';
+      atmosphereRuntime.locationSearchResults = [];
+      saveStoredManualWeatherLocation(normalized);
+      saveStoredAtmosphere();
+      void fetchLocalWeather({ coords: normalized, force: true }).then(() => {
+        showToast(`Weather location set to ${normalized.label}.`, 'success');
+        const pLoc = document.getElementById('personalization-wx-location-label');
+        if (pLoc) pLoc.textContent = normalized.label;
+      });
+    }
+
+    function clearManualWeatherLocation() {
+      atmosphereRuntime.manualLocation = null;
+      atmosphereRuntime.coords = null;
+      atmosphereRuntime.locationSearchQuery = '';
+      atmosphereRuntime.locationSearchResults = [];
+      saveStoredManualWeatherLocation(null);
+      saveStoredAtmosphere();
+      void fetchLocalWeather({ force: true }).then(() => {
+        showToast(`Weather reset to auto location (${atmosphereRuntime.locationLabel}).`, 'info');
+        const pLoc = document.getElementById('personalization-wx-location-label');
+        if (pLoc) pLoc.textContent = atmosphereRuntime.locationLabel;
+      });
     }
 
     function requestBrowserWeatherLocation() {
@@ -1184,6 +1278,8 @@
             lat: Number(pos.coords.latitude.toFixed(4)),
             lon: Number(pos.coords.longitude.toFixed(4))
           };
+          atmosphereRuntime.manualLocation = null;
+          saveStoredManualWeatherLocation(null);
           atmosphereRuntime.mode = 'auto';
           try { localStorage.removeItem('fiberops-theme-manual'); } catch (_) {}
           fetchLocalWeather({ coords, force: true }).then(() => {
@@ -1269,19 +1365,58 @@
       pop.style.right = 'auto';
     }
 
+    function renderWeatherLocationResultsList() {
+      const listEl = document.getElementById('wx-location-results');
+      if (!listEl) return;
+      const results = Array.isArray(atmosphereRuntime.locationSearchResults) ? atmosphereRuntime.locationSearchResults : [];
+      if (!results.length) {
+        if (atmosphereRuntime.locationSearchQuery.trim().length >= 2) {
+          listEl.innerHTML = '<p class="text-[11px] opacity-70 px-2 py-1.5">No matching cities found.</p>';
+          listEl.classList.remove('hidden');
+        } else {
+          listEl.innerHTML = '';
+          listEl.classList.add('hidden');
+        }
+        return;
+      }
+      listEl.innerHTML = results.map((item, idx) => `
+        <button type="button" data-wx-result-idx="${idx}" class="fiber-wx-loc-result">
+          <span class="font-semibold truncate">${esc(item.label)}</span>
+          ${item.region === 'Office Preset' ? '<span class="text-[10px] opacity-70 shrink-0">Preset</span>' : ''}
+        </button>`).join('');
+      listEl.classList.remove('hidden');
+    }
+
     function renderWeatherThemePopoverContents(resolved = getResolvedAtmosphere()) {
       const pop = document.getElementById('weather-theme-popover');
       const engine = window.FiberOpsWeatherTheme;
       if (!pop || !engine) return;
       const tempText = resolved.tempC !== null ? `${resolved.tempC}°C` : '';
+      const hasManualLoc = Boolean(atmosphereRuntime.manualLocation);
       pop.innerHTML = `
         <div class="flex items-start justify-between gap-2 pb-3 border-b border-slate-300/40">
           <div class="min-w-0">
-            <p class="text-[10px] font-bold uppercase tracking-wider opacity-70">Atmosphere &amp; Time Theme</p>
+            <p class="text-[10px] font-bold uppercase tracking-wider opacity-70">Atmosphere &amp; Weather Location</p>
             <h4 class="text-sm font-bold truncate mt-0.5">${esc(resolved.locationLabel)}${tempText ? ` · ${esc(tempText)}` : ''}</h4>
-            <p class="text-[11px] opacity-75 truncate">${esc(resolved.description)} · ${resolved.mode === 'auto' ? 'Live Sync' : 'Custom Preview'}</p>
+            <p class="text-[11px] opacity-75 truncate">${esc(resolved.description)} · ${hasManualLoc ? 'Manual City' : (resolved.mode === 'auto' ? 'Live Sync' : 'Custom Preview')}</p>
           </div>
           <button type="button" id="wx-pop-close" class="p-1.5 rounded-lg hover:bg-slate-500/15" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div class="mt-3 pb-3 border-b border-slate-300/30 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <label for="wx-location-input" class="text-[10px] font-bold uppercase tracking-wider opacity-70">Weather Location</label>
+            ${hasManualLoc ? '<button type="button" id="wx-loc-auto-btn" class="text-[10.5px] font-semibold underline opacity-80 hover:opacity-100">Reset to Auto</button>' : ''}
+          </div>
+          <div class="relative">
+            <input type="search" id="wx-location-input" value="${esc(atmosphereRuntime.locationSearchQuery || '')}" placeholder="Search city (e.g. Mumbai, London)..." autocomplete="off" class="fiber-wx-loc-input" />
+            <div id="wx-location-results" class="fiber-wx-loc-results hidden"></div>
+          </div>
+          <div class="flex flex-wrap gap-1">
+            ${WEATHER_LOCATION_PRESETS.map(p => {
+              const active = hasManualLoc && atmosphereRuntime.manualLocation.label.toLowerCase() === p.label.toLowerCase();
+              return `<button type="button" data-wx-preset="${esc(p.label)}" class="fiber-wx-preset-chip ${active ? 'is-active' : ''}">${esc(p.label)}</button>`;
+            }).join('')}
+          </div>
         </div>
         <div class="flex items-center gap-2 my-3">
           <button type="button" id="wx-mode-auto-btn" class="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-semibold border ${resolved.mode === 'auto' ? 'is-active' : ''} fiber-wx-chip">
@@ -1315,6 +1450,7 @@
           </div>
         </div>`;
       if (window.lucide) lucide.createIcons({ nodes: [pop] });
+      renderWeatherLocationResultsList();
       positionWeatherThemePopover(pop, atmosphereRuntime.popoverAnchorEl);
     }
 
@@ -1327,6 +1463,15 @@
         if (!target || !pop.contains(target)) return;
         if (target.id === 'wx-pop-close') {
           closeWeatherThemePopover();
+        } else if (target.id === 'wx-loc-auto-btn') {
+          clearManualWeatherLocation();
+        } else if (target.dataset.wxPreset) {
+          const preset = WEATHER_LOCATION_PRESETS.find(p => p.label === target.dataset.wxPreset);
+          if (preset) setManualWeatherLocation(preset);
+        } else if (target.dataset.wxResultIdx !== undefined) {
+          const idx = Number(target.dataset.wxResultIdx);
+          const pick = (atmosphereRuntime.locationSearchResults || [])[idx];
+          if (pick) setManualWeatherLocation(pick);
         } else if (target.id === 'wx-mode-auto-btn') {
           setManualAtmosphere({ mode: 'auto' });
         } else if (target.id === 'wx-gps-btn') {
@@ -1338,6 +1483,25 @@
         } else if (target.dataset.wxPhase) {
           setManualAtmosphere({ dayPhase: target.dataset.wxPhase });
         }
+      });
+      pop.addEventListener('input', event => {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement) || input.id !== 'wx-location-input') return;
+        const val = input.value;
+        atmosphereRuntime.locationSearchQuery = val;
+        if (atmosphereRuntime.locationSearchTimer) clearTimeout(atmosphereRuntime.locationSearchTimer);
+        if (val.trim().length < 2) {
+          atmosphereRuntime.locationSearchResults = [];
+          renderWeatherLocationResultsList();
+          return;
+        }
+        atmosphereRuntime.locationSearchTimer = setTimeout(async () => {
+          const latestVal = atmosphereRuntime.locationSearchQuery;
+          const results = await searchWeatherLocations(latestVal);
+          if (atmosphereRuntime.locationSearchQuery !== latestVal) return;
+          atmosphereRuntime.locationSearchResults = results;
+          renderWeatherLocationResultsList();
+        }, 280);
       });
     }
 
@@ -1381,9 +1545,18 @@
         atmosphereRuntime.tempC = Number.isFinite(Number(saved.tempC)) ? Number(saved.tempC) : null;
         atmosphereRuntime.locationLabel = saved.locationLabel || 'Local Time';
         atmosphereRuntime.description = saved.description || 'Clear sky';
-        atmosphereRuntime.coords = saved.coords || null;
+        const storedManual = readStoredManualWeatherLocation() || normalizeManualWeatherLocation(saved.manualLocation);
+        atmosphereRuntime.manualLocation = storedManual;
+        atmosphereRuntime.coords = storedManual || saved.coords || null;
+        if (storedManual) atmosphereRuntime.locationLabel = storedManual.label;
         atmosphereRuntime.lastFetchedAt = Number(saved.lastFetchedAt || 0);
       } else if (window.FiberOpsWeatherTheme) {
+        const storedManual = readStoredManualWeatherLocation();
+        if (storedManual) {
+          atmosphereRuntime.manualLocation = storedManual;
+          atmosphereRuntime.coords = storedManual;
+          atmosphereRuntime.locationLabel = storedManual.label;
+        }
         const hour = new Date().getHours();
         const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; } })();
         const fallback = window.FiberOpsWeatherTheme.inferFallbackWeather({ hour, timeZone: tz });
@@ -1562,6 +1735,7 @@
           } catch (_) {}
         }
       }
+      if (userId) invalidateUserProfileCache(userId);
       if (state.activeTab === 'profile') render();
       syncOpenPersonalizationModalUI();
       modalHasUnsavedChanges = false;
@@ -3222,6 +3396,17 @@
               <button type="button" id="personalization-switch-glass-btn" data-processing="ignore" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold">Switch to Glassy</button>
             </div>
 
+            <div class="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Weather Location</p>
+                <p class="text-xs font-semibold text-slate-900 truncate"><span id="personalization-wx-location-label">${esc(resolvedAtm.locationLabel)}</span> · <span class="text-[11px] font-normal text-slate-500">${atmosphereRuntime.manualLocation ? 'Manual city' : 'Auto / GPS'}</span></p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" id="personalization-wx-location-btn" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700">Set Location</button>
+                ${atmosphereRuntime.manualLocation ? '<button type="button" id="personalization-wx-location-reset" class="px-2.5 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-600">Auto</button>' : ''}
+              </div>
+            </div>
+
             <div>
               <div class="flex items-center justify-between gap-2 mb-2">
                 <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Accent Color</span>
@@ -3367,6 +3552,17 @@
         requestAnimationFrame(() => {
           openWeatherThemePopover(document.getElementById('header-weather-btn') || document.getElementById('profile-personalization-action'));
         });
+      });
+      document.getElementById('personalization-wx-location-btn')?.addEventListener('click', () => {
+        closeModal(true);
+        requestAnimationFrame(() => {
+          openWeatherThemePopover(document.getElementById('header-weather-btn') || document.getElementById('profile-personalization-action'));
+          setTimeout(() => document.getElementById('wx-location-input')?.focus(), 80);
+        });
+      });
+      document.getElementById('personalization-wx-location-reset')?.addEventListener('click', () => {
+        clearManualWeatherLocation();
+        closeModal(true);
       });
       document.getElementById('personalization-reset-wx-btn')?.addEventListener('click', () => {
         setManualAtmosphere({ mode: 'auto' });
@@ -4330,7 +4526,9 @@
         ensurePresenceVisibilityListener();
         try { socket.emit('chat:presence:visibility', { visible: document.visibilityState !== 'hidden' }); } catch (_) {}
         if (currentSessionUser && !currentSessionUser.mustChangePassword) {
-          void fetchChatMessages({ silent: true });
+          if (currentSessionUser.role !== 'Store') {
+            void fetchChatMessages({ silent: true });
+          }
           void fetchHelpPosts({ silent: true });
         }
       });
@@ -4694,7 +4892,8 @@
       const shortcuts = [
         ['/', 'Focus search on the current page'],
         ['Ctrl + K / ⌘ + K', 'Open global search across jobs, tasks & guidelines'],
-        ['Esc', 'Close active modal, clear task selection, or close menu'],
+        ['Alt + Q', 'Open FiberOps Quick Links & jump to any screen'],
+        ['Esc', 'Close active modal, drawer, or clear selection'],
         ['?', 'Show this keyboard shortcuts guide']
       ];
       openModal(`
@@ -6504,7 +6703,7 @@
       const rows = employeeGroups.map(({ user, items }) => `
         <section class="current-work-employee-card rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden" data-current-work-employee="${esc(user.id)}" data-current-work-search="${esc([user.name, user.employeeId, ...items.flatMap(({job,task}) => [job.projectNumber, job.cityName, job.state, job.hubId, job.infiniumId, job.clliCode, job.status, task.name, task.category, task.subgroup, task.status, task.priority, task.note])].filter(Boolean).join(' '))}">
           <header class="current-work-card-header flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 border-b border-slate-100">
-            <div class="flex items-center gap-3 min-w-0">${avatarMarkup(user, 'w-11 h-11')}<div class="min-w-0"><h3 class="font-bold text-slate-900 truncate">${esc(user.name)}</h3><p class="text-xs text-slate-500">${esc(user.employeeId || 'No Employee ID')} · ${esc(user.role || 'Employee')}${user.enabled === false ? ' · Login disabled' : ''}</p></div></div>
+            <button type="button" data-view-profile="${esc(user.id)}" class="fiber-clickable-profile flex items-center gap-3 min-w-0 text-left rounded-xl p-1 -m-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" title="View ${esc(user.name)}'s profile" aria-label="View ${esc(user.name)}'s profile">${avatarMarkup(user, 'w-11 h-11')}<div class="min-w-0"><h3 class="fiber-profile-link-name font-bold text-slate-900 truncate">${esc(user.name)}</h3><p class="text-xs text-slate-500">${esc(user.employeeId || 'No Employee ID')} · ${esc(user.role || 'Employee')}${user.enabled === false ? ' · Login disabled' : ''}</p></div></button>
             <span class="current-work-count-badge ${items.length ? 'is-active' : 'is-idle'} px-3 py-1.5 rounded-full text-xs font-bold">${items.length} active ${items.length === 1 ? 'task' : 'tasks'}</span>
           </header>
           ${items.length ? `<div class="divide-y divide-slate-100">${items.map(({job,task}) => {
@@ -8818,13 +9017,14 @@
           ...(serverStoreEnabled ? [{ id: 'marketplace', label: 'Marketplace', detail: 'Nearest stores & quotes', icon: 'store' }] : []),
           { id: 'guidelines', label: 'Guidelines', detail: 'Knowledge library', icon: 'book-open-check' }
         ]},
-        { label: 'Administration', items: [
+        { label: (canManageUsers || canManageShifts) ? 'Administration' : 'Activity', items: [
           ...(canManageUsers ? [{ id: 'project-summary', label: 'Project Summary', detail: 'All projects overview', icon: 'layers' }] : []),
           { id: 'activity', label: 'Activity Logs', detail: 'Workspace history', icon: 'history' },
           ...(canManageShifts ? [{ id: 'admin', label: canManageUsers ? 'Admin Panel' : 'Assign Shifts', detail: 'Users and controls', icon: 'shield-check' }] : [])
         ]}
       ];
       const avatarSig = `${u.avatar || ''}|${u.initials || ''}|${u.name || ''}`;
+      const helpOpenCount = (helpState.posts || []).filter(p => p && p.status === 'open').length;
       const pageMarkup = `
         <header class="fiber-app-header sticky top-0 z-40">
           <div class="fiber-topbar-inner w-full px-4 sm:px-6 xl:px-7 flex items-center justify-between gap-3">
@@ -8861,6 +9061,7 @@
                 ${canManageUsers ? `<button type="button" id="export-workspace-excel" title="Export Excel" aria-label="Export Excel" class="fiber-header-icon-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i></button>` : ''}
                 <button type="button" id="punch-btn" data-punch-state="${openPunch ? 'in' : 'out'}" title="${openPunch ? 'Punch Out' : 'Punch In'}" aria-label="${openPunch ? 'Punch Out' : 'Punch In'}" class="fiber-header-icon-control fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i></button>
               `}
+              <button type="button" id="header-help-btn" title="App Guide & Help" aria-label="Open App Guide and Help" class="fiber-header-icon-control relative"><i data-lucide="circle-help" class="w-4 h-4"></i><span id="header-help-open-badge" class="fiber-help-open-dot ${helpOpenCount > 0 ? '' : 'hidden'}" aria-hidden="true"></span></button>
               <button id="switch-user-btn" type="button" data-avatar-sig="${esc(avatarSig)}" title="${esc(u.name)} · ${esc(u.employeeId)} · ${esc(u.role)}" aria-label="Account menu for ${esc(u.name)}" aria-haspopup="menu" aria-expanded="false" aria-controls="fiber-profile-menu" class="fiber-account-control fiber-account-avatar-only">${avatarMarkup(u, 'w-9 h-9')}</button>
               <span class="fiber-header-divider" aria-hidden="true"></span>
             </div>
@@ -8894,13 +9095,13 @@
             <button type="button" id="sidebar-more-btn" class="fiber-sidebar-link fiber-sidebar-more-btn" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="fiber-sidebar-more-menu">
               <span class="fiber-sidebar-link-icon"><i data-lucide="more-vertical" class="w-[18px] h-[18px]"></i></span>
               <span class="fiber-sidebar-link-text">More</span>
-              ${isStoreUser ? '' : `<span id="sidebar-more-open-badge" class="fiber-help-open-dot fiber-sidebar-more-dot ${(helpState.posts || []).some(p => p && p.status === 'open') ? '' : 'hidden'}" aria-hidden="true"></span>`}
+              <span id="sidebar-more-open-badge" class="fiber-help-open-dot fiber-sidebar-more-dot ${helpOpenCount > 0 ? '' : 'hidden'}" aria-hidden="true"></span>
             </button>
           </div>
         </aside>
         <button type="button" id="fiber-sidebar-backdrop" class="fiber-sidebar-backdrop" aria-label="Close navigation"></button>
         <div id="fiber-profile-menu" class="fiber-profile-menu hidden" role="menu" aria-label="Account shortcuts"></div>
-        <div id="fiber-sidebar-more-menu" class="fiber-profile-menu fiber-sidebar-more-menu hidden" role="menu" aria-label="${isStoreUser ? 'Store personalization tools' : 'More workspace tools'}">
+        <div id="fiber-sidebar-more-menu" class="fiber-profile-menu fiber-sidebar-more-menu hidden" role="menu" aria-label="${isStoreUser ? 'Store tools and help' : 'More workspace tools'}">
           <div class="fiber-profile-menu-list">
             <button type="button" id="companion-toggle-btn" role="menuitem" title="Workspace Companion" class="fiber-profile-menu-item ${companionRuntime.prefs.enabled ? 'is-active' : ''}" aria-label="Toggle Workspace Companion" aria-pressed="${companionRuntime.prefs.enabled ? 'true' : 'false'}">
               <i data-lucide="sparkles" class="w-4 h-4"></i>
@@ -8917,12 +9118,12 @@
                 <i data-lucide="smartphone" class="w-4 h-4"></i>
                 <span>Install &amp; Devices</span>
               </button>
-              <button type="button" id="help-drawer-btn" role="menuitem" title="Help Guide & Community" class="fiber-profile-menu-item relative" aria-label="Open Help Guide and Community">
-                <i data-lucide="circle-help" class="w-4 h-4"></i>
-                <span>Help &amp; Community</span>
-                <span id="help-open-badge" class="fiber-help-open-dot fiber-sidebar-more-item-dot ${(helpState.posts || []).some(p => p && p.status === 'open') ? '' : 'hidden'}" aria-hidden="true"></span>
-              </button>
             `}
+            <button type="button" id="help-drawer-btn" role="menuitem" title="App Guide & Help Community" class="fiber-profile-menu-item relative" aria-label="Open Help Guide and Community">
+              <i data-lucide="circle-help" class="w-4 h-4"></i>
+              <span>Help &amp; Community</span>
+              <span id="help-open-badge" class="fiber-help-open-dot fiber-sidebar-more-item-dot ${helpOpenCount > 0 ? '' : 'hidden'}" aria-hidden="true"></span>
+            </button>
           </div>
         </div>
 
@@ -9009,6 +9210,7 @@
                 </button>
                 <button type="button" id="fiber-mobile-more-close" class="fiber-mobile-more-close" aria-label="Close menu"><i data-lucide="x" class="w-5 h-5"></i></button>
               </div>
+              ${window.FiberOpsProjects ? window.FiberOpsProjects.renderMobileProjectRow(u) : ''}
               <div class="fiber-mobile-more-grid custom-scroll">
                 ${moreItems.map(item => `
                   <button type="button" data-tab="${item.id}" class="fiber-mobile-more-item ${state.activeTab === item.id ? 'is-active' : ''}" aria-current="${state.activeTab === item.id ? 'page' : 'false'}">
@@ -9019,6 +9221,8 @@
               </div>
               <div class="fiber-mobile-more-actions">
                 <button type="button" id="mobile-theme-toggle-btn" class="fiber-mobile-action-btn" aria-label="Switch theme"></button>
+                <button type="button" id="mobile-personalization-btn" class="fiber-mobile-action-btn"><i data-lucide="palette" class="w-4 h-4"></i><span>Personalize</span></button>
+                <button type="button" id="mobile-help-btn" class="fiber-mobile-action-btn"><i data-lucide="circle-help" class="w-4 h-4"></i><span>App Guide</span></button>
                 <button type="button" id="mobile-self-password-btn" class="fiber-mobile-action-btn"><i data-lucide="key-round" class="w-4 h-4"></i><span>Password</span></button>
                 <button type="button" id="mobile-signout-btn" class="fiber-mobile-action-btn is-danger"><i data-lucide="power" class="w-4 h-4"></i><span>Sign Out</span></button>
               </div>
@@ -9777,12 +9981,15 @@ function openGuidelineForm(id = null) {
         });
 
         const activeBlockersCount = getActiveJobBlockers().length;
+        const jobScopeLabel = getActiveProjectScopeLabel();
+        const hasActiveJobFilters = Boolean(q || stFilter !== 'All' || state.jobAssigneeFilter !== 'All' || state.jobPriorityFilter !== 'All' || state.jobDueFilter !== 'All' || state.jobTaskCategoryFilter !== 'All');
         return `
           <div class="space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="fiber-page-head flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 class="text-lg font-bold text-slate-900">${showArchived ? 'Archived Jobs' : 'Active Jobs'} (${filteredJobs.length})</h2>
-                <p class="text-xs text-slate-500">${showArchived ? 'Archived jobs are retained for historical reference.' : 'View active jobs, progress and project tasks.'}</p>
+                <p class="text-[10px] font-bold uppercase tracking-[.18em] text-blue-600 dark:text-sky-400">Jobs &amp; Tasks${jobScopeLabel ? ` · ${esc(jobScopeLabel)}` : ''}</p>
+                <h2 class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">${showArchived ? 'Archived Jobs' : 'Active Jobs'} (${filteredJobs.length})</h2>
+                <p class="text-xs text-slate-500 mt-0.5">${showArchived ? 'Archived jobs are retained for historical reference.' : 'Click any job to inspect its tasks, assignees, output folders, and blockers.'}</p>
               </div>
               <div class="flex items-center gap-2 flex-wrap justify-end">
                 <button type="button" id="open-qc-doubt-queue" class="inline-flex items-center gap-1.5 px-3 py-2 border rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${activeBlockersCount > 0 ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}">
@@ -9816,6 +10023,7 @@ function openGuidelineForm(id = null) {
               <select id="job-list-priority-filter" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"><option value="All">All Job Priorities</option>${['Critical','High','Medium','Low','Normal'].map(value=>`<option value="${value}" ${state.jobPriorityFilter===value?'selected':''}>${value}</option>`).join('')}</select>
               <select id="job-list-due-filter" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"><option value="All">All Due Dates</option>${['Overdue','Today','Upcoming','No deadline'].map(value=>`<option value="${value}" ${state.jobDueFilter===value?'selected':''}>${value}</option>`).join('')}</select>
               <select id="job-list-category-filter" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"><option value="All">All Task Categories</option>${[...new Set((state.jobs||[]).flatMap(job=>(job.tasks||[]).map(task=>task.category)).filter(Boolean))].sort().map(value=>`<option value="${esc(value)}" ${state.jobTaskCategoryFilter===value?'selected':''}>${esc(value)}</option>`).join('')}</select>
+              ${hasActiveJobFilters ? `<button type="button" id="jobs-reset-filters" class="px-3 py-1.5 rounded-lg border border-blue-200 dark:border-sky-800 bg-blue-50 dark:bg-sky-950/60 text-blue-700 dark:text-sky-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-sky-900/60 whitespace-nowrap">Reset filters</button>` : ''}
               ${listDisplayMode === 'list' ? `<div class="fiber-density-switch ml-auto inline-flex items-center rounded-lg border border-slate-200 p-0.5 text-[11px] font-semibold" role="group" aria-label="Table row density"><button type="button" data-set-density="comfortable" aria-pressed="${getTableDensity() === 'comfortable' ? 'true' : 'false'}" class="px-2.5 py-1 rounded-md ${getTableDensity() === 'comfortable' ? 'is-active' : ''}">Comfortable</button><button type="button" data-set-density="compact" aria-pressed="${getTableDensity() === 'compact' ? 'true' : 'false'}" class="px-2.5 py-1 rounded-md ${getTableDensity() === 'compact' ? 'is-active' : ''}">Compact</button></div>` : ''}
             </div>
 
@@ -10289,13 +10497,13 @@ function openGuidelineForm(id = null) {
 
     function renderDashboardTab() {
       const modes = [
-        { id: 'job', label: 'Job Wise', icon: 'briefcase-business' },
-        { id: 'task', label: 'Task Wise', icon: 'list-checks' },
-        { id: 'delivery', label: 'Delivery Wise', icon: 'truck' },
-        { id: 'market', label: 'Market Wise', icon: 'map-pinned' },
-        { id: 'employee', label: 'Employee Wise', icon: 'users' },
-        { id: 'weekly', label: 'Weekly', icon: 'calendar-days' },
-        { id: 'monthly', label: 'Monthly', icon: 'calendar-range' }
+        { id: 'job', label: 'Job Wise', icon: 'briefcase-business', desc: 'Track completion progress, status spread, and due dates per project.' },
+        { id: 'task', label: 'Task Wise', icon: 'list-checks', desc: 'Inspect task statuses, categories, and completion rates across active jobs.' },
+        { id: 'delivery', label: 'Delivery Wise', icon: 'truck', desc: 'Monitor on-time delivery %, overdue commitments, and upcoming releases.' },
+        { id: 'market', label: 'Market Wise', icon: 'map-pinned', desc: 'Compare workload, completion, and overdue counts across markets and states.' },
+        { id: 'employee', label: 'Employee Wise', icon: 'users', desc: 'Review completions, active load, and doubts/queries per team member.' },
+        { id: 'weekly', label: 'Weekly', icon: 'calendar-days', desc: 'Analyze week-over-week work updates, completions, and deliveries.' },
+        { id: 'monthly', label: 'Monthly', icon: 'calendar-range', desc: 'Track monthly trends across work output, blockers, and deliveries.' }
       ];
       if (!modes.some(mode => mode.id === state.dashboardMode)) state.dashboardMode = 'job';
 
@@ -10554,8 +10762,11 @@ function openGuidelineForm(id = null) {
             <button type="button" id="monitor-open-doubts" aria-label="Open ${doubtTasks} doubt and query tasks" class="fiber-kpi-card text-left rounded-2xl border border-amber-100 bg-gradient-to-br from-white to-amber-50 p-4 sm:p-5 cursor-pointer hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-amber-400 transition"><div class="flex items-center justify-between gap-2"><span class="text-[11px] sm:text-xs font-semibold text-slate-500">Open Doubts / Queries</span><span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center"><i data-lucide="message-circle-warning" class="w-4 h-4"></i></span></div><p data-monitor-doubts-value class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-2">${doubtTasks}</p><p class="text-[10px] text-slate-500 mt-1">Click to open the matching tasks <i data-lucide="arrow-up-right" class="inline w-3 h-3"></i></p></button>
           </div>
 
-          <div class="fiber-monitor-tabs flex items-center gap-1.5 overflow-x-auto custom-scroll p-1.5 bg-white border border-slate-200 rounded-2xl shadow-sm w-full">
-            ${modes.map(mode => `<button data-dash-mode="${mode.id}" class="inline-flex shrink-0 items-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition ${state.dashboardMode === mode.id ? 'bg-blue-600 text-white shadow-md shadow-blue-600/15' : 'text-slate-600 hover:bg-slate-100'}"><i data-lucide="${mode.icon}" class="w-3.5 h-3.5"></i>${mode.label}</button>`).join('')}
+          <div>
+            <div class="fiber-monitor-tabs flex items-center gap-1.5 overflow-x-auto custom-scroll p-1.5 bg-white border border-slate-200 rounded-2xl shadow-sm w-full" role="tablist" aria-label="Analytics modes">
+              ${modes.map(mode => `<button type="button" role="tab" aria-selected="${state.dashboardMode === mode.id ? 'true' : 'false'}" title="${esc(mode.desc)}" data-dash-mode="${mode.id}" class="inline-flex shrink-0 items-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition ${state.dashboardMode === mode.id ? 'bg-blue-600 text-white shadow-md shadow-blue-600/15' : 'text-slate-600 hover:bg-slate-100'}"><i data-lucide="${mode.icon}" class="w-3.5 h-3.5"></i>${mode.label}</button>`).join('')}
+            </div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2 px-1"><strong class="font-semibold text-slate-700 dark:text-slate-200">${esc(selectedMode.label)}:</strong> ${esc(selectedMode.desc)}</p>
           </div>
           ${contentHtml}
           <p class="text-[10px] text-slate-400 text-right">Charts reflect synchronized workspace data and permanent activity history.</p>
@@ -11131,6 +11342,7 @@ function openGuidelineForm(id = null) {
       if (mainBtn) mainBtn.setAttribute('aria-expanded', 'false');
       document.querySelectorAll('[data-member-actions-menu]').forEach(el => el.classList.add('hidden'));
       document.querySelectorAll('[data-member-actions-toggle]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+      document.querySelectorAll('.fiber-presence-panel.is-menu-open, [data-member-presence-card].is-menu-open').forEach(el => el.classList.remove('is-menu-open'));
     }
 
     async function copyTextWithFeedback(text, successMsg = 'Copied to clipboard.') {
@@ -11271,11 +11483,13 @@ function openGuidelineForm(id = null) {
             ${overdue.map(({ entry, meta }) => {
               const member = getUserById(entry.userId) || { name: entry.userName, initials: String(entry.userName || 'U').slice(0, 2).toUpperCase() };
               return `<div class="px-3 py-2.5 flex items-center gap-3 text-xs">
-                ${avatarMarkup(member, 'w-7 h-7')}
-                <div class="min-w-0 flex-1">
-                  <p class="font-semibold text-slate-900 truncate">${esc(member.name || entry.userName)}${entry.userId === u?.id ? ' <span class="text-slate-400 font-normal">(You)</span>' : ''}</p>
-                  <p class="text-[11px] text-slate-500 truncate">${esc(entry.shift || 'General')} · Punched in ${esc(formatDT(entry.punchIn))}</p>
-                </div>
+                <button type="button" data-view-profile="${esc(entry.userId)}" class="fiber-clickable-profile flex items-center gap-3 min-w-0 flex-1 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" title="View ${esc(member.name || entry.userName)}'s profile">
+                  ${avatarMarkup(member, 'w-7 h-7')}
+                  <div class="min-w-0 flex-1">
+                    <p class="fiber-profile-link-name font-semibold text-slate-900 truncate">${esc(member.name || entry.userName)}${entry.userId === u?.id ? ' <span class="text-slate-400 font-normal">(You)</span>' : ''}</p>
+                    <p class="text-[11px] text-slate-500 truncate">${esc(entry.shift || 'General')} · Punched in ${esc(formatDT(entry.punchIn))}</p>
+                  </div>
+                </button>
                 <div class="text-right tabular-nums shrink-0">
                   <p class="font-bold text-slate-900">${esc(meta.elapsedLabel)}</p>
                   <p class="text-[11px] font-semibold ${meta.isCriticalOverdue ? 'text-rose-600' : 'text-amber-700'}">+${esc(meta.overtimeLabel)} over</p>
@@ -11359,7 +11573,7 @@ function openGuidelineForm(id = null) {
         const activeFilter = shiftPresenceFilter;
         const visibleEntries = activeFilter === 'overdue' ? overdueEntries : clockedInAll;
         return `
-          <section class="relative bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3.5" aria-label="Live Shift Presence">
+          <section class="fiber-presence-panel relative bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3.5" aria-label="Live Shift Presence">
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
@@ -11391,7 +11605,7 @@ function openGuidelineForm(id = null) {
                     <span>Quick Actions</span>
                     <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400"></i>
                   </button>
-                  <div id="presence-more-actions-menu" role="menu" class="hidden absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-slate-200 bg-white shadow-xl p-1.5 z-30 text-xs">
+                  <div id="presence-more-actions-menu" role="menu" class="fiber-presence-menu hidden absolute right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white shadow-xl p-1.5 z-50 text-xs">
                     <button type="button" id="presence-action-force-out-overdue" role="menuitem" ${overdueEntries.length ? '' : 'disabled'} class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium ${overdueEntries.length ? 'text-amber-700 hover:bg-amber-50' : 'text-slate-400 cursor-not-allowed'}">
                       <i data-lucide="clock-alert" class="w-3.5 h-3.5 shrink-0"></i>
                       <span>Force punch out overdue (${overdueEntries.length})</span>
@@ -11432,13 +11646,15 @@ function openGuidelineForm(id = null) {
                 : meta.isOverdue
                   ? 'text-amber-700'
                   : 'text-emerald-700';
-              return `<div class="relative rounded-xl border ${cardTone} p-3 flex items-center gap-2.5 min-w-0">
-                ${avatarMarkup(member, 'w-9 h-9')}
-                <div class="min-w-0 flex-1">
-                  <p class="text-xs font-bold text-slate-900 truncate">${esc(member.name || entry.userName)}</p>
-                  <p class="text-[11px] text-slate-500 truncate">${esc(entry.shift || 'General')} · Since ${esc(formatDT(entry.punchIn).split(',').pop()?.trim() || '')}</p>
-                  ${meta.isOverdue ? `<p class="text-[10px] font-bold ${elapsedTone} tabular-nums mt-0.5">+${esc(meta.overtimeLabel)} over shift</p>` : ''}
-                </div>
+              return `<div data-member-presence-card="${esc(entry.id)}" class="relative rounded-xl border ${cardTone} p-3 flex items-center gap-2.5 min-w-0">
+                <button type="button" data-view-profile="${esc(entry.userId)}" class="fiber-clickable-profile flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" title="View ${esc(member.name || entry.userName)}'s profile" aria-label="View ${esc(member.name || entry.userName)}'s profile">
+                  ${avatarMarkup(member, 'w-9 h-9')}
+                  <div class="min-w-0 flex-1">
+                    <p class="fiber-profile-link-name text-xs font-bold text-slate-900 truncate">${esc(member.name || entry.userName)}</p>
+                    <p class="text-[11px] text-slate-500 truncate">${esc(entry.shift || 'General')} · Since ${esc(formatDT(entry.punchIn).split(',').pop()?.trim() || '')}</p>
+                    ${meta.isOverdue ? `<p class="text-[10px] font-bold ${elapsedTone} tabular-nums mt-0.5">+${esc(meta.overtimeLabel)} over shift</p>` : ''}
+                  </div>
+                </button>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <div class="text-right tabular-nums">
                     <span class="block text-xs font-bold ${elapsedTone}">${esc(meta.elapsedLabel)}</span>
@@ -11448,7 +11664,11 @@ function openGuidelineForm(id = null) {
                     <button type="button" data-member-actions-toggle="${esc(entry.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="Quick actions for ${esc(member.name || entry.userName)}" class="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-transparent hover:border-slate-200 hover:bg-white text-slate-500 hover:text-slate-800">
                       <i data-lucide="more-vertical" class="w-3.5 h-3.5"></i>
                     </button>
-                    <div data-member-actions-menu="${esc(entry.id)}" role="menu" class="hidden absolute right-0 top-full mt-1 w-52 rounded-xl border border-slate-200 bg-white shadow-xl p-1.5 z-30 text-xs">
+                    <div data-member-actions-menu="${esc(entry.id)}" role="menu" class="fiber-presence-menu hidden absolute right-0 top-full mt-1 w-52 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white shadow-xl p-1.5 z-50 text-xs">
+                      <button type="button" data-view-profile="${esc(entry.userId)}" role="menuitem" class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left font-medium text-slate-700 hover:bg-slate-50">
+                        <i data-lucide="user-round" class="w-3.5 h-3.5 shrink-0"></i>
+                        <span>View profile</span>
+                      </button>
                       <button type="button" data-force-punchout="${esc(entry.id)}" role="menuitem" class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left font-medium text-amber-700 hover:bg-amber-50">
                         <i data-lucide="clock-alert" class="w-3.5 h-3.5 shrink-0"></i>
                         <span>Force punch out</span>
@@ -11506,10 +11726,11 @@ function openGuidelineForm(id = null) {
 
       return `
         <div class="space-y-5">
-          <div class="bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4">
+          <div class="fiber-page-head bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h2 class="text-base font-bold text-slate-900">Your Assigned Shift: ${esc(shiftInfo.label)}</h2>
-              <p class="text-xs text-slate-500 mt-0.5">Standard working hours: <strong>${formatHours(shiftInfo.hours)}</strong>. Any time beyond ${formatHours(shiftInfo.hours)} is automatically logged as Overtime.${canViewAll && projectLabel ? ` Showing logs for <strong>${esc(projectLabel)}</strong>.` : ''}</p>
+              <p class="text-[10px] font-bold uppercase tracking-[.18em] text-blue-600 dark:text-sky-400">Attendance &amp; Shifts · Base-60 Time</p>
+              <h2 class="text-lg sm:text-xl font-bold text-slate-900 mt-0.5">Your Assigned Shift: ${esc(shiftInfo.label)}</h2>
+              <p class="text-xs text-slate-500 mt-1">Standard working hours: <strong>${formatHours(shiftInfo.hours)}</strong>. Any time beyond ${formatHours(shiftInfo.hours)} is automatically logged as Overtime.${canViewAll && projectLabel ? ` Showing logs for <strong>${esc(projectLabel)}</strong>.` : ''}</p>
             </div>
             ${canViewAll ? `
               <button id="export-ot-csv" class="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold">
@@ -12621,6 +12842,185 @@ function openGuidelineForm(id = null) {
         </section></section>`;
     }
 
+    const USER_PROFILE_CACHE_TTL_MS = 30000;
+    const userProfileCache = new Map();
+    let activeProfileModalReqId = 0;
+
+    function invalidateUserProfileCache(userId = '') {
+      if (userId) userProfileCache.delete(userId);
+      else userProfileCache.clear();
+    }
+
+    function formatProfileJoinedDate(iso) {
+      if (!iso) return '—';
+      const ms = Date.parse(iso);
+      if (!Number.isFinite(ms)) return '—';
+      try {
+        return new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+      } catch (_) {
+        return String(iso).slice(0, 10);
+      }
+    }
+
+    function renderTeammateProfileShell(user, stateInfo = {}) {
+      const { loading = false, error = '' } = stateInfo;
+      const bannerVisual = getProfileBannerVisual(user?.profileBanner || { mode: 'accent' });
+      const stats = user?.stats || null;
+      const currentU = getCurrentUser();
+      const isSelf = Boolean(user?.isSelf || (currentU && user?.id === currentU.id));
+      const isStoreTarget = user?.role === 'Store';
+      const isStoreViewer = currentU?.role === 'Store';
+      const canMessage = Boolean(user?.id && !isSelf && !isStoreTarget && !isStoreViewer && user?.enabled !== false);
+      const showEmail = Boolean(user && Object.prototype.hasOwnProperty.call(user, 'email'));
+      const storeProfile = user?.storeProfile || null;
+      const joinedLabel = formatProfileJoinedDate(user?.createdAt);
+      const punchPill = stats
+        ? `<span class="px-3 py-1.5 rounded-full text-xs font-bold shrink-0 ${stats.isPunchedIn ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}">${stats.isPunchedIn ? 'Currently punched in' : 'Not punched in'}</span>`
+        : (loading ? '<span class="px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-400 animate-pulse shrink-0">Loading…</span>' : '');
+      const statusBadge = user?.enabled === false
+        ? '<span class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 align-middle">Disabled</span>'
+        : '';
+
+      return `
+        <div class="fiber-teammate-profile-modal bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col">
+          <div class="overflow-y-auto custom-scroll flex-1">
+            <div class="fiber-profile-hero-banner relative h-32 sm:h-40 bg-gradient-to-r from-blue-800 via-blue-600 to-cyan-500 ${bannerVisual.isCustom ? 'has-custom-banner' : ''}"${bannerVisual.isCustom ? ` style="${bannerVisual.inlineStyle}"` : ''}>
+              <button type="button" id="teammate-profile-close" aria-label="Close profile" class="absolute top-3 right-3 w-8 h-8 rounded-full bg-slate-950/50 hover:bg-slate-950/75 text-white inline-flex items-center justify-center backdrop-blur-sm border border-white/20 transition shadow-sm"><i data-lucide="x" class="w-4 h-4"></i></button>
+              ${loading ? '<span class="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-slate-950/45 text-white text-[11px] font-semibold backdrop-blur-sm border border-white/15">Loading banner…</span>' : ''}
+            </div>
+            <div class="px-5 sm:px-7 pb-6 -mt-12 relative">
+              <div class="w-24 h-24 rounded-full overflow-hidden shadow-xl ring-4 ring-white fiber-profile-avatar-wrap bg-slate-100">
+                ${avatarMarkup(user || { name: '?', initials: '?' }, 'w-full h-full text-4xl font-black')}
+              </div>
+              <div class="mt-4 flex flex-wrap items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <h2 class="text-xl sm:text-2xl font-bold text-slate-900 break-words">${esc(user?.name || 'Teammate')}${isSelf ? ' <span class="text-sm font-semibold text-blue-600">(You)</span>' : ''}${statusBadge}</h2>
+                  <p class="text-sm text-slate-500 mt-0.5">${esc(user?.employeeId || 'No ID')} · ${esc(user?.role || 'User')}</p>
+                </div>
+                ${punchPill}
+              </div>
+
+              ${error ? `<div class="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">${esc(error)}</div>` : ''}
+
+              ${!isStoreTarget ? `
+                ${stats?.projectName ? `<p class="mt-5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Stats · ${esc(stats.projectName)}</p>` : '<div class="mt-5"></div>'}
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-2">
+                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Assigned</p><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${stats ? stats.assignedTasks : '—'}</p></div>
+                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Completed</p><p class="text-2xl font-bold text-emerald-600 mt-1 tabular-nums">${stats ? stats.completedTasks : '—'}</p></div>
+                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Active</p><p class="text-2xl font-bold text-blue-600 mt-1 tabular-nums">${stats ? stats.activeTasks : '—'}</p></div>
+                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Completion</p><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${stats ? `${stats.completionPct}%` : '—'}</p></div>
+                </div>
+              ` : ''}
+
+              <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-5 pt-5 border-t border-slate-100 text-sm">
+                <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Shift</dt><dd class="font-semibold text-slate-900 mt-0.5">${esc(user?.shift || 'Not set')}</dd></div>
+                <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Location</dt><dd class="font-semibold text-slate-900 mt-0.5">${esc(user?.location || 'Not set')}</dd></div>
+                <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Joined</dt><dd class="font-semibold text-slate-900 mt-0.5">${esc(joinedLabel)}</dd></div>
+                ${showEmail ? `<div class="min-w-0"><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Email</dt><dd class="font-semibold text-slate-900 mt-0.5 break-all">${user.email ? esc(user.email) : '<span class="text-slate-400 font-normal">Not connected</span>'}</dd></div>` : ''}
+                ${storeProfile ? `
+                  <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Hours</dt><dd class="font-semibold text-slate-900 mt-0.5">${esc(storeProfile.timing || 'Not set')}</dd></div>
+                  <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Phone</dt><dd class="font-semibold text-slate-900 mt-0.5">${esc(storeProfile.phone || 'Not set')}</dd></div>
+                  ${storeProfile.address ? `<div class="sm:col-span-2"><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Address</dt><dd class="font-semibold text-slate-900 mt-0.5">${esc(storeProfile.address)}</dd></div>` : ''}
+                ` : ''}
+              </dl>
+
+              <div class="flex flex-wrap items-center justify-end gap-2 mt-6 pt-4 border-t border-slate-100">
+                ${isSelf ? '<button type="button" id="teammate-profile-edit-self" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="settings" class="w-3.5 h-3.5"></i>Manage My Profile</button>' : ''}
+                ${canMessage ? '<button type="button" id="teammate-profile-message" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="message-circle" class="w-3.5 h-3.5"></i>Send Message</button>' : ''}
+                <button type="button" id="teammate-profile-done" class="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold">Close</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function wireTeammateProfileModalEvents(profile) {
+      document.getElementById('teammate-profile-close')?.addEventListener('click', () => closeModal(true));
+      document.getElementById('teammate-profile-done')?.addEventListener('click', () => closeModal(true));
+      document.getElementById('teammate-profile-edit-self')?.addEventListener('click', () => {
+        closeModal(true);
+        state.activeTab = 'profile';
+        render();
+      });
+      document.getElementById('teammate-profile-message')?.addEventListener('click', () => {
+        const currentU = getCurrentUser();
+        if (!currentU || !profile?.id || typeof chatDmChannelId !== 'function') return;
+        closeModal(true);
+        const chId = chatDmChannelId(currentU.id, profile.id);
+        chatState.activeChannelId = chId;
+        if (typeof removeChatHeadsForChannel === 'function') removeChatHeadsForChannel(chId);
+        if (typeof hideIncomingChatPeek === 'function') hideIncomingChatPeek();
+        chatState.widgetOpen = true;
+        if (typeof markChatChannelRead === 'function') void markChatChannelRead(chId);
+        if (typeof syncChatFloatingVisibility === 'function') syncChatFloatingVisibility();
+        if (typeof renderChatWidget === 'function') renderChatWidget({ scrollBottom: true });
+      });
+    }
+
+    async function openUserProfileModal(userId) {
+      const targetId = String(userId || '').trim();
+      const currentU = getCurrentUser();
+      if (!targetId || !currentU) return;
+      if (currentU.role === 'Store' && targetId !== currentU.id) return;
+
+      const reqId = ++activeProfileModalReqId;
+      const cached = userProfileCache.get(targetId);
+      const isFresh = cached && (Date.now() - cached.fetchedAt) < USER_PROFILE_CACHE_TTL_MS;
+      const fallbackUser = getUserById(targetId) || { id: targetId, name: 'Loading…', initials: '?', role: 'User' };
+
+      if (isFresh) {
+        openModal(renderTeammateProfileShell(cached.profile));
+        wireTeammateProfileModalEvents(cached.profile);
+        return;
+      }
+
+      openModal(renderTeammateProfileShell(fallbackUser, { loading: true }));
+      wireTeammateProfileModalEvents(fallbackUser);
+
+      try {
+        const res = await apiRequest(`/api/users/${encodeURIComponent(targetId)}/profile`, { method: 'GET' });
+        if (reqId !== activeProfileModalReqId) return;
+        const root = document.getElementById('modal-root');
+        if (!root || root.classList.contains('hidden')) return;
+        const profile = res && res.profile ? res.profile : null;
+        if (!profile) throw new Error('Profile data unavailable.');
+        userProfileCache.set(targetId, { profile, fetchedAt: Date.now() });
+        openModal(renderTeammateProfileShell(profile));
+        wireTeammateProfileModalEvents(profile);
+      } catch (err) {
+        if (reqId !== activeProfileModalReqId) return;
+        const root = document.getElementById('modal-root');
+        if (!root || root.classList.contains('hidden')) return;
+        openModal(renderTeammateProfileShell(fallbackUser, { error: err?.message || 'Could not load profile details right now.' }));
+        wireTeammateProfileModalEvents(fallbackUser);
+      }
+    }
+
+    document.addEventListener('click', event => {
+      const trigger = event.target?.closest?.('[data-view-profile]');
+      if (!trigger) return;
+      const uid = trigger.getAttribute('data-view-profile');
+      if (!uid) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // Close any open presence dropdown before opening the modal
+      document.querySelectorAll('[data-member-actions-menu]').forEach(el => el.classList.add('hidden'));
+      document.querySelectorAll('[data-member-actions-toggle]').forEach(el => el.setAttribute('aria-expanded', 'false'));
+      void openUserProfileModal(uid);
+    });
+
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const trigger = event.target?.closest?.('[data-view-profile]');
+      if (!trigger || trigger.tagName === 'BUTTON' || trigger.tagName === 'A') return;
+      const uid = trigger.getAttribute('data-view-profile');
+      if (!uid) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void openUserProfileModal(uid);
+    });
+
     function renderProfileTab() {
       const u = getCurrentUser();
       const mine = state.jobs.flatMap(job => (job.tasks || []).filter(task => task.assignedTo === u.id).map(task => ({ job, task })));
@@ -12645,7 +13045,7 @@ function openGuidelineForm(id = null) {
               <div class="flex flex-wrap gap-2 mt-6"><button id="profile-avatar-action" class="px-4 py-2.5 rounded-xl border border-blue-200 text-blue-700 text-sm font-semibold"><i data-lucide="user-round" class="w-4 h-4 inline mr-1"></i>Choose Avatar</button><button id="profile-password-action" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"><i data-lucide="key-round" class="w-4 h-4 inline mr-1"></i>Change Password</button><button type="button" id="profile-personalization-action" data-processing="ignore" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-sm font-semibold"><i data-lucide="palette" class="w-4 h-4 inline mr-1"></i>Personalization</button><button id="profile-todo-action" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold"><i data-lucide="list-checks" class="w-4 h-4 inline mr-1"></i>Open My To-Do</button></div>
             </div>
           </div>
-          <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><h3 class="font-bold text-slate-900">Account information</h3><dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm"><div><dt class="text-xs text-slate-500">Employee name</dt><dd class="font-semibold mt-1">${esc(u.name)}</dd></div><div><dt class="text-xs text-slate-500">Employee ID</dt><dd class="font-semibold font-mono mt-1">${esc(u.employeeId)}</dd></div><div><dt class="text-xs text-slate-500">Account role</dt><dd class="font-semibold mt-1">${esc(u.role)}</dd></div><div><dt class="text-xs text-slate-500">Assigned shift</dt><dd class="font-semibold mt-1">${esc(u.shift || 'Not set')}</dd></div><div><dt class="text-xs text-slate-500">LinkedIn ID</dt><dd class="font-semibold mt-1">${u.linkedinId ? `<span class="font-mono text-xs break-all">${esc(u.linkedinId)}</span>` : '<span class="text-slate-400 font-normal">Not linked</span>'}</dd></div>${u.email ? `<div><dt class="text-xs text-slate-500">Email</dt><dd class="font-semibold mt-1 break-all">${esc(u.email)}</dd></div>` : ''}</dl></div>
+          <div class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6"><h3 class="font-bold text-slate-900">Account information</h3><dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm"><div><dt class="text-xs text-slate-500">Employee name</dt><dd class="font-semibold mt-1">${esc(u.name)}</dd></div><div><dt class="text-xs text-slate-500">Employee ID</dt><dd class="font-semibold font-mono mt-1">${esc(u.employeeId)}</dd></div><div><dt class="text-xs text-slate-500">Account role</dt><dd class="font-semibold mt-1">${esc(u.role)}</dd></div><div><dt class="text-xs text-slate-500">Assigned shift</dt><dd class="font-semibold mt-1">${esc(u.shift || 'Not set')}</dd></div><div><dt class="text-xs text-slate-500">LinkedIn ID</dt><dd class="font-semibold mt-1">${u.linkedinId ? `<span class="font-mono text-xs break-all">${esc(u.linkedinId)}</span>` : '<span class="text-slate-400 font-normal">Not linked</span>'}</dd></div><div class="sm:col-span-2 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3"><div class="min-w-0"><dt class="text-xs text-slate-500">Connected Mail ID</dt><dd class="font-semibold mt-1 break-all">${u.email ? esc(u.email) : '<span class="text-slate-400 font-normal">Not connected</span>'}</dd></div><div class="flex flex-wrap items-center gap-2 shrink-0"><button type="button" id="profile-email-update" class="px-3 py-1.5 rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50 text-xs font-semibold">${u.email ? 'Update Email' : 'Add Email'}</button>${u.email ? '<button type="button" id="profile-email-delink" class="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold">Delink</button>' : ''}</div></div></dl></div>
           <div id="profile-oauth-card" class="fiber-profile-panel bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
             <h3 class="font-bold text-slate-900">Connected Accounts</h3>
             <p class="text-xs text-slate-500 mt-1">Loading LinkedIn connection…</p>
@@ -13129,7 +13529,7 @@ function openGuidelineForm(id = null) {
                           <td data-label="Select" class="px-3 py-3 text-center">
                             <input type="checkbox" data-select-admin-user="${usr.id}" aria-label="Select ${esc(usr.name)}" ${isSelected ? 'checked' : ''} class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer" />
                           </td>
-                          <td data-label="User Name" class="px-4 py-3 font-semibold text-slate-900"><span class="inline-flex items-center gap-2">${avatarMarkup(usr, 'w-8 h-8')}<span>${esc(usr.name)} ${usr.id === currentU.id ? '<span class="text-[10px] text-blue-600 font-bold">(You)</span>' : ''}</span></span></td>
+                          <td data-label="User Name" class="px-4 py-3 font-semibold text-slate-900"><button type="button" data-view-profile="${esc(usr.id)}" class="fiber-clickable-profile inline-flex items-center gap-2 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" title="View ${esc(usr.name)}'s profile">${avatarMarkup(usr, 'w-8 h-8')}<span class="fiber-profile-link-name">${esc(usr.name)} ${usr.id === currentU.id ? '<span class="text-[10px] text-blue-600 font-bold">(You)</span>' : ''}</span></button></td>
                           <td data-label="Employee ID" class="px-4 py-3 font-mono text-slate-700 font-semibold">${esc(usr.employeeId)}</td>
                           <td data-label="Initials" class="px-4 py-3"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-bold">${esc(usr.initials)}</span></td>
                           <td data-label="Location" class="px-4 py-3">
@@ -13311,8 +13711,10 @@ function openGuidelineForm(id = null) {
       bindShellOnce('global-search-btn', handleHeaderSearchTrigger);
       bindInlineHeaderSearchEvents();
       bindShellOnce('notification-center-btn', openNotificationCenter);
+      bindShellOnce('header-help-btn', () => toggleHelpDrawer());
       if (window.FiberOpsProjects) {
         window.FiberOpsProjects.bindHeaderProjectSwitcher();
+        window.FiberOpsProjects.bindMobileProjectSwitcher?.();
         if (state.activeTab === 'admin' && state.adminSubTab === 'projects') {
           window.FiberOpsProjects.bindAdminProjectsEvents();
         }
@@ -13359,9 +13761,101 @@ function openGuidelineForm(id = null) {
           showToast(err.message || 'Could not disconnect Authenticator.', 'error');
         }
       });
+      document.getElementById('profile-email-update')?.addEventListener('click', () => {
+        const u = getCurrentUser();
+        openModal(`
+          <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <h3 class="text-base font-bold text-slate-900">${u.email ? 'Update Connected Mail ID' : 'Add Connected Mail ID'}</h3>
+                <p class="text-xs text-slate-500 mt-1">Used for matching your LinkedIn sign-in and account contact details.</p>
+              </div>
+              <button type="button" id="close-profile-email-modal" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+            <form id="profile-email-form" class="space-y-3">
+              <div>
+                <label for="profile-email-input" class="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
+                <input id="profile-email-input" name="email" type="email" required maxlength="200" value="${esc(u.email || '')}" placeholder="name@company.com" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" />
+              </div>
+              <p id="profile-email-error" class="hidden text-xs text-rose-600"></p>
+              <div class="flex items-center justify-end gap-2 pt-1">
+                <button type="button" id="cancel-profile-email-modal" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700">Cancel</button>
+                <button type="submit" id="save-profile-email-btn" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Save Email</button>
+              </div>
+            </form>
+          </div>
+        `);
+        document.getElementById('close-profile-email-modal')?.addEventListener('click', () => closeModal(true));
+        document.getElementById('cancel-profile-email-modal')?.addEventListener('click', () => closeModal(true));
+        document.getElementById('profile-email-form')?.addEventListener('submit', async event => {
+          event.preventDefault();
+          const input = document.getElementById('profile-email-input');
+          const errEl = document.getElementById('profile-email-error');
+          const saveBtn = document.getElementById('save-profile-email-btn');
+          const email = String(input?.value || '').trim().toLowerCase();
+          if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+          if (saveBtn) saveBtn.disabled = true;
+          try {
+            const res = await apiRequest('/api/profile/email', { method: 'PATCH', body: JSON.stringify({ email }) });
+            if (res.user) currentSessionUser = { ...currentSessionUser, ...res.user };
+            if (res.state) applyServerState(res.state, true);
+            closeModal(true);
+            render();
+            showToast(res.message || 'Connected email updated.', 'success');
+          } catch (err) {
+            if (saveBtn) saveBtn.disabled = false;
+            if (errEl) { errEl.textContent = err.message || 'Could not update email.'; errEl.classList.remove('hidden'); }
+          }
+        });
+      });
+      document.getElementById('profile-email-delink')?.addEventListener('click', () => {
+        const u = getCurrentUser();
+        openModal(`
+          <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <h3 class="text-base font-bold text-slate-900">Delink Connected Mail ID?</h3>
+                <p class="text-xs text-slate-500 mt-1">Remove <span class="font-semibold text-slate-800 break-all">${esc(u.email || '')}</span> from your account. You can add another email anytime.</p>
+              </div>
+              <button type="button" id="close-delink-email-modal" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-1">
+              <button type="button" id="cancel-delink-email-modal" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700">Cancel</button>
+              <button type="button" id="confirm-delink-email-btn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">Delink Email</button>
+            </div>
+          </div>
+        `);
+        document.getElementById('close-delink-email-modal')?.addEventListener('click', () => closeModal(true));
+        document.getElementById('cancel-delink-email-modal')?.addEventListener('click', () => closeModal(true));
+        document.getElementById('confirm-delink-email-btn')?.addEventListener('click', async () => {
+          const btn = document.getElementById('confirm-delink-email-btn');
+          if (btn) btn.disabled = true;
+          try {
+            const res = await apiRequest('/api/profile/email', { method: 'DELETE' });
+            if (res.user) currentSessionUser = { ...currentSessionUser, ...res.user };
+            if (res.state) applyServerState(res.state, true);
+            closeModal(true);
+            render();
+            showToast(res.message || 'Connected email delinked.', 'success');
+          } catch (err) {
+            if (btn) btn.disabled = false;
+            showToast(err.message || 'Could not delink email.', 'error');
+          }
+        });
+      });
       if (state.activeTab === 'profile' && window.FiberOpsOAuth) {
         void window.FiberOpsOAuth.loadProfileConnectedAccounts('profile-oauth-card', {
-          apiRequest, showToast
+          apiRequest,
+          showToast,
+          onChanged: async () => {
+            try {
+              const refreshed = await apiRequest('/api/state');
+              if (refreshed) {
+                applyServerState(refreshed, true);
+                render();
+              }
+            } catch (_) {}
+          }
         });
       }
       document.getElementById('guideline-add')?.addEventListener('click',()=>openGuidelineForm());
@@ -13553,6 +14047,16 @@ function openGuidelineForm(id = null) {
         mobileSelfPasswordBtn.dataset.shellBound = '1';
         mobileSelfPasswordBtn.onclick = () => { setMobileMoreOpen(false); openSelfPasswordModal(); };
       }
+      const mobilePersonalizationBtn = document.getElementById('mobile-personalization-btn');
+      if (mobilePersonalizationBtn && mobilePersonalizationBtn.dataset.shellBound !== '1') {
+        mobilePersonalizationBtn.dataset.shellBound = '1';
+        mobilePersonalizationBtn.onclick = () => { setMobileMoreOpen(false); openPersonalizationModal(); };
+      }
+      const mobileHelpBtn = document.getElementById('mobile-help-btn');
+      if (mobileHelpBtn && mobileHelpBtn.dataset.shellBound !== '1') {
+        mobileHelpBtn.dataset.shellBound = '1';
+        mobileHelpBtn.onclick = () => { setMobileMoreOpen(false); openHelpDrawer('guide'); };
+      }
       const profileAvatar = document.getElementById('profile-avatar-action');
       if (profileAvatar) profileAvatar.onclick = () => {
         const current = getCurrentUser();
@@ -13691,6 +14195,15 @@ function openGuidelineForm(id = null) {
       document.getElementById('job-list-priority-filter')?.addEventListener('change',e=>{state.jobPriorityFilter=e.target.value;render();});
       document.getElementById('job-list-due-filter')?.addEventListener('change',e=>{state.jobDueFilter=e.target.value;render();});
       document.getElementById('job-list-category-filter')?.addEventListener('change',e=>{state.jobTaskCategoryFilter=e.target.value;render();});
+      document.getElementById('jobs-reset-filters')?.addEventListener('click', () => {
+        state.jobSearchQuery = '';
+        state.jobStatusFilter = 'All';
+        state.jobAssigneeFilter = 'All';
+        state.jobPriorityFilter = 'All';
+        state.jobDueFilter = 'All';
+        state.jobTaskCategoryFilter = 'All';
+        render();
+      });
 
       const jobStatusSel = document.getElementById('job-status-select');
       if (jobStatusSel) jobStatusSel.onchange = (e) => updateJobStatus(e.target.dataset.jobId, e.target.value);
@@ -14009,6 +14522,7 @@ function openGuidelineForm(id = null) {
           closeShiftPresenceMenus();
           if (willOpen) {
             moreActionsMenu.classList.remove('hidden');
+            moreActionsMenu.closest('.fiber-presence-panel')?.classList.add('is-menu-open');
             moreActionsBtn.setAttribute('aria-expanded', 'true');
             if (window.lucide) lucide.createIcons({ nodes: [moreActionsMenu] });
           }
@@ -14025,6 +14539,8 @@ function openGuidelineForm(id = null) {
           closeShiftPresenceMenus();
           if (willOpen) {
             menu.classList.remove('hidden');
+            menu.closest('.fiber-presence-panel')?.classList.add('is-menu-open');
+            menu.closest('[data-member-presence-card]')?.classList.add('is-menu-open');
             button.setAttribute('aria-expanded', 'true');
             if (window.lucide) lucide.createIcons({ nodes: [menu] });
           }
@@ -14898,14 +15414,21 @@ function openGuidelineForm(id = null) {
       const unreadCount = notificationCount();
       const openPunch = getOpenPunch(u.id);
       const isDark = getTheme() === 'dark';
+      const serverStoreEnabled = state.storeVisibility?.enabled !== false;
       const navLinks = [
         { tab: 'dashboard', label: 'Dashboard', icon: 'layout-grid' },
         { tab: 'jobs', label: 'Jobs & Tasks', icon: 'folder-kanban' },
+        { tab: 'current-work', label: 'Current Work', icon: 'briefcase-business' },
         { tab: 'todo', label: 'My To-Do', icon: 'list-checks', count: todoPending },
         { tab: 'messages', label: 'Messages', icon: 'message-square-text', count: chatState.unreadTotal },
-        { tab: 'calendar', label: 'Calendar', icon: 'calendar-days' },
+        { tab: 'calendar', label: 'Delivery Cal', icon: 'calendar-days' },
+        { tab: 'leave-calendar', label: 'Leave Sheet', icon: 'calendar-off' },
+        { tab: 'forecast', label: 'Forecast', icon: 'calendar-range' },
         { tab: 'attendance', label: 'Shifts', icon: 'clock' },
-        { tab: 'guidelines', label: 'Guidelines', icon: 'book-open-check' }
+        ...(serverStoreEnabled ? [{ tab: 'marketplace', label: 'Marketplace', icon: 'store' }] : []),
+        { tab: 'guidelines', label: 'Guidelines', icon: 'book-open-check' },
+        ...(isAdmin ? [{ tab: 'project-summary', label: 'Summary', icon: 'layers' }] : []),
+        { tab: 'activity', label: 'Activity', icon: 'history' }
       ];
       return `
         <div class="fiber-ql-head">
@@ -14937,6 +15460,7 @@ function openGuidelineForm(id = null) {
             ${blockersCount > 0 ? `<span class="fiber-ql-count ml-auto">${blockersCount}</span>` : ''}
           </button>
           <button type="button" role="menuitem" data-ql-action="search" class="fiber-ql-action"><i data-lucide="search" class="w-4 h-4 text-sky-500"></i><span>Global Search</span><span class="fiber-ql-kbd">Ctrl+K</span></button>
+          <button type="button" role="menuitem" data-ql-action="help" class="fiber-ql-action"><i data-lucide="circle-help" class="w-4 h-4 text-blue-500"></i><span>App Guide &amp; Help</span></button>
           <button type="button" role="menuitem" data-ql-action="notifications" class="fiber-ql-action">
             <i data-lucide="bell" class="w-4 h-4 text-violet-500"></i>
             <span>Notification Centre</span>
@@ -14946,6 +15470,7 @@ function openGuidelineForm(id = null) {
             <i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4 ${openPunch ? 'text-rose-500' : 'text-emerald-500'}"></i>
             <span>${openPunch ? 'Punch Out Shift' : 'Punch In Shift'}</span>
           </button>
+          <button type="button" role="menuitem" data-ql-action="personalize" class="fiber-ql-action"><i data-lucide="palette" class="w-4 h-4 text-indigo-500"></i><span>Personalization &amp; Themes</span></button>
           <button type="button" role="menuitem" data-ql-action="companion" class="fiber-ql-action">
             <i data-lucide="sparkles" class="w-4 h-4 text-blue-500"></i>
             <span>${companionRuntime.prefs.enabled ? 'Turn Companion Off' : 'Turn Companion On'}</span>
@@ -15062,12 +15587,14 @@ function openGuidelineForm(id = null) {
             <i data-lucide="${isStore ? 'store' : 'user-round'}" class="w-4 h-4"></i>
             <span>${isStore ? 'Store Profile' : 'My Profile'}</span>
           </button>
-          ${isStore ? `
-            <button type="button" id="profile-menu-personalization" role="menuitem" class="fiber-profile-menu-item">
-              <i data-lucide="palette" class="w-4 h-4"></i>
-              <span>Personalization &amp; Themes</span>
-            </button>
-          ` : ''}
+          <button type="button" id="profile-menu-personalization" role="menuitem" class="fiber-profile-menu-item">
+            <i data-lucide="palette" class="w-4 h-4"></i>
+            <span>Personalization &amp; Themes</span>
+          </button>
+          <button type="button" id="profile-menu-help" role="menuitem" class="fiber-profile-menu-item">
+            <i data-lucide="circle-help" class="w-4 h-4"></i>
+            <span>App Guide &amp; Help</span>
+          </button>
           <button type="button" id="profile-menu-password" role="menuitem" class="fiber-profile-menu-item">
             <i data-lucide="key-round" class="w-4 h-4"></i>
             <span>Change Password</span>
@@ -15115,6 +15642,11 @@ function openGuidelineForm(id = null) {
       if (persBtn) persBtn.onclick = () => {
         closeProfileMenu();
         openPersonalizationModal();
+      };
+      const helpMenuBtn = document.getElementById('profile-menu-help');
+      if (helpMenuBtn) helpMenuBtn.onclick = () => {
+        closeProfileMenu();
+        openHelpDrawer('guide');
       };
       const passwordBtn = document.getElementById('profile-menu-password');
       if (passwordBtn) passwordBtn.onclick = () => {
@@ -15185,8 +15717,10 @@ function openGuidelineForm(id = null) {
           if (action === 'new-job') openCreateJobModal();
           else if (action === 'blocker-queue') openBlockerQueueModal();
           else if (action === 'search') openGlobalSearch();
+          else if (action === 'help') openHelpDrawer('guide');
           else if (action === 'notifications') openNotificationCenter();
           else if (action === 'punch') togglePunch();
+          else if (action === 'personalize') openPersonalizationModal();
           else if (action === 'companion') setCompanionEnabled(!companionRuntime.prefs.enabled);
           else if (action === 'theme') applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true, document.getElementById('fiber-brand-quicklinks-btn'));
         };
@@ -16674,9 +17208,9 @@ function openGuidelineForm(id = null) {
         return `
           ${dividerHtml}
           <div class="fiber-chat-row ${isSelf ? 'is-self' : ''} ${isGrouped ? 'is-grouped' : ''} ${isMention ? 'is-mention' : ''} ${msg.mentionEveryone ? 'is-everyone' : ''}" data-chat-msg-id="${esc(msg.id)}">
-            ${!isSelf ? `<span class="fiber-chat-avatar-slot">${isGrouped ? '' : avatarWithPresenceMarkup(senderUser, 'w-7 h-7')}</span>` : ''}
+            ${!isSelf ? `<span class="fiber-chat-avatar-slot">${isGrouped ? '' : (msg.senderId ? `<button type="button" data-view-profile="${esc(msg.senderId)}" class="fiber-clickable-profile inline-flex rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" title="View ${esc(msg.senderName || 'Teammate')}'s profile" aria-label="View ${esc(msg.senderName || 'Teammate')}'s profile">${avatarWithPresenceMarkup(senderUser, 'w-7 h-7')}</button>` : avatarWithPresenceMarkup(senderUser, 'w-7 h-7'))}</span>` : ''}
             <div class="min-w-0">
-              ${!isSelf && !isGrouped ? `<div class="fiber-chat-sender-line"><strong>${esc(msg.senderName || 'Teammate')}</strong>${msg.senderRole ? `<span class="opacity-75">${esc(msg.senderRole)}</span>` : ''}${msg.mentionEveryone ? ' <span class="text-rose-600 dark:text-rose-400 font-bold">Priority</span>' : ''}</div>` : ''}
+              ${!isSelf && !isGrouped ? `<div class="fiber-chat-sender-line">${msg.senderId ? `<button type="button" data-view-profile="${esc(msg.senderId)}" class="fiber-clickable-profile font-bold text-left hover:underline focus:outline-none focus-visible:underline" title="View ${esc(msg.senderName || 'Teammate')}'s profile">${esc(msg.senderName || 'Teammate')}</button>` : `<strong>${esc(msg.senderName || 'Teammate')}</strong>`}${msg.senderRole ? `<span class="opacity-75">${esc(msg.senderRole)}</span>` : ''}${msg.mentionEveryone ? ' <span class="text-rose-600 dark:text-rose-400 font-bold">Priority</span>' : ''}</div>` : ''}
               <div class="fiber-chat-bubble">
                 ${msg.text ? `<div>${formatChatMessageHtml(msg)}</div>` : ''}
                 ${msg.imageData ? `<img src="${esc(msg.imageData)}" alt="${esc(msg.imageName || 'Shared image')}" class="fiber-chat-image" data-chat-lightbox-name="${esc(msg.imageName || '')}" loading="lazy" />` : ''}
@@ -17364,12 +17898,24 @@ function openGuidelineForm(id = null) {
                 <div class="flex items-center gap-2.5 min-w-0">
                   <button type="button" id="chat-mobile-back-btn" class="fiber-messages-back-btn fiber-chat-icon-btn shrink-0" title="All conversations" aria-label="Back to conversations"><i data-lucide="chevron-left" class="w-5 h-5"></i></button>
                   ${isBoard
-                    ? `<span class="fiber-chat-channel-badge-icon"><i data-lucide="megaphone" class="w-4 h-4"></i></span>`
-                    : avatarWithPresenceMarkup(partner || { name: '?', initials: '?' }, 'w-9 h-9')}
-                  <div class="min-w-0">
-                    <h3 class="text-sm font-bold truncate">${isBoard ? 'BoardRoom' : esc(partner ? partner.name : 'Direct Chat')}</h3>
-                    <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-chat-header-subtitle>${getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard)}</p>
-                  </div>
+                    ? `<span class="fiber-chat-channel-badge-icon"><i data-lucide="megaphone" class="w-4 h-4"></i></span>
+                       <div class="min-w-0">
+                         <h3 class="text-sm font-bold truncate">BoardRoom</h3>
+                         <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-chat-header-subtitle>${getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard)}</p>
+                       </div>`
+                    : (partner?.id
+                        ? `<button type="button" data-view-profile="${esc(partner.id)}" class="fiber-clickable-profile flex items-center gap-2.5 min-w-0 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" title="View ${esc(partner.name)}'s profile">
+                             ${avatarWithPresenceMarkup(partner, 'w-9 h-9')}
+                             <div class="min-w-0">
+                               <h3 class="fiber-profile-link-name text-sm font-bold truncate">${esc(partner.name)}</h3>
+                               <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-chat-header-subtitle>${getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard)}</p>
+                             </div>
+                           </button>`
+                        : `${avatarWithPresenceMarkup({ name: '?', initials: '?' }, 'w-9 h-9')}
+                           <div class="min-w-0">
+                             <h3 class="text-sm font-bold truncate">Direct Chat</h3>
+                             <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-chat-header-subtitle>${getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard)}</p>
+                           </div>`)}
                 </div>
                 <button type="button" id="chat-refresh-page" class="fiber-chat-icon-btn" title="Refresh messages" aria-label="Refresh messages"><i data-lucide="refresh-cw" class="w-4 h-4"></i></button>
               </div>
@@ -17841,12 +18387,24 @@ function openGuidelineForm(id = null) {
               <button type="button" id="chat-widget-mobile-back" class="fiber-chat-widget-mobile-back fiber-chat-icon-btn shrink-0" title="All conversations" aria-label="All conversations"><i data-lucide="chevron-left" class="w-5 h-5"></i></button>
               <button type="button" id="chat-widget-sidebar-toggle" class="fiber-chat-sidebar-toggle-desktop fiber-chat-icon-btn shrink-0" title="${chatState.widgetSidebarCollapsed ? 'Show sidebar' : 'Collapse sidebar'}" aria-label="${chatState.widgetSidebarCollapsed ? 'Show conversations sidebar' : 'Collapse conversations sidebar'}"><i data-lucide="${chatState.widgetSidebarCollapsed ? 'panel-left-open' : 'panel-left-close'}" class="w-4 h-4"></i></button>
               ${isBoard
-                ? `<span class="fiber-chat-channel-badge-icon"><i data-lucide="megaphone" class="w-4 h-4"></i></span>`
-                : avatarWithPresenceMarkup(partner || { name: '?', initials: '?' }, 'w-8 h-8')}
-              <div class="min-w-0">
-                <h3 class="text-sm font-bold truncate">${isBoard ? 'BoardRoom' : esc(partner ? partner.name : 'Direct Chat')}</h3>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-chat-header-subtitle>${getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard)}</p>
-              </div>
+                ? `<span class="fiber-chat-channel-badge-icon"><i data-lucide="megaphone" class="w-4 h-4"></i></span>
+                   <div class="min-w-0">
+                     <h3 class="text-sm font-bold truncate">BoardRoom</h3>
+                     <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-chat-header-subtitle>${getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard)}</p>
+                   </div>`
+                : (partner?.id
+                    ? `<button type="button" data-view-profile="${esc(partner.id)}" class="fiber-clickable-profile flex items-center gap-2 min-w-0 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" title="View ${esc(partner.name)}'s profile">
+                         ${avatarWithPresenceMarkup(partner, 'w-8 h-8')}
+                         <div class="min-w-0">
+                           <h3 class="fiber-profile-link-name text-sm font-bold truncate">${esc(partner.name)}</h3>
+                           <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-chat-header-subtitle>${getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard)}</p>
+                         </div>
+                       </button>`
+                    : `${avatarWithPresenceMarkup({ name: '?', initials: '?' }, 'w-8 h-8')}
+                       <div class="min-w-0">
+                         <h3 class="text-sm font-bold truncate">Direct Chat</h3>
+                         <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-chat-header-subtitle>${getChannelHeaderSubtitleHtml(chatState.activeChannelId, partner, isBoard)}</p>
+                       </div>`)}
             </div>
             <div class="flex items-center gap-0.5 shrink-0">
               <button type="button" id="chat-widget-refresh" class="fiber-chat-icon-btn" title="Refresh messages" aria-label="Refresh messages"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i></button>
@@ -18008,6 +18566,8 @@ function openGuidelineForm(id = null) {
       'Shifts & Punch',
       'Calendar & Forecast',
       'Messages',
+      'Marketplace & Store',
+      'Themes & Workspace',
       'Account & Access',
       'Bug Report',
       'General'
@@ -18016,196 +18576,258 @@ function openGuidelineForm(id = null) {
     const HELP_ROLE_GUIDES = {
       User: {
         role: 'User',
-        tagline: 'Everyday task execution, shift attendance, communication, and progress tracking.',
+        tagline: 'Everyday task execution, shift attendance, communication, leave planning, and Marketplace access.',
         highlights: [
-          'Punch In/Out from the top header & track shift hours',
-          'Update personal To-Do statuses, output file paths, and @mention teammates',
-          'Stay synced via BoardRoom DMs, priority alerts, and quick-reply toasts'
+          'Switch your active Project Workspace (top header or Mobile More) before viewing jobs & schedules',
+          'Punch In/Out from the top header & track shift/overtime hours in exact 60-minute HHh MMm format',
+          'Update To-Do statuses, check Leave & Delivery Calendars, message teammates, and browse Marketplace'
         ],
         chapters: [
           {
-            id: 'user-shifts',
-            title: '01. Starting Your Shift & Attendance',
-            summary: 'Clock in at shift start and monitor breaks or overtime accurately.',
+            id: 'user-project-dashboard',
+            title: '01. Choosing a Project Workspace & Reading Dashboard',
+            summary: 'Every job list, task board, and chart belongs to the currently selected Project Workspace.',
+            jumpTab: 'dashboard',
+            jumpLabel: 'Open Dashboard',
+            steps: [
+              'Check the top header switcher (or open Mobile More → Project) to verify or change your active Project Workspace.',
+              'Use the 4 KPI cards at the top of Dashboard to jump directly into all jobs, delivered jobs, task completion %, or open doubts.',
+              'Switch across the 7 analytics views (Job Wise, Task Wise, Delivery Wise, Market Wise, Employee Wise, Weekly, Monthly) to read real-time charts.'
+            ]
+          },
+          {
+            id: 'user-shifts-leave',
+            title: '02. Shifts, Punch In/Out & Leave Calendar',
+            summary: 'Log work shifts cleanly and inspect upcoming leaves across your team.',
             jumpTab: 'attendance',
             jumpLabel: 'Open Shifts & Overtime',
             steps: [
-              'Click Punch In in the top header bar whenever you start your shift.',
-              'Visit Shifts & Overtime to review live active clock-in timers, shift windows, and personal attendance history.',
-              'Remember to click Punch Out at the end of your shift so daily totals stay accurate.'
+              'Click Punch In in the top header when starting your shift and Punch Out when finishing—worked hours & overtime use exact 60-minute time (e.g. 9h 36m).',
+              'Visit Shifts & Overtime to review live Clocked In Now status, standard shift windows (Morning, General, Evening, Night), and personal logs.',
+              'Open Leave Calendar to view planned leaves, work-from-home days, and monthly summary counts (P, WFH, PL, CO, A, Worked, OT).'
             ]
           },
           {
-            id: 'user-todo',
-            title: '02. Working on My To-Do & Job Tasks',
-            summary: 'Move assigned tasks cleanly across production statuses and save output locations.',
+            id: 'user-todo-jobs',
+            title: '03. My To-Do, Personal Tasks & Jobs',
+            summary: 'Move assigned tasks forward, organize personal notes, and inspect full project details.',
             jumpTab: 'todo',
             jumpLabel: 'Open My To-Do',
             steps: [
-              'Open My To-Do to see every task assigned to you across active projects.',
-              'Update task status directly in each row (Not Started, In Progress, QC Required, Have Doubt, Need Query Raise, or Completed).',
-              'Paste output folder paths cleanly and add task notes with @teammate mentions when clarification is needed.'
+              'Open My To-Do to update assigned task statuses (Not Started, In Progress, QC Required, Have Doubt, Need Query Raise, Completed) and save output folder paths.',
+              'Create Personal Tasks right inside My To-Do for daily checklists that stay private to your workflow.',
+              'Browse Jobs & Tasks (List or Cards) with quick status/priority/due filters and Reset filters whenever narrowing results.'
             ]
           },
           {
-            id: 'user-jobs-calendar',
-            title: '03. Viewing Jobs, Delivery Calendar & Forecast',
-            summary: 'Check project details, due dates, and monthly team delivery schedules.',
-            jumpTab: 'jobs',
-            jumpLabel: 'Open Jobs & Tasks',
-            steps: [
-              'Use Jobs & Tasks (Card or List view) or Ctrl+K global search to jump straight to any project number.',
-              'Open Delivery Calendar to check committed delivery dates and historical delivery performance.',
-              'Use Guidelines under Resources to check client or project-specific SOPs anytime.'
-            ]
-          },
-          {
-            id: 'user-messages',
-            title: '04. BoardRoom Chat, @Mentions & Quick Reply',
-            summary: 'Collaborate in real time without switching away from your active work.',
+            id: 'user-calendar-messages',
+            title: '04. Delivery Calendar, Guidelines & BoardRoom Chat',
+            summary: 'Track delivery dates, read SOPs, and collaborate with @mentions and screenshots.',
             jumpTab: 'messages',
             jumpLabel: 'Open Messages',
             steps: [
-              'Use the floating ChatBox icon or Messages page for BoardRoom announcements and 1-to-1 DMs.',
-              'Type @ for teammates (@Everyone in BoardRoom triggers priority push alerts), # for job references, or ! for direct task links.',
-              'Press Ctrl+V inside the message composer (or incoming quick-reply box) to attach screenshots inline.'
+              'Check Delivery Calendar for upcoming deadlines and Forecast & Planning for monthly workload targets.',
+              'Use Guidelines under Resources to read client or workflow SOPs and bookmark your most-used docs.',
+              'Use Messages or the bottom-right ChatBox to message @teammates (@Everyone for priority alerts), link #jobs or !tasks, and paste screenshots with Ctrl+V.'
             ]
           },
           {
-            id: 'user-profile',
-            title: '05. Profile, Shortcuts & Phone Navigation',
-            summary: 'Personalize your theme, upload a profile photo, and navigate fast on desktop or mobile.',
+            id: 'user-marketplace-themes',
+            title: '05. Marketplace, Themes, Companions & Shortcuts',
+            summary: 'Order supplies from nearby stores and customize FiberOps look and devices.',
             jumpTab: 'profile',
             jumpLabel: 'Open My Profile',
             steps: [
-              'Click your avatar in the top-right corner (or Profile inside Mobile More) to update your photo and view account details.',
-              'Use the bottom sidebar icons to switch Day/Night mode, change your password, or sign out safely.',
-              'Press Ctrl+K for Search, Alt+Q for Quick Links, or use the phone bottom tab bar when on mobile.'
+              'Open Marketplace under Resources (when enabled by Admins) to browse store stock, add items or requests, and view store contact numbers.',
+              'Open Avatar Menu → Personalization & Themes to switch Classic vs Glass UI, Weather effects, Banner photos, and your 3D Workspace Companion.',
+              'Press Ctrl+K for Search, Alt+Q for Quick Links, / to focus page search, and ? for Keyboard Shortcuts.'
             ]
           }
         ]
       },
       Moderator: {
         role: 'Moderator',
-        tagline: 'Production flow leadership, job setup, bulk task orchestration, shift oversight, and SOP authoring.',
+        tagline: 'Production leadership: job creation, bulk task dispatch, blocker triage, leave/shift oversight, and SOPs.',
         highlights: [
-          'Create & edit jobs, assign tasks in bulk, and resolve team Doubt/Query blockers',
-          'Monitor employee workload, Market Intelligence KPIs, and monthly Forecast plans',
-          'Manage Guidelines library, shift attendance corrections, and Help Community solutions'
+          'Create & edit jobs, assign tasks in bulk, and resolve QC / Doubt / Query blockers quickly',
+          'Balance employee load via Current Work, 7 Dashboard analytics modes, and Forecast targets',
+          'Manage Guidelines SOPs, Leave Calendar sheets, Shift corrections, and Help Community solutions'
         ],
         chapters: [
           {
             id: 'mod-jobs',
-            title: '01. Creating Jobs & Clearing QC / Doubt Blockers',
-            summary: 'Launch new projects and triage blocked tasks before delivery deadlines slip.',
+            title: '01. Launching Jobs & Clearing QC / Doubt Blockers',
+            summary: 'Set up new projects cleanly and keep blocked tasks moving toward delivery.',
             jumpTab: 'jobs',
             jumpLabel: 'Open Jobs & Tasks',
             steps: [
-              'Click New Job inside Jobs & Tasks to set project number, market/city/state, due date, and job priority.',
-              'Open the QC & Doubt Queue modal from Jobs & Tasks to see all blocked tasks across projects in one list.',
-              'Update job statuses across production stages through Completed and Delivered as milestones finish.'
+              'Click New Job in Jobs & Tasks to set project number, market/city/state, due date, priority, and custom project fields.',
+              'Open QC & Doubts from Jobs & Tasks (or Alt+Q) to triage every Doubt, Query Raise, and QC item across the active project.',
+              'Advance jobs through production stages to Delivered and log OTP Miss Remarks whenever a deadline slips.'
             ]
           },
           {
-            id: 'mod-bulk',
-            title: '02. Assigning Tasks, Bulk Actions & Reopening Work',
-            summary: 'Distribute workload across employees efficiently using multi-row bulk operations.',
-            jumpTab: 'jobs',
-            jumpLabel: 'Manage Task Assignments',
+            id: 'mod-bulk-current',
+            title: '02. Bulk Task Operations & Current Work Rebalancing',
+            summary: 'Assign dozens of tasks cleanly and prevent teammate overload.',
+            jumpTab: 'current-work',
+            jumpLabel: 'Open Current Work',
             steps: [
-              'Inside any Job detail screen, check multiple tasks to reveal the Bulk Task Operations toolbar.',
-              'Reassign tasks, change statuses, resolve Doubt/Query items with a recorded resolution note, or reopen completed tasks when revisions arrive.',
-              'Assignee changes trigger immediate queue notifications to the selected teammate.'
+              'Inside any Job detail view, select multiple task rows to open the Bulk Task Operations bar (Reassign, Change Status, Resolve Doubts, Reopen).',
+              'Open Current Work to view every employee’s active, non-completed tasks grouped side by side and balance workloads.',
+              'Every assignee change automatically notifies the selected teammate in their Notification Centre.'
             ]
           },
           {
-            id: 'mod-monitoring',
-            title: '03. Current Work, Dashboard & Forecast Planning',
-            summary: 'Balance team capacity and keep monthly delivery commitments realistic.',
+            id: 'mod-monitoring-forecast',
+            title: '03. Analytics Modes, Delivery & Forecast Planning',
+            summary: 'Combine Market Intelligence, Employee Wise metrics, and monthly planning.',
             jumpTab: 'dashboard',
             jumpLabel: 'Open Dashboard',
             steps: [
-              'Use Dashboard Market Intelligence to inspect delivered vs. active vs. overdue counts grouped by market and state.',
-              'Check Current Work to review active workload per employee and rebalance bottlenecks.',
-              'Open Forecast & Planning to schedule planned work packages and track monthly completion targets.'
+              'Use Dashboard Market Wise & Delivery Wise tabs to compare on-time delivery %, overdue risk, and regional progress.',
+              'Open Forecast & Planning to schedule monthly packages and compare planned vs delivered attainment.',
+              'Use Delivery Calendar and Leave Calendar side by side so delivery commitments align with team availability.'
             ]
           },
           {
             id: 'mod-shifts-guidelines',
-            title: '04. Shift Presence, Force Punch-Out & Guidelines',
-            summary: 'Keep attendance logs accurate and publish clean documentation.',
+            title: '04. Live Shift Presence, Corrections & Guidelines',
+            summary: 'Keep shift logs exact and maintain up-to-date SOP documentation.',
             jumpTab: 'attendance',
             jumpLabel: 'Open Shifts & Overtime',
             steps: [
-              'Review Clocked In Now inside Shifts & Overtime to close overdue or forgotten shifts via audited force punch-out or attendance corrections.',
-              'Use Assign Shifts in the Administration area to keep team schedules current.',
-              'Create, edit, or export SOP entries inside Guidelines so everyone follows the latest standards.'
+              'Monitor Clocked In Now inside Shifts & Overtime to force punch-out forgotten sessions (or log out locked terminals) from the 3-dot menu.',
+              'Click Correct on any attendance log row to fix punch-in/out times with an audited reason—worked hours and overtime recalculate in exact 60-minute minutes.',
+              'Assign team shifts under Administration → Assign Shifts and publish SOPs in Guidelines.'
             ]
           },
           {
             id: 'mod-community',
             title: '05. Solving Issues in Help Community',
-            summary: 'Verify teammate solutions and mark resolved questions for future reference.',
+            summary: 'Verify teammate solutions and build a searchable Q&A library.',
             steps: [
-              'Switch to the Help Community tab in this drawer to inspect open questions from teammates.',
-              'Post step-by-step answers or attach reference screenshots directly in replies.',
-              'Click Mark as Solution on the verified answer (or Mark Solved) so future users see the green Solved solution banner.'
+              'Switch to Help Community inside this drawer to filter Open or Unanswered team questions.',
+              'Reply with clear instructions or pasted Ctrl+V screenshots.',
+              'Click Mark as Solution on the verified reply so anyone hitting the same issue sees the Solved banner immediately.'
             ]
           }
         ]
       },
       Admin: {
         role: 'Admin',
-        tagline: 'Full workspace governance: user provisioning, role control, audits, exports, backups, and maintenance.',
+        tagline: 'Organization governance: multi-project workspaces, Cross-Project Summary, user/store approvals, Store visibility toggle, exports & backups.',
         highlights: [
-          'Create user accounts, change roles (User / Moderator / Admin), and manage login access',
-          'Export full multi-sheet Excel workbooks and inspect protected Admin Audit Logs',
-          'Run full/typed backups, restore validated workspace snapshots, and toggle Maintenance Mode'
+          'Inspect cross-project KPIs, charts, active resource counts, and monthly rollups in Project Summary',
+          'Manage Multi-Project templates/members, approve pending signups, and review Users / Pending / Revoked / Active / Stores',
+          'Control Marketplace visibility universally, export multi-sheet Excel workbooks, run backups, and monitor Audit Logs'
         ],
         chapters: [
           {
-            id: 'admin-users',
-            title: '01. Provisioning Users, Roles & Access Control',
-            summary: 'Onboard teammates securely and enforce least-privilege role assignments.',
+            id: 'admin-summary-projects',
+            title: '01. Project Summary & Multi-Project Management',
+            summary: 'Monitor every project in one cross-workspace view and configure per-project workflows.',
+            jumpTab: 'project-summary',
+            jumpLabel: 'Open Project Summary',
+            steps: [
+              'Open Project Summary to inspect cross-project KPIs (Jobs, Delivery & OTP, Monthly Forecast, Active Resources) and charts across organized detail tabs.',
+              'Switch workspaces anytime using the top header Project Switcher (or Mobile More → Project).',
+              'Open Admin Panel → Projects & Templates to create projects, assign members, customize task checklists, and sync new tasks to open jobs.'
+            ]
+          },
+          {
+            id: 'admin-users-stores',
+            title: '02. User Directory, Approvals & Store Visibility Toggle',
+            summary: 'Control Users, Pending Approvals, Revoked accounts, Active staff, and Registered Stores cleanly.',
             jumpTab: 'admin',
             jumpLabel: 'Open Admin Panel',
             steps: [
-              'Open Admin Panel and click Add User to create an account with Name, Employee ID, Role, Shift, Location, and temporary password.',
-              'Change any member’s role between User, Moderator, and Admin or toggle Login Access directly from the directory.',
-              'Trigger Force Password Reset whenever a member needs a mandatory password update on next login.'
+              'Use the Directory filter pills (Users, Pending Approvals, Revoked, Active, Stores) to approve new signups, review partner stores, or toggle Login Access.',
+              'Click Add User or Edit to assign Name, Employee ID, Role (User / Moderator / Admin), Shift, Location, or Force Password Reset.',
+              'Use the Marketplace Store Visibility toggle in Admin Controls to show or hide Marketplace for organizational users—registered Store accounts still sign in to manage inventory independently.'
             ]
           },
           {
             id: 'admin-exports-audit',
-            title: '02. Multi-Sheet Excel Exports & Audit Trails',
-            summary: 'Generate executive reports and review permanent operational records.',
+            title: '03. Excel Workbooks, Activity & Admin Audit Logs',
+            summary: 'Generate executive workbooks and inspect full operational audit trails.',
             jumpTab: 'activity',
             jumpLabel: 'Open Activity Logs',
             steps: [
-              'Use Export Excel in the top header bar to download a formatted multi-sheet workbook covering jobs, tasks, attendance, and monitoring stats.',
-              'Inspect Activity Logs for chronological workspace changes filtered by employee, project, or action type.',
-              'Review Protected Admin Audit Logs inside Admin Panel to verify sensitive user, role, backup, and cleanup events.'
+              'Click Export Excel in the top header to download a formatted multi-sheet workbook across jobs, tasks, attendance, and monitoring metrics.',
+              'Inspect Activity Logs for chronological workspace changes filtered by project, employee, or action.',
+              'Review Protected Admin Audit Logs inside Admin Panel for sensitive user, role, correction, restore, and cleanup history.'
             ]
           },
           {
-            id: 'admin-backups',
-            title: '03. Workspace Backups, Restore & Safety Snapshots',
-            summary: 'Safeguard operational history before major cleanups or restores.',
+            id: 'admin-backups-maintenance',
+            title: '04. Typed Backups, Restores & Maintenance Mode',
+            summary: 'Protect data integrity before structural updates or scheduled maintenance.',
             jumpTab: 'admin',
             jumpLabel: 'Open Backups & Controls',
             steps: [
-              'Download complete workspace JSON backups or targeted project/user/guideline backups directly from Admin Panel.',
-              'Before applying any restore or cleanup, FiberOps automatically generates an internal safety backup snapshot.',
-              'Enable Maintenance Mode in Admin Panel during planned maintenance windows to pause non-admin edits cleanly.'
+              'Download complete workspace JSON backups or targeted project/user/guideline exports directly from Admin Panel.',
+              'Every restore or cleanup automatically snapshots the prior state first so rollbacks stay safe.',
+              'Enable Maintenance Mode during planned updates to pause non-admin edits cleanly.'
+            ]
+          }
+        ]
+      },
+      Store: {
+        role: 'Store',
+        tagline: 'Partner store portal: catalog inventory, pricing quotations, restock requests, opening hours, and personalization.',
+        highlights: [
+          'Track stock alerts, open product requests, and active quotations at a glance on Store Dashboard',
+          'Publish items with photos, categories, stock levels (In Stock / Low / Out), and direct store contact info',
+          'Respond to bulk quotation inquiries, manage opening/closing hours, and customize themes & 3D Companions'
+        ],
+        chapters: [
+          {
+            id: 'store-dashboard-overview',
+            title: '01. Store Dashboard & Daily Snapshot',
+            summary: 'Start on Store Dashboard to check active requests, low-stock alerts, and open quotes.',
+            jumpTab: 'store-dashboard',
+            jumpLabel: 'Open Store Dashboard',
+            steps: [
+              'Review top summary counts for total listed products, low/out-of-stock alerts, pending quotations, and open team requests.',
+              'Jump straight to restock requests or low-stock items from the dashboard action links.',
+              'Note: Admins control whether organizational teams see the Marketplace feed, while your Store Portal stays available anytime.'
             ]
           },
           {
-            id: 'admin-governance',
-            title: '04. Help Community Governance & Push Device Oversight',
-            summary: 'Keep community solutions accurate and manage team notification hygiene.',
+            id: 'store-catalog',
+            title: '02. Managing Products, Stock & Photos',
+            summary: 'Keep your inventory accurate so FiberOps teams know what is ready for pickup.',
+            jumpTab: 'store-products',
+            jumpLabel: 'Open Products & Stock',
             steps: [
-              'Admins can mark any Help Community post Solved/Open, pin an accepted solution, or remove duplicate/outdated threads or replies.',
-              'Encourage teammates to bind their desktop/mobile devices via the Install button in the header so priority BoardRoom alerts and shift reminders reach them promptly.'
+              'Add new products with title, category (Cables & Fiber, Tools, Safety Gear, Hardware, etc.), price, quantity, and product photo.',
+              'Update stock status (In Stock, Low Stock, Out of Stock) or quantities anytime with one click.',
+              'Search or filter your catalog to update pricing or archive discontinued supplies cleanly.'
+            ]
+          },
+          {
+            id: 'store-quotes-requests',
+            title: '03. Responding to Quotations & Product Requests',
+            summary: 'Reply fast when teams ask for bulk pricing or missing materials.',
+            jumpTab: 'store-quotations',
+            jumpLabel: 'Open Quotations',
+            steps: [
+              'Open Quotations to send or update itemized unit pricing, quantities, availability notes, and quote validity.',
+              'Open Product Requests to review incoming material requests from teams and mark them In Progress, Restocked, or Unavailable with a clear reply.',
+              'Completed updates appear live for teams whenever Marketplace is enabled.'
+            ]
+          },
+          {
+            id: 'store-profile-themes',
+            title: '04. Store Hours, Contact Info & Personalization',
+            summary: 'Stores use opening/closing hours instead of employee shifts and share the full theme engine.',
+            jumpTab: 'store-profile',
+            jumpLabel: 'Open Store Profile',
+            steps: [
+              'Set your Store Timing (opening & closing hours), Open Days (Mon–Sun), Phone Number, Landmark/Address, and Short Tagline on Store Profile.',
+              'Click your avatar menu or More → Personalization & Themes to switch Day/Night mode, Classic vs Glass UI, Weather scenes, Banners, and Workspace Companion.',
+              'Use the ? button in the header anytime to open this Store Guide or post a question in Help Community.'
             ]
           }
         ]
@@ -18254,6 +18876,8 @@ function openGuidelineForm(id = null) {
       const openCount = (helpState.posts || []).filter(p => p && p.status === 'open').length;
       const badge = document.getElementById('help-open-badge');
       if (badge) badge.classList.toggle('hidden', openCount <= 0);
+      const headerBadge = document.getElementById('header-help-open-badge');
+      if (headerBadge) headerBadge.classList.toggle('hidden', openCount <= 0);
       const moreBadge = document.getElementById('sidebar-more-open-badge');
       if (moreBadge) moreBadge.classList.toggle('hidden', openCount <= 0);
       const countEl = document.getElementById('help-community-open-count');
@@ -18410,11 +19034,44 @@ function openGuidelineForm(id = null) {
         return hay.includes(q);
       });
 
+      const isStoreView = roleKey === 'Store';
+      const pillars = isStoreView
+        ? [
+            { num: '1', label: 'Store Dashboard', desc: 'Daily alerts, stock & quote counts' },
+            { num: '2', label: 'Products & Stock', desc: 'Catalog items, prices & photos' },
+            { num: '3', label: 'Quotes & Requests', desc: 'Bulk pricing & restock replies' },
+            { num: '4', label: 'Hours & Themes', desc: 'Store hours, UI glass & Companion' }
+          ]
+        : [
+            { num: '1', label: 'Pick Workspace', desc: 'Switch Project in top header' },
+            { num: '2', label: 'Work & Track', desc: 'Dashboard, Jobs & My To-Do' },
+            { num: '3', label: 'Plan & Shifts', desc: 'Calendars, Leaves & 60m Shifts' },
+            { num: '4', label: 'Tools & Themes', desc: 'Marketplace, SOPs & Personalize' }
+          ];
+
       return `
         <div class="space-y-4">
+          <section class="fiber-help-map-card">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+              <p class="text-[11px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-sky-300">How FiberOps Is Organized</p>
+              <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                ${isStoreView ? '' : '<kbd class="fiber-help-kbd">Ctrl+K Search</kbd><kbd class="fiber-help-kbd">Alt+Q Links</kbd>'}<kbd class="fiber-help-kbd">? Shortcuts</kbd>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              ${pillars.map(p => `
+                <div class="fiber-help-pillar">
+                  <span class="fiber-help-pillar-num tabular-nums">${p.num}</span>
+                  <strong class="block text-xs font-bold text-slate-900 dark:text-slate-100 mt-1">${esc(p.label)}</strong>
+                  <span class="block text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">${esc(p.desc)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div class="fiber-help-role-tabs" role="tablist" aria-label="Role guide selector">
-              ${['User', 'Moderator', 'Admin'].map(role => {
+              ${['User', 'Moderator', 'Admin', 'Store'].map(role => {
                 const isOwn = u.role === role;
                 const active = roleKey === role;
                 return `<button type="button" role="tab" aria-selected="${active ? 'true' : 'false'}" data-help-role="${role}" class="fiber-help-role-tab ${active ? 'is-active' : ''}">${role}${isOwn ? ' <span class="opacity-70 font-normal">(You)</span>' : ''}</button>`;
@@ -18804,14 +19461,24 @@ function openGuidelineForm(id = null) {
       drawer.querySelectorAll('[data-help-jump-tab]').forEach(btn => {
         btn.onclick = () => {
           const targetTab = btn.dataset.helpJumpTab;
-          closeHelpDrawer();
-          if (targetTab) {
-            state.activeTab = targetTab;
-            if (targetTab === 'admin' && !canManageUsersCheck(u) && u.role !== 'Moderator') state.activeTab = 'dashboard';
-            if (targetTab === 'project-summary' && u?.role !== 'Admin') state.activeTab = 'dashboard';
-            persistViewPreferences();
-            render();
+          if (!targetTab) return;
+          const isStoreTarget = targetTab.startsWith('store-');
+          const userIsStore = u?.role === 'Store';
+          if (userIsStore && !isStoreTarget) {
+            showToast('That section belongs to the Organization Workspace.', 'info');
+            return;
           }
+          if (!userIsStore && isStoreTarget) {
+            showToast('Open Marketplace or sign in as a Store account for Store Portal pages.', 'info');
+            return;
+          }
+          closeHelpDrawer();
+          state.activeTab = targetTab;
+          if (targetTab === 'admin' && !canManageUsersCheck(u) && u.role !== 'Moderator') state.activeTab = 'dashboard';
+          if (targetTab === 'project-summary' && u?.role !== 'Admin') state.activeTab = 'dashboard';
+          if (targetTab === 'marketplace' && state.storeVisibility?.enabled === false) state.activeTab = 'dashboard';
+          persistViewState();
+          render({ fromTabSwitch: true });
         };
       });
 

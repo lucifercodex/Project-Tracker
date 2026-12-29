@@ -17,6 +17,12 @@ services:
         value: "1"
       - key: PUBLIC_APP_URL
         value: https://fiberops-task-logger.onrender.com
+      - key: APP_URL
+        value: https://fiberops-task-logger.onrender.com
+      - key: LINKEDIN_CLIENT_ID
+        sync: false
+      - key: LINKEDIN_CLIENT_SECRET
+        sync: false
       - key: PUSH_SCHEDULER_TOKEN
         generateValue: true
       - key: VAPID_PUBLIC_KEY

@@ -97,6 +97,36 @@
     else sel.value = options[0].id;
   }
 
+  async function switchActiveProject(nextId, resetValueFn) {
+    if (!nextId || nextId === (state && state.activeProjectId)) return;
+    try {
+      const res = await apiRequest('/api/projects/switch', {
+        method: 'POST',
+        body: JSON.stringify({ projectId: nextId })
+      });
+      if (res && res.state) {
+        if (typeof resetProjectScopedCaches === 'function') resetProjectScopedCaches();
+        applyServerState(res.state, true);
+        if (typeof tabPanelCache !== 'undefined' && tabPanelCache.clear) tabPanelCache.clear();
+        if (typeof writeBrowserStateCache === 'function' && activeUser()?.id) {
+          void writeBrowserStateCache(activeUser().id, res.state, {});
+        }
+        state.selectedJobId = null;
+        state.jobViewMode = 'list';
+        render();
+        if (window.FiberOpsEngagement && typeof window.FiberOpsEngagement.resetForProjectSwitch === 'function') {
+          window.FiberOpsEngagement.resetForProjectSwitch();
+        } else if (window.FiberOpsEngagement) {
+          window.FiberOpsEngagement.handleSocketUpdate();
+        }
+        safeToast(`Switched to ${res.state.activeProject?.name || 'project'}.`);
+      }
+    } catch (err) {
+      safeToast(err.message || 'Could not switch project.', 'error');
+      if (typeof resetValueFn === 'function') resetValueFn();
+    }
+  }
+
   function renderHeaderProjectBadge(user) {
     if (!user || user.role === 'Store') return '';
     const active = getActiveProject();
@@ -120,38 +150,49 @@
     `;
   }
 
+  function renderMobileProjectRow(user) {
+    if (!user || user.role === 'Store') return '';
+    const active = getActiveProject();
+    if (!active) return '';
+    const list = allProjects();
+    if (user.role === 'Admin' || list.length > 1) {
+      return `
+        <div id="fiber-mobile-project-slot" class="fiber-mobile-project-row">
+          <div class="flex items-center gap-2 min-w-0">
+            <i data-lucide="folder-git-2" class="w-4 h-4 text-blue-600 dark:text-sky-400 shrink-0"></i>
+            <label for="mobile-project-switcher" class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0">Project</label>
+          </div>
+          <select id="mobile-project-switcher" aria-label="Switch active project on mobile" class="fiber-mobile-project-select">
+            ${list.map(p => `<option value="${safeEsc(p.id)}" ${p.id === active.id ? 'selected' : ''}>${safeEsc(p.name)}${p.code ? ` (${safeEsc(p.code)})` : ''}${p.status === 'archived' ? ' · Archived' : ''}</option>`).join('')}
+          </select>
+        </div>
+      `;
+    }
+    return `
+      <div id="fiber-mobile-project-slot" class="fiber-mobile-project-row">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="folder-lock" class="w-4 h-4 text-blue-600 dark:text-sky-400 shrink-0"></i>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0">Project</span>
+        </div>
+        <span class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${safeEsc(active.name)}${active.code ? ` (${safeEsc(active.code)})` : ''}</span>
+      </div>
+    `;
+  }
+
   function bindHeaderProjectSwitcher() {
     const sel = document.getElementById('header-project-switcher');
     if (!sel) return;
-    sel.onchange = async () => {
-      const nextId = sel.value;
-      if (!nextId || nextId === (state && state.activeProjectId)) return;
-      try {
-        const res = await apiRequest('/api/projects/switch', {
-          method: 'POST',
-          body: JSON.stringify({ projectId: nextId })
-        });
-        if (res && res.state) {
-          if (typeof resetProjectScopedCaches === 'function') resetProjectScopedCaches();
-          applyServerState(res.state, true);
-          if (typeof tabPanelCache !== 'undefined' && tabPanelCache.clear) tabPanelCache.clear();
-          if (typeof writeBrowserStateCache === 'function' && activeUser()?.id) {
-            void writeBrowserStateCache(activeUser().id, res.state, {});
-          }
-          state.selectedJobId = null;
-          state.jobViewMode = 'list';
-          render();
-          if (window.FiberOpsEngagement && typeof window.FiberOpsEngagement.resetForProjectSwitch === 'function') {
-            window.FiberOpsEngagement.resetForProjectSwitch();
-          } else if (window.FiberOpsEngagement) {
-            window.FiberOpsEngagement.handleSocketUpdate();
-          }
-          safeToast(`Switched to ${res.state.activeProject?.name || 'project'}.`);
-        }
-      } catch (err) {
-        safeToast(err.message || 'Could not switch project.', 'error');
-        sel.value = (state && state.activeProjectId) || '';
-      }
+    sel.onchange = () => {
+      void switchActiveProject(sel.value, () => { sel.value = (state && state.activeProjectId) || ''; });
+    };
+  }
+
+  function bindMobileProjectSwitcher() {
+    const sel = document.getElementById('mobile-project-switcher');
+    if (!sel) return;
+    sel.onchange = () => {
+      if (typeof setMobileMoreOpen === 'function') setMobileMoreOpen(false);
+      void switchActiveProject(sel.value, () => { sel.value = (state && state.activeProjectId) || ''; });
     };
   }
 
@@ -692,7 +733,9 @@
   window.FiberOpsProjects = {
     populateLoginProjectSelect,
     renderHeaderProjectBadge,
+    renderMobileProjectRow,
     bindHeaderProjectSwitcher,
+    bindMobileProjectSwitcher,
     getActiveProject,
     getProjectTaskCategories,
     getProjectJobFields,

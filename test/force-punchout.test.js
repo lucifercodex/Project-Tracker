@@ -31,6 +31,14 @@ test('frontend Live Shift Presence panel provides over-shift filter, force punch
   assert.match(app, /data-member-actions-toggle="\$\{esc\(entry\.id\)\}"/);
   assert.match(app, /data-force-punchout="\$\{esc\(entry\.id\)\}"/);
   assert.match(app, /data-force-logout="\$\{esc\(entry\.id\)\}"/);
+const indexHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   assert.match(app, /socket\.on\('auth:force-logout'/);
+  assert.match(app, /class="fiber-presence-panel /);
+  assert.match(app, /data-member-presence-card="/);
+  assert.match(app, /class="fiber-presence-menu /);
+  assert.match(app, /classList\.add\('is-menu-open'\)/);
+  assert.match(indexHtml, /\.fiber-presence-panel\.is-menu-open/);
+  assert.match(indexHtml, /\[data-member-presence-card\]\.is-menu-open/);
+  assert.match(indexHtml, /#app \.fiber-presence-menu/);
   assert.equal(/lucide\.createIcons\(\s*\)/.test(app), false, 'All lucide.createIcons calls must remain scoped');
 });

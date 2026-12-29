@@ -40,11 +40,11 @@ function unwrapRedirectWrapperUrl(raw) {
   return value;
 }
 
-function getAppUrl() {
-  const raw = unwrapRedirectWrapperUrl(process.env.APP_URL || process.env.PUBLIC_APP_URL || '');
-  if (!raw) return '';
+function normalizeOriginCandidate(raw) {
+  const value = unwrapRedirectWrapperUrl(raw);
+  if (!value) return '';
   try {
-    const parsed = new URL(raw);
+    const parsed = new URL(value);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
     return parsed.origin.replace(/\/+$/, '');
   } catch (_) {
@@ -52,14 +52,36 @@ function getAppUrl() {
   }
 }
 
+function getAppUrl() {
+  return normalizeOriginCandidate(process.env.APP_URL || process.env.PUBLIC_APP_URL || '');
+}
+
+const DEFAULT_ALLOWED_OAUTH_ORIGINS = [
+  'https://fiberops.ai.studio'
+];
+
+function getAllowedOAuthOrigins() {
+  const origins = new Set(DEFAULT_ALLOWED_OAUTH_ORIGINS);
+  const candidates = [process.env.APP_URL, process.env.PUBLIC_APP_URL];
+  if (process.env.OAUTH_ALLOWED_ORIGINS) {
+    candidates.push(...String(process.env.OAUTH_ALLOWED_ORIGINS).split(','));
+  }
+  for (const raw of candidates) {
+    const origin = normalizeOriginCandidate(raw);
+    if (origin) origins.add(origin);
+  }
+  return origins;
+}
+
 function getExpectedOrigin() {
   return getAppUrl();
 }
 
 function isAllowedRequestOrigin(originHeader) {
-  const expected = getExpectedOrigin();
-  if (!expected) return false;
-  return Boolean(originHeader && String(originHeader).trim() === expected);
+  const allowed = getAllowedOAuthOrigins();
+  if (!allowed.size || !originHeader) return false;
+  const candidate = normalizeOriginCandidate(originHeader);
+  return Boolean(candidate && allowed.has(candidate));
 }
 
 function getOAuthRedirectUri(providerId) {
@@ -70,7 +92,73 @@ function getOAuthRedirectUri(providerId) {
   return `${base}/auth/callback/${id}`;
 }
 
-function getConfiguredOAuthProviders() {
+function getOAuthRedirectUriForRequest(providerId, req) {
+  const id = String(providerId || '').trim().toLowerCase();
+  if (!OAUTH_PROVIDERS[id]) return '';
+  const allowed = getAllowedOAuthOrigins();
+  const fallback = getOAuthRedirectUri(id);
+  if (!req || !req.headers) return fallback;
+
+  const tryMatchOrigin = rawUrl => {
+    const origin = normalizeOriginCandidate(rawUrl);
+    if (!origin) return '';
+    if (allowed.has(origin)) return `${origin}/auth/callback/${id}`;
+    return '';
+  };
+
+  if (req.query && typeof req.query.clientOrigin === 'string') {
+    const matched = tryMatchOrigin(req.query.clientOrigin);
+    if (matched) return matched;
+  }
+  if (req.headers.origin) {
+    const matched = tryMatchOrigin(req.headers.origin);
+    if (matched) return matched;
+  }
+  if (req.headers.referer) {
+    const matched = tryMatchOrigin(req.headers.referer);
+    if (matched) return matched;
+  }
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const protocol = forwardedProto === 'https' || forwardedProto === 'http'
+    ? forwardedProto
+    : (req.protocol === 'https' || req.secure ? 'https' : 'https');
+  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  if (forwardedHost) {
+    const matched = tryMatchOrigin(`${protocol}://${forwardedHost}`);
+    if (matched) return matched;
+  }
+  if (req.headers.host) {
+    const matched = tryMatchOrigin(`${protocol}://${String(req.headers.host).trim()}`);
+    if (matched) return matched;
+  }
+  return fallback;
+}
+
+function formatOAuthErrorMessage(errCode, errDesc, providerLabel = 'LinkedIn', redirectUri = '') {
+  const code = String(errCode || '').trim().toLowerCase();
+  const desc = String(errDesc || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 220);
+  if (code === 'invalid_redirect_uri' || /redirect_uri/i.test(desc)) {
+    return redirectUri
+      ? `${providerLabel} rejected the Redirect URL. Register this exact URL in your ${providerLabel} Developer App: ${redirectUri}`
+      : `${providerLabel} rejected the Redirect URL. Check your Authorized Redirect URLs in the ${providerLabel} Developer Portal.`;
+  }
+  if (code === 'invalid_client' || /client_id|client_secret|invalid client/i.test(desc)) {
+    return `${providerLabel} credentials were rejected. Verify LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in your server environment settings.`;
+  }
+  if (code === 'unauthorized_scope_error' || /scope/i.test(desc)) {
+    return `${providerLabel} denied the requested scope (openid profile email). Enable "Sign In with LinkedIn using OpenID Connect" in your LinkedIn Developer App Products tab.`;
+  }
+  if (code === 'access_denied' || code === 'user_cancelled_login' || code === 'user_cancelled_authorize') {
+    return `${providerLabel} sign-in was cancelled.`;
+  }
+  if (code === 'invalid_grant' || /authorization code/i.test(desc)) {
+    return `${providerLabel} authorization code expired or was already used. Please click Continue with ${providerLabel} again.`;
+  }
+  if (desc) return `${providerLabel} sign-in failed: ${desc}`;
+  return `${providerLabel} sign-in failed. Please try again or verify the Redirect URL and credentials in LinkedIn Developer Portal.`;
+}
+
+function getConfiguredOAuthProviders(req = null) {
   return Object.values(OAUTH_PROVIDERS).map(provider => {
     const configured = Boolean(
       String(process.env[provider.clientIdEnv] || '').trim() &&
@@ -80,7 +168,7 @@ function getConfiguredOAuthProviders() {
       id: provider.id,
       label: provider.label,
       configured,
-      redirectUri: getOAuthRedirectUri(provider.id)
+      redirectUri: req ? getOAuthRedirectUriForRequest(provider.id, req) : getOAuthRedirectUri(provider.id)
     };
   });
 }
@@ -164,7 +252,7 @@ function normalizeOAuthProfile(providerId, rawProfile = {}) {
   }
   const providerUserId = String(rawProfile.sub || rawProfile.id || '').trim().slice(0, 128);
   const email = String(rawProfile.email || '').trim().toLowerCase().slice(0, 200);
-  const emailVerified = rawProfile.email_verified !== false;
+  const emailVerified = rawProfile.email_verified !== false && String(rawProfile.email_verified ?? 'true').toLowerCase() !== 'false';
   const fullName = String(
     rawProfile.name ||
     [rawProfile.given_name, rawProfile.family_name].filter(Boolean).join(' ') ||
@@ -286,10 +374,13 @@ module.exports = {
   OAUTH_STATE_COOKIE,
   OAUTH_PROVIDERS,
   getAppUrl,
+  getAllowedOAuthOrigins,
   getExpectedOrigin,
   isAllowedRequestOrigin,
   getOAuthRedirectUri,
+  getOAuthRedirectUriForRequest,
   getConfiguredOAuthProviders,
+  formatOAuthErrorMessage,
   createOAuthState,
   consumeOAuthState,
   normalizeOAuthProfile,

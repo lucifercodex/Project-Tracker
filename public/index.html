@@ -6538,9 +6538,48 @@
         background: #0a1424;
         color: #60a5fa;
       }
+      .fiber-mobile-project-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        margin-bottom: 10px;
+        border-radius: 12px;
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+      }
+      .fiber-mobile-project-select {
+        flex: 1;
+        min-width: 0;
+        max-width: none;
+        padding-right: 4px;
+        text-overflow: ellipsis;
+        background: transparent;
+        border: 0;
+        color: #0f172a;
+        font-size: 12px;
+        font-weight: 700;
+        text-align: right;
+        outline: none;
+        cursor: pointer;
+      }
+      body:has(#fiber-mobile-more-sheet.is-open) .fiber-chat-fab,
+      body:has(#fiber-help-drawer:not(.hidden)) .fiber-chat-fab {
+        opacity: 0 !important;
+        pointer-events: none !important;
+        transform: scale(0.85) !important;
+      }
+      html[data-theme="dark"] .fiber-mobile-project-row {
+        border-color: #223552;
+        background: #0d1a2d;
+      }
+      html[data-theme="dark"] .fiber-mobile-project-select {
+        color: #f1f5f9;
+      }
       .fiber-mobile-more-actions {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
         padding-top: 10px;
         border-top: 1px solid #e2e8f0;
@@ -6549,12 +6588,12 @@
         border-top-color: #1f324d;
       }
       .fiber-mobile-action-btn {
-        min-height: 44px;
+        min-height: 40px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 6px;
-        padding: 8px 6px;
+        padding: 7px 10px;
         border-radius: 12px;
         border: 1px solid #e2e8f0;
         background: #f8fafc;
@@ -6564,6 +6603,7 @@
         cursor: pointer;
       }
       .fiber-mobile-action-btn.is-danger {
+        grid-column: 1 / -1;
         color: #e11d48;
         border-color: rgba(225, 29, 72, .24);
         background: rgba(225, 29, 72, .06);
@@ -6877,8 +6917,62 @@
       padding: 16px;
     }
 
+    .fiber-help-map-card {
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+    }
+    html[data-theme="dark"] .fiber-help-map-card {
+      border-color: #223552;
+      background: #0b1628;
+    }
+    .fiber-help-pillar {
+      padding: 9px 10px;
+      border-radius: 10px;
+      border: 1px solid #e2e8f0;
+      background: #ffffff;
+    }
+    html[data-theme="dark"] .fiber-help-pillar {
+      border-color: #243754;
+      background: #112036;
+    }
+    .fiber-help-pillar-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 6px;
+      background: #eff6ff;
+      color: #2563eb;
+      font-size: 10px;
+      font-weight: 800;
+    }
+    html[data-theme="dark"] .fiber-help-pillar-num {
+      background: #193152;
+      color: #93c5fd;
+    }
+    .fiber-help-kbd {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 6px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #334155;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    html[data-theme="dark"] .fiber-help-kbd {
+      border-color: #2b4364;
+      background: #112036;
+      color: #cbd5e1;
+    }
     .fiber-help-role-tabs {
       display: inline-flex;
+      flex-wrap: wrap;
       padding: 3px;
       border-radius: 11px;
       border: 1px solid #e2e8f0;
@@ -6891,7 +6985,7 @@
     }
     .fiber-help-role-tab {
       min-height: 32px;
-      padding: 4px 11px;
+      padding: 4px 10px;
       border-radius: 8px;
       border: 0;
       background: transparent;
@@ -7880,23 +7974,56 @@
     html[data-theme="dark"] #admin-projects-panel .bg-blue-50\/70 { background-color: rgba(37, 99, 235, 0.22); border-color: #3b82f6; }
 
     /* Pure circular profile portrait (zero square container box) + custom banner styles */
-    #app .fiber-profile-hero-banner.has-custom-banner {
+    #app .fiber-profile-hero-banner.has-custom-banner,
+    #modal-root .fiber-profile-hero-banner.has-custom-banner {
       background-position: center;
       background-repeat: no-repeat;
     }
-    #app .fiber-profile-avatar-wrap {
+    html[data-accent] #modal-root .fiber-profile-hero-banner:not(.has-custom-banner) {
+      background: var(--fiber-accent-grad) !important;
+    }
+    #app .fiber-profile-avatar-wrap,
+    #modal-root .fiber-profile-avatar-wrap {
       border-radius: 9999px;
       overflow: hidden;
     }
     #app .fiber-profile-avatar-wrap > img,
-    #app .fiber-profile-avatar-wrap > span {
+    #app .fiber-profile-avatar-wrap > span,
+    #modal-root .fiber-profile-avatar-wrap > img,
+    #modal-root .fiber-profile-avatar-wrap > span {
       border: 0 !important;
       box-shadow: none !important;
       --tw-ring-shadow: 0 0 #0000 !important;
     }
-    html[data-theme="dark"] #app .fiber-profile-avatar-wrap {
+    html[data-theme="dark"] #app .fiber-profile-avatar-wrap,
+    html[data-theme="dark"] #modal-root .fiber-profile-avatar-wrap {
       --tw-ring-color: #111c2e !important;
       background-color: #172438 !important;
+    }
+    html[data-theme="dark"] #modal-root .fiber-teammate-profile-modal {
+      background: #111c2e !important;
+      border-color: #26364d !important;
+    }
+    html[data-theme="dark"] #modal-root .fiber-teammate-stat {
+      background: #172438 !important;
+    }
+    .fiber-clickable-profile {
+      cursor: pointer;
+    }
+    .fiber-clickable-profile:hover .fiber-profile-link-name {
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .fiber-clickable-profile:hover img,
+    .fiber-clickable-profile:hover > span[role="img"] {
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.45);
+    }
+    .fiber-task-assignee.fiber-clickable-profile {
+      border-radius: 9999px;
+      transition: transform 120ms ease;
+    }
+    .fiber-task-assignee.fiber-clickable-profile:hover {
+      transform: scale(1.06);
     }
 
     .fiber-banner-grid {
@@ -9827,6 +9954,77 @@
       color: #ffffff !important;
       border-color: transparent !important;
     }
+    .fiber-wx-loc-input {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      background: rgba(255, 255, 255, 0.72);
+      color: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    .fiber-wx-loc-input:focus {
+      border-color: var(--fiber-accent, #2563eb);
+    }
+    html[data-theme="dark"] .fiber-wx-loc-input {
+      background: rgba(15, 23, 42, 0.72);
+      border-color: rgba(148, 163, 184, 0.3);
+      color: #f1f5f9;
+    }
+    .fiber-wx-loc-results {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: calc(100% + 4px);
+      z-index: 30;
+      max-height: 170px;
+      overflow-y: auto;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      background: #ffffff;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+      padding: 4px;
+    }
+    html[data-theme="dark"] .fiber-wx-loc-results {
+      background: #0f172a;
+      border-color: rgba(148, 163, 184, 0.28);
+    }
+    .fiber-wx-loc-result {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      padding: 6px 8px;
+      border-radius: 7px;
+      font-size: 12px;
+      color: inherit;
+      cursor: pointer;
+    }
+    .fiber-wx-loc-result:hover {
+      background: rgba(59, 130, 246, 0.12);
+    }
+    .fiber-wx-preset-chip {
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(255, 255, 255, 0.45);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: inherit;
+      cursor: pointer;
+    }
+    html[data-theme="dark"] .fiber-wx-preset-chip {
+      background: rgba(30, 41, 59, 0.72);
+      border-color: rgba(148, 163, 184, 0.25);
+    }
+    .fiber-wx-preset-chip.is-active {
+      background: var(--fiber-accent, #2563eb);
+      color: #ffffff;
+      border-color: transparent;
+    }
     /* Header Polish: Icon-only Export & Punch buttons + Theme Toggle + Profile Shortcuts Menu */
     #app > .fiber-app-header .fiber-header-actions #export-workspace-excel,
     #app > .fiber-app-header .fiber-header-actions #punch-btn,
@@ -10948,6 +11146,46 @@
         width: 100%;
       }
     }
+
+    /* Live Shift Presence action popovers: elevate panel above sibling glass/backdrop cards and keep solid contrast */
+    #app .fiber-presence-panel.is-menu-open,
+    #app .fiber-presence-panel:has(.fiber-presence-menu:not(.hidden)) {
+      z-index: 35 !important;
+      overflow: visible !important;
+    }
+    #app [data-member-presence-card].is-menu-open,
+    #app [data-member-presence-card]:has(.fiber-presence-menu:not(.hidden)) {
+      z-index: 20 !important;
+    }
+    #app .fiber-presence-menu,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-presence-menu,
+    html[data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-presence-menu.bg-white {
+      z-index: 80 !important;
+      background-color: #ffffff !important;
+      border-color: #cbd5e1 !important;
+      box-shadow: 0 18px 40px -12px rgba(15, 23, 42, 0.28), 0 6px 16px -4px rgba(15, 23, 42, 0.12) !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+    html[data-theme="dark"] #app .fiber-presence-menu,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-presence-menu,
+    html[data-theme="dark"][data-weather][data-uistyle="glass"] #app:not(.fiber-public-page) .fiber-presence-menu.bg-white {
+      background-color: #0f172a !important;
+      border-color: #334155 !important;
+      box-shadow: 0 20px 44px -10px rgba(2, 6, 23, 0.72), 0 0 0 1px rgba(148, 163, 184, 0.14) !important;
+    }
+    html[data-theme="dark"] #app .fiber-presence-menu [role="menuitem"]:not(:disabled):hover {
+      background-color: rgba(30, 41, 59, 0.92) !important;
+    }
+    html[data-theme="dark"] #app .fiber-presence-menu .border-t {
+      border-color: #1e293b !important;
+    }
+    html[data-theme="dark"] #app [data-member-actions-toggle]:hover,
+    html[data-theme="dark"] #app [data-member-actions-toggle][aria-expanded="true"] {
+      background-color: rgba(30, 41, 59, 0.88) !important;
+      border-color: #475569 !important;
+      color: #f8fafc !important;
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -10965,11 +11203,11 @@
   <script src="/attendance-utils.js?v=2.4.7.45" defer></script>
   <script src="/processing-indicator.js?v=2.4.6.1" defer></script>
   <script src="/engagement.js?v=2.4.7.33" defer></script>
-  <script src="/projects.js?v=2.4.7.37" defer></script>
+  <script src="/projects.js?v=2.4.7.47" defer></script>
   <script src="/project-summary.js?v=2.4.7.45" defer></script>
   <script src="/marketplace.js?v=2.4.7.41" defer></script>
-  <script src="/drive.js?v=2.4.7.32" defer></script>
+  <script src="/drive.js?v=2.4.7.50" defer></script>
   <script src="/weather-theme.js?v=2.4.7.32" defer></script>
-  <script src="/app.js?v=2.4.7.45" defer></script>
+  <script src="/app.js?v=2.4.7.51" defer></script>
 </body>
 </html>

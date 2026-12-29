@@ -58,13 +58,46 @@
     el.classList.toggle('is-error', Boolean(isError));
   }
 
+  function setStatusWithCopy(container, message, copyUrl) {
+    const el = container ? container.querySelector('[data-oauth-status]') : null;
+    if (!el) return;
+    el.textContent = '';
+    el.classList.remove('hidden', 'is-error');
+    const textSpan = document.createElement('span');
+    textSpan.textContent = message;
+    el.appendChild(textSpan);
+    if (copyUrl) {
+      const codeEl = document.createElement('div');
+      codeEl.className = 'mt-1 flex flex-wrap items-center gap-1.5 justify-center';
+      const uriSpan = document.createElement('span');
+      uriSpan.className = 'font-mono text-[10.5px] select-all break-all opacity-90';
+      uriSpan.textContent = copyUrl;
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'px-2 py-0.5 rounded border border-current text-[10px] font-semibold opacity-85 hover:opacity-100 cursor-pointer';
+      copyBtn.textContent = 'Copy URL';
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(copyUrl);
+          copyBtn.textContent = 'Copied!';
+          setTimeout(() => { copyBtn.textContent = 'Copy URL'; }, 1800);
+        } catch (_) {
+          copyBtn.textContent = 'Select & copy';
+        }
+      });
+      codeEl.appendChild(uriSpan);
+      codeEl.appendChild(copyBtn);
+      el.appendChild(codeEl);
+    }
+  }
+
   async function launchLinkedInPopup({ mode, projectId, container, button, showToast, onResult, onClosedCheck }) {
     cleanupPopupWatcher();
     if (button) button.disabled = true;
     setStatus(container, 'Opening LinkedIn sign-in…', false);
 
     try {
-      const qs = new URLSearchParams({ mode: mode || 'login' });
+      const qs = new URLSearchParams({ mode: mode || 'login', clientOrigin: window.location.origin });
       if (projectId) qs.set('projectId', projectId);
       const resp = await fetch(`/api/auth/oauth/linkedin/url?${qs.toString()}`, {
         credentials: 'include',
@@ -73,6 +106,11 @@
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok || !data.url) {
         throw new Error(data.error || 'LinkedIn sign-in is not available right now.');
+      }
+
+      const sentRedirectUri = typeof data.redirectUri === 'string' ? data.redirectUri : '';
+      if (sentRedirectUri) {
+        setStatusWithCopy(container, 'Opening LinkedIn… If LinkedIn reports a redirect_uri mismatch, register this exact URL:', sentRedirectUri);
       }
 
       const width = 600;
@@ -134,7 +172,11 @@
         cleanupPopupWatcher();
         if (button) button.disabled = false;
         if (settled) return;
-        setStatus(container, '', false);
+        if (sentRedirectUri) {
+          setStatusWithCopy(container, 'Sign-in window closed. If LinkedIn showed a redirect_uri error, add this exact URL:', sentRedirectUri);
+        } else {
+          setStatus(container, '', false);
+        }
         if (typeof onClosedCheck === 'function') {
           try { await onClosedCheck(); } catch (_) {}
         }
@@ -185,12 +227,19 @@
     const { apiRequest, showToast, onChanged } = options;
 
     try {
-      const data = await apiRequest('/api/profile/oauth-identities');
+      const data = await apiRequest(`/api/profile/oauth-identities?clientOrigin=${encodeURIComponent(window.location.origin)}`);
       const identities = Array.isArray(data && data.identities) ? data.identities : [];
       const providers = Array.isArray(data && data.providers) ? data.providers : [];
-      const liProvider = providers.find(p => p && p.id === 'linkedin') || { id: 'linkedin', label: 'LinkedIn', configured: false };
+      const liProvider = providers.find(p => p && p.id === 'linkedin') || { id: 'linkedin', label: 'LinkedIn', configured: false, redirectUri: '' };
       const liIdent = identities.find(item => item && item.provider === 'linkedin') || null;
-      const callbackUrl = `${window.location.origin}/auth/callback/linkedin`;
+      const fallbackCallbackUrl = `${window.location.origin}/auth/callback/linkedin`;
+      const callbackUrl = liProvider.redirectUri || fallbackCallbackUrl;
+      let originMismatch = false;
+      try {
+        originMismatch = Boolean(liProvider.redirectUri && new URL(liProvider.redirectUri).origin !== window.location.origin);
+      } catch (_) {
+        originMismatch = false;
+      }
 
       container.innerHTML = `
         <div class="flex flex-wrap items-start justify-between gap-2">
@@ -210,13 +259,14 @@
                 : `<p class="text-xs text-slate-500">${liProvider.configured ? 'Not connected yet.' : 'Add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Secrets to enable.'}</p>`}
             </div>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2" id="profile-linkedin-actions">
             ${liIdent
               ? `<button type="button" id="profile-linkedin-disconnect" class="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold">Disconnect</button>`
               : `<button type="button" id="profile-linkedin-connect" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50" ${liProvider.configured ? '' : 'disabled'}>Connect LinkedIn</button>`}
           </div>
         </div>
         <p class="text-[11px] text-slate-400 mt-2 break-all">Redirect URL: <span class="font-mono select-all">${esc(callbackUrl)}</span></p>
+        ${originMismatch ? `<p class="text-[11px] text-amber-600 mt-1 break-all">Current site origin (<span class="font-mono">${esc(window.location.origin)}</span>) differs from the server Redirect URL above. Match <span class="font-mono">APP_URL</span> / <span class="font-mono">PUBLIC_APP_URL</span> and your LinkedIn app settings for live login to succeed.</p>` : ''}
         <div class="fiber-oauth-status hidden" data-oauth-status role="status" aria-live="polite"></div>`;
 
       const connectBtn = document.getElementById('profile-linkedin-connect');
@@ -241,18 +291,29 @@
 
       const disconnectBtn = document.getElementById('profile-linkedin-disconnect');
       if (disconnectBtn) {
-        disconnectBtn.addEventListener('click', async () => {
-          if (!confirm('Disconnect your LinkedIn account from FiberOps?')) return;
-          disconnectBtn.disabled = true;
-          try {
-            await apiRequest('/api/profile/oauth-identities/linkedin', { method: 'DELETE' });
-            if (showToast) showToast('LinkedIn account disconnected.', 'success');
-            await loadProfileConnectedAccounts(containerId, options);
-            if (typeof onChanged === 'function') onChanged();
-          } catch (err) {
-            disconnectBtn.disabled = false;
-            if (showToast) showToast(err.message || 'Could not disconnect LinkedIn.', 'error');
-          }
+        disconnectBtn.addEventListener('click', () => {
+          const actionsWrap = document.getElementById('profile-linkedin-actions');
+          if (!actionsWrap) return;
+          actionsWrap.innerHTML = `
+            <span class="text-[11px] font-semibold text-rose-700">Disconnect LinkedIn?</span>
+            <button type="button" id="profile-linkedin-disconnect-confirm" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">Yes</button>
+            <button type="button" id="profile-linkedin-disconnect-cancel" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold">Cancel</button>`;
+          document.getElementById('profile-linkedin-disconnect-cancel')?.addEventListener('click', () => {
+            void loadProfileConnectedAccounts(containerId, options);
+          });
+          document.getElementById('profile-linkedin-disconnect-confirm')?.addEventListener('click', async () => {
+            const confirmBtn = document.getElementById('profile-linkedin-disconnect-confirm');
+            if (confirmBtn) confirmBtn.disabled = true;
+            try {
+              await apiRequest('/api/profile/oauth-identities/linkedin', { method: 'DELETE' });
+              if (showToast) showToast('LinkedIn account disconnected.', 'success');
+              await loadProfileConnectedAccounts(containerId, options);
+              if (typeof onChanged === 'function') onChanged();
+            } catch (err) {
+              if (confirmBtn) confirmBtn.disabled = false;
+              if (showToast) showToast(err.message || 'Could not disconnect LinkedIn.', 'error');
+            }
+          });
         });
       }
     } catch (err) {

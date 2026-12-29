@@ -114,7 +114,9 @@ const {
   OAUTH_STATE_COOKIE,
   OAUTH_PROVIDERS,
   getOAuthRedirectUri,
+  getOAuthRedirectUriForRequest,
   getConfiguredOAuthProviders,
+  formatOAuthErrorMessage,
   createOAuthState,
   consumeOAuthState,
   normalizeOAuthProfile,
@@ -335,6 +337,34 @@ function publicUser(user) {
   };
 }
 
+const ALLOWED_BANNER_PRESETS = new Set([
+  'aurora-midnight',
+  'sunset-horizon',
+  'emerald-matrix',
+  'obsidian-mesh',
+  'electric-violet',
+  'golden-dusk',
+  'cyber-grid',
+  'ocean-wave'
+]);
+const SAFE_BANNER_IMAGE_REGEX = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
+function sanitizeProfileBanner(rawBanner) {
+  if (!rawBanner || typeof rawBanner !== 'object' || Array.isArray(rawBanner)) {
+    return { mode: 'accent' };
+  }
+  if (rawBanner.mode === 'preset' && typeof rawBanner.presetId === 'string' && ALLOWED_BANNER_PRESETS.has(rawBanner.presetId)) {
+    return { mode: 'preset', presetId: rawBanner.presetId };
+  }
+  if (rawBanner.mode === 'image' && typeof rawBanner.imageData === 'string') {
+    const imageData = rawBanner.imageData.trim();
+    if (SAFE_BANNER_IMAGE_REGEX.test(imageData) && imageData.length <= 950000) {
+      return { mode: 'image', imageData };
+    }
+  }
+  return { mode: 'accent' };
+}
+
 function publicState(db, viewer = null, requestedProjectId = null) {
   ensureProjectsState(db);
   if (viewer && viewer.role === 'Store') {
@@ -535,6 +565,8 @@ function requireAuth(req, res, next) {
         (p === '/api/state' && m === 'GET') ||
         p === '/api/preferences' ||
         p === '/api/user-preferences' ||
+        p === '/api/profile/email' ||
+        p.startsWith('/api/help/posts') ||
         p.startsWith('/api/marketplace/');
       if (!allowedForStore) {
         return res.status(403).json({
@@ -1379,8 +1411,9 @@ app.get('/api/weather/local', asyncRoute(async (req, res) => {
   let coords = null;
   let sourceType = 'timezone';
   if (Number.isFinite(rawLat) && Number.isFinite(rawLon) && rawLat >= -90 && rawLat <= 90 && rawLon >= -180 && rawLon <= 180) {
-    coords = { lat: rawLat, lon: rawLon, label: String(req.query.label || '').trim() || `${rawLat.toFixed(2)}, ${rawLon.toFixed(2)}` };
-    sourceType = 'gps';
+    const cleanLabel = String(req.query.label || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 80);
+    coords = { lat: rawLat, lon: rawLon, label: cleanLabel || `${rawLat.toFixed(2)}, ${rawLon.toFixed(2)}` };
+    sourceType = cleanLabel ? 'manual' : 'gps';
   } else if (OFFICE_COORDS[locationQuery]) {
     coords = OFFICE_COORDS[locationQuery];
     sourceType = 'office';
@@ -1452,6 +1485,65 @@ app.get('/api/weather/local', asyncRoute(async (req, res) => {
       locationLabel: coords.label,
       source: `fallback:${sourceType}`
     });
+  }
+}));
+
+const weatherSearchCache = new Map();
+const WEATHER_SEARCH_CACHE_TTL_MS = 30 * 60 * 1000;
+
+app.get('/api/weather/search', rateLimit(30, 60 * 1000), asyncRoute(async (req, res) => {
+  const q = String(req.query.q || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 80);
+  if (q.length < 2) {
+    return res.json({ ok: true, results: [] });
+  }
+  const cacheKey = q.toLowerCase();
+  const cached = weatherSearchCache.get(cacheKey);
+  if (cached && (Date.now() - cached.fetchedAt) < WEATHER_SEARCH_CACHE_TTL_MS) {
+    return res.json({ ok: true, results: cached.results, cached: true });
+  }
+
+  const presetMatches = Object.values(OFFICE_COORDS)
+    .filter((entry, idx, arr) => arr.findIndex(other => other.label === entry.label) === idx)
+    .filter(entry => entry.label.toLowerCase().includes(cacheKey))
+    .map(entry => ({
+      label: entry.label,
+      city: entry.label,
+      region: 'Office Preset',
+      country: 'India',
+      lat: entry.lat,
+      lon: entry.lon
+    }));
+
+  try {
+    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`;
+    const upstream = await fetch(geoUrl, { signal: AbortSignal.timeout(4000), headers: { Accept: 'application/json' } });
+    if (!upstream.ok) throw new Error(`Geocoding HTTP ${upstream.status}`);
+    const data = await upstream.json();
+    const rawResults = Array.isArray(data && data.results) ? data.results : [];
+    const seen = new Set(presetMatches.map(item => `${item.lat.toFixed(2)},${item.lon.toFixed(2)}`));
+    const remoteResults = [];
+    for (const item of rawResults) {
+      const lat = Number(item && item.latitude);
+      const lon = Number(item && item.longitude);
+      const city = String(item && item.name || '').trim().slice(0, 60);
+      if (!city || !Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+      const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const region = String(item && item.admin1 || '').trim().slice(0, 60);
+      const country = String(item && item.country || '').trim().slice(0, 60);
+      const label = [city, region && region !== city ? region : '', country].filter(Boolean).join(', ').slice(0, 80);
+      remoteResults.push({ label, city, region, country, lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)) });
+    }
+    const results = [...presetMatches, ...remoteResults].slice(0, 6);
+    if (weatherSearchCache.size > 200) {
+      const oldestKey = weatherSearchCache.keys().next().value;
+      if (oldestKey) weatherSearchCache.delete(oldestKey);
+    }
+    weatherSearchCache.set(cacheKey, { fetchedAt: Date.now(), results });
+    return res.json({ ok: true, results });
+  } catch (_) {
+    return res.json({ ok: true, results: presetMatches.slice(0, 6), offlineFallback: true });
   }
 }));
 
@@ -2296,8 +2388,8 @@ function uniqueEmployeeIdFromOAuth(users, email, seed) {
   return `${prefix}-${String(seed || crypto.randomBytes(4).toString('hex')).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12)}`;
 }
 
-app.get('/api/auth/oauth/providers', (_req, res) => {
-  res.json({ ok: true, providers: getConfiguredOAuthProviders() });
+app.get('/api/auth/oauth/providers', (req, res) => {
+  res.json({ ok: true, providers: getConfiguredOAuthProviders(req) });
 });
 
 app.get('/api/auth/oauth/:provider/url', (req, res) => {
@@ -2314,9 +2406,9 @@ app.get('/api/auth/oauth/:provider/url', (req, res) => {
       error: `${provider.label} sign-in is not configured yet. Add ${provider.clientIdEnv} and ${provider.clientSecretEnv} in Settings > Secrets.`
     });
   }
-  const redirectUri = getOAuthRedirectUri(providerId);
+  const redirectUri = getOAuthRedirectUriForRequest(providerId, req);
   if (!redirectUri) {
-    return res.status(400).json({ ok: false, error: 'Application URL (APP_URL) is not available for LinkedIn redirect URI.' });
+    return res.status(400).json({ ok: false, error: 'Application URL (APP_URL or PUBLIC_APP_URL) is not configured for LinkedIn redirect URI.' });
   }
   const mode = req.query.mode === 'link' ? 'link' : req.query.mode === 'signup' ? 'signup' : 'login';
   let linkUserId = '';
@@ -2339,7 +2431,7 @@ app.get('/api/auth/oauth/:provider/url', (req, res) => {
     scope: provider.scope,
     state
   });
-  return res.json({ ok: true, provider: providerId, url: `${provider.authorizeUrl}?${params.toString()}` });
+  return res.json({ ok: true, provider: providerId, redirectUri, url: `${provider.authorizeUrl}?${params.toString()}` });
 });
 
 function sendOAuthCallback(res, statusCode, success, details = {}) {
@@ -2368,10 +2460,14 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
   const stateParam = typeof req.query.state === 'string' ? req.query.state : '';
 
   const stateEntry = oauthError || !code ? null : consumeOAuthState(stateParam, stateNonce, providerId);
+  const fallbackRedirectUri = getOAuthRedirectUriForRequest(providerId, req);
   if (!stateEntry) {
+    const friendlyErr = oauthError || oauthErrorDesc
+      ? formatOAuthErrorMessage(oauthError, oauthErrorDesc, provider.label, fallbackRedirectUri)
+      : 'Invalid or expired sign-in state. Please try again.';
     return sendOAuthCallback(res, 400, false, {
       provider: providerId,
-      error: oauthErrorDesc || oauthError || 'Invalid or expired sign-in state. Please try again.'
+      error: friendlyErr
     });
   }
 
@@ -2384,6 +2480,7 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
     });
   }
 
+  const effectiveRedirectUri = stateEntry.redirectUri || fallbackRedirectUri || getOAuthRedirectUri(providerId);
   try {
     const tokenResp = await fetch(provider.tokenUrl, {
       method: 'POST',
@@ -2394,7 +2491,7 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
       body: new URLSearchParams({
         grant_type: 'authorization_code',
         code,
-        redirect_uri: stateEntry.redirectUri || getOAuthRedirectUri(providerId),
+        redirect_uri: effectiveRedirectUri,
         client_id: clientId,
         client_secret: clientSecret
       }),
@@ -2402,7 +2499,12 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
     });
     const tokenData = await tokenResp.json().catch(() => ({}));
     if (!tokenResp.ok || !tokenData.access_token) {
-      throw new Error(tokenData.error_description || tokenData.error || 'Token exchange failed');
+      const errCode = String(tokenData.error || `http_${tokenResp.status}`);
+      const errDesc = String(tokenData.error_description || '');
+      console.error(`OAuth ${providerId} token exchange failed`, { status: tokenResp.status, error: errCode, description: errDesc.slice(0, 200), redirectUri: effectiveRedirectUri });
+      const friendly = new Error(formatOAuthErrorMessage(errCode, errDesc, provider.label, effectiveRedirectUri));
+      friendly.isPublicOAuthError = true;
+      throw friendly;
     }
 
     const userInfoResp = await fetch(provider.userInfoUrl, {
@@ -2414,19 +2516,31 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
     });
     const rawProfile = await userInfoResp.json().catch(() => ({}));
     if (!userInfoResp.ok) {
-      throw new Error(`Could not load ${provider.label} profile`);
+      console.error(`OAuth ${providerId} userinfo failed`, { status: userInfoResp.status, message: String(rawProfile.message || rawProfile.error || '').slice(0, 200) });
+      const friendly = new Error(`Could not load your ${provider.label} profile (HTTP ${userInfoResp.status}). Verify OpenID Connect is enabled in your LinkedIn app.`);
+      friendly.isPublicOAuthError = true;
+      throw friendly;
     }
     const profile = normalizeOAuthProfile(providerId, rawProfile);
     if (!profile.providerUserId) {
-      throw new Error(`Missing user identifier from ${provider.label}`);
+      const friendly = new Error(`Missing user identifier from ${provider.label}.`);
+      friendly.isPublicOAuthError = true;
+      throw friendly;
     }
 
     const oldSession = getSession(req, readDB());
     const sessionToken = crypto.randomBytes(32).toString('base64url');
     const tokenHash = hashToken(sessionToken);
     const now = new Date().toISOString();
-    const randomOtp = crypto.randomBytes(16).toString('base64url');
-    const hashes = await makePasswordHash(randomOtp);
+    const existingDbSnapshot = readDB();
+    const hasExistingOAuthMatch = (Array.isArray(existingDbSnapshot.oauthIdentities) ? existingDbSnapshot.oauthIdentities : []).some(
+      i => i && i.provider === providerId && i.providerUserId === profile.providerUserId
+    ) || Boolean(profile.email && profile.emailVerified !== false && (existingDbSnapshot.users || []).some(
+      u => u && typeof u.email === 'string' && u.email.trim().toLowerCase() === profile.email
+    ));
+    const signupHashes = (stateEntry.mode === 'link' || hasExistingOAuthMatch)
+      ? null
+      : await makePasswordHash(crypto.randomBytes(16).toString('base64url'));
 
     const { db: latestDb, outcome } = await mutateDB(latest => {
       ensureProjectsState(latest);
@@ -2538,6 +2652,9 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
       if (isMaintenanceMode(latest)) {
         return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
       }
+      if (!signupHashes) {
+        return { skipWrite: true, status: 409, error: 'Please retry LinkedIn sign-in to complete account creation.' };
+      }
       const empId = uniqueEmployeeIdFromOAuth(latest.users, profile.email, profile.providerUserId);
       const newUser = {
         id: 'usr-' + crypto.randomUUID(),
@@ -2555,7 +2672,7 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
         linkedinId: profile.providerUserId,
         linkedinName: profile.name,
         createdAt: now,
-        ...hashes
+        ...signupHashes
       };
       latest.users.push(newUser);
       latest.oauthIdentities.push({
@@ -2610,10 +2727,12 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
       message: outcome.message || ''
     });
   } catch (err) {
-    console.error(`OAuth ${providerId} callback error:`, err);
+    console.error(`OAuth ${providerId} callback error:`, err && err.message ? err.message : err);
     return sendOAuthCallback(res, 500, false, {
       provider: providerId,
-      error: `${provider.label} sign-in failed. Please verify the app's Redirect URL in LinkedIn Developer Portal and try again.`
+      error: (err && err.isPublicOAuthError && err.message)
+        ? err.message
+        : `${provider.label} sign-in failed. Please verify the Redirect URL (${effectiveRedirectUri}) and credentials in LinkedIn Developer Portal.`
     });
   }
 }));
@@ -2624,7 +2743,7 @@ app.get('/api/profile/oauth-identities', requireAuth, (req, res) => {
     .filter(item => item && item.userId === req.auth.user.id)
     .map(publicOAuthIdentity)
     .filter(Boolean);
-  res.json({ ok: true, identities: list, providers: getConfiguredOAuthProviders() });
+  res.json({ ok: true, identities: list, providers: getConfiguredOAuthProviders(req) });
 });
 
 app.delete('/api/profile/oauth-identities/:provider', requireAuth, asyncRoute(async (req, res) => {
@@ -2632,6 +2751,7 @@ app.delete('/api/profile/oauth-identities/:provider', requireAuth, asyncRoute(as
   if (!OAUTH_PROVIDERS[providerId]) {
     return res.status(400).json({ ok: false, error: 'Unsupported provider.' });
   }
+  const removeEmail = req.query.removeEmail === '1' || Boolean(req.body && req.body.removeEmail === true);
   const { db, outcome } = await mutateDB(latest => {
     const before = Array.isArray(latest.oauthIdentities) ? latest.oauthIdentities.length : 0;
     latest.oauthIdentities = (Array.isArray(latest.oauthIdentities) ? latest.oauthIdentities : []).filter(
@@ -2641,11 +2761,101 @@ app.delete('/api/profile/oauth-identities/:provider', requireAuth, asyncRoute(as
     if (targetUser) {
       delete targetUser.linkedinId;
       delete targetUser.linkedinName;
+      if (removeEmail && targetUser.email) {
+        const previousEmail = targetUser.email;
+        targetUser.email = '';
+        appendActivity(latest, targetUser, 'Email Delinked', 'Users', `${targetUser.name} (${targetUser.employeeId})`, previousEmail, 'Not connected', '', 'Connected email delinked along with LinkedIn.');
+      }
     }
-    return { removed: latest.oauthIdentities.length < before };
-  }, { keys: ['oauthIdentities', 'users'] });
+    return { removed: latest.oauthIdentities.length < before, user: targetUser };
+  }, { keys: ['oauthIdentities', 'users', 'activities'] });
   emitStateSync(db);
-  res.json({ ok: true, removed: Boolean(outcome.removed) });
+  res.json({ ok: true, removed: Boolean(outcome.removed), state: publicState(db, outcome.user || req.auth.user) });
+}));
+
+function validateEmailAddressInput(rawEmail) {
+  if (typeof rawEmail !== 'string') return { ok: false, error: 'Email address must be text.' };
+  const cleaned = rawEmail.trim().toLowerCase();
+  if (!cleaned) return { ok: true, email: '' };
+  if (cleaned.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) {
+    return { ok: false, error: 'Enter a valid email address (for example name@company.com).' };
+  }
+  return { ok: true, email: cleaned };
+}
+
+app.patch('/api/profile/email', requireAuth, rateLimit(20, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  const rawEmail = req.body && typeof req.body === 'object' ? req.body.email : undefined;
+  const check = validateEmailAddressInput(rawEmail);
+  if (!check.ok) return res.status(400).json({ ok: false, error: check.error });
+
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    if (check.email && latest.users.some(u => u && u.id !== actor.id && typeof u.email === 'string' && u.email.trim().toLowerCase() === check.email)) {
+      return { skipWrite: true, status: 409, error: 'This email address is already linked to another account.' };
+    }
+    const previousEmail = String(actor.email || '').trim().toLowerCase();
+    if (previousEmail === check.email) return { skipWrite: true, status: 200, actor };
+    actor.email = check.email;
+    appendActivity(
+      latest,
+      actor,
+      check.email ? (previousEmail ? 'Email Updated' : 'Email Connected') : 'Email Delinked',
+      'Users',
+      `${actor.name} (${actor.employeeId})`,
+      previousEmail || 'Not connected',
+      check.email || 'Not connected',
+      '',
+      check.email ? 'User updated their connected email address from Profile.' : 'User delinked their connected email address from Profile.'
+    );
+    return { actor, email: check.email };
+  }, { keys: ['users', 'activities'] });
+
+  if (outcome.skipWrite) {
+    if (outcome.status === 200) {
+      return res.json({ ok: true, email: outcome.actor.email || '', user: publicUser(outcome.actor), state: publicState(db, outcome.actor) });
+    }
+    return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  }
+  emitStateSync(db);
+  return res.json({
+    ok: true,
+    email: outcome.email,
+    user: publicUser(outcome.actor),
+    state: publicState(db, outcome.actor),
+    message: outcome.email ? 'Connected email updated.' : 'Connected email delinked.'
+  });
+}));
+
+app.delete('/api/profile/email', requireAuth, rateLimit(20, 15 * 60 * 1000), asyncRoute(async (req, res) => {
+  const { db, outcome } = await mutateDB(latest => {
+    const actor = activeSessionUser(latest, req.auth.session.tokenHash);
+    if (!actor) return { skipWrite: true, status: 401, error: 'Your session has expired. Please sign in again.' };
+    const previousEmail = String(actor.email || '').trim();
+    if (!previousEmail) return { skipWrite: true, status: 200, actor };
+    actor.email = '';
+    appendActivity(
+      latest,
+      actor,
+      'Email Delinked',
+      'Users',
+      `${actor.name} (${actor.employeeId})`,
+      previousEmail,
+      'Not connected',
+      '',
+      'User delinked their connected email address from Profile.'
+    );
+    return { actor };
+  }, { keys: ['users', 'activities'] });
+
+  if (outcome.skipWrite) {
+    if (outcome.status === 200) {
+      return res.json({ ok: true, email: '', user: publicUser(outcome.actor), state: publicState(db, outcome.actor), message: 'No email was connected.' });
+    }
+    return res.status(outcome.status).json({ ok: false, error: outcome.error });
+  }
+  emitStateSync(db);
+  return res.json({ ok: true, email: '', user: publicUser(outcome.actor), state: publicState(db, outcome.actor), message: 'Connected email delinked.' });
 }));
 
 app.patch('/api/admin/maintenance', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
@@ -2937,16 +3147,6 @@ app.put('/api/me/preferences/workspace', requireAuth, asyncRoute(async (req, res
   }
   if ('profileBanner' in body) {
     const rawBanner = body.profileBanner;
-    const allowedBannerPresets = new Set([
-      'aurora-midnight',
-      'sunset-horizon',
-      'emerald-matrix',
-      'obsidian-mesh',
-      'electric-violet',
-      'golden-dusk',
-      'cyber-grid',
-      'ocean-wave'
-    ]);
     if (rawBanner === null) {
       patch.profileBanner = { mode: 'accent' };
     } else if (!rawBanner || typeof rawBanner !== 'object' || Array.isArray(rawBanner)) {
@@ -2954,13 +3154,13 @@ app.put('/api/me/preferences/workspace', requireAuth, asyncRoute(async (req, res
     } else if (rawBanner.mode === 'accent') {
       patch.profileBanner = { mode: 'accent' };
     } else if (rawBanner.mode === 'preset') {
-      if (typeof rawBanner.presetId !== 'string' || !allowedBannerPresets.has(rawBanner.presetId)) {
+      if (typeof rawBanner.presetId !== 'string' || !ALLOWED_BANNER_PRESETS.has(rawBanner.presetId)) {
         return res.status(400).json({ ok: false, error: 'Invalid profile banner preset.' });
       }
       patch.profileBanner = { mode: 'preset', presetId: rawBanner.presetId };
     } else if (rawBanner.mode === 'image') {
       const imageData = typeof rawBanner.imageData === 'string' ? rawBanner.imageData.trim() : '';
-      if (!/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(imageData) || imageData.length > 950000) {
+      if (!SAFE_BANNER_IMAGE_REGEX.test(imageData) || imageData.length > 950000) {
         return res.status(400).json({ ok: false, error: 'Custom banner image must be a valid PNG, JPG, WebP, or GIF image under 700 KB.' });
       }
       patch.profileBanner = { mode: 'image', imageData };
@@ -3295,9 +3495,87 @@ app.patch('/api/users/bulk', requireAuth, asyncRoute(async (req, res) => {
   });
 }));
 
+app.get('/api/users/:id/profile', requireAuth, asyncRoute(async (req, res) => {
+  const db = await readDB();
+  ensureProjectsState(db);
+  const viewer = req.auth.user;
+  const target = findUserById(db, req.params.id);
+  if (!target) {
+    return res.status(404).json({ ok: false, error: 'User profile not found.' });
+  }
+  const isSelf = target.id === viewer.id;
+  const isAdmin = viewer.role === 'Admin';
+  if (target.role === 'Store' && !isAdmin && !isSelf) {
+    return res.status(403).json({ ok: false, error: 'Store account profiles are restricted to administrators.' });
+  }
+  const targetPrefs = (db.userPreferences && db.userPreferences[target.id]) || {};
+  const profileBanner = sanitizeProfileBanner(targetPrefs.profileBanner);
+  const accentTheme = typeof targetPrefs.accentTheme === 'string' && /^[a-z0-9-]{1,32}$/.test(targetPrefs.accentTheme)
+    ? targetPrefs.accentTheme
+    : '';
+  const activeProject = resolveSessionProject(db, req.auth.session, viewer);
+  const activeProjectId = activeProject ? activeProject.id : DEFAULT_PROJECT_ID;
+  const scopedJobs = Array.isArray(db.jobs)
+    ? db.jobs.filter(j => j && (j.projectId || DEFAULT_PROJECT_ID) === activeProjectId)
+    : [];
+  let assignedTasks = 0;
+  let completedTasks = 0;
+  let activeTasks = 0;
+  for (const job of scopedJobs) {
+    for (const task of Array.isArray(job.tasks) ? job.tasks : []) {
+      if (!task || task.assignedTo !== target.id) continue;
+      assignedTasks += 1;
+      if (task.status === 'Completed') completedTasks += 1;
+      else if (!task.archivedAt) activeTasks += 1;
+    }
+  }
+  const isPunchedIn = (Array.isArray(db.attendanceLogs) ? db.attendanceLogs : [])
+    .some(l => l && l.userId === target.id && !l.punchOut);
+  const completionPct = assignedTasks ? Math.round((completedTasks / assignedTasks) * 100) : 0;
+  const storeRec = (target.role === 'Store' && db.marketplace && db.marketplace.stores && db.marketplace.stores[target.id])
+    ? db.marketplace.stores[target.id]
+    : null;
+  const profile = {
+    id: target.id,
+    name: target.name || '',
+    employeeId: target.employeeId || '',
+    initials: target.initials || '',
+    role: target.role || 'User',
+    shift: target.shift || '',
+    location: target.location || '',
+    avatar: target.avatar || '',
+    enabled: target.enabled !== false,
+    createdAt: target.createdAt || '',
+    profileBanner,
+    accentTheme,
+    isSelf,
+    ...(isSelf || isAdmin ? { email: target.email || '' } : {}),
+    ...(storeRec ? {
+      storeProfile: {
+        openingTime: storeRec.openingTime || '',
+        closingTime: storeRec.closingTime || '',
+        timing: storeRec.timing || '',
+        openDays: Array.isArray(storeRec.openDays) ? storeRec.openDays : [],
+        phone: storeRec.phone || '',
+        address: storeRec.address || ''
+      }
+    } : {}),
+    stats: {
+      projectName: activeProject ? activeProject.name : '',
+      projectCode: activeProject ? activeProject.code : '',
+      assignedTasks,
+      completedTasks,
+      activeTasks,
+      completionPct,
+      isPunchedIn
+    }
+  };
+  return res.json({ ok: true, profile });
+}));
+
 app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
   const changes = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const allowedFields = new Set(['name', 'employeeId', 'initials', 'location', 'role', 'shift', 'avatar', 'enabled', 'resetDevice']);
+  const allowedFields = new Set(['name', 'employeeId', 'initials', 'location', 'email', 'role', 'shift', 'avatar', 'enabled', 'resetDevice']);
   if (Object.keys(changes).length === 0 || Object.keys(changes).some(key => !allowedFields.has(key))) {
     return res.status(400).json({ ok: false, error: 'Provide supported user details to update.' });
   }
@@ -3311,6 +3589,9 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
     const profileFields = ['name', 'employeeId', 'initials', 'location'];
     if (profileFields.some(field => Object.hasOwn(changes, field)) && actor.role !== 'Admin') {
       return { skipWrite: true, status: 403, error: 'Only Admin can edit employee name, employee ID, initials or location.' };
+    }
+    if (Object.hasOwn(changes, 'email') && target.id !== actor.id && actor.role !== 'Admin') {
+      return { skipWrite: true, status: 403, error: 'You can only update your own email address.' };
     }
     if (Object.hasOwn(changes, 'resetDevice') && actor.role !== 'Admin') {
       return { skipWrite: true, status: 403, error: 'Only Admin can reset a bound device.' };
@@ -3332,6 +3613,7 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
       employeeId: target.employeeId,
       initials: target.initials,
       location: target.location || '',
+      email: String(target.email || '').trim().toLowerCase(),
       avatar: target.avatar || '',
       role: target.role,
       shift: target.shift,
@@ -3364,6 +3646,14 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
       if (cleanedLocation && !USER_LOCATIONS.has(cleanedLocation)) return { skipWrite: true, status: 400, error: 'Please select a valid office location.' };
       next.location = cleanedLocation;
     }
+    if (Object.hasOwn(changes, 'email')) {
+      const check = validateEmailAddressInput(changes.email);
+      if (!check.ok) return { skipWrite: true, status: 400, error: check.error };
+      if (check.email && latest.users.some(user => user && user.id !== target.id && typeof user.email === 'string' && user.email.trim().toLowerCase() === check.email)) {
+        return { skipWrite: true, status: 409, error: 'This email address is already linked to another account.' };
+      }
+      next.email = check.email;
+    }
     if (Object.hasOwn(changes, 'avatar')) {
       const allowedAvatars = new Set([...Array.from({ length: 10 }, (_, index) => `male-${index + 1}`), ...Array.from({ length: 10 }, (_, index) => `female-${index + 1}`), '']);
       if (typeof changes.avatar !== 'string' || !allowedAvatars.has(changes.avatar)) return { skipWrite: true, status: 400, error: 'Choose one of the available profile avatars.' };
@@ -3389,12 +3679,13 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
 
     const deviceReset = changes.resetDevice === true && Boolean(target.boundDeviceIdHash || target.totpSecretEnc || target.totpPendingSecretEnc);
     const profileChanged = profileFields.filter(field => before[field] !== next[field]);
+    const emailChanged = before.email !== next.email;
     const avatarChanged = before.avatar !== next.avatar;
     const roleChanged = before.role !== next.role;
     const shiftChanged = before.shift !== next.shift;
     const enabledChanged = before.enabled !== next.enabled;
     const hasStoreHoursChange = next.role === 'Store' && (Object.hasOwn(changes, 'openingTime') || Object.hasOwn(changes, 'closingTime'));
-    const changed = profileChanged.length > 0 || avatarChanged || roleChanged || shiftChanged || enabledChanged || deviceReset || hasStoreHoursChange;
+    const changed = profileChanged.length > 0 || emailChanged || avatarChanged || roleChanged || shiftChanged || enabledChanged || deviceReset || hasStoreHoursChange;
     if (!changed) return { skipWrite: true, status: 200, target, actor };
 
     const wasPendingApproval = Boolean(target.pendingApproval);
@@ -3451,6 +3742,17 @@ app.patch('/api/users/:id', requireAuth, asyncRoute(async (req, res) => {
         profileChanged.map(field => `${labels[field]}: ${before[field] || 'Unset'}`).join('; '),
         profileChanged.map(field => `${labels[field]}: ${next[field] || 'Unset'}`).join('; '),
         '', 'Employee profile updated without removing or recreating the account. Historical attendance and task ownership remain linked to the same user ID.'
+      );
+    }
+    if (emailChanged) {
+      appendActivity(
+        latest,
+        actor,
+        next.email ? (before.email ? 'Email Updated' : 'Email Connected') : 'Email Delinked',
+        'Users',
+        `${target.name} (${target.employeeId})`,
+        before.email || 'Not connected',
+        next.email || 'Not connected'
       );
     }
     if (avatarChanged) appendActivity(latest, actor, 'Profile Avatar Updated', 'Users', target.name, before.avatar || 'Initials', next.avatar || 'Initials');
