@@ -4670,6 +4670,7 @@
       if (tabId === 'todo') return `${base}:${state.todoFilter}:${state.todoSearchQuery}`;
       if (tabId === 'calendar') return `${base}:${state.calendarMonthKey}`;
       if (tabId === 'guidelines') return `${base}:${state.guidelineGroupBy}`;
+      if (tabId === 'profile') return `${base}:${u ? u.email || '' : ''}:${u ? u.linkedinId || '' : ''}:${u && u.msAuthBound ? 1 : 0}`;
       if (tabId === 'admin') return `${base}:${canManageUsers}:${canManageShifts}:${state.adminSubTab}:${state.adminUserSearch}:${state.adminRoleFilter}:${state.adminLocationFilter}:${state.adminAccessFilter}:${(state.selectedAdminUserIds || []).join(',')}:${getTableDensity()}`;
       return base;
     }
@@ -9061,7 +9062,6 @@
                 ${canManageUsers ? `<button type="button" id="export-workspace-excel" title="Export Excel" aria-label="Export Excel" class="fiber-header-icon-control fiber-export-control"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i></button>` : ''}
                 <button type="button" id="punch-btn" data-punch-state="${openPunch ? 'in' : 'out'}" title="${openPunch ? 'Punch Out' : 'Punch In'}" aria-label="${openPunch ? 'Punch Out' : 'Punch In'}" class="fiber-header-icon-control fiber-punch-control ${openPunch ? 'is-punched-in' : 'is-punched-out'}"><i data-lucide="${openPunch ? 'log-out' : 'log-in'}" class="w-4 h-4"></i></button>
               `}
-              <button type="button" id="header-help-btn" title="App Guide & Help" aria-label="Open App Guide and Help" class="fiber-header-icon-control relative"><i data-lucide="circle-help" class="w-4 h-4"></i><span id="header-help-open-badge" class="fiber-help-open-dot ${helpOpenCount > 0 ? '' : 'hidden'}" aria-hidden="true"></span></button>
               <button id="switch-user-btn" type="button" data-avatar-sig="${esc(avatarSig)}" title="${esc(u.name)} · ${esc(u.employeeId)} · ${esc(u.role)}" aria-label="Account menu for ${esc(u.name)}" aria-haspopup="menu" aria-expanded="false" aria-controls="fiber-profile-menu" class="fiber-account-control fiber-account-avatar-only">${avatarMarkup(u, 'w-9 h-9')}</button>
               <span class="fiber-header-divider" aria-hidden="true"></span>
             </div>
@@ -13021,6 +13021,120 @@ function openGuidelineForm(id = null) {
       void openUserProfileModal(uid);
     });
 
+    function openProfileEmailModal() {
+      const u = getCurrentUser();
+      if (!u) return;
+      openModal(`
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">${u.email ? 'Update Connected Mail ID' : 'Add Connected Mail ID'}</h3>
+              <p class="text-xs text-slate-500 mt-1">Used for matching your LinkedIn sign-in and account contact details.</p>
+            </div>
+            <button type="button" id="close-profile-email-modal" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <form id="profile-email-form" class="space-y-3">
+            <div>
+              <label for="profile-email-input" class="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
+              <input id="profile-email-input" name="email" type="email" required maxlength="200" value="${esc(u.email || '')}" placeholder="name@company.com" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" />
+            </div>
+            <p id="profile-email-error" class="hidden text-xs text-rose-600"></p>
+            <div class="flex items-center justify-end gap-2 pt-1">
+              <button type="button" id="cancel-profile-email-modal" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700">Cancel</button>
+              <button type="submit" id="save-profile-email-btn" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Save Email</button>
+            </div>
+          </form>
+        </div>
+      `);
+      requestAnimationFrame(() => {
+        const input = document.getElementById('profile-email-input');
+        if (input) { input.focus(); input.select(); }
+      });
+      document.getElementById('close-profile-email-modal')?.addEventListener('click', () => closeModal(true));
+      document.getElementById('cancel-profile-email-modal')?.addEventListener('click', () => closeModal(true));
+      document.getElementById('profile-email-form')?.addEventListener('submit', async event => {
+        event.preventDefault();
+        const input = document.getElementById('profile-email-input');
+        const errEl = document.getElementById('profile-email-error');
+        const saveBtn = document.getElementById('save-profile-email-btn');
+        const email = String(input?.value || '').trim().toLowerCase();
+        if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+        if (!email || email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+          if (errEl) { errEl.textContent = 'Enter a valid email address (for example name@company.com).'; errEl.classList.remove('hidden'); }
+          return;
+        }
+        if (saveBtn) saveBtn.disabled = true;
+        try {
+          const res = await apiRequest('/api/profile/email', { method: 'PATCH', body: JSON.stringify({ email }) });
+          if (res.user) currentSessionUser = { ...(currentSessionUser || {}), ...res.user };
+          if (currentSessionUser?.id) invalidateUserProfileCache(currentSessionUser.id);
+          if (res.state) applyServerState(res.state, true);
+          clearTabPanelCache();
+          closeModal(true);
+          render();
+          showToast(res.message || 'Connected email updated.', 'success');
+        } catch (err) {
+          if (saveBtn) saveBtn.disabled = false;
+          if (errEl) { errEl.textContent = err.message || 'Could not update email.'; errEl.classList.remove('hidden'); }
+        }
+      });
+    }
+
+    function openDelinkEmailModal() {
+      const u = getCurrentUser();
+      if (!u) return;
+      openModal(`
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">Delink Connected Mail ID?</h3>
+              <p class="text-xs text-slate-500 mt-1">Remove <span class="font-semibold text-slate-800 break-all">${esc(u.email || '')}</span> from your account. You can add another email anytime.</p>
+            </div>
+            <button type="button" id="close-delink-email-modal" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <p id="delink-email-error" class="hidden text-xs text-rose-600"></p>
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button type="button" id="cancel-delink-email-modal" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700">Cancel</button>
+            <button type="button" id="confirm-delink-email-btn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">Delink Email</button>
+          </div>
+        </div>
+      `);
+      document.getElementById('close-delink-email-modal')?.addEventListener('click', () => closeModal(true));
+      document.getElementById('cancel-delink-email-modal')?.addEventListener('click', () => closeModal(true));
+      document.getElementById('confirm-delink-email-btn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('confirm-delink-email-btn');
+        const errEl = document.getElementById('delink-email-error');
+        if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+        if (btn) btn.disabled = true;
+        try {
+          const res = await apiRequest('/api/profile/email', { method: 'DELETE' });
+          if (res.user) currentSessionUser = { ...(currentSessionUser || {}), ...res.user };
+          if (currentSessionUser?.id) invalidateUserProfileCache(currentSessionUser.id);
+          if (res.state) applyServerState(res.state, true);
+          clearTabPanelCache();
+          closeModal(true);
+          render();
+          showToast(res.message || 'Connected email delinked.', 'success');
+        } catch (err) {
+          if (btn) btn.disabled = false;
+          if (errEl) { errEl.textContent = err.message || 'Could not delink email.'; errEl.classList.remove('hidden'); }
+          showToast(err.message || 'Could not delink email.', 'error');
+        }
+      });
+    }
+
+    document.addEventListener('click', event => {
+      if (event.target?.closest?.('#profile-email-update')) {
+        event.preventDefault();
+        openProfileEmailModal();
+        return;
+      }
+      if (event.target?.closest?.('#profile-email-delink')) {
+        event.preventDefault();
+        openDelinkEmailModal();
+      }
+    });
+
     function renderProfileTab() {
       const u = getCurrentUser();
       const mine = state.jobs.flatMap(job => (job.tasks || []).filter(task => task.assignedTo === u.id).map(task => ({ job, task })));
@@ -13711,7 +13825,6 @@ function openGuidelineForm(id = null) {
       bindShellOnce('global-search-btn', handleHeaderSearchTrigger);
       bindInlineHeaderSearchEvents();
       bindShellOnce('notification-center-btn', openNotificationCenter);
-      bindShellOnce('header-help-btn', () => toggleHelpDrawer());
       if (window.FiberOpsProjects) {
         window.FiberOpsProjects.bindHeaderProjectSwitcher();
         window.FiberOpsProjects.bindMobileProjectSwitcher?.();
@@ -13761,97 +13874,17 @@ function openGuidelineForm(id = null) {
           showToast(err.message || 'Could not disconnect Authenticator.', 'error');
         }
       });
-      document.getElementById('profile-email-update')?.addEventListener('click', () => {
-        const u = getCurrentUser();
-        openModal(`
-          <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4">
-            <div class="flex items-start justify-between gap-3">
-              <div>
-                <h3 class="text-base font-bold text-slate-900">${u.email ? 'Update Connected Mail ID' : 'Add Connected Mail ID'}</h3>
-                <p class="text-xs text-slate-500 mt-1">Used for matching your LinkedIn sign-in and account contact details.</p>
-              </div>
-              <button type="button" id="close-profile-email-modal" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
-            </div>
-            <form id="profile-email-form" class="space-y-3">
-              <div>
-                <label for="profile-email-input" class="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
-                <input id="profile-email-input" name="email" type="email" required maxlength="200" value="${esc(u.email || '')}" placeholder="name@company.com" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm" />
-              </div>
-              <p id="profile-email-error" class="hidden text-xs text-rose-600"></p>
-              <div class="flex items-center justify-end gap-2 pt-1">
-                <button type="button" id="cancel-profile-email-modal" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700">Cancel</button>
-                <button type="submit" id="save-profile-email-btn" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Save Email</button>
-              </div>
-            </form>
-          </div>
-        `);
-        document.getElementById('close-profile-email-modal')?.addEventListener('click', () => closeModal(true));
-        document.getElementById('cancel-profile-email-modal')?.addEventListener('click', () => closeModal(true));
-        document.getElementById('profile-email-form')?.addEventListener('submit', async event => {
-          event.preventDefault();
-          const input = document.getElementById('profile-email-input');
-          const errEl = document.getElementById('profile-email-error');
-          const saveBtn = document.getElementById('save-profile-email-btn');
-          const email = String(input?.value || '').trim().toLowerCase();
-          if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
-          if (saveBtn) saveBtn.disabled = true;
-          try {
-            const res = await apiRequest('/api/profile/email', { method: 'PATCH', body: JSON.stringify({ email }) });
-            if (res.user) currentSessionUser = { ...currentSessionUser, ...res.user };
-            if (res.state) applyServerState(res.state, true);
-            closeModal(true);
-            render();
-            showToast(res.message || 'Connected email updated.', 'success');
-          } catch (err) {
-            if (saveBtn) saveBtn.disabled = false;
-            if (errEl) { errEl.textContent = err.message || 'Could not update email.'; errEl.classList.remove('hidden'); }
-          }
-        });
-      });
-      document.getElementById('profile-email-delink')?.addEventListener('click', () => {
-        const u = getCurrentUser();
-        openModal(`
-          <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4">
-            <div class="flex items-start justify-between gap-3">
-              <div>
-                <h3 class="text-base font-bold text-slate-900">Delink Connected Mail ID?</h3>
-                <p class="text-xs text-slate-500 mt-1">Remove <span class="font-semibold text-slate-800 break-all">${esc(u.email || '')}</span> from your account. You can add another email anytime.</p>
-              </div>
-              <button type="button" id="close-delink-email-modal" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
-            </div>
-            <div class="flex items-center justify-end gap-2 pt-1">
-              <button type="button" id="cancel-delink-email-modal" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700">Cancel</button>
-              <button type="button" id="confirm-delink-email-btn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">Delink Email</button>
-            </div>
-          </div>
-        `);
-        document.getElementById('close-delink-email-modal')?.addEventListener('click', () => closeModal(true));
-        document.getElementById('cancel-delink-email-modal')?.addEventListener('click', () => closeModal(true));
-        document.getElementById('confirm-delink-email-btn')?.addEventListener('click', async () => {
-          const btn = document.getElementById('confirm-delink-email-btn');
-          if (btn) btn.disabled = true;
-          try {
-            const res = await apiRequest('/api/profile/email', { method: 'DELETE' });
-            if (res.user) currentSessionUser = { ...currentSessionUser, ...res.user };
-            if (res.state) applyServerState(res.state, true);
-            closeModal(true);
-            render();
-            showToast(res.message || 'Connected email delinked.', 'success');
-          } catch (err) {
-            if (btn) btn.disabled = false;
-            showToast(err.message || 'Could not delink email.', 'error');
-          }
-        });
-      });
       if (state.activeTab === 'profile' && window.FiberOpsOAuth) {
         void window.FiberOpsOAuth.loadProfileConnectedAccounts('profile-oauth-card', {
           apiRequest,
           showToast,
-          onChanged: async () => {
+          onChanged: async (payload = null) => {
             try {
-              const refreshed = await apiRequest('/api/state');
-              if (refreshed) {
-                applyServerState(refreshed, true);
+              if (currentSessionUser?.id) invalidateUserProfileCache(currentSessionUser.id);
+              const nextState = payload && payload.state ? payload.state : (await apiRequest('/api/state'))?.state;
+              if (nextState) {
+                applyServerState(nextState, true);
+                clearTabPanelCache();
                 render();
               }
             } catch (_) {}
@@ -15591,10 +15624,6 @@ function openGuidelineForm(id = null) {
             <i data-lucide="palette" class="w-4 h-4"></i>
             <span>Personalization &amp; Themes</span>
           </button>
-          <button type="button" id="profile-menu-help" role="menuitem" class="fiber-profile-menu-item">
-            <i data-lucide="circle-help" class="w-4 h-4"></i>
-            <span>App Guide &amp; Help</span>
-          </button>
           <button type="button" id="profile-menu-password" role="menuitem" class="fiber-profile-menu-item">
             <i data-lucide="key-round" class="w-4 h-4"></i>
             <span>Change Password</span>
@@ -15642,11 +15671,6 @@ function openGuidelineForm(id = null) {
       if (persBtn) persBtn.onclick = () => {
         closeProfileMenu();
         openPersonalizationModal();
-      };
-      const helpMenuBtn = document.getElementById('profile-menu-help');
-      if (helpMenuBtn) helpMenuBtn.onclick = () => {
-        closeProfileMenu();
-        openHelpDrawer('guide');
       };
       const passwordBtn = document.getElementById('profile-menu-password');
       if (passwordBtn) passwordBtn.onclick = () => {
@@ -18876,8 +18900,6 @@ function openGuidelineForm(id = null) {
       const openCount = (helpState.posts || []).filter(p => p && p.status === 'open').length;
       const badge = document.getElementById('help-open-badge');
       if (badge) badge.classList.toggle('hidden', openCount <= 0);
-      const headerBadge = document.getElementById('header-help-open-badge');
-      if (headerBadge) headerBadge.classList.toggle('hidden', openCount <= 0);
       const moreBadge = document.getElementById('sidebar-more-open-badge');
       if (moreBadge) moreBadge.classList.toggle('hidden', openCount <= 0);
       const countEl = document.getElementById('help-community-open-count');

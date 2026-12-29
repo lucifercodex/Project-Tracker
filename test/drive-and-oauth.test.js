@@ -125,6 +125,8 @@ test('OAuth UI, LinkedIn redirect check, and email delink/update wiring remain i
   assert.ok(appJs.includes('profile-oauth-card'));
   assert.ok(appJs.includes('profile-email-update'));
   assert.ok(appJs.includes('profile-email-delink'));
+  assert.ok(appJs.includes('function openProfileEmailModal()'));
+  assert.ok(appJs.includes('function openDelinkEmailModal()'));
   assert.ok(appJs.includes('function suggestInitialsFromName'));
   assert.ok(appJs.includes('function bindInitialsSuggestion'));
   assert.ok(appJs.includes('u.linkedinId'));
@@ -134,6 +136,7 @@ test('OAuth UI, LinkedIn redirect check, and email delink/update wiring remain i
   assert.ok(driveJs.includes('event.origin !== window.location.origin'));
   assert.ok(driveJs.includes('liIdent.providerUserId'));
   assert.ok(driveJs.includes('liProvider.redirectUri'));
+  assert.ok(driveJs.includes('await onChanged(res);'));
 
   assert.equal(appJs.includes('FiberOpsDrive'), false);
   assert.equal(appJs.includes('profile-drive-card'), false);

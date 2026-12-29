@@ -2759,8 +2759,10 @@ app.delete('/api/profile/oauth-identities/:provider', requireAuth, asyncRoute(as
     );
     const targetUser = (latest.users || []).find(u => u && u.id === req.auth.user.id);
     if (targetUser) {
-      delete targetUser.linkedinId;
-      delete targetUser.linkedinName;
+      if (providerId === 'linkedin') {
+        delete targetUser.linkedinId;
+        delete targetUser.linkedinName;
+      }
       if (removeEmail && targetUser.email) {
         const previousEmail = targetUser.email;
         targetUser.email = '';
@@ -2813,7 +2815,13 @@ app.patch('/api/profile/email', requireAuth, rateLimit(20, 15 * 60 * 1000), asyn
 
   if (outcome.skipWrite) {
     if (outcome.status === 200) {
-      return res.json({ ok: true, email: outcome.actor.email || '', user: publicUser(outcome.actor), state: publicState(db, outcome.actor) });
+      return res.json({
+        ok: true,
+        email: outcome.actor.email || '',
+        user: publicUser(outcome.actor),
+        state: publicState(db, outcome.actor),
+        message: outcome.actor.email ? 'Email address is unchanged.' : 'No email was connected.'
+      });
     }
     return res.status(outcome.status).json({ ok: false, error: outcome.error });
   }

@@ -282,8 +282,15 @@
               if (typeof onChanged === 'function') onChanged();
             },
             onClosedCheck: async () => {
-              await loadProfileConnectedAccounts(containerId, options);
-              if (typeof onChanged === 'function') onChanged();
+              try {
+                const check = await apiRequest(`/api/profile/oauth-identities?clientOrigin=${encodeURIComponent(window.location.origin)}`);
+                const checkIdentities = Array.isArray(check && check.identities) ? check.identities : [];
+                const nowLinked = checkIdentities.some(item => item && item.provider === 'linkedin');
+                if (nowLinked) {
+                  await loadProfileConnectedAccounts(containerId, options);
+                  if (typeof onChanged === 'function') onChanged();
+                }
+              } catch (_) {}
             }
           });
         });
@@ -305,10 +312,13 @@
             const confirmBtn = document.getElementById('profile-linkedin-disconnect-confirm');
             if (confirmBtn) confirmBtn.disabled = true;
             try {
-              await apiRequest('/api/profile/oauth-identities/linkedin', { method: 'DELETE' });
+              const res = await apiRequest('/api/profile/oauth-identities/linkedin', { method: 'DELETE' });
               if (showToast) showToast('LinkedIn account disconnected.', 'success');
-              await loadProfileConnectedAccounts(containerId, options);
-              if (typeof onChanged === 'function') onChanged();
+              if (typeof onChanged === 'function') {
+                await onChanged(res);
+              } else {
+                await loadProfileConnectedAccounts(containerId, options);
+              }
             } catch (err) {
               if (confirmBtn) confirmBtn.disabled = false;
               if (showToast) showToast(err.message || 'Could not disconnect LinkedIn.', 'error');

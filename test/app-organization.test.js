@@ -11,13 +11,13 @@ const projectsJs = fs.readFileSync(path.join(root, 'public', 'projects.js'), 'ut
 const indexHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 const swJs = fs.readFileSync(path.join(root, 'public', 'sw.js'), 'utf8');
 
-test('Top header exposes accessible Help Guide button across all roles and sidebar avoids misleading Administration label for standard users', () => {
-  assert.match(appJs, /id="header-help-btn"/);
-  assert.match(appJs, /id="header-help-open-badge"/);
-  assert.match(appJs, /bindShellOnce\('header-help-btn', \(\) => toggleHelpDrawer\(\)\)/);
+test('Top header and profile dropdown omit redundant Help buttons while sidebar keeps proper Administration label', () => {
+  assert.doesNotMatch(appJs, /id="header-help-btn"/);
+  assert.doesNotMatch(appJs, /id="header-help-open-badge"/);
+  assert.doesNotMatch(appJs, /bindShellOnce\('header-help-btn'/);
   assert.match(appJs, /label:\s*\(canManageUsers \|\| canManageShifts\)\s*\?\s*'Administration'\s*:\s*'Activity'/);
   assert.match(appJs, /id="profile-menu-personalization"/);
-  assert.match(appJs, /id="profile-menu-help"/);
+  assert.doesNotMatch(appJs, /id="profile-menu-help"/);
 });
 
 test('Help Guide covers User, Moderator, Admin, and Store roles with How FiberOps Is Organized overview and safe jump navigation', () => {
@@ -56,11 +56,11 @@ test('Quick Links popover covers all active modules and asset cache versions are
     assert.ok(appJs.includes(`tab: '${tab}'`), `Quick Links should include tab '${tab}'`);
   }
   assert.ok(indexHtml.includes('/projects.js?v=2.4.7.47'));
-  assert.ok(indexHtml.includes('/drive.js?v=2.4.7.50'));
-  assert.ok(indexHtml.includes('/app.js?v=2.4.7.51'));
-  assert.ok(swJs.includes('fiberops-shell-v2.4.7.51'));
-  assert.ok(swJs.includes('/drive.js?v=2.4.7.50'));
-  assert.ok(swJs.includes('/app.js?v=2.4.7.51'));
+  assert.ok(indexHtml.includes('/drive.js?v=2.4.7.53'));
+  assert.ok(indexHtml.includes('/app.js?v=2.4.7.53'));
+  assert.ok(swJs.includes('fiberops-shell-v2.4.7.53'));
+  assert.ok(swJs.includes('/drive.js?v=2.4.7.53'));
+  assert.ok(swJs.includes('/app.js?v=2.4.7.53'));
   assert.equal(/lucide\.createIcons\s*\(\s*\)/.test(appJs), false, 'All lucide.createIcons calls must remain scoped');
 });
 
@@ -86,4 +86,11 @@ test('Teammate profile and custom banner viewer is wired safely across backend a
   assert.ok(appJs.includes("data-view-profile="));
   assert.ok(indexHtml.includes('.fiber-teammate-profile-modal'));
   assert.ok(indexHtml.includes('.fiber-clickable-profile'));
+  assert.ok(appJs.includes("if (tabId === 'profile') return `${base}:${u ? u.email || '' : ''}:${u ? u.linkedinId || '' : ''}:${u && u.msAuthBound ? 1 : 0}`;"));
+  assert.ok(appJs.includes('function openProfileEmailModal()'));
+  assert.ok(appJs.includes('function openDelinkEmailModal()'));
+  assert.ok(appJs.includes("event.target?.closest?.('#profile-email-update')"));
+  assert.ok(appJs.includes("event.target?.closest?.('#profile-email-delink')"));
+  assert.ok(appJs.includes('applyServerState(nextState, true);'));
+  assert.doesNotMatch(appJs, /applyServerState\(refreshed,\s*true\)/);
 });
