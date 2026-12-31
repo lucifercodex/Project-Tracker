@@ -35,3 +35,6 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false
+      - key: API_TIMEOUT_MS
+        value: "25000"
+

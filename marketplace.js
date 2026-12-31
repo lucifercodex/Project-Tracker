@@ -374,7 +374,39 @@ function buildMarketplaceFeedPayload(db, viewer) {
   const mp = ensureMarketplaceState(db);
   const activeStores = (Array.isArray(db.users) ? db.users : [])
     .filter(u => u && u.role === 'Store' && u.enabled !== false);
-  const storeMap = new Map(activeStores.map(u => [u.id, publicStoreSummary(db, u)]));
+
+  const productCountByStore = new Map();
+  const newArrivalCountByStore = new Map();
+  const quotationCountByStore = new Map();
+  const productById = new Map();
+
+  for (const p of mp.products) {
+    if (!p) continue;
+    if (p.id) productById.set(p.id, p);
+    if (p.storeUserId) {
+      productCountByStore.set(p.storeUserId, (productCountByStore.get(p.storeUserId) || 0) + 1);
+      if (p.isNewArrival) {
+        newArrivalCountByStore.set(p.storeUserId, (newArrivalCountByStore.get(p.storeUserId) || 0) + 1);
+      }
+    }
+  }
+  for (const q of mp.quotations) {
+    if (!q || !q.storeUserId || q.status !== 'active') continue;
+    quotationCountByStore.set(q.storeUserId, (quotationCountByStore.get(q.storeUserId) || 0) + 1);
+  }
+
+  const storeMap = new Map();
+  for (const u of activeStores) {
+    const profile = getStoreProfile(db, u);
+    storeMap.set(u.id, {
+      ...profile,
+      avatar: u.avatar || '',
+      initials: u.initials || 'ST',
+      productCount: productCountByStore.get(u.id) || 0,
+      newArrivalCount: newArrivalCountByStore.get(u.id) || 0,
+      quotationCount: quotationCountByStore.get(u.id) || 0
+    });
+  }
 
   const products = mp.products
     .filter(p => p && storeMap.has(p.storeUserId))
@@ -401,7 +433,7 @@ function buildMarketplaceFeedPayload(db, viewer) {
     .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))
     .map(q => {
       const store = storeMap.get(q.storeUserId);
-      const prod = q.productId ? mp.products.find(p => p && p.id === q.productId) : null;
+      const prod = q.productId ? (productById.get(q.productId) || null) : null;
       return {
         ...q,
         productName: prod ? prod.name : q.title,

@@ -49,10 +49,21 @@
       }
       return cachedUsersById.get(userId) || null;
     }
+    function fiberDebounce(fn, waitMs = 180) {
+      let timer = null;
+      return function (...args) {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = null;
+          fn.apply(this, args);
+        }, waitMs);
+      };
+    }
+
     function avatarMarkup(user, size = 'w-9 h-9') {
       const preset = AVATAR_PRESET_MAP.get(user?.avatar);
       return preset
-        ? `<img src="${preset.image}" class="${size} shrink-0 rounded-full object-cover border-2 border-white shadow-sm ring-1 ring-slate-200" alt="${esc(user?.name || preset.label)} avatar" loading="lazy" />`
+        ? `<img src="${preset.image}" class="${size} shrink-0 rounded-full object-cover border-2 border-white shadow-sm ring-1 ring-slate-200" alt="${esc(user?.name || preset.label)} avatar" loading="lazy" decoding="async" />`
         : `<span class="${size} shrink-0 rounded-full bg-blue-600 text-white inline-flex items-center justify-center text-xs font-bold border-2 border-white shadow-sm" role="img" aria-label="${esc(user?.name || 'User')} initials">${esc(user?.initials || user?.name?.slice(0,1) || '?')}</span>`;
     }
     function taskAssigneeMarkup(task, size = 'w-8 h-8') {
@@ -829,42 +840,183 @@
       } catch (_) {}
     }
 
-    function buildLeafMarkup(leaves) {
-      return leaves.map(l => `<div class="fiber-wx-leaf-wrap" style="left:${l.left};--leaf-dur:${l.dur};--leaf-delay:${l.delay};--leaf-w:${l.w}px;--leaf-filter:${l.filter};--leaf-sway:${l.sway || 24}px;"><img src="/assets/glass-theme/leaf.webp" alt="" width="140" height="129" decoding="async" /></div>`).join('');
+    const BG_ART_W = 1376;
+    const BG_ART_H = 768;
+    const BG_TREES = [
+      {
+        id: 'left-crimson',
+        canopyBox: [0.00, 0.00, 0.27, 0.45],
+        trunkBox: [0.04, 0.34, 0.16, 0.80],
+        leafFilters: [
+          'hue-rotate(-14deg) saturate(1.26)',
+          'hue-rotate(-6deg) saturate(1.16) brightness(0.98)'
+        ],
+        rustleTint: 'rgba(220, 38, 38, 0.28)'
+      },
+      {
+        id: 'mid-left-amber',
+        canopyBox: [0.22, 0.00, 0.50, 0.41],
+        trunkBox: [0.32, 0.28, 0.43, 0.77],
+        leafFilters: [
+          'hue-rotate(10deg) saturate(1.2) brightness(1.04)',
+          'saturate(1.14)'
+        ],
+        rustleTint: 'rgba(249, 115, 22, 0.30)'
+      },
+      {
+        id: 'mid-right-gold',
+        canopyBox: [0.49, 0.00, 0.75, 0.42],
+        trunkBox: [0.59, 0.28, 0.71, 0.76],
+        leafFilters: [
+          'hue-rotate(26deg) saturate(1.2) brightness(1.1)',
+          'hue-rotate(19deg) saturate(1.12) brightness(1.06)'
+        ],
+        rustleTint: 'rgba(250, 204, 21, 0.30)'
+      },
+      {
+        id: 'right-scarlet',
+        canopyBox: [0.73, 0.00, 1.00, 0.45],
+        trunkBox: [0.85, 0.30, 0.97, 0.80],
+        leafFilters: [
+          'hue-rotate(-10deg) saturate(1.22) brightness(0.96)',
+          'hue-rotate(5deg) saturate(1.14)'
+        ],
+        rustleTint: 'rgba(225, 29, 72, 0.28)'
+      }
+    ];
+    const BG_FIREFLY_ANCHORS = [
+      [0.14, 0.64], [0.23, 0.56], [0.31, 0.70], [0.43, 0.52],
+      [0.50, 0.60], [0.57, 0.67], [0.68, 0.55], [0.75, 0.65],
+      [0.84, 0.60], [0.19, 0.76], [0.62, 0.75], [0.89, 0.73]
+    ];
+
+    function getBgCoverMetrics() {
+      const vw = Math.max(320, window.innerWidth || 1280);
+      const vh = Math.max(240, window.innerHeight || 720);
+      const scale = Math.max(vw / BG_ART_W, vh / BG_ART_H);
+      const rw = BG_ART_W * scale;
+      const rh = BG_ART_H * scale;
+      return { vw, vh, ox: (vw - rw) / 2, oy: vh - rh, rw, rh };
     }
 
-    function buildFireflyMarkup(count = 10) {
+    function projectBgPoint(u, v, metrics = getBgCoverMetrics()) {
+      return {
+        x: metrics.ox + u * metrics.rw,
+        y: metrics.oy + v * metrics.rh
+      };
+    }
+
+    function unprojectBgPoint(clientX, clientY, metrics = getBgCoverMetrics()) {
+      return {
+        u: (clientX - metrics.ox) / metrics.rw,
+        v: (clientY - metrics.oy) / metrics.rh
+      };
+    }
+
+    function hitTestBgTree(u, v) {
+      for (const tree of BG_TREES) {
+        const [cu1, cv1, cu2, cv2] = tree.canopyBox;
+        const [tu1, tv1, tu2, tv2] = tree.trunkBox;
+        if ((u >= cu1 && u <= cu2 && v >= cv1 && v <= cv2) || (u >= tu1 && u <= tu2 && v >= tv1 && v <= tv2)) {
+          return tree;
+        }
+      }
+      return null;
+    }
+
+    function buildCanopyLeaves(condition = 'clear', maxCount = 11) {
+      const metrics = getBgCoverMetrics();
+      const visibleTrees = BG_TREES.filter(tree => {
+        const leftEdge = projectBgPoint(tree.canopyBox[0], 0.2, metrics).x;
+        const rightEdge = projectBgPoint(tree.canopyBox[2], 0.2, metrics).x;
+        return rightEdge > 24 && leftEdge < metrics.vw - 24;
+      });
+      const trees = visibleTrees.length ? visibleTrees : BG_TREES;
+      const isWindy = condition === 'rain' || condition === 'storm' || condition === 'cloudy';
+      const patterns = isWindy
+        ? ['pattern-gust', 'pattern-spiral', 'pattern-gust', 'pattern-glide']
+        : ['pattern-glide', 'pattern-spiral', 'pattern-drop', 'pattern-gust'];
+      const leaves = [];
+
+      for (let i = 0; i < maxCount; i += 1) {
+        const tree = trees[i % trees.length];
+        const [uMin, vMin, uMax, vMax] = tree.canopyBox;
+        const seedA = ((i * 37 + 13) % 97) / 97;
+        const seedB = ((i * 53 + 29) % 89) / 89;
+        const seedC = ((i * 71 + 7) % 83) / 83;
+        const u = uMin + (uMax - uMin) * (0.14 + 0.74 * seedA);
+        const vStart = vMin + (vMax - vMin) * (0.12 + 0.72 * seedB);
+        const vEnd = 0.79 + 0.17 * seedC;
+        const startPt = projectBgPoint(u, vStart, metrics);
+        const endPt = projectBgPoint(u, vEnd, metrics);
+        const clampedX = Math.max(12, Math.min(metrics.vw - 56, startPt.x));
+        const startY = Math.max(-44, Math.min(metrics.vh * 0.48, startPt.y));
+        const fallPx = Math.max(metrics.vh * 0.42, Math.min(metrics.vh + 40 - startY, endPt.y - startY));
+
+        const pattern = patterns[i % patterns.length];
+        const baseDur = isWindy ? (8.2 + seedC * 4.2) : (12.0 + seedC * 7.8);
+        const delay = -(seedB * baseDur).toFixed(2);
+        const width = Math.round(32 + seedA * 20);
+        const sway = Math.round((i % 2 === 0 ? 1 : -1) * (16 + seedB * 22));
+        const driftX = Math.round((isWindy ? 75 : (i % 2 === 0 ? 28 : -24)) + (seedC - 0.5) * 60);
+        const rotA = Math.round((seedA - 0.5) * 44);
+        const rotEnd = Math.round(180 + seedB * 190);
+        const filter = tree.leafFilters[i % tree.leafFilters.length];
+
+        leaves.push({
+          pattern,
+          startX: `${clampedX.toFixed(1)}px`,
+          startY: `${startY.toFixed(1)}px`,
+          fallY: `${fallPx.toFixed(1)}px`,
+          driftX: `${driftX}px`,
+          dur: `${baseDur.toFixed(1)}s`,
+          delay: `${delay}s`,
+          w: width,
+          sway,
+          rotA: `${rotA}deg`,
+          rotEnd: `${rotEnd}deg`,
+          filter
+        });
+      }
+      return leaves;
+    }
+
+    function buildLeafMarkup(leaves) {
+      return leaves.map(l => `<div class="fiber-wx-leaf-wrap ${l.pattern || 'pattern-glide'}" style="--leaf-start-x:${l.startX};--leaf-start-y:${l.startY};--leaf-fall-y:${l.fallY};--leaf-drift-x:${l.driftX};--leaf-dur:${l.dur};--leaf-delay:${l.delay};--leaf-w:${l.w}px;--leaf-filter:${l.filter};--leaf-sway:${l.sway || 24}px;--leaf-rot-a:${l.rotA || '-14deg'};--leaf-rot-end:${l.rotEnd || '240deg'};"><img src="/assets/glass-theme/leaf.webp" alt="" width="140" height="129" decoding="async" /></div>`).join('');
+    }
+
+    function buildFireflyMarkup(count = 12) {
+      const metrics = getBgCoverMetrics();
+      const colors = ['#fde047', '#fef08a', '#bef264', '#fcd34d'];
       const items = [];
       for (let i = 0; i < count; i += 1) {
-        const left = (8 + ((i * 9.3 + (i % 3) * 4.7) % 84)).toFixed(1);
-        const top = (38 + ((i * 11.7) % 52)).toFixed(1);
-        const dur = (4.8 + (i % 5) * 1.1).toFixed(1);
-        const delay = (-((i * 1.3) % 5)).toFixed(1);
-        items.push(`<span class="fiber-wx-firefly" style="left:${left}%;top:${top}%;--ff-dur:${dur}s;--ff-delay:${delay}s;"></span>`);
+        const anchor = BG_FIREFLY_ANCHORS[i % BG_FIREFLY_ANCHORS.length];
+        const jx = (((i * 23) % 11) - 5) * 0.008;
+        const jy = (((i * 19) % 9) - 4) * 0.008;
+        const pt = projectBgPoint(Math.max(0.04, Math.min(0.96, anchor[0] + jx)), Math.max(0.28, Math.min(0.9, anchor[1] + jy)), metrics);
+        const x = Math.max(16, Math.min(metrics.vw - 16, pt.x));
+        const y = Math.max(40, Math.min(metrics.vh - 24, pt.y));
+        const dur = (4.4 + (i % 5) * 1.05).toFixed(1);
+        const delay = (-((i * 1.37) % 5.2)).toFixed(2);
+        const ax = (i % 2 === 0 ? 1 : -1) * (14 + (i % 4) * 6);
+        const ay = -(12 + (i % 3) * 8);
+        const bx = (i % 2 === 0 ? -1 : 1) * (10 + (i % 5) * 5);
+        const by = -(24 + (i % 4) * 7);
+        const color = colors[i % colors.length];
+        items.push(`<span class="fiber-wx-firefly${i % 2 ? ' is-alt' : ''}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;--ff-dur:${dur}s;--ff-delay:${delay}s;--ff-ax:${ax}px;--ff-ay:${ay}px;--ff-bx:${bx}px;--ff-by:${by}px;--ff-color:${color};"><span class="fiber-wx-firefly-core"></span></span>`);
       }
       return items.join('');
     }
 
     function buildWeatherParticlesMarkup(condition, dayPhase = atmosphereRuntime.dayPhase || 'day') {
       const isNight = dayPhase === 'night';
-      const baseLeaves = [
-        { left: '14%', dur: '19s', delay: '-2s', w: 50, sway: 28, filter: 'drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
-        { left: '46%', dur: '14s', delay: '-7s', w: 42, sway: 22, filter: 'hue-rotate(18deg) saturate(1.15) brightness(1.05) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
-        { left: '72%', dur: '13s', delay: '-1s', w: 46, sway: 32, filter: 'hue-rotate(-10deg) saturate(1.2) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
-        { left: '6%', dur: '16s', delay: '-9s', w: 54, sway: 26, filter: 'hue-rotate(28deg) brightness(1.08) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
-        { left: '84%', dur: '18s', delay: '-4s', w: 44, sway: 24, filter: 'drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
-        { left: '92%', dur: '12s', delay: '-10s', w: 38, sway: 20, filter: 'hue-rotate(14deg) brightness(1.08) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
-        { left: '28%', dur: '15s', delay: '-5s', w: 40, sway: 30, filter: 'hue-rotate(-8deg) saturate(1.15) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
-        { left: '61%', dur: '17s', delay: '-12s', w: 52, sway: 25, filter: 'hue-rotate(24deg) saturate(1.1) brightness(1.06) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.25))' },
-        { left: '36%', dur: '21s', delay: '-14s', w: 36, sway: 22, filter: 'hue-rotate(8deg) drop-shadow(0 4px 6px rgba(40, 8, 4, 0.22))' }
-      ];
       const birdsMarkup = !isNight && (condition === 'clear' || condition === 'cloudy')
         ? '<div class="fiber-wx-birds" aria-hidden="true"><span class="fiber-wx-bird b1"></span><span class="fiber-wx-bird b2"></span><span class="fiber-wx-bird b3"></span></div>'
         : '';
-      const fireflyMarkup = isNight && condition !== 'storm' ? buildFireflyMarkup(condition === 'rain' ? 5 : 10) : '';
+      const fireflyMarkup = isNight && condition !== 'storm' ? buildFireflyMarkup(condition === 'rain' ? 6 : 12) : '';
 
       if (condition === 'clear') {
-        return buildLeafMarkup(baseLeaves) + birdsMarkup + fireflyMarkup;
+        return buildLeafMarkup(buildCanopyLeaves('clear', 11)) + birdsMarkup + fireflyMarkup;
       }
       if (condition === 'rain' || condition === 'storm') {
         const count = condition === 'storm' ? 40 : 30;
@@ -876,9 +1028,8 @@
           const h = 58 + ((i * 11) % 36);
           drops.push(`<span class="fiber-wx-rain-drop" style="left:${left}%;--rain-dur:${dur}s;--rain-delay:${delay}s;--rain-h:${h}px;"></span>`);
         }
-        const windLeaves = baseLeaves.slice(0, 4).map((l, idx) => ({ ...l, dur: `${8.5 + idx * 1.4}s`, sway: 48 }));
         if (condition === 'storm') drops.push('<div class="fiber-wx-lightning"></div>');
-        return drops.join('') + buildLeafMarkup(windLeaves) + fireflyMarkup;
+        return drops.join('') + buildLeafMarkup(buildCanopyLeaves(condition, 5)) + fireflyMarkup;
       }
       if (condition === 'snow') {
         const flakes = [];
@@ -890,8 +1041,7 @@
           const sway = ((i % 2 === 0 ? 1 : -1) * (16 + (i % 4) * 9));
           flakes.push(`<span class="fiber-wx-snowflake" style="left:${left}%;--snow-size:${size}px;--snow-dur:${dur}s;--snow-delay:${delay}s;--snow-sway:${sway}px;"></span>`);
         }
-        const sparseLeaves = baseLeaves.slice(0, 3).map((l, idx) => ({ ...l, dur: `${17 + idx * 2}s` }));
-        return flakes.join('') + buildLeafMarkup(sparseLeaves) + fireflyMarkup;
+        return flakes.join('') + buildLeafMarkup(buildCanopyLeaves('snow', 4)) + fireflyMarkup;
       }
       if (condition === 'fog') {
         const fogBands = [
@@ -899,7 +1049,7 @@
           '<div class="fiber-wx-fog-band" style="top:42%;--fog-dur:19s;animation-direction:alternate-reverse;"></div>',
           '<div class="fiber-wx-fog-band" style="top:68%;--fog-dur:28s;"></div>'
         ].join('');
-        return fogBands + buildLeafMarkup(baseLeaves.slice(0, 5)) + fireflyMarkup;
+        return fogBands + buildLeafMarkup(buildCanopyLeaves('fog', 6)) + fireflyMarkup;
       }
       if (condition === 'cloudy') {
         const clouds = [
@@ -908,9 +1058,9 @@
           '<div class="fiber-wx-cloud" style="top:11%;width:360px;height:105px;--cloud-dur:36s;--cloud-delay:-18s;"></div>',
           '<div class="fiber-wx-cloud" style="top:32%;width:460px;height:115px;--cloud-dur:48s;--cloud-delay:-31s;"></div>'
         ].join('');
-        return clouds + buildLeafMarkup(baseLeaves.slice(0, 7)) + birdsMarkup + fireflyMarkup;
+        return clouds + buildLeafMarkup(buildCanopyLeaves('cloudy', 8)) + birdsMarkup + fireflyMarkup;
       }
-      return buildLeafMarkup(baseLeaves.slice(0, 6)) + fireflyMarkup;
+      return buildLeafMarkup(buildCanopyLeaves('clear', 7)) + fireflyMarkup;
     }
 
     function getAmbientScenePool(condition, dayPhase) {
@@ -1011,7 +1161,8 @@
           <div class="fiber-wx-stars"></div>
           <div class="fiber-wx-actor-layer"></div>
           <div class="fiber-wx-vignette"></div>
-          <div class="fiber-wx-particles"></div>`;
+          <div class="fiber-wx-particles"></div>
+          <div class="fiber-wx-fx-burst"></div>`;
       }
       const syncDetails = () => {
         if ((document.documentElement.dataset.uistyle || getUiStyle()) !== 'glass') return;
@@ -1133,32 +1284,7 @@
       if (engine) {
         const p = engine.getAtmospherePalette(resolved.condition, resolved.dayPhase, activeTheme);
         const s = root.style;
-        s.setProperty('--wx-base-canvas', p.baseCanvas);
-        s.setProperty('--wx-bg-filter', p.bgFilter);
-        s.setProperty('--wx-sky-overlay', p.skyOverlay);
-        s.setProperty('--wx-login-card-bg', p.loginCardBg);
-        s.setProperty('--wx-login-card-border', p.loginCardBorder);
-        s.setProperty('--wx-login-card-border-soft', p.loginCardBorderSoft);
-        s.setProperty('--wx-login-card-shadow', p.loginCardShadow);
-        s.setProperty('--wx-login-input-bg', p.loginInputBg);
-        s.setProperty('--wx-login-input-ink', p.loginInputInk);
-        s.setProperty('--wx-login-input-placeholder', p.loginInputPlaceholder);
-        s.setProperty('--wx-login-heading', p.loginHeadingColor);
-        s.setProperty('--wx-login-ink', p.loginInkColor || p.loginHeadingColor);
-        s.setProperty('--wx-login-sub', p.loginSubColor);
-        s.setProperty('--wx-login-link', p.loginLinkColor);
-        s.setProperty('--wx-login-item-bg', p.loginItemBg || 'rgba(255, 255, 255, 0.68)');
-        s.setProperty('--wx-accent', p.accent);
-        s.setProperty('--wx-accent-hover', p.accentHover);
-        s.setProperty('--wx-glass-header', p.glassHeaderBg);
-        s.setProperty('--wx-glass-sidebar', p.glassSidebarBg);
-        s.setProperty('--wx-glass-card', p.glassCardBg);
-        s.setProperty('--wx-glass-card-soft', p.glassCardSoftBg);
-        s.setProperty('--wx-glass-modal', p.glassModalBg);
-        s.setProperty('--wx-glass-border', p.glassBorder);
-        s.setProperty('--wx-glass-border-soft', p.glassBorderSoft);
-        s.setProperty('--wx-glass-shadow', p.glassShadow);
-        s.setProperty('--wx-glass-input', p.glassInputBg);
+        applyWxPaletteVars(p, s);
 
         if (!hasExplicitAccentOverride()) {
           s.setProperty('--fiber-accent', p.accent);
@@ -1583,10 +1709,264 @@
       document.addEventListener('keydown', event => {
         if (event.key === 'Escape' && atmosphereRuntime.popoverOpen) closeWeatherThemePopover();
       });
+      let stageInteractionsBound = false;
+      const bindWeatherStageInteractions = () => {
+        if (stageInteractionsBound) return;
+        stageInteractionsBound = true;
+        const reducedMotion = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        const getBurstLayer = () => document.querySelector('#fiber-weather-stage .fiber-wx-fx-burst');
+        const trimBurstPool = (layer, maxItems = 28) => {
+          if (!layer) return;
+          while (layer.children.length >= maxItems) {
+            layer.firstElementChild?.remove();
+          }
+        };
+
+        const isSceneBackdropTarget = target => {
+          if (!target || !(target instanceof Element)) return false;
+          if (target.closest('button, a, input, select, textarea, label, [role="button"], [tabindex], #fiber-orbis-card, .fiber-signup-card, .fiber-maint-card, .fiber-boot-content, .fiber-glass-top-bar, .fiber-glass-brand-pill, .fiber-wx-popover, #modal-root:not(.hidden), .fiber-app-header, .fiber-sidebar, .fiber-chart-panel, .fiber-kpi-card, .fiber-data-panel, .fiber-page-head, .bg-white, .fiber-profile-menu, .fiber-presence-menu, #fiber-chat-dock, #toast-container')) {
+            return false;
+          }
+          return true;
+        };
+
+        const spawnTreeRustle = (x, y, tint = 'rgba(251, 146, 60, 0.26)') => {
+          const layer = getBurstLayer();
+          if (!layer || reducedMotion()) return;
+          trimBurstPool(layer);
+          const ring = document.createElement('span');
+          ring.className = 'fiber-wx-rustle-ring';
+          ring.style.setProperty('--rx', `${Math.round(x)}px`);
+          ring.style.setProperty('--ry', `${Math.round(y)}px`);
+          ring.style.setProperty('--rustle-tint', tint);
+          layer.appendChild(ring);
+          ring.addEventListener('animationend', () => ring.remove(), { once: true });
+          window.setTimeout(() => { if (ring.isConnected) ring.remove(); }, 700);
+        };
+
+        const spawnInteractiveLeafBurst = (cx, cy, tree = null, count = 6, { upward = false } = {}) => {
+          const layer = getBurstLayer();
+          if (!layer || reducedMotion()) return;
+          const filters = tree ? tree.leafFilters : BG_TREES.flatMap(t => t.leafFilters);
+          for (let i = 0; i < count; i += 1) {
+            trimBurstPool(layer);
+            const item = document.createElement('div');
+            item.className = 'fiber-wx-leaf-burst-item';
+            const w = Math.round(28 + Math.random() * 18);
+            const sx = cx + (Math.random() - 0.5) * (tree ? 72 : 34);
+            const sy = cy + (Math.random() - 0.5) * (tree ? 46 : 20);
+            item.style.setProperty('--leaf-w', `${w}px`);
+            item.style.setProperty('--leaf-filter', filters[i % filters.length]);
+            item.innerHTML = '<img src="/assets/glass-theme/leaf.webp" alt="" width="140" height="129" decoding="async" />';
+            layer.appendChild(item);
+
+            const angle = upward ? (-Math.PI / 2 + (Math.random() - 0.5) * 1.4) : (Math.random() * Math.PI * 2);
+            const spreadX = Math.cos(angle) * (45 + Math.random() * 90) + (Math.random() - 0.35) * 40;
+            const peakY = upward ? -(55 + Math.random() * 65) : -(12 + Math.random() * 34);
+            const endY = Math.min(window.innerHeight - sy + 40, (upward ? 80 : 180) + Math.random() * 210);
+            const rotStart = Math.round((Math.random() - 0.5) * 80);
+            const rotEnd = rotStart + (Math.random() < 0.5 ? 1 : -1) * (160 + Math.round(Math.random() * 180));
+            const duration = 1250 + Math.round(Math.random() * 950);
+
+            if (typeof item.animate === 'function') {
+              const anim = item.animate([
+                { opacity: 0.96, transform: `translate3d(${sx}px, ${sy}px, 0) rotate(${rotStart}deg) scale(0.85)` },
+                { opacity: 1, offset: 0.25, transform: `translate3d(${sx + spreadX * 0.42}px, ${sy + peakY}px, 0) rotate(${(rotStart + rotEnd) * 0.35}deg) scale(1)` },
+                { opacity: 0.85, offset: 0.72, transform: `translate3d(${sx + spreadX * 0.88}px, ${sy + endY * 0.7}px, 0) rotate(${(rotStart + rotEnd) * 0.78}deg) scale(0.92)` },
+                { opacity: 0, transform: `translate3d(${sx + spreadX}px, ${sy + endY}px, 0) rotate(${rotEnd}deg) scale(0.76)` }
+              ], { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' });
+              anim.onfinish = () => item.remove();
+            } else {
+              item.remove();
+            }
+          }
+        };
+
+        const spawnFireflyBurst = (cx, cy, count = 6) => {
+          const layer = getBurstLayer();
+          if (!layer || reducedMotion()) return;
+          for (let i = 0; i < count; i += 1) {
+            trimBurstPool(layer);
+            const ff = document.createElement('span');
+            ff.className = 'fiber-wx-firefly-burst';
+            const size = 6 + Math.round(Math.random() * 6);
+            ff.style.width = `${size}px`;
+            ff.style.height = `${size}px`;
+            layer.appendChild(ff);
+
+            const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.6;
+            const dist = 34 + Math.random() * 72;
+            const dx1 = Math.cos(angle) * dist * 0.55;
+            const dy1 = Math.sin(angle) * dist * 0.45 - 18;
+            const dx2 = dx1 + (Math.random() - 0.5) * 46;
+            const dy2 = dy1 - (38 + Math.random() * 58);
+            const duration = 950 + Math.round(Math.random() * 750);
+
+            if (typeof ff.animate === 'function') {
+              const anim = ff.animate([
+                { opacity: 0.2, transform: `translate3d(${cx}px, ${cy}px, 0) scale(0.5)` },
+                { opacity: 1, offset: 0.22, transform: `translate3d(${cx + dx1}px, ${cy + dy1}px, 0) scale(1.35)` },
+                { opacity: 0.85, offset: 0.68, transform: `translate3d(${cx + dx2 * 0.78}px, ${cy + dy2 * 0.75}px, 0) scale(1.05)` },
+                { opacity: 0, transform: `translate3d(${cx + dx2}px, ${cy + dy2}px, 0) scale(0.35)` }
+              ], { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' });
+              anim.onfinish = () => ff.remove();
+            } else {
+              ff.remove();
+            }
+          }
+        };
+
+        const leafResetTimers = new WeakMap();
+        const fireflyResetTimers = new WeakMap();
+
+        const reactLeavesAround = (mx, my, radius = 140, strength = 1) => {
+          const particlesEl = document.querySelector('#fiber-weather-stage .fiber-wx-particles');
+          if (!particlesEl || reducedMotion()) return;
+          const leaves = particlesEl.querySelectorAll('.fiber-wx-leaf-wrap');
+          for (const wrap of leaves) {
+            const img = wrap.firstElementChild;
+            if (!img) continue;
+            const rect = wrap.getBoundingClientRect();
+            const lx = rect.left + rect.width / 2;
+            const ly = rect.top + rect.height / 2;
+            const dx = lx - mx;
+            const dy = ly - my;
+            const dist = Math.hypot(dx, dy);
+            if (dist < radius && dist > 1) {
+              const force = (1 - dist / radius) * 34 * strength;
+              const gx = (dx / dist) * force;
+              const gy = (dy / dist) * force * 0.75 - 6 * strength;
+              const rot = (dx >= 0 ? 1 : -1) * Math.round(16 + (1 - dist / radius) * 28 * strength);
+              img.style.setProperty('--gust-x', `${gx.toFixed(1)}px`);
+              img.style.setProperty('--gust-y', `${gy.toFixed(1)}px`);
+              img.style.setProperty('--gust-rot', `${rot}deg`);
+              img.style.setProperty('--gust-scale', strength > 1 ? '1.12' : '1.05');
+              const prevTimer = leafResetTimers.get(img);
+              if (prevTimer) clearTimeout(prevTimer);
+              leafResetTimers.set(img, window.setTimeout(() => {
+                img.style.setProperty('--gust-x', '0px');
+                img.style.setProperty('--gust-y', '0px');
+                img.style.setProperty('--gust-rot', '0deg');
+                img.style.setProperty('--gust-scale', '1');
+              }, strength > 1 ? 650 : 420));
+            }
+          }
+        };
+
+        const reactFirefliesAround = (mx, my, { radius = 165, flare = false } = {}) => {
+          const particlesEl = document.querySelector('#fiber-weather-stage .fiber-wx-particles');
+          if (!particlesEl || reducedMotion()) return;
+          const fireflies = particlesEl.querySelectorAll('.fiber-wx-firefly');
+          if (!fireflies.length) return;
+          for (const ff of fireflies) {
+            const rect = ff.getBoundingClientRect();
+            const fx = rect.left + rect.width / 2;
+            const fy = rect.top + rect.height / 2;
+            const dx = fx - mx;
+            const dy = fy - my;
+            const dist = Math.hypot(dx, dy);
+            if (dist < radius && dist > 0.5) {
+              const ratio = 1 - dist / radius;
+              const shift = (flare ? 44 : 22) * ratio;
+              // Gently swirl/dart away on click, or playfully orbit near hover
+              const angle = Math.atan2(dy, dx) + (flare ? 0.25 : 1.05);
+              ff.style.setProperty('--ff-rx', `${(Math.cos(angle) * shift).toFixed(1)}px`);
+              ff.style.setProperty('--ff-ry', `${(Math.sin(angle) * shift - (flare ? 14 : 6)).toFixed(1)}px`);
+              ff.style.setProperty('--ff-rs', (flare ? 1.85 : 1 + ratio * 0.55).toFixed(2));
+              ff.classList.add('is-near');
+              if (flare) ff.classList.add('is-flared');
+              const prevTimer = fireflyResetTimers.get(ff);
+              if (prevTimer) clearTimeout(prevTimer);
+              fireflyResetTimers.set(ff, window.setTimeout(() => {
+                ff.classList.remove('is-near', 'is-flared');
+                ff.style.setProperty('--ff-rx', '0px');
+                ff.style.setProperty('--ff-ry', '0px');
+                ff.style.setProperty('--ff-rs', '1');
+              }, flare ? 760 : 520));
+            } else if (!flare && ff.classList.contains('is-near')) {
+              ff.classList.remove('is-near');
+              ff.style.setProperty('--ff-rx', '0px');
+              ff.style.setProperty('--ff-ry', '0px');
+              ff.style.setProperty('--ff-rs', '1');
+            }
+          }
+        };
+
+        let hoverRaf = 0;
+        let lastMx = 0;
+        let lastMy = 0;
+        document.addEventListener('pointermove', event => {
+          if ((document.documentElement.dataset.uistyle || getUiStyle()) !== 'glass') return;
+          if (event.pointerType === 'touch') return;
+          lastMx = event.clientX;
+          lastMy = event.clientY;
+          if (hoverRaf) return;
+          hoverRaf = requestAnimationFrame(() => {
+            hoverRaf = 0;
+            reactLeavesAround(lastMx, lastMy, 115, 0.72);
+            if (document.documentElement.dataset.dayphase === 'night') {
+              reactFirefliesAround(lastMx, lastMy, { radius: 160, flare: false });
+            }
+          });
+        }, { passive: true });
+
+        document.addEventListener('pointerdown', event => {
+          if ((document.documentElement.dataset.uistyle || getUiStyle()) !== 'glass') return;
+          if (event.button && event.button !== 0) return;
+          if (!isSceneBackdropTarget(event.target)) return;
+          const x = event.clientX;
+          const y = event.clientY;
+          const isNight = document.documentElement.dataset.dayphase === 'night';
+          const { u, v } = unprojectBgPoint(x, y);
+          const hitTree = hitTestBgTree(u, v);
+
+          if (hitTree) {
+            spawnTreeRustle(x, y, isNight ? 'rgba(250, 204, 21, 0.24)' : hitTree.rustleTint);
+            spawnInteractiveLeafBurst(x, y, hitTree, 7);
+            reactLeavesAround(x, y, 220, 1.45);
+            if (isNight) {
+              spawnFireflyBurst(x, y, 5);
+              reactFirefliesAround(x, y, { radius: 220, flare: true });
+            }
+          } else if (v >= 0.70) {
+            spawnTreeRustle(x, y, isNight ? 'rgba(253, 224, 71, 0.22)' : 'rgba(245, 158, 11, 0.24)');
+            spawnInteractiveLeafBurst(x, y, null, 4, { upward: true });
+            reactLeavesAround(x, y, 200, 1.35);
+            if (isNight) {
+              spawnFireflyBurst(x, y, 6);
+              reactFirefliesAround(x, y, { radius: 240, flare: true });
+            }
+          } else {
+            spawnTreeRustle(x, y, isNight ? 'rgba(253, 224, 71, 0.26)' : 'rgba(148, 163, 184, 0.22)');
+            reactLeavesAround(x, y, 220, 1.3);
+            if (isNight) {
+              spawnFireflyBurst(x, y, 6);
+              reactFirefliesAround(x, y, { radius: 250, flare: true });
+            } else {
+              spawnInteractiveLeafBurst(x, y, null, 3);
+            }
+          }
+        }, { passive: true });
+      };
+
+      bindWeatherStageInteractions();
+
+      let stageResizeTimer = null;
       window.addEventListener('resize', () => {
-        if (!atmosphereRuntime.popoverOpen) return;
-        const pop = document.getElementById('weather-theme-popover');
-        if (pop) positionWeatherThemePopover(pop, atmosphereRuntime.popoverAnchorEl);
+        if (atmosphereRuntime.popoverOpen) {
+          const pop = document.getElementById('weather-theme-popover');
+          if (pop) positionWeatherThemePopover(pop, atmosphereRuntime.popoverAnchorEl);
+        }
+        if ((document.documentElement.dataset.uistyle || getUiStyle()) === 'glass') {
+          clearTimeout(stageResizeTimer);
+          stageResizeTimer = setTimeout(() => {
+            const particlesEl = document.querySelector('#fiber-weather-stage .fiber-wx-particles');
+            if (particlesEl) {
+              const resolved = getResolvedAtmosphere();
+              particlesEl.innerHTML = buildWeatherParticlesMarkup(resolved.condition, resolved.dayPhase);
+            }
+          }, 180);
+        }
       });
       window.setInterval(() => {
         if (atmosphereRuntime.mode === 'auto' && window.FiberOpsWeatherTheme) {
@@ -1777,7 +2157,13 @@
       if (!ctx) throw new Error('Image processing is not supported in this browser.');
       ctx.drawImage(img, 0, 0, targetW, targetH);
       let output = canvas.toDataURL('image/webp', 0.86);
-      if (!output.startsWith('data:image/webp') || output.length > 750000) {
+      if (output.startsWith('data:image/webp') && output.length > 750000) {
+        output = canvas.toDataURL('image/webp', 0.72);
+      }
+      if (output.startsWith('data:image/webp') && output.length > 900000) {
+        output = canvas.toDataURL('image/webp', 0.58);
+      }
+      if (!output.startsWith('data:image/webp') || output.length > 950000) {
         output = canvas.toDataURL('image/jpeg', 0.82);
       }
       if (output.length > 900000) {
@@ -4675,6 +5061,69 @@
       return base;
     }
 
+    const SESSION_KEEPALIVE_INTERVAL_MS = 4 * 60 * 60 * 1000;
+    const SESSION_WAKE_SYNC_MIN_MS = 30 * 60 * 1000;
+    let sessionKeepaliveTimer = null;
+    let sessionKeepaliveLastCheckAt = 0;
+    let sessionKeepaliveBound = false;
+    let sessionKeepaliveInFlight = null;
+
+    async function refreshSessionAndMessages({ force = false } = {}) {
+      if (!currentSessionUser) return;
+      const now = Date.now();
+      if (!force && (now - sessionKeepaliveLastCheckAt) < SESSION_WAKE_SYNC_MIN_MS) {
+        if (!socket || !socket.connected) {
+          void startSocket();
+        }
+        return;
+      }
+      if (sessionKeepaliveInFlight) return sessionKeepaliveInFlight;
+      sessionKeepaliveLastCheckAt = now;
+      sessionKeepaliveInFlight = (async () => {
+        try {
+          const res = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
+          if (!res.ok) return;
+          const payload = await res.json().catch(() => null);
+          if (!payload || !currentSessionUser) return;
+          if (payload.authenticated && payload.user) {
+            currentSessionUser = payload.user;
+            if (!socket || !socket.connected) {
+              await startSocket();
+            } else if (!currentSessionUser.mustChangePassword && currentSessionUser.role !== 'Store') {
+              void fetchChatMessages({ silent: true });
+            }
+          }
+        } catch (_) {
+          // Transient offline/sleep states must never log out a signed-in user.
+        } finally {
+          sessionKeepaliveInFlight = null;
+        }
+      })();
+      return sessionKeepaliveInFlight;
+    }
+
+    function startSessionKeepalive() {
+      sessionKeepaliveLastCheckAt = Date.now();
+      if (sessionKeepaliveTimer) clearInterval(sessionKeepaliveTimer);
+      sessionKeepaliveTimer = setInterval(() => {
+        if (!currentSessionUser) return;
+        void refreshSessionAndMessages({ force: true });
+      }, SESSION_KEEPALIVE_INTERVAL_MS);
+
+      if (!sessionKeepaliveBound && typeof document !== 'undefined') {
+        sessionKeepaliveBound = true;
+        const onWake = () => {
+          if (!currentSessionUser) return;
+          if (document.visibilityState === 'hidden') return;
+          void refreshSessionAndMessages({ force: false });
+        };
+        document.addEventListener('visibilitychange', onWake);
+        window.addEventListener('online', () => {
+          if (currentSessionUser) void refreshSessionAndMessages({ force: false });
+        });
+      }
+    }
+
     function setAuthenticated(data, options = {}) {
       if (socket) { socket.disconnect(); socket = null; }
       destroyCharts();
@@ -4703,6 +5152,7 @@
         ensureChatShellMounted();
         void fetchChatMessages({ silent: true });
       }
+      startSessionKeepalive();
       applyAccentTheme(getAccentTheme(), false);
       applyUiStyle(getUiStyle(), false);
       if (data.user && data.user.employeeId) {
@@ -4771,6 +5221,7 @@
         renderBootSplash();
         registerPwaServiceWorker().catch(error => console.warn('FiberOps PWA service worker unavailable:', error.message));
         loadPwaPushConfig().catch(() => { cachedPwaPushConfig = { enabled: false, publicKey: '' }; });
+        window.setTimeout(() => void ensureImageDecoded('/assets/glass-theme/autumn-bg-v2.webp', 1200), 700);
       }
       try {
         const response = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
@@ -6352,7 +6803,7 @@
       const closeBtn = document.getElementById('header-inline-search-close');
       if (input && !input.dataset.searchBound) {
         input.dataset.searchBound = 'true';
-        input.addEventListener('input', renderInlineHeaderSearchResults);
+        input.addEventListener('input', fiberDebounce(renderInlineHeaderSearchResults, 180));
         input.addEventListener('keydown', event => {
           if (event.key === 'Escape') {
             event.preventDefault();
@@ -6416,7 +6867,7 @@
         const limited=findGlobalSearchResults(q);results.innerHTML=limited.length?limited.map((item,index)=>`<button type="button" data-global-result="${index}" class="w-full text-left p-3 rounded-xl hover:bg-blue-50 flex items-center gap-3"><span class="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-[10px] font-bold text-slate-600">${item.type==='Task'?'TSK':item.type==='Job'?'JOB':'GUIDE'}</span><span class="min-w-0"><strong class="block text-sm text-slate-900">${esc(item.label)}</strong><span class="block text-xs text-slate-500">${esc(item.detail)} · ${item.type}</span></span></button>`).join(''):'<p class="text-xs text-slate-500 p-6 text-center">No matching jobs, tasks or guidelines found.</p>';
         results.querySelectorAll('[data-global-result]').forEach(button=>button.onclick=()=>{const item=limited[Number(button.dataset.globalResult)];closeModal();navigateToGlobalSearchResult(item);});
       };
-      input.oninput=draw; input.focus();
+      input.oninput = fiberDebounce(draw, 180); input.focus();
     }
     function riskForJob(job, today = isoDaysOffset(0)) {
       if (!job || job.status === 'Delivered' || !job.dueDate) return 'None';
@@ -6965,9 +7416,15 @@
       document.documentElement.dataset.uistyle = baseUiStyle;
 
       const loginMode = preservedDraft?.loginMode === 'store' ? 'store' : 'user';
+      let activeLoginMode = loginMode;
+      const modeDraftValues = {
+        user: typeof preservedDraft?.employeeId === 'string' ? preservedDraft.employeeId : '',
+        store: typeof preservedDraft?.storeId === 'string' ? preservedDraft.storeId : ''
+      };
       const isStoreMode = loginMode === 'store';
       const modeSwitchMarkup = `
-        <div class="fiber-login-mode-switch" role="tablist" aria-label="Choose login type">
+        <div class="fiber-login-mode-switch" data-mode="${loginMode}" role="tablist" aria-label="Choose login type">
+          <span class="fiber-login-mode-thumb" aria-hidden="true"></span>
           <button type="button" class="fiber-login-mode-btn ${!isStoreMode ? 'is-active' : ''}" data-login-mode="user" role="tab" aria-selected="${!isStoreMode ? 'true' : 'false'}">
             <i data-lucide="user-round" class="w-3.5 h-3.5"></i><span>User Login</span>
           </button>
@@ -6976,6 +7433,57 @@
           </button>
         </div>
       `;
+
+      const buildLoginIdFieldMarkup = mode => {
+        const store = mode === 'store';
+        if (isClassic) {
+          return store ? `
+            <div class="fiber-aurora-field">
+              <label for="fiber-login-store">Store ID</label>
+              <div class="fiber-aurora-input-wrap"><i data-lucide="store" aria-hidden="true"></i><input id="fiber-login-store" name="storeId" required autocomplete="username" placeholder="Enter your Store ID" /></div>
+            </div>
+          ` : `
+            <div class="fiber-aurora-field">
+              <label for="fiber-login-employee">Employee ID</label>
+              <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" /></div>
+            </div>
+          `;
+        }
+        return store ? `
+          <div class="fiber-aurora-input-wrap">
+            <label for="fiber-login-store" class="sr-only">Store ID</label>
+            <input id="fiber-login-store" name="storeId" required autocomplete="username" placeholder="Store ID" />
+          </div>
+        ` : `
+          <div class="fiber-aurora-input-wrap">
+            <label for="fiber-login-employee" class="sr-only">Employee ID</label>
+            <input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Employee ID" />
+          </div>
+        `;
+      };
+
+      const buildLoginExtraMarkup = mode => {
+        const store = mode === 'store';
+        if (isClassic) {
+          return `
+            ${store ? `<p class="fiber-login-store-hint">Manage products, inventory, quotations, and restock requests in your dedicated Store portal.</p>` : `${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}`}
+            <div class="fiber-aurora-footer">
+              ${store ? '' : `
+                <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" id="login-forgot-password-btn">Forgot password?</button>
+                <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-open-signup>New user? Apply / Sign up</button>
+              `}
+              <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-orbis-swap="access">Need help? →</button>
+            </div>
+          `;
+        }
+        return store ? `<p class="fiber-login-store-hint is-glass">Sign in with your Store ID to manage products, quotations, and restock requests.</p>` : `
+          <div class="fiber-glass-group">
+            <button type="button" class="fiber-glass-link" id="login-forgot-password-btn">Forget Password</button>
+            <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Signup</button>
+          </div>
+          ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
+        `;
+      };
 
       if (isClassic) {
         const waveSvgPaths = `
@@ -7018,35 +7526,22 @@
                 <!-- Right pane (default visible): Sign In Form -->
                 <div class="fiber-orbis-pane fiber-orbis-pane--signin">
                   <div class="fiber-aurora-heading">
-                    <h1 id="fiber-login-title">${isStoreMode ? 'Store sign in' : 'Sign in'}</h1>
+                    <h1 id="fiber-login-title" class="fiber-login-morph-target">${isStoreMode ? 'Store sign in' : 'Sign in'}</h1>
                   </div>
                   ${modeSwitchMarkup}
                   ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
                   <form id="page-login-form" class="fiber-aurora-form" data-login-mode="${loginMode}" novalidate>
-                    ${isStoreMode ? `
-                      <div class="fiber-aurora-field">
-                        <label for="fiber-login-store">Store ID</label>
-                        <div class="fiber-aurora-input-wrap"><i data-lucide="store" aria-hidden="true"></i><input id="fiber-login-store" name="storeId" required autocomplete="username" placeholder="Enter your Store ID" /></div>
-                      </div>
-                    ` : `
-                      <div class="fiber-aurora-field">
-                        <label for="fiber-login-employee">Employee ID</label>
-                        <div class="fiber-aurora-input-wrap"><i data-lucide="user-round" aria-hidden="true"></i><input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Enter your Employee ID" /></div>
-                      </div>
-                    `}
+                    <div id="fiber-login-id-field-slot" class="fiber-login-morph-target">
+                      ${buildLoginIdFieldMarkup(loginMode)}
+                    </div>
                     <div class="fiber-aurora-field">
                       <label for="fiber-login-password">Password</label>
                       <div class="fiber-aurora-input-wrap"><i data-lucide="lock-keyhole" aria-hidden="true"></i><input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" /><button type="button" id="fiber-login-password-toggle" class="fiber-aurora-eye" data-processing="ignore" aria-label="Show password"><i data-lucide="eye" class="w-4 h-4"></i></button></div>
                     </div>
                     <button id="login-submit-btn" type="submit" class="fiber-aurora-submit"><span id="login-progress-fill" class="fiber-aurora-btn-progress" aria-hidden="true"></span><span class="login-btn-label">${isStoreMode ? 'Sign in to store' : 'Sign in securely'}</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
                   </form>
-                  ${isStoreMode ? `<p class="fiber-login-store-hint">Manage products, inventory, quotations, and restock requests in your dedicated Store portal.</p>` : `${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}`}
-                  <div class="fiber-aurora-footer">
-                    ${isStoreMode ? '' : `
-                      <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" id="login-forgot-password-btn">Forgot password?</button>
-                      <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-open-signup>New user? Apply / Sign up</button>
-                    `}
-                    <button type="button" class="fiber-orbis-inline-swap fiber-orbis-inline-swap--compact" data-orbis-swap="access">Need help? →</button>
+                  <div id="fiber-login-mode-extra" class="fiber-login-morph-target" style="display:flex;flex-direction:column;">
+                    ${buildLoginExtraMarkup(loginMode)}
                   </div>
                 </div>
 
@@ -7102,23 +7597,15 @@
                 <!-- Primary Sign In Pane (exact Glassmorphism card styling from uploaded design) -->
                 <div class="fiber-orbis-pane fiber-orbis-pane--signin fiber-glass-pane fiber-glass-pane--signin" data-glass-pane="signin" aria-hidden="false">
                   <div class="fiber-glass-header">
-                    <h1 id="fiber-login-title" class="fiber-glass-title">${isStoreMode ? 'Store Sign In' : 'Sign In'}</h1>
+                    <h1 id="fiber-login-title" class="fiber-glass-title fiber-login-morph-target">${isStoreMode ? 'Store Sign In' : 'Sign In'}</h1>
                     <p id="fiber-glass-weather-subtitle" class="fiber-glass-subtitle">${esc(weatherSubLine)}</p>
                   </div>
                   ${modeSwitchMarkup}
                   ${serverMaintenanceMode ? `<div class="fiber-maintenance-banner" role="alert"><i data-lucide="alert-triangle" class="w-4 h-4"></i><div>409 - Server maintenance is in the way.<div style="font-weight:500;opacity:.9;margin-top:2px;">Administrator sign-in remains available.</div></div></div>` : ''}
                   <form id="page-login-form" class="fiber-aurora-form" data-login-mode="${loginMode}" style="display:flex;flex-direction:column;gap:14px;" novalidate>
-                    ${isStoreMode ? `
-                      <div class="fiber-aurora-input-wrap">
-                        <label for="fiber-login-store" class="sr-only">Store ID</label>
-                        <input id="fiber-login-store" name="storeId" required autocomplete="username" placeholder="Store ID" />
-                      </div>
-                    ` : `
-                      <div class="fiber-aurora-input-wrap">
-                        <label for="fiber-login-employee" class="sr-only">Employee ID</label>
-                        <input id="fiber-login-employee" name="employeeId" required autocomplete="username" placeholder="Employee ID" />
-                      </div>
-                    `}
+                    <div id="fiber-login-id-field-slot" class="fiber-login-morph-target">
+                      ${buildLoginIdFieldMarkup(loginMode)}
+                    </div>
                     <div class="fiber-aurora-input-wrap">
                       <label for="fiber-login-password" class="sr-only">Password</label>
                       <input id="fiber-login-password" name="password" type="password" required autocomplete="current-password" placeholder="Password" />
@@ -7131,13 +7618,9 @@
                       <span class="login-btn-label">${isStoreMode ? 'Store Login' : 'Login'}</span>
                     </button>
                   </form>
-                  ${isStoreMode ? `<p class="fiber-login-store-hint is-glass">Sign in with your Store ID to manage products, quotations, and restock requests.</p>` : `
-                    <div class="fiber-glass-group">
-                      <button type="button" class="fiber-glass-link" id="login-forgot-password-btn">Forget Password</button>
-                      <button type="button" class="fiber-glass-link is-underline" data-open-signup data-processing="ignore">Signup</button>
-                    </div>
-                    ${window.FiberOpsOAuth ? window.FiberOpsOAuth.renderButtonsMarkup('login') : ''}
-                  `}
+                  <div id="fiber-login-mode-extra" class="fiber-login-morph-target" style="display:flex;flex-direction:column;gap:18px;">
+                    ${buildLoginExtraMarkup(loginMode)}
+                  </div>
                   <div class="fiber-glass-secondary-row">
                     <button type="button" class="fiber-glass-subtle-btn" data-orbis-swap="access" data-processing="ignore">
                       <i data-lucide="smartphone" class="w-3.5 h-3.5"></i><span>Install App &amp; Help</span>
@@ -7191,21 +7674,152 @@
       applyLoginThemePreview({ uiStyle: baseUiStyle, theme: baseTheme, accentTheme: baseAccent });
       if (window.lucide) lucide.createIcons({ nodes: [app] });
 
+      const orbisCard = document.getElementById('fiber-orbis-card');
+      const oauthLoginResultHandler = async payload => {
+        if (payload && payload.status === 'signed_in') {
+          try {
+            const session = await apiRequest('/api/auth/session');
+            if (session && session.authenticated) {
+              setAuthenticated(session);
+              render();
+              showToast(getRandomLoginMessage(session.user));
+            }
+          } catch (err) {
+            showToast(err.message || 'Could not complete sign-in.', 'error');
+          }
+        }
+      };
+
+      const bindLoginScopeActions = scope => {
+        if (!scope) return;
+        scope.querySelectorAll('[data-orbis-swap]').forEach(btn => {
+          btn.addEventListener('click', () => setOrbisSide?.(btn.getAttribute('data-orbis-swap')));
+        });
+        scope.querySelectorAll('[data-open-signup]').forEach(btn => {
+          btn.addEventListener('click', () => renderSignupPage());
+        });
+        scope.querySelector('#login-forgot-password-btn')?.addEventListener('click', () => openForgotPasswordModal());
+        if (window.FiberOpsOAuth) {
+          window.FiberOpsOAuth.bindButtons(scope, {
+            showToast,
+            onResult: oauthLoginResultHandler
+          });
+        }
+      };
+
+      let modeMorphSeq = 0;
+      let modeMorphTimers = [];
+      const clearModeMorphTimers = () => {
+        modeMorphTimers.forEach(t => clearTimeout(t));
+        modeMorphTimers = [];
+      };
+
+      const morphLoginPortalMode = nextMode => {
+        if (nextMode === activeLoginMode) return;
+        const empEl = document.getElementById('fiber-login-employee');
+        const storeEl = document.getElementById('fiber-login-store');
+        if (empEl) modeDraftValues.user = empEl.value;
+        if (storeEl) modeDraftValues.store = storeEl.value;
+
+        activeLoginMode = nextMode;
+        const isStore = nextMode === 'store';
+        const seq = ++modeMorphSeq;
+        clearModeMorphTimers();
+
+        const modeSwitchEl = orbisCard?.querySelector('.fiber-login-mode-switch');
+        if (modeSwitchEl) modeSwitchEl.dataset.mode = nextMode;
+        app.querySelectorAll('[data-login-mode]').forEach(btn => {
+          const active = btn.getAttribute('data-login-mode') === nextMode;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+
+        const titleEl = document.getElementById('fiber-login-title');
+        const idFieldSlot = document.getElementById('fiber-login-id-field-slot');
+        const extraSlot = document.getElementById('fiber-login-mode-extra');
+        const formEl = document.getElementById('page-login-form');
+        const submitLabelEl = document.querySelector('#login-submit-btn .login-btn-label');
+        const morphTargets = [titleEl, idFieldSlot, submitLabelEl, extraSlot].filter(Boolean);
+        const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        const applyModeDomSwap = () => {
+          if (titleEl) {
+            titleEl.textContent = isStore
+              ? (isClassic ? 'Store sign in' : 'Store Sign In')
+              : (isClassic ? 'Sign in' : 'Sign In');
+          }
+          if (formEl) formEl.dataset.loginMode = nextMode;
+          if (idFieldSlot) {
+            idFieldSlot.innerHTML = buildLoginIdFieldMarkup(nextMode);
+            const restoredInput = document.getElementById(isStore ? 'fiber-login-store' : 'fiber-login-employee');
+            if (restoredInput) restoredInput.value = modeDraftValues[nextMode] || '';
+          }
+          if (submitLabelEl && !document.getElementById('login-submit-btn')?.classList.contains('is-loading')) {
+            submitLabelEl.textContent = isStore
+              ? (isClassic ? 'Sign in to store' : 'Store Login')
+              : (isClassic ? 'Sign in securely' : 'Login');
+          }
+          if (extraSlot) {
+            extraSlot.innerHTML = buildLoginExtraMarkup(nextMode);
+            bindLoginScopeActions(extraSlot);
+          }
+          const iconNodes = [idFieldSlot, extraSlot].filter(Boolean);
+          if (window.lucide && iconNodes.length) lucide.createIcons({ nodes: iconNodes });
+        };
+
+        if (!orbisCard || reducedMotion) {
+          applyModeDomSwap();
+          requestAnimationFrame(() => {
+            document.getElementById(isStore ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true });
+          });
+          return;
+        }
+
+        const fromHeight = orbisCard.getBoundingClientRect().height;
+        orbisCard.classList.add('fiber-no-enter-anim', 'is-mode-morphing');
+        orbisCard.classList.remove('is-morph-to-store', 'is-morph-to-user');
+        orbisCard.classList.add(isStore ? 'is-morph-to-store' : 'is-morph-to-user');
+        if (fromHeight > 0) orbisCard.style.height = `${fromHeight}px`;
+
+        morphTargets.forEach(el => {
+          el.classList.remove('is-morph-entering', 'is-morph-leaving');
+          el.classList.add('is-morph-leaving');
+        });
+
+        modeMorphTimers.push(setTimeout(() => {
+          if (seq !== modeMorphSeq) return;
+          applyModeDomSwap();
+
+          orbisCard.style.transition = 'none';
+          orbisCard.style.height = 'auto';
+          const toHeight = orbisCard.getBoundingClientRect().height;
+          orbisCard.style.height = `${fromHeight}px`;
+          void orbisCard.offsetHeight;
+          orbisCard.style.transition = '';
+
+          requestAnimationFrame(() => {
+            if (seq !== modeMorphSeq) return;
+            orbisCard.style.height = `${toHeight}px`;
+            morphTargets.forEach(el => {
+              el.classList.remove('is-morph-leaving');
+              el.classList.add('is-morph-entering');
+            });
+            document.getElementById(isStore ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true });
+          });
+        }, 120));
+
+        modeMorphTimers.push(setTimeout(() => {
+          if (seq !== modeMorphSeq) return;
+          orbisCard.style.height = '';
+          orbisCard.classList.remove('is-mode-morphing', 'is-morph-to-store', 'is-morph-to-user');
+          morphTargets.forEach(el => el.classList.remove('is-morph-leaving', 'is-morph-entering'));
+        }, 460));
+      };
+
       app.querySelectorAll('[data-login-mode]').forEach(btn => {
         btn.addEventListener('click', () => {
           const nextMode = btn.getAttribute('data-login-mode') === 'store' ? 'store' : 'user';
-          if (nextMode === loginMode) return;
-          const draft = {
-            loginMode: nextMode,
-            employeeId: document.getElementById('fiber-login-employee')?.value || preservedDraft?.employeeId || '',
-            storeId: document.getElementById('fiber-login-store')?.value || preservedDraft?.storeId || '',
-            password: document.getElementById('fiber-login-password')?.value || ''
-          };
-          renderLoginPage(draft, { skipEnterAnim: true });
-          requestAnimationFrame(() => {
-            const target = document.getElementById(nextMode === 'store' ? 'fiber-login-store' : 'fiber-login-employee');
-            target?.focus({ preventScroll: true });
-          });
+          morphLoginPortalMode(nextMode);
         });
       });
 
@@ -7214,9 +7828,9 @@
         loginLogoToggle.addEventListener('click', () => {
           const nextStyle = isClassic ? 'glass' : 'classic';
           const draft = {
-            loginMode,
-            employeeId: document.getElementById('fiber-login-employee')?.value || preservedDraft?.employeeId || '',
-            storeId: document.getElementById('fiber-login-store')?.value || preservedDraft?.storeId || '',
+            loginMode: activeLoginMode,
+            employeeId: document.getElementById('fiber-login-employee')?.value ?? modeDraftValues.user,
+            storeId: document.getElementById('fiber-login-store')?.value ?? modeDraftValues.store,
             password: document.getElementById('fiber-login-password')?.value || ''
           };
           try {
@@ -7239,7 +7853,6 @@
         });
       }
 
-      const orbisCard = document.getElementById('fiber-orbis-card');
       const accessPane = orbisCard?.querySelector('.fiber-orbis-pane--access');
       const signinPane = orbisCard?.querySelector('.fiber-orbis-pane--signin');
       let setOrbisSide;
@@ -7261,7 +7874,7 @@
           if (accessPane) accessPane.setAttribute('aria-hidden', String(!showAccess));
           if (signinPane) signinPane.setAttribute('aria-hidden', String(showAccess));
           if (!showAccess) {
-            setTimeout(() => document.getElementById(isStoreMode ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true }), 260);
+            setTimeout(() => document.getElementById(activeLoginMode === 'store' ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true }), 260);
           }
         };
         if (accessPane) accessPane.setAttribute('aria-hidden', 'true');
@@ -7295,7 +7908,7 @@
             applyPaneVisibility(showAccess);
             orbisCard.classList.remove('is-frosting');
             if (paneStack) paneStack.style.height = '';
-            if (!showAccess) document.getElementById(isStoreMode ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true });
+            if (!showAccess) document.getElementById(activeLoginMode === 'store' ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true });
             return;
           }
           const fromHeight = Math.max(currentPane?.offsetHeight || 0, paneStack.offsetHeight || 0);
@@ -7316,21 +7929,14 @@
           frostTimers.push(setTimeout(() => {
             paneStack.style.height = '';
             if (!showAccess) {
-              document.getElementById(isStoreMode ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true });
+              document.getElementById(activeLoginMode === 'store' ? 'fiber-login-store' : 'fiber-login-employee')?.focus({ preventScroll: true });
             }
           }, 620));
         };
         if (accessPane) { accessPane.setAttribute('aria-hidden', 'true'); accessPane.inert = true; }
         if (signinPane) { signinPane.setAttribute('aria-hidden', 'false'); signinPane.inert = false; }
       }
-      app.querySelectorAll('[data-orbis-swap]').forEach(btn => {
-        btn.addEventListener('click', () => setOrbisSide(btn.getAttribute('data-orbis-swap')));
-      });
-      app.querySelectorAll('[data-open-signup]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          renderSignupPage();
-        });
-      });
+      bindLoginScopeActions(app);
 
       document.getElementById('login-weather-btn')?.addEventListener('click', event => {
         if ((document.documentElement.dataset.uistyle || getUiStyle()) !== 'glass') return;
@@ -7352,31 +7958,10 @@
         try { localStorage.setItem('fiberops-theme-manual', '1'); } catch (_) {}
         orbisCard?.classList.add('fiber-no-enter-anim');
         applyTheme(nextTheme, true, loginThemeToggle);
-        syncLoginThemeLabel();
       };
       syncLoginThemeLabel();
       document.getElementById('fiber-login-install-btn')?.addEventListener('click', openPwaInstallCenter);
       document.getElementById('login-qr-btn')?.addEventListener('click', openQrLoginModal);
-      document.getElementById('login-forgot-password-btn')?.addEventListener('click', () => openForgotPasswordModal());
-      if (window.FiberOpsOAuth) {
-        window.FiberOpsOAuth.bindButtons(app, {
-          showToast,
-          onResult: async payload => {
-            if (payload && payload.status === 'signed_in') {
-              try {
-                const session = await apiRequest('/api/auth/session');
-                if (session && session.authenticated) {
-                  setAuthenticated(session);
-                  render();
-                  showToast(getRandomLoginMessage(session.user));
-                }
-              } catch (err) {
-                showToast(err.message || 'Could not complete sign-in.', 'error');
-              }
-            }
-          }
-        });
-      }
       const passwordInput = document.getElementById('fiber-login-password');
       const passwordToggle = document.getElementById('fiber-login-password-toggle');
       if (passwordToggle && passwordInput) passwordToggle.onclick = () => {
@@ -8042,6 +8627,8 @@
       });
     }
 
+    let activeThemeTransitionTimer = null;
+
     function runThemeMorphTransition(applyFn, originEl = null, options = {}) {
       if (typeof applyFn !== 'function') return;
       const root = document.documentElement;
@@ -8063,6 +8650,11 @@
       root.style.setProperty('--morph-r', `${Math.ceil(endRadius)}px`);
       pulseMorphTrigger(originEl);
 
+      // Warm any optional assets in the background without delaying the View Transition click response.
+      if (typeof options.prepare === 'function') {
+        try { Promise.resolve(options.prepare()).catch(() => {}); } catch (_) {}
+      }
+
       const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
       if (reducedMotion || options.skip) {
         applyFn();
@@ -8070,70 +8662,169 @@
       }
 
       const token = ++activeMorphToken;
-      const triggerFallbackVeil = () => {
-        root.classList.add('fiber-theme-transition');
-        let veil = document.getElementById('fiber-theme-morph-veil');
-        if (!veil) {
-          veil = document.createElement('div');
-          veil.id = 'fiber-theme-morph-veil';
-          veil.className = 'fiber-theme-morph-veil';
-          veil.setAttribute('aria-hidden', 'true');
-          document.body.appendChild(veil);
+      if (activeThemeTransitionTimer) {
+        clearTimeout(activeThemeTransitionTimer);
+        activeThemeTransitionTimer = null;
+      }
+
+      const getAuthMorphCard = () => document.querySelector('#fiber-orbis-card, .fiber-signup-card');
+      const fromCard = kind === 'style' ? getAuthMorphCard() : null;
+      const fromCardRect = fromCard ? fromCard.getBoundingClientRect() : null;
+      const fromCardRadius = fromCard ? (getComputedStyle(fromCard).borderTopLeftRadius || '28px') : null;
+      const clearStyleMorphVars = () => {
+        delete root.dataset.morphKind;
+        root.style.removeProperty('--vt-card-radius-from');
+        root.style.removeProperty('--vt-card-radius-to');
+      };
+
+      if (typeof document.startViewTransition === 'function') {
+        root.classList.remove('fiber-theme-transition');
+        root.classList.add('fiber-theme-snap');
+        root.dataset.morphKind = kind;
+        if (fromCardRadius) {
+          root.style.setProperty('--vt-card-radius-from', fromCardRadius);
+          root.style.setProperty('--vt-card-radius-to', fromCardRadius);
         }
-        const accent = options.accentColor || getComputedStyle(root).getPropertyValue('--fiber-accent').trim() || '#2563eb';
-        root.style.setProperty('--morph-tint', accent.startsWith('#') ? `${accent}2e` : 'rgba(59, 130, 246, .2)');
-        veil.classList.remove('is-active');
-        void veil.offsetWidth;
+        try {
+          const transition = document.startViewTransition(() => {
+            applyFn();
+            if (kind === 'style') {
+              const toCard = getAuthMorphCard();
+              if (toCard) {
+                const toRadius = getComputedStyle(toCard).borderTopLeftRadius || '20px';
+                root.style.setProperty('--vt-card-radius-to', toRadius);
+              }
+            }
+          });
+          if (transition.ready && typeof transition.ready.then === 'function') {
+            transition.ready.then(
+              () => { if (token === activeMorphToken) root.classList.remove('fiber-theme-snap'); },
+              () => { if (token === activeMorphToken) root.classList.remove('fiber-theme-snap'); }
+            );
+          }
+          transition.finished.finally(() => {
+            if (token === activeMorphToken) {
+              root.classList.remove('fiber-theme-snap');
+              clearStyleMorphVars();
+            }
+          });
+          return;
+        } catch (_) {
+          root.classList.remove('fiber-theme-snap');
+          clearStyleMorphVars();
+        }
+      }
+
+      // Lightweight GPU fallback when View Transitions API is unavailable
+      root.classList.add('fiber-theme-transition');
+      let veil = document.getElementById('fiber-theme-morph-veil');
+      if (!veil) {
+        veil = document.createElement('div');
+        veil.id = 'fiber-theme-morph-veil';
+        veil.className = 'fiber-theme-morph-veil';
+        veil.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(veil);
+      }
+      const accent = options.accentColor || getComputedStyle(root).getPropertyValue('--fiber-accent').trim() || '#2563eb';
+      root.style.setProperty('--morph-tint', accent.startsWith('#') ? `${accent}22` : 'rgba(59, 130, 246, .16)');
+
+      veil.classList.remove('is-active');
+      requestAnimationFrame(() => {
+        if (token !== activeMorphToken) return;
         veil.classList.add('is-active');
-        window.setTimeout(() => {
-          if (token !== activeMorphToken) return;
-          applyFn();
-        }, 110);
+        applyFn();
+        if (kind === 'style' && fromCardRect && fromCardRect.width > 0 && fromCardRect.height > 0) {
+          const toCard = getAuthMorphCard();
+          if (toCard && typeof toCard.animate === 'function') {
+            const toRect = toCard.getBoundingClientRect();
+            if (toRect.width > 0 && toRect.height > 0) {
+              const dx = (fromCardRect.left + fromCardRect.width / 2) - (toRect.left + toRect.width / 2);
+              const dy = (fromCardRect.top + fromCardRect.height / 2) - (toRect.top + toRect.height / 2);
+              const sx = fromCardRect.width / toRect.width;
+              const sy = fromCardRect.height / toRect.height;
+              const toRadius = getComputedStyle(toCard).borderTopLeftRadius || '20px';
+              toCard.animate(
+                [
+                  {
+                    transformOrigin: 'center center',
+                    transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+                    borderRadius: fromCardRadius || '28px',
+                    opacity: 0.72
+                  },
+                  {
+                    transformOrigin: 'center center',
+                    transform: 'translate3d(0, 0, 0) scale(1, 1)',
+                    borderRadius: toRadius,
+                    opacity: 1
+                  }
+                ],
+                { duration: 460, easing: 'cubic-bezier(.22, 1, .36, 1)' }
+              );
+            }
+          }
+        }
         window.setTimeout(() => {
           if (token !== activeMorphToken) return;
           veil.classList.remove('is-active');
-          root.classList.remove('fiber-theme-transition');
-        }, 560);
-      };
+        }, 120);
+      });
 
-      const startNativeTransition = () => {
+      activeThemeTransitionTimer = window.setTimeout(() => {
         if (token !== activeMorphToken) return;
-        if (typeof document.startViewTransition === 'function') {
-          root.classList.add('fiber-theme-morphing');
-          root.dataset.morphKind = kind;
-          try {
-            const transition = document.startViewTransition(() => {
-              applyFn();
-            });
-            transition.finished.finally(() => {
-              if (token === activeMorphToken) {
-                root.classList.remove('fiber-theme-morphing');
-                delete root.dataset.morphKind;
-              }
-            });
-            return;
-          } catch (_) {
-            root.classList.remove('fiber-theme-morphing');
-            delete root.dataset.morphKind;
-          }
-        }
-        triggerFallbackVeil();
-      };
+        root.classList.remove('fiber-theme-transition');
+        clearStyleMorphVars();
+        activeThemeTransitionTimer = null;
+      }, 480);
+    }
 
-      if (typeof options.prepare === 'function') {
-        Promise.resolve(options.prepare()).then(startNativeTransition, startNativeTransition);
-      } else {
-        startNativeTransition();
+    const lastAppliedWxVars = new Map();
+    function applyWxPaletteVars(p, targetStyle = document.documentElement.style) {
+      if (!p || !targetStyle) return;
+      const entries = [
+        ['--wx-base-canvas', p.baseCanvas],
+        ['--wx-bg-filter', p.bgFilter],
+        ['--wx-sky-overlay', p.skyOverlay],
+        ['--wx-login-card-bg', p.loginCardBg],
+        ['--wx-login-card-border', p.loginCardBorder],
+        ['--wx-login-card-border-soft', p.loginCardBorderSoft],
+        ['--wx-login-card-shadow', p.loginCardShadow],
+        ['--wx-login-input-bg', p.loginInputBg],
+        ['--wx-login-input-ink', p.loginInputInk],
+        ['--wx-login-input-placeholder', p.loginInputPlaceholder],
+        ['--wx-login-heading', p.loginHeadingColor],
+        ['--wx-login-ink', p.loginInkColor || p.loginHeadingColor],
+        ['--wx-login-sub', p.loginSubColor],
+        ['--wx-login-link', p.loginLinkColor],
+        ['--wx-login-item-bg', p.loginItemBg || 'rgba(255, 255, 255, 0.68)'],
+        ['--wx-accent', p.accent],
+        ['--wx-accent-hover', p.accentHover],
+        ['--wx-glass-header', p.glassHeaderBg],
+        ['--wx-glass-sidebar', p.glassSidebarBg],
+        ['--wx-glass-card', p.glassCardBg],
+        ['--wx-glass-card-soft', p.glassCardSoftBg],
+        ['--wx-glass-modal', p.glassModalBg],
+        ['--wx-glass-border', p.glassBorder],
+        ['--wx-glass-border-soft', p.glassBorderSoft],
+        ['--wx-glass-shadow', p.glassShadow],
+        ['--wx-glass-input', p.glassInputBg]
+      ];
+      for (const [k, v] of entries) {
+        if (lastAppliedWxVars.get(k) !== v) {
+          targetStyle.setProperty(k, v);
+          lastAppliedWxVars.set(k, v);
+        }
       }
     }
 
     function applyThemeDom(theme) {
       const selected = theme === 'dark' ? 'dark' : 'light';
-      document.documentElement.dataset.theme = selected;
-      document.documentElement.style.colorScheme = selected;
-      localStorage.setItem('fiberops-theme', selected);
-      if (currentSessionUser?.employeeId) {
-        saveEmployeeLoginTheme(currentSessionUser.employeeId, { theme: selected });
+      const root = document.documentElement;
+      root.dataset.theme = selected;
+      root.style.colorScheme = selected;
+      try { localStorage.setItem('fiberops-theme', selected); } catch (_) {}
+      const empId = currentSessionUser?.employeeId;
+      if (empId) {
+        window.setTimeout(() => saveEmployeeLoginTheme(empId, { theme: selected }), 0);
       }
       const button = document.getElementById('theme-toggle-btn');
       if (button) {
@@ -8159,42 +8850,21 @@
           if (window.lucide) lucide.createIcons({ nodes: [pillBtn] });
         }
       });
-      if (typeof applyAtmosphereTheme === 'function' && atmosphereRuntime.initialized) {
-        // Recompute glass variables for the selected light/dark polarity without recursive loop
+      if (
+        (root.dataset.uistyle || getUiStyle()) === 'glass' &&
+        typeof applyAtmosphereTheme === 'function' &&
+        atmosphereRuntime.initialized
+      ) {
         const engine = window.FiberOpsWeatherTheme;
-        const resolved = getResolvedAtmosphere();
         if (engine) {
+          const resolved = getResolvedAtmosphere();
           const p = engine.getAtmospherePalette(resolved.condition, resolved.dayPhase, selected);
-          const s = document.documentElement.style;
-          s.setProperty('--wx-base-canvas', p.baseCanvas);
-          s.setProperty('--wx-bg-filter', p.bgFilter);
-          s.setProperty('--wx-sky-overlay', p.skyOverlay);
-          s.setProperty('--wx-login-card-bg', p.loginCardBg);
-          s.setProperty('--wx-login-card-border', p.loginCardBorder);
-          s.setProperty('--wx-login-card-border-soft', p.loginCardBorderSoft);
-          s.setProperty('--wx-login-card-shadow', p.loginCardShadow);
-          s.setProperty('--wx-login-input-bg', p.loginInputBg);
-          s.setProperty('--wx-login-input-ink', p.loginInputInk);
-          s.setProperty('--wx-login-input-placeholder', p.loginInputPlaceholder);
-          s.setProperty('--wx-login-heading', p.loginHeadingColor);
-          s.setProperty('--wx-login-ink', p.loginInkColor || p.loginHeadingColor);
-          s.setProperty('--wx-login-sub', p.loginSubColor);
-          s.setProperty('--wx-login-link', p.loginLinkColor);
-          s.setProperty('--wx-login-item-bg', p.loginItemBg || 'rgba(255, 255, 255, 0.68)');
-          s.setProperty('--wx-accent', p.accent);
-          s.setProperty('--wx-accent-hover', p.accentHover);
-          s.setProperty('--wx-glass-header', p.glassHeaderBg);
-          s.setProperty('--wx-glass-sidebar', p.glassSidebarBg);
-          s.setProperty('--wx-glass-card', p.glassCardBg);
-          s.setProperty('--wx-glass-card-soft', p.glassCardSoftBg);
-          s.setProperty('--wx-glass-modal', p.glassModalBg);
-          s.setProperty('--wx-glass-border', p.glassBorder);
-          s.setProperty('--wx-glass-border-soft', p.glassBorderSoft);
-          s.setProperty('--wx-glass-shadow', p.glassShadow);
-          s.setProperty('--wx-glass-input', p.glassInputBg);
+          applyWxPaletteVars(p, root.style);
         }
       }
-      updateChartTheme(selected);
+      if ((chartInstances && chartInstances.length) || window.FiberOpsProjectSummary) {
+        updateChartTheme(selected);
+      }
     }
 
     function applyTheme(theme, animate = true, originEl = null) {
@@ -8341,47 +9011,62 @@
 
     // Filter task rows in place. This keeps the focused search element mounted,
     // so keyboard input never loses focus or caret position between keystrokes.
+    let taskSearchDebounceTimer = null;
     function applyTaskSearchFilter(query) {
-      const container = document.getElementById('task-groups-container');
-      if (!container) return;
-      const normalized = String(query || '').trim().toLocaleLowerCase();
-      const allRows = Array.from(container.querySelectorAll('[data-task-row]'));
-      const today = isoDaysOffset(0);
-      let visibleTotal = 0;
-      allRows.forEach(row => {
-        const haystack = String(row.dataset.taskSearch || '').toLocaleLowerCase();
-        const matchesSearch = !normalized || haystack.includes(normalized);
-        const matchesCategory = state.categoryFilter === 'All' || row.dataset.taskCategoryValue === state.categoryFilter;
-        const matchesStatus = state.statusFilter === 'All' || row.dataset.taskStatusValue === state.statusFilter;
-        const matchesAssignee = state.taskAssigneeFilter === 'All' || row.dataset.taskAssigneeValue === state.taskAssigneeFilter;
-        const matchesPriority = state.taskPriorityFilter === 'All' || row.dataset.taskPriorityValue === state.taskPriorityFilter;
-        const due = row.dataset.taskDueValue || '';
-        const matchesDue = state.taskDueFilter === 'All' || (state.taskDueFilter === 'No deadline' ? !due : state.taskDueFilter === 'Overdue' ? Boolean(due && due < today && row.dataset.taskStatusValue !== 'Completed') : state.taskDueFilter === 'Today' ? due === today : state.taskDueFilter === 'Upcoming' ? Boolean(due && due > today) : true);
-        const visible = matchesSearch && matchesCategory && matchesStatus && matchesAssignee && matchesPriority && matchesDue;
-        row.classList.toggle('hidden', !visible);
-        if (visible) visibleTotal += 1;
-      });
-      container.querySelectorAll('[data-task-category-card]').forEach(card => {
-        const rows = Array.from(card.querySelectorAll('[data-task-row]'));
-        const visibleRows = rows.filter(row => !row.classList.contains('hidden'));
-        card.classList.toggle('hidden', visibleRows.length === 0);
-        const completed = visibleRows.filter(row => row.dataset.taskStatusValue === 'Completed').length;
-        const count = card.querySelector('[data-task-category-count]');
-        if (count) count.textContent = `${completed}/${visibleRows.length} Done`;
-        const body = card.querySelector('[data-task-category-body]');
-        if (body) {
-          const catKey = `${state.selectedJobId || ''}:${card.dataset.taskCategoryCard || ''}`;
-          const isCollapsed = Boolean(state.collapsedTaskCategories && state.collapsedTaskCategories[catKey]);
-          body.classList.toggle('hidden', !normalized && isCollapsed);
-        }
-      });
-      const empty = document.getElementById('task-search-empty-state');
-      if (empty) empty.classList.toggle('hidden', visibleTotal > 0);
-      const count = document.getElementById('task-search-result-count');
-      if (count) {
-        count.textContent = normalized ? `${visibleTotal} matching task${visibleTotal === 1 ? '' : 's'}` : '';
-        count.classList.toggle('hidden', !normalized);
+      if (taskSearchDebounceTimer) {
+        clearTimeout(taskSearchDebounceTimer);
+        taskSearchDebounceTimer = null;
       }
+      const runFilter = () => {
+        const container = document.getElementById('task-groups-container');
+        if (!container) return;
+        const normalized = String(query || '').trim().toLocaleLowerCase();
+        const allRows = Array.from(container.querySelectorAll('[data-task-row]'));
+        const today = isoDaysOffset(0);
+        let visibleTotal = 0;
+        allRows.forEach(row => {
+          const haystack = String(row.dataset.taskSearch || '').toLocaleLowerCase();
+          const matchesSearch = !normalized || haystack.includes(normalized);
+          const matchesCategory = state.categoryFilter === 'All' || row.dataset.taskCategoryValue === state.categoryFilter;
+          const matchesStatus = state.statusFilter === 'All' || row.dataset.taskStatusValue === state.statusFilter;
+          const matchesAssignee = state.taskAssigneeFilter === 'All' || row.dataset.taskAssigneeValue === state.taskAssigneeFilter;
+          const matchesPriority = state.taskPriorityFilter === 'All' || row.dataset.taskPriorityValue === state.taskPriorityFilter;
+          const due = row.dataset.taskDueValue || '';
+          const matchesDue = state.taskDueFilter === 'All' || (state.taskDueFilter === 'No deadline' ? !due : state.taskDueFilter === 'Overdue' ? Boolean(due && due < today && row.dataset.taskStatusValue !== 'Completed') : state.taskDueFilter === 'Today' ? due === today : state.taskDueFilter === 'Upcoming' ? Boolean(due && due > today) : true);
+          const visible = matchesSearch && matchesCategory && matchesStatus && matchesAssignee && matchesPriority && matchesDue;
+          row.classList.toggle('hidden', !visible);
+          if (visible) visibleTotal += 1;
+        });
+        container.querySelectorAll('[data-task-category-card]').forEach(card => {
+          const rows = Array.from(card.querySelectorAll('[data-task-row]'));
+          const visibleRows = rows.filter(row => !row.classList.contains('hidden'));
+          card.classList.toggle('hidden', visibleRows.length === 0);
+          const completed = visibleRows.filter(row => row.dataset.taskStatusValue === 'Completed').length;
+          const count = card.querySelector('[data-task-category-count]');
+          if (count) count.textContent = `${completed}/${visibleRows.length} Done`;
+          const body = card.querySelector('[data-task-category-body]');
+          if (body) {
+            const catKey = `${state.selectedJobId || ''}:${card.dataset.taskCategoryCard || ''}`;
+            const isCollapsed = Boolean(state.collapsedTaskCategories && state.collapsedTaskCategories[catKey]);
+            body.classList.toggle('hidden', !normalized && isCollapsed);
+          }
+        });
+        const empty = document.getElementById('task-search-empty-state');
+        if (empty) empty.classList.toggle('hidden', visibleTotal > 0);
+        const count = document.getElementById('task-search-result-count');
+        if (count) {
+          count.textContent = normalized ? `${visibleTotal} matching task${visibleTotal === 1 ? '' : 's'}` : '';
+          count.classList.toggle('hidden', !normalized);
+        }
+      };
+      if (typeof document !== 'undefined' && document.activeElement?.id === 'task-search-input') {
+        taskSearchDebounceTimer = setTimeout(() => {
+          taskSearchDebounceTimer = null;
+          runFilter();
+        }, 140);
+        return;
+      }
+      runFilter();
     }
 
     function getTaskRecordMap(source) {
@@ -8791,29 +9476,38 @@
     }
 
     // task search itself uses applyTaskSearchFilter and never needs this helper.
+    const renderInputFocusTimers = new Map();
     function renderKeepingInputFocus(inputId, sourceInput) {
       const wasFocused = Boolean(sourceInput && document.activeElement === sourceInput);
-      const selectionStart = sourceInput && typeof sourceInput.selectionStart === 'number'
-        ? sourceInput.selectionStart : (sourceInput?.value || '').length;
-      const selectionEnd = sourceInput && typeof sourceInput.selectionEnd === 'number'
-        ? sourceInput.selectionEnd : selectionStart;
-      const selectionDirection = sourceInput?.selectionDirection || 'none';
-      const scrollX = window.scrollX;
-      const scrollY = window.scrollY;
-      render();
-      if (!wasFocused) return;
-      const replacement = document.getElementById(inputId);
-      if (!replacement) return;
-      replacement.focus({ preventScroll: true });
-      if (typeof replacement.setSelectionRange === 'function') {
-        const end = (replacement.value || '').length;
-        replacement.setSelectionRange(
-          Math.min(selectionStart, end),
-          Math.min(selectionEnd, end),
-          selectionDirection
-        );
-      }
-      window.scrollTo(scrollX, scrollY);
+      const prevTimer = renderInputFocusTimers.get(inputId);
+      if (prevTimer) clearTimeout(prevTimer);
+      const timer = setTimeout(() => {
+        renderInputFocusTimers.delete(inputId);
+        const liveInput = document.getElementById(inputId) || sourceInput;
+        const stillFocused = Boolean(wasFocused || (liveInput && document.activeElement === liveInput));
+        const selectionStart = liveInput && typeof liveInput.selectionStart === 'number'
+          ? liveInput.selectionStart : (liveInput?.value || '').length;
+        const selectionEnd = liveInput && typeof liveInput.selectionEnd === 'number'
+          ? liveInput.selectionEnd : selectionStart;
+        const selectionDirection = liveInput?.selectionDirection || 'none';
+        const scrollX = window.scrollX;
+        const scrollY = window.scrollY;
+        render();
+        if (!stillFocused) return;
+        const replacement = document.getElementById(inputId);
+        if (!replacement) return;
+        replacement.focus({ preventScroll: true });
+        if (typeof replacement.setSelectionRange === 'function') {
+          const end = (replacement.value || '').length;
+          replacement.setSelectionRange(
+            Math.min(selectionStart, end),
+            Math.min(selectionEnd, end),
+            selectionDirection
+          );
+        }
+        window.scrollTo(scrollX, scrollY);
+      }, 150);
+      renderInputFocusTimers.set(inputId, timer);
     }
 
     function render(options = {}) {
@@ -8870,12 +9564,21 @@
         }
         updateShellChrome(u, openPunch, todoCount);
 
+        const triggerTabEnterAnim = target => {
+          if (!switchingTab || !target) return;
+          target.classList.remove('fiber-tab-entering');
+          requestAnimationFrame(() => {
+            target.classList.add('fiber-tab-entering');
+          });
+        };
+
         const cacheableTab = !isStoreUser && activeTab !== 'dashboard' && activeTab !== 'project-summary' && activeTab !== 'marketplace';
         const nextCacheKey = cacheableTab ? tabCacheKey(activeTab, canCreateJob, canManageUsers, canManageShifts) : '';
         const cachedEntry = cacheableTab && options.fromTabSwitch ? tabPanelCache.get(activeTab) : null;
         if (cachedEntry && cachedEntry.key === nextCacheKey && cachedEntry.nodes && cachedEntry.nodes.length) {
           // Restore cached DOM nodes BEFORE running any tab render function so switching back is instant.
           existingMain.replaceChildren(...cachedEntry.nodes);
+          triggerTabEnterAnim(existingMain);
           lastRenderedTab = activeTab;
           persistViewState();
           const savedScroll = pendingViewScrollRestore !== null
@@ -8938,6 +9641,7 @@
         } else {
           existingMain.innerHTML = mainMarkup;
         }
+        triggerTabEnterAnim(existingMain);
         if (window.lucide) lucide.createIcons({ nodes: [existingMain] });
         applyTableDensity(getTableDensity());
         bindEvents();
@@ -12876,7 +13580,7 @@ function openGuidelineForm(id = null) {
       const joinedLabel = formatProfileJoinedDate(user?.createdAt);
       const punchPill = stats
         ? `<span class="px-3 py-1.5 rounded-full text-xs font-bold shrink-0 ${stats.isPunchedIn ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}">${stats.isPunchedIn ? 'Currently punched in' : 'Not punched in'}</span>`
-        : (loading ? '<span class="px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-400 animate-pulse shrink-0">Loading…</span>' : '');
+        : (loading ? '<span class="fiber-skeleton h-7 w-32 rounded-full shrink-0" aria-hidden="true"></span>' : '');
       const statusBadge = user?.enabled === false
         ? '<span class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 align-middle">Disabled</span>'
         : '';
@@ -12886,7 +13590,7 @@ function openGuidelineForm(id = null) {
           <div class="overflow-y-auto custom-scroll flex-1">
             <div class="fiber-profile-hero-banner relative h-32 sm:h-40 bg-gradient-to-r from-blue-800 via-blue-600 to-cyan-500 ${bannerVisual.isCustom ? 'has-custom-banner' : ''}"${bannerVisual.isCustom ? ` style="${bannerVisual.inlineStyle}"` : ''}>
               <button type="button" id="teammate-profile-close" aria-label="Close profile" class="absolute top-3 right-3 w-8 h-8 rounded-full bg-slate-950/50 hover:bg-slate-950/75 text-white inline-flex items-center justify-center backdrop-blur-sm border border-white/20 transition shadow-sm"><i data-lucide="x" class="w-4 h-4"></i></button>
-              ${loading ? '<span class="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-slate-950/45 text-white text-[11px] font-semibold backdrop-blur-sm border border-white/15">Loading banner…</span>' : ''}
+              ${loading ? '<span class="fiber-skeleton h-5 w-28 rounded-full absolute top-3 left-3 opacity-60" aria-hidden="true"></span>' : ''}
             </div>
             <div class="px-5 sm:px-7 pb-6 -mt-12 relative">
               <div class="w-24 h-24 rounded-full overflow-hidden shadow-xl ring-4 ring-white fiber-profile-avatar-wrap bg-slate-100">
@@ -12905,17 +13609,17 @@ function openGuidelineForm(id = null) {
               ${!isStoreTarget ? `
                 ${stats?.projectName ? `<p class="mt-5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Stats · ${esc(stats.projectName)}</p>` : '<div class="mt-5"></div>'}
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-2">
-                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Assigned</p><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${stats ? stats.assignedTasks : '—'}</p></div>
-                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Completed</p><p class="text-2xl font-bold text-emerald-600 mt-1 tabular-nums">${stats ? stats.completedTasks : '—'}</p></div>
-                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Active</p><p class="text-2xl font-bold text-blue-600 mt-1 tabular-nums">${stats ? stats.activeTasks : '—'}</p></div>
-                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Completion</p><p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${stats ? `${stats.completionPct}%` : '—'}</p></div>
+                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Assigned</p>${loading && !stats ? '<span class="fiber-skeleton h-7 w-12 mt-2"></span>' : `<p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${stats ? stats.assignedTasks : '—'}</p>`}</div>
+                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Completed</p>${loading && !stats ? '<span class="fiber-skeleton h-7 w-12 mt-2"></span>' : `<p class="text-2xl font-bold text-emerald-600 mt-1 tabular-nums">${stats ? stats.completedTasks : '—'}</p>`}</div>
+                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Active</p>${loading && !stats ? '<span class="fiber-skeleton h-7 w-12 mt-2"></span>' : `<p class="text-2xl font-bold text-blue-600 mt-1 tabular-nums">${stats ? stats.activeTasks : '—'}</p>`}</div>
+                  <div class="fiber-teammate-stat rounded-xl bg-slate-50 p-3.5"><p class="text-[11px] text-slate-500">Completion</p>${loading && !stats ? '<span class="fiber-skeleton h-7 w-14 mt-2"></span>' : `<p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${stats ? `${stats.completionPct}%` : '—'}</p>`}</div>
                 </div>
               ` : ''}
 
               <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-5 pt-5 border-t border-slate-100 text-sm">
-                <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Shift</dt><dd class="font-semibold text-slate-900 mt-0.5">${esc(user?.shift || 'Not set')}</dd></div>
-                <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Location</dt><dd class="font-semibold text-slate-900 mt-0.5">${esc(user?.location || 'Not set')}</dd></div>
-                <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Joined</dt><dd class="font-semibold text-slate-900 mt-0.5">${esc(joinedLabel)}</dd></div>
+                <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Shift</dt><dd class="font-semibold text-slate-900 mt-0.5">${loading ? '<span class="fiber-skeleton h-4 w-24 mt-1"></span>' : esc(user?.shift || 'Not set')}</dd></div>
+                <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Location</dt><dd class="font-semibold text-slate-900 mt-0.5">${loading ? '<span class="fiber-skeleton h-4 w-28 mt-1"></span>' : esc(user?.location || 'Not set')}</dd></div>
+                <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Joined</dt><dd class="font-semibold text-slate-900 mt-0.5">${loading ? '<span class="fiber-skeleton h-4 w-24 mt-1"></span>' : esc(joinedLabel)}</dd></div>
                 ${showEmail ? `<div class="min-w-0"><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Email</dt><dd class="font-semibold text-slate-900 mt-0.5 break-all">${user.email ? esc(user.email) : '<span class="text-slate-400 font-normal">Not connected</span>'}</dd></div>` : ''}
                 ${storeProfile ? `
                   <div><dt class="text-[11px] text-slate-500 uppercase tracking-wide font-semibold">Hours</dt><dd class="font-semibold text-slate-900 mt-0.5">${esc(storeProfile.timing || 'Not set')}</dd></div>
@@ -13892,7 +14596,23 @@ function openGuidelineForm(id = null) {
         });
       }
       document.getElementById('guideline-add')?.addEventListener('click',()=>openGuidelineForm());
-      document.getElementById('current-work-search')?.addEventListener('input', () => { const query = document.getElementById('current-work-search').value.trim().toLowerCase(); document.querySelectorAll('.current-work-employee-card').forEach(card => { const employeeMatch = (card.dataset.currentWorkSearch || '').toLowerCase().includes(query); let visibleTasks = 0; card.querySelectorAll('[data-current-work-row]').forEach(row => { const match = !query || (row.dataset.currentWorkSearch || '').toLowerCase().includes(query) || (card.querySelector('header')?.textContent || '').toLowerCase().includes(query); row.style.display = match ? '' : 'none'; if (match) visibleTasks += 1; }); card.style.display = !query || employeeMatch ? '' : 'none'; if (query && employeeMatch && card.querySelectorAll('[data-current-work-row]').length && !visibleTasks && !(card.querySelector('header')?.textContent || '').toLowerCase().includes(query)) card.style.display = 'none'; }); });
+      const currentWorkSearch = document.getElementById('current-work-search');
+      if (currentWorkSearch) {
+        currentWorkSearch.addEventListener('input', fiberDebounce(() => {
+          const query = (document.getElementById('current-work-search')?.value || '').trim().toLowerCase();
+          document.querySelectorAll('.current-work-employee-card').forEach(card => {
+            const employeeMatch = (card.dataset.currentWorkSearch || '').toLowerCase().includes(query);
+            let visibleTasks = 0;
+            card.querySelectorAll('[data-current-work-row]').forEach(row => {
+              const match = !query || (row.dataset.currentWorkSearch || '').toLowerCase().includes(query) || (card.querySelector('header')?.textContent || '').toLowerCase().includes(query);
+              row.style.display = match ? '' : 'none';
+              if (match) visibleTasks += 1;
+            });
+            card.style.display = !query || employeeMatch ? '' : 'none';
+            if (query && employeeMatch && card.querySelectorAll('[data-current-work-row]').length && !visibleTasks && !(card.querySelector('header')?.textContent || '').toLowerCase().includes(query)) card.style.display = 'none';
+          });
+        }, 160));
+      }
       document.querySelectorAll('[data-current-work-open-job]').forEach(button => button.addEventListener('click', () => { const job = state.jobs.find(item => item.id === button.dataset.currentWorkOpenJob); if (!job) return; state.activeTab = 'jobs'; state.jobViewMode = 'detail'; state.selectedJobId = job.id; state.jobSearchQuery = ''; state.showArchivedTasks = false; persistViewState(); render(); }));
       const downloadGuidelines = async (url, fallbackName, label) => {
         try {
@@ -13925,7 +14645,7 @@ function openGuidelineForm(id = null) {
       });
       const filterGuidelines = () => { const q=(document.getElementById('guideline-search')?.value||'').toLowerCase(); const favoritesOnly=document.getElementById('guideline-favorite-filter')?.value==='favorites'; document.querySelectorAll('#guideline-card-grid article,#guideline-card-grid > button').forEach(card=>{const ids=(card.dataset.guidelineStack||'').split(',').filter(Boolean);const favorite=favoritesOnly && (ids.length?ids.some(id=>isGuidelineFavorite(id)):isGuidelineFavorite(card.querySelector('[data-guideline-favorite]')?.dataset.guidelineFavorite));const matches=(card.dataset.guidelineSearch||card.textContent).toLowerCase().includes(q);card.style.display=matches&&(!favoritesOnly||favorite)?'':'none';}); };
       document.querySelectorAll('[data-guideline-group]').forEach(button => button.addEventListener('click', () => { state.guidelineGroupBy = button.dataset.guidelineGroup; persistViewState(); render(); }));
-      document.getElementById('guideline-search')?.addEventListener('input',filterGuidelines);
+      document.getElementById('guideline-search')?.addEventListener('input', fiberDebounce(filterGuidelines, 160));
       document.getElementById('guideline-favorite-filter')?.addEventListener('change',filterGuidelines);
       document.querySelectorAll('[data-guideline-favorite]').forEach(button=>button.addEventListener('click',event=>{event.stopPropagation();toggleGuidelineFavorite(button.dataset.guidelineFavorite);}));
       document.querySelectorAll('[data-guideline-open]').forEach(b=>b.addEventListener('click',()=>openGuidelineDetail(b.dataset.guidelineOpen)));
@@ -13980,14 +14700,8 @@ function openGuidelineForm(id = null) {
       const leaveSheetSearch = document.getElementById('leave-sheet-search');
       if (leaveSheetSearch) {
         leaveSheetSearch.oninput = () => {
-          const caret = leaveSheetSearch.selectionStart;
           state.leaveSheetSearch = leaveSheetSearch.value;
-          render();
-          const refreshed = document.getElementById('leave-sheet-search');
-          if (refreshed) {
-            refreshed.focus();
-            try { refreshed.setSelectionRange(caret, caret); } catch (_) {}
-          }
+          renderKeepingInputFocus('leave-sheet-search', leaveSheetSearch);
         };
       }
       const leaveSheetShift = document.getElementById('leave-sheet-shift');
@@ -17117,10 +17831,6 @@ function openGuidelineForm(id = null) {
             resolve({ imageData: rawDataUrl, imageName: file.name || 'image.gif' });
             return;
           }
-          if (rawDataUrl.length <= 450000) {
-            resolve({ imageData: rawDataUrl, imageName: file.name || 'image.png' });
-            return;
-          }
           const img = new Image();
           img.onerror = () => reject(new Error('Could not process that image file.'));
           img.onload = () => {
@@ -17133,13 +17843,20 @@ function openGuidelineForm(id = null) {
             if (!ctx) { resolve({ imageData: rawDataUrl, imageName: file.name || 'image.jpg' }); return; }
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
             let out = canvas.toDataURL('image/webp', 0.82);
+            if (out.startsWith('data:image/webp') && out.length > 1700000) {
+              out = canvas.toDataURL('image/webp', 0.66);
+            }
             if (!out.startsWith('data:image/webp')) out = canvas.toDataURL('image/jpeg', 0.82);
             if (out.length > 1700000) out = canvas.toDataURL('image/jpeg', 0.65);
             if (out.length > 1700000) {
               reject(new Error('Image is still too large after compression. Try a smaller photo.'));
               return;
             }
-            resolve({ imageData: out, imageName: file.name || 'image.jpg' });
+            const baseName = String(file.name || 'image').replace(/\.[a-z0-9]{2,5}$/i, '') || 'image';
+            resolve({
+              imageData: out,
+              imageName: out.startsWith('data:image/webp') ? `${baseName}.webp` : (file.name || 'image.jpg')
+            });
           };
           img.src = rawDataUrl;
         };
@@ -17155,7 +17872,7 @@ function openGuidelineForm(id = null) {
       box.setAttribute('role', 'dialog');
       box.setAttribute('aria-label', title || 'Chat image preview');
       box.innerHTML = `
-        <img src="${esc(src)}" alt="${esc(title || 'Shared image')}" />
+        <img src="${esc(src)}" alt="${esc(title || 'Shared image')}" decoding="async" />
         <div class="mt-3 flex items-center gap-3 text-xs text-slate-200">
           ${title ? `<span class="opacity-85">${esc(title)}</span>` : ''}
           <button type="button" class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold">Close</button>
@@ -18012,9 +18729,7 @@ function openGuidelineForm(id = null) {
       const searchInput = document.getElementById('chat-user-search');
       const clearBtn = document.getElementById('chat-page-search-clear');
       if (searchInput) {
-        searchInput.oninput = () => {
-          chatState.searchQuery = searchInput.value;
-          if (clearBtn) clearBtn.classList.toggle('hidden', !searchInput.value);
+        const debouncedPageChatSearch = fiberDebounce(() => {
           const dmList = document.getElementById('messages-dm-list');
           const u = getCurrentUser();
           if (dmList && u) {
@@ -18023,6 +18738,11 @@ function openGuidelineForm(id = null) {
             bindMessagesChannelButtons(dmList);
             dmList.scrollTop = prevTop;
           }
+        }, 150);
+        searchInput.oninput = () => {
+          chatState.searchQuery = searchInput.value;
+          if (clearBtn) clearBtn.classList.toggle('hidden', !searchInput.value);
+          debouncedPageChatSearch();
         };
       }
       if (clearBtn) {
@@ -18517,15 +19237,18 @@ function openGuidelineForm(id = null) {
       });
 
       if (searchInput) {
-        searchInput.addEventListener('input', () => {
-          chatState.widgetSearchQuery = searchInput.value;
-          if (clearBtn) clearBtn.classList.toggle('hidden', !searchInput.value);
+        const debouncedWidgetChatSearch = fiberDebounce(() => {
           if (dropdown) {
             const prevTop = dropdown.scrollTop;
             dropdown.innerHTML = renderChatWidgetUserDropdownHtml(u, chatState.widgetSearchQuery);
             bindChatWidgetChannelOptions(dropdown, widget);
             dropdown.scrollTop = prevTop;
           }
+        }, 150);
+        searchInput.addEventListener('input', () => {
+          chatState.widgetSearchQuery = searchInput.value;
+          if (clearBtn) clearBtn.classList.toggle('hidden', !searchInput.value);
+          debouncedWidgetChatSearch();
         });
         searchInput.addEventListener('keydown', (e) => {
           if (e.key === 'Escape' && searchInput.value) {
@@ -19210,7 +19933,7 @@ function openGuidelineForm(id = null) {
                 <p class="text-xs sm:text-[13px] text-slate-700 dark:text-slate-300 mt-2 whitespace-pre-wrap leading-relaxed break-words">${esc(post.body)}</p>
                 ${post.imageData ? `
                   <div class="mt-3">
-                    <img src="${esc(post.imageData)}" alt="${esc(post.imageName || 'Issue screenshot')}" data-help-zoom-img class="fiber-help-attachment-img" title="Click to view full screenshot" />
+                    <img src="${esc(post.imageData)}" alt="${esc(post.imageName || 'Issue screenshot')}" loading="lazy" decoding="async" data-help-zoom-img class="fiber-help-attachment-img" title="Click to view full screenshot" />
                   </div>
                 ` : ''}
                 ${post.status === 'solved' && post.solvedByName ? `
@@ -19239,7 +19962,7 @@ function openGuidelineForm(id = null) {
                     </div>
                   </div>
                   ${reply.body ? `<p class="text-xs sm:text-[13px] text-slate-700 dark:text-slate-200 mt-1.5 whitespace-pre-wrap leading-relaxed break-words">${esc(reply.body)}</p>` : ''}
-                  ${reply.imageData ? `<img src="${esc(reply.imageData)}" alt="${esc(reply.imageName || 'Reply screenshot')}" data-help-zoom-img class="fiber-help-attachment-img mt-2" title="Click to zoom" />` : ''}
+                  ${reply.imageData ? `<img src="${esc(reply.imageData)}" alt="${esc(reply.imageName || 'Reply screenshot')}" loading="lazy" decoding="async" data-help-zoom-img class="fiber-help-attachment-img mt-2" title="Click to zoom" />` : ''}
                 </div>
               `;
             }).join('') : `<p class="text-xs text-slate-500 dark:text-slate-400 py-3">No replies yet. Share troubleshooting steps or paste a helpful screenshot below.</p>`}
@@ -19351,7 +20074,23 @@ function openGuidelineForm(id = null) {
           </div>
 
           <div class="space-y-2.5">
-            ${posts.length ? posts.map(post => {
+            ${!helpState.loaded && helpState.loading ? `
+              <div class="space-y-2.5" aria-busy="true" aria-label="Loading Help Community posts">
+                ${Array.from({ length: 4 }).map(() => `
+                  <div class="fiber-skeleton-card flex items-start gap-3">
+                    <span class="fiber-skeleton w-10 h-12 rounded-xl shrink-0"></span>
+                    <div class="flex-1 min-w-0 space-y-2">
+                      <div class="flex items-center gap-2">
+                        <span class="fiber-skeleton fiber-skeleton-badge"></span>
+                        <span class="fiber-skeleton fiber-skeleton-line w-32 opacity-75"></span>
+                      </div>
+                      <span class="fiber-skeleton fiber-skeleton-line w-3/4"></span>
+                      <span class="fiber-skeleton fiber-skeleton-line w-full opacity-75"></span>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : (posts.length ? posts.map(post => {
               const upvoters = Array.isArray(post.upvoterIds) ? post.upvoterIds : [];
               const hasUpvoted = upvoters.includes(u.id);
               const replyCount = Array.isArray(post.replies) ? post.replies.length : 0;
@@ -19380,7 +20119,7 @@ function openGuidelineForm(id = null) {
                 <p class="text-sm font-bold text-slate-800 dark:text-slate-100">${allPosts.length ? 'No matching issues found' : 'No Help Community questions yet'}</p>
                 <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${allPosts.length ? 'Try clearing filters or posting a new question.' : 'Ask the first question or share a common solution with the team.'}</p>
               </div>
-            `}
+            `)}
           </div>
         </div>
       `;
@@ -19464,15 +20203,19 @@ function openGuidelineForm(id = null) {
 
       const guideSearch = drawer.querySelector('#help-guide-search');
       if (guideSearch) {
-        guideSearch.oninput = () => {
-          helpState.guideSearch = guideSearch.value;
-          const pos = guideSearch.selectionStart;
+        const debouncedGuideSearch = fiberDebounce(() => {
+          const cur = document.getElementById('help-guide-search');
+          const pos = cur && typeof cur.selectionStart === 'number' ? cur.selectionStart : null;
           renderHelpDrawer();
           const next = document.getElementById('help-guide-search');
           if (next) {
             next.focus({ preventScroll: true });
             if (typeof pos === 'number') next.setSelectionRange(pos, pos);
           }
+        }, 160);
+        guideSearch.oninput = () => {
+          helpState.guideSearch = guideSearch.value;
+          debouncedGuideSearch();
         };
       }
       drawer.querySelector('#help-guide-clear-search')?.addEventListener('click', () => {
@@ -19518,15 +20261,19 @@ function openGuidelineForm(id = null) {
 
       const cSearch = drawer.querySelector('#help-community-search');
       if (cSearch) {
-        cSearch.oninput = () => {
-          helpState.communitySearch = cSearch.value;
-          const pos = cSearch.selectionStart;
+        const debouncedCommunitySearch = fiberDebounce(() => {
+          const cur = document.getElementById('help-community-search');
+          const pos = cur && typeof cur.selectionStart === 'number' ? cur.selectionStart : null;
           renderHelpDrawer();
           const next = document.getElementById('help-community-search');
           if (next) {
             next.focus({ preventScroll: true });
             if (typeof pos === 'number') next.setSelectionRange(pos, pos);
           }
+        }, 160);
+        cSearch.oninput = () => {
+          helpState.communitySearch = cSearch.value;
+          debouncedCommunitySearch();
         };
       }
 

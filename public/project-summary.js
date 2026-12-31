@@ -125,6 +125,17 @@
     summaryChartInstances = live;
   }
 
+  function psDebounce(fn, waitMs = 180) {
+    let timer = null;
+    return function (...args) {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        fn.apply(this, args);
+      }, waitMs);
+    };
+  }
+
   function renderMainOnlyIfActive() {
     if (typeof state === 'object' && state && state.activeTab === 'project-summary' && typeof render === 'function') {
       render();
@@ -341,18 +352,34 @@
 
   function renderLoadingSkeleton() {
     return `
-      <section class="fiber-project-summary space-y-5 min-w-0">
+      <section class="fiber-project-summary space-y-5 min-w-0" aria-busy="true" aria-label="Loading Project Summary">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">Administration · Cross-Project Rollup</p>
             <h2 class="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">Project Summary</h2>
           </div>
+          <div class="flex items-center gap-2">
+            <span class="fiber-skeleton h-9 w-36 rounded-lg"></span>
+            <span class="fiber-skeleton h-9 w-24 rounded-lg"></span>
+          </div>
         </div>
         <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
-          ${Array.from({ length: 5 }).map(() => `<div class="fiber-data-panel rounded-xl border border-slate-200 dark:border-slate-700 p-4 h-24 animate-pulse bg-white dark:bg-slate-900/60"></div>`).join('')}
+          ${Array.from({ length: 5 }).map(() => `
+            <div class="fiber-skeleton-card p-4 space-y-2.5">
+              <span class="fiber-skeleton fiber-skeleton-line w-24"></span>
+              <span class="fiber-skeleton h-7 w-16"></span>
+              <span class="fiber-skeleton fiber-skeleton-line w-28 opacity-75"></span>
+            </div>
+          `).join('')}
         </div>
-        <div class="fiber-data-panel rounded-2xl border border-slate-200 dark:border-slate-700 p-5 space-y-3 bg-white dark:bg-slate-900/60">
-          ${Array.from({ length: 3 }).map(() => `<div class="h-12 rounded-lg bg-slate-100 dark:bg-slate-800/70 animate-pulse"></div>`).join('')}
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          ${Array.from({ length: 2 }).map(() => `
+            <div class="fiber-skeleton-card p-5 space-y-3">
+              <span class="fiber-skeleton fiber-skeleton-line w-40"></span>
+              <span class="fiber-skeleton fiber-skeleton-line w-56 opacity-75"></span>
+              <span class="fiber-skeleton h-48 w-full rounded-xl mt-2"></span>
+            </div>
+          `).join('')}
         </div>
       </section>
     `;
@@ -1365,15 +1392,19 @@
 
     const jobSearchInp = root.querySelector('#ps-job-search');
     if (jobSearchInp) {
-      jobSearchInp.oninput = () => {
-        const pos = jobSearchInp.selectionStart;
-        summaryState.jobSearch = jobSearchInp.value;
+      const debouncedJobSearch = psDebounce(() => {
+        const currentInp = document.getElementById('ps-job-search');
+        const pos = currentInp && typeof currentInp.selectionStart === 'number' ? currentInp.selectionStart : null;
         renderMainOnlyIfActive();
         const refreshed = document.getElementById('ps-job-search');
         if (refreshed) {
           refreshed.focus({ preventScroll: true });
           if (typeof pos === 'number') try { refreshed.setSelectionRange(pos, pos); } catch (_) {}
         }
+      }, 180);
+      jobSearchInp.oninput = () => {
+        summaryState.jobSearch = jobSearchInp.value;
+        debouncedJobSearch();
       };
     }
 
@@ -1384,15 +1415,19 @@
 
     const empSearchInp = root.querySelector('#ps-employee-search');
     if (empSearchInp) {
-      empSearchInp.oninput = () => {
-        const pos = empSearchInp.selectionStart;
-        summaryState.employeeSearch = empSearchInp.value;
+      const debouncedEmpSearch = psDebounce(() => {
+        const currentInp = document.getElementById('ps-employee-search');
+        const pos = currentInp && typeof currentInp.selectionStart === 'number' ? currentInp.selectionStart : null;
         renderMainOnlyIfActive();
         const refreshed = document.getElementById('ps-employee-search');
         if (refreshed) {
           refreshed.focus({ preventScroll: true });
           if (typeof pos === 'number') try { refreshed.setSelectionRange(pos, pos); } catch (_) {}
         }
+      }, 180);
+      empSearchInp.oninput = () => {
+        summaryState.employeeSearch = empSearchInp.value;
+        debouncedEmpSearch();
       };
     }
 

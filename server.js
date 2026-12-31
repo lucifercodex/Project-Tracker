@@ -127,10 +127,44 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
+const {
+  hashPasswordArgon2id,
+  verifyPasswordWithUpgrade,
+  setSecureHttpCookie,
+  createDistributedRateLimiter
+} = require('./security-core');
+const {
+  CircuitBreaker,
+  LatencyMonitor,
+  createApiTimeoutMiddleware,
+  createLatencyMiddleware
+} = require('./resilience');
+const { HybridCache } = require('./cache');
+const { createBrotliMiddleware } = require('./compression-middleware');
+const { convertDataUrlToWebp } = require('./image-webp');
+const { parsePaginationQuery, paginateArray, applyPaginationHeaders } = require('./pagination');
+const { BackgroundJobQueue } = require('./job-queue');
+const { AutoRollbackManager } = require('./rollback');
 
 const scrypt = promisify(crypto.scrypt);
 const app = express();
 const server = http.createServer(app);
+const cache = new HybridCache({
+  keyPrefix: 'fiberops:',
+  maxMemoryEntries: 2500,
+  logger: console
+});
+const latencyMonitor = new LatencyMonitor({ maxSamples: 2000 });
+const jobQueue = new BackgroundJobQueue({ concurrency: 4, cache, logger: console });
+const rollbackManager = new AutoRollbackManager({
+  errorRateThresholdPct: Number(process.env.ROLLBACK_ERROR_RATE_PCT || 40),
+  p95ThresholdMs: Number(process.env.ROLLBACK_P95_THRESHOLD_MS || 5000),
+  enabled: process.env.AUTO_ROLLBACK !== '0',
+  logger: console
+});
+const weatherBreaker = new CircuitBreaker('open-meteo-forecast', { failureThreshold: 3, resetTimeoutMs: 30000, timeoutMs: 3500 });
+const geoBreaker = new CircuitBreaker('open-meteo-geocode', { failureThreshold: 3, resetTimeoutMs: 30000, timeoutMs: 4200 });
+const oauthBreaker = new CircuitBreaker('linkedin-oauth', { failureThreshold: 4, resetTimeoutMs: 30000, timeoutMs: 15000 });
 const io = new Server(server, {
   maxHttpBufferSize: 2e6,
   serveClient: true,
@@ -152,7 +186,9 @@ const PORT = Number.parseInt(process.env.PORT || '', 10) || 3000;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 let storage = null;
 const SESSION_COOKIE = 'fiberops_session';
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_RENEW_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const renewingSessionHashes = new Set();
 const TASK_STATUSES = new Set(['Not Started', 'In Progress', 'Completed', 'QC Required', 'Have Doubt', 'Need Query Raise']);
 const TASK_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
 const JOB_PRIORITIES = new Set(['Normal', 'Low', 'Medium', 'High', 'Critical']);
@@ -204,6 +240,7 @@ async function mutateDB(mutator, { keys = null, maxAttempts = 4 } = {}) {
       try {
         if (Array.isArray(keys) && keys.length) await writeDBKeys(db, keys);
         else await writeDB(db);
+        cache.invalidatePrefix('api:');
         return { db, outcome, written: true };
       } catch (error) {
         if (error && error.code === 'REVISION_CONFLICT' && attempt < maxAttempts - 1) {
@@ -294,7 +331,35 @@ function getSession(req, db = readDB()) {
   if (!session) return null;
   const user = db.users.find(u => u.id === session.userId && u.enabled !== false);
   if (!user) return null;
-  return { session, user, db };
+  return { session, user, db, token };
+}
+
+function maybeRenewSession(req, res, auth) {
+  if (!auth || !auth.session || !auth.session.tokenHash) return;
+  const now = Date.now();
+  const expiresAtMs = Date.parse(auth.session.expiresAt);
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= now) return;
+  // Refresh at most once per SESSION_RENEW_INTERVAL_MS so active or returning users stay logged in cleanly for 30 days.
+  if (expiresAtMs - now > SESSION_TTL_MS - SESSION_RENEW_INTERVAL_MS) return;
+
+  const nextExpiresAt = new Date(now + SESSION_TTL_MS).toISOString();
+  auth.session.expiresAt = nextExpiresAt;
+  if (res && !res.headersSent && auth.token) {
+    setSessionCookie(res, auth.token);
+  }
+  const tokenHash = auth.session.tokenHash;
+  if (renewingSessionHashes.has(tokenHash)) return;
+  renewingSessionHashes.add(tokenHash);
+  void mutateDB(latest => {
+    const target = Array.isArray(latest.sessions)
+      ? latest.sessions.find(s => s && s.tokenHash === tokenHash && Date.parse(s.expiresAt) > Date.now())
+      : null;
+    if (!target) return { skipWrite: true };
+    target.expiresAt = nextExpiresAt;
+    return {};
+  }, { keys: ['sessions'] })
+    .catch(() => {})
+    .finally(() => renewingSessionHashes.delete(tokenHash));
 }
 
 const MAINTENANCE_ERROR = '409 - Server maintenance is in the way.';
@@ -481,11 +546,11 @@ function isSecureRequest(res) {
 }
 
 function appendAuthCookie(res, name, value, maxAgeSeconds) {
-  const secure = isSecureRequest(res);
-  const sameSite = secure ? 'None' : 'Lax';
-  const cookie = `${name}=${encodeURIComponent(value)}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${Math.floor(maxAgeSeconds)}${secure ? '; Secure' : ''}`;
-  if (typeof res.append === 'function') res.append('Set-Cookie', cookie);
-  else res.setHeader('Set-Cookie', cookie);
+  setSecureHttpCookie(res, name, value, {
+    maxAgeSeconds,
+    path: '/',
+    nodeEnv: process.env.NODE_ENV
+  });
 }
 
 function setSessionCookie(res, token) {
@@ -503,17 +568,17 @@ function safeHashEqual(aHex, bHex) {
   return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-async function makePasswordHash(password, salt = crypto.randomBytes(16).toString('hex')) {
-  const key = await scrypt(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
-  return { passwordSalt: salt, passwordHash: key.toString('hex') };
+async function makePasswordHash(password, _legacySalt = null) {
+  return hashPasswordArgon2id(password);
+}
+
+async function verifyPasswordDetailed(password, user) {
+  return verifyPasswordWithUpgrade(password, user);
 }
 
 async function verifyPassword(password, user) {
-  if (!user.passwordHash || !user.passwordSalt) return false;
-  const candidate = await makePasswordHash(password, user.passwordSalt);
-  const a = Buffer.from(candidate.passwordHash, 'hex');
-  const b = Buffer.from(user.passwordHash, 'hex');
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  const result = await verifyPasswordDetailed(password, user);
+  return Boolean(result && result.valid);
 }
 
 function requiredRolesForRequest(req) {
@@ -548,6 +613,7 @@ function requireAuth(req, res, next) {
         ...maintenanceMeta(auth.db)
       });
     }
+    maybeRenewSession(req, res, auth);
     const allowedRoles = requiredRolesForRequest(req);
     if (allowedRoles && !allowedRoles.includes(auth.user.role)) {
       return res.status(403).json({ ok: false, error: 'You do not have permission to perform this action.' });
@@ -622,17 +688,7 @@ function checkSameOrigin(req, res, next) {
 }
 
 function rateLimit(max, windowMs) {
-  const hits = new Map();
-  return (req, res, next) => {
-    const key = req.ip || req.socket.remoteAddress || 'unknown';
-    const now = Date.now();
-    const item = hits.get(key);
-    if (!item || now - item.start >= windowMs) hits.set(key, { start: now, count: 1 });
-    else item.count += 1;
-    const current = hits.get(key);
-    if (current.count > max) return res.status(429).json({ ok: false, error: 'Too many attempts. Please try again later.' });
-    next();
-  };
+  return createDistributedRateLimiter({ cache, max, windowMs });
 }
 
 function safeString(value, max = 2000) {
@@ -1023,6 +1079,17 @@ function validateIncomingState(db, incoming, actor) {
   const attendanceFields = new Set(['id', 'userId', 'userName', 'shift', 'date', 'punchIn', 'punchOut', 'workedHours', 'scheduledHours', 'overtimeHours', 'overtimeStartedAt', 'overtimeExtensionAcknowledgedAt']);
   const oldJobs = new Map(db.jobs.map(j => [j.id, j]));
   const newJobs = new Map(incoming.jobs.map(j => [j.id, j]));
+  const activeUserIds = new Set((db.users || []).filter(u => u && u.enabled !== false).map(u => u.id));
+  const projectsById = new Map((db.projects || []).filter(Boolean).map(p => [p.id, p]));
+  const existingProjectNumbers = new Map();
+  for (const j of db.jobs) {
+    if (!j || !j.projectNumber) continue;
+    const scope = j.projectId || DEFAULT_PROJECT_ID;
+    let mapForScope = existingProjectNumbers.get(scope);
+    if (!mapForScope) { mapForScope = new Map(); existingProjectNumbers.set(scope, mapForScope); }
+    mapForScope.set(String(j.projectNumber).toLowerCase(), j.id);
+  }
+  const incomingTaskMapsByJobId = new Map();
   if (newJobs.size !== incoming.jobs.length) return 'Duplicate job IDs are not allowed.';
   if (!manager && newJobs.size !== oldJobs.size) return 'Only Admin or Moderator can create or remove jobs.';
   for (const oldJob of db.jobs) if (!newJobs.has(oldJob.id)) return 'Jobs cannot be deleted through this action.';
@@ -1041,11 +1108,13 @@ function validateIncomingState(db, incoming, actor) {
     if (job.otpMissRemarkAt !== undefined && job.otpMissRemarkAt !== null && job.otpMissRemarkAt !== '' && !Number.isFinite(Date.parse(job.otpMissRemarkAt))) return 'Invalid OTP miss remark timestamp.';
     const old = oldJobs.get(job.id);
     const jobProjectScope = (job.projectId || (old && old.projectId) || DEFAULT_PROJECT_ID);
+    const scopeNumbers = existingProjectNumbers.get(jobProjectScope);
+    const conflictingProjectJobId = scopeNumbers ? scopeNumbers.get(String(job.projectNumber).toLowerCase()) : null;
     if (!old) {
       if (!manager) return 'Only Admin or Moderator can create jobs.';
       if (!JOB_STATUSES.has(job.status) || ['Completed', 'Delivered'].includes(job.status)) return 'A new job cannot be created directly as Completed or Delivered. Create the job first, then update its job status as work progresses and mark it Delivered only after formal delivery.';
       if (!JOB_PRIORITIES.has(job.priority)) return 'Job priority must be Normal, Low, Medium, High or Critical.';
-      if (db.jobs.some(j => (j.projectId || DEFAULT_PROJECT_ID) === jobProjectScope && j.projectNumber.toLowerCase() === String(job.projectNumber).toLowerCase())) return `Project number ${job.projectNumber} already exists in this project.`;
+      if (conflictingProjectJobId) return `Project number ${job.projectNumber} already exists in this project.`;
       if (!incoming.activityLogs.some(log => log && log.action === 'Job Created' && log.projectNumber === job.projectNumber && log.userName === actor.name && log.userRole === actor.role)) return 'Creating a job requires a Job Created activity log.';
     } else {
       const protectedJobKeys = ['state', 'cityName', 'projectNumber', 'hubId', 'infiniumId', 'clliCode', 'receivedDate', 'dueDate', 'inputDataPath', 'createdBy', 'createdAt', 'archivedAt'];
@@ -1053,7 +1122,9 @@ function validateIncomingState(db, incoming, actor) {
       if (metadataChanged && !manager) return 'Only Admin or Moderator can edit job details.';
       const otpRemarkChanged = ['otpMissRemark', 'otpMissRemarkBy', 'otpMissRemarkAt'].some(k => (old[k] || '') !== (job[k] || ''));
       if (otpRemarkChanged && !manager) return 'Only Admin or Moderator can add or edit OTP miss remarks.';
-      if (old.projectNumber.toLowerCase() !== job.projectNumber.toLowerCase() && db.jobs.some(j => j.id !== job.id && (j.projectId || DEFAULT_PROJECT_ID) === (old.projectId || DEFAULT_PROJECT_ID) && j.projectNumber.toLowerCase() === job.projectNumber.toLowerCase())) return `Project number ${job.projectNumber} already exists in this project.`;
+      const oldScopeNumbers = existingProjectNumbers.get(old.projectId || DEFAULT_PROJECT_ID);
+      const oldConflictId = oldScopeNumbers ? oldScopeNumbers.get(String(job.projectNumber).toLowerCase()) : null;
+      if (old.projectNumber.toLowerCase() !== job.projectNumber.toLowerCase() && oldConflictId && oldConflictId !== job.id) return `Project number ${job.projectNumber} already exists in this project.`;
       if (old.status !== job.status && (!manager || !JOB_STATUSES.has(job.status))) return 'Only Admin or Moderator can change job status.';
       const previousJobPriority = old.priority || 'Normal';
       const incomingJobPriority = job.priority;
@@ -1068,16 +1139,22 @@ function validateIncomingState(db, incoming, actor) {
       if (job.tasks.length < old.tasks.length || job.tasks.length > 200) return 'Tasks cannot be removed and each job is limited to 200 task records.';
       const oldTasks = new Map(old.tasks.map(t => [t.id, t]));
       const newTasks = new Map(job.tasks.map(t => [t.id, t]));
+      incomingTaskMapsByJobId.set(job.id, newTasks);
       if (newTasks.size !== job.tasks.length || old.tasks.some(t => !newTasks.has(t.id))) return 'Existing task records cannot be removed or duplicated.';
       const addedTasks = job.tasks.filter(task => !oldTasks.has(task.id));
       if (addedTasks.length && !manager) return 'Only Admin or Moderator can add tasks to an existing job.';
+      const oldTaskNameLowerSet = new Set(old.tasks.map(item => String(item.name || '').trim().toLowerCase()));
+      const oldCategorySet = new Set(old.tasks.map(item => item.category));
+      const addedTaskNameSeen = new Set();
+      const jobProject = projectsById.get(jobProjectScope);
+      const tplCategories = new Set((jobProject && Array.isArray(jobProject.taskCategories) ? jobProject.taskCategories : []).filter(Boolean).map(c => c.category));
       for (const task of addedTasks) {
-        const jobProject = (db.projects || []).find(p => p && p.id === jobProjectScope);
-        const tplCategoryMatch = Boolean(jobProject && Array.isArray(jobProject.taskCategories) && jobProject.taskCategories.some(c => c && c.category === task.category));
-        const categoryAllowed = old.tasks.some(item => item.category === task.category) || tplCategoryMatch || (old.tasks.length === 0 && task.category === 'General');
+        const categoryAllowed = oldCategorySet.has(task.category) || tplCategories.has(task.category) || (old.tasks.length === 0 && task.category === 'General');
         if (!task || Object.keys(task).some(k => !taskFields.has(k)) || !safeString(task.id, 100) || !/^custom-[A-Za-z0-9_-]+$/.test(task.id) || !safeString(task.category, 120, true) || !categoryAllowed || !safeString(task.subgroup, 160) || !task.subgroup.trim() || !safeString(task.name, 200) || !task.name.trim() || !TASK_STATUSES.has(task.status) || task.status !== 'Not Started' || task.locked !== false || !TASK_PRIORITIES.has(task.priority || 'Normal') || (task.priority || 'Normal') !== 'Normal' || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) || !safeString(task.assignedTo || '', 100) || (task.dueDate !== undefined && task.dueDate !== '' && !validIsoDateOnly(task.dueDate)) || (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length)) || (task.archivedAt !== null && task.archivedAt !== undefined)) return 'A new task must use an existing category, a valid name and subgroup, and a clean initial state.';
-        if (old.tasks.some(item => String(item.name || '').trim().toLowerCase() === task.name.trim().toLowerCase()) || addedTasks.some(item => item !== task && String(item.name || '').trim().toLowerCase() === task.name.trim().toLowerCase())) return 'A task with this name already exists in this job.';
-        if (task.assignedTo && !db.users.some(user => user.id === task.assignedTo && user.enabled !== false)) return 'New task assignment must reference an active employee account.';
+        const lowerTaskName = task.name.trim().toLowerCase();
+        if (oldTaskNameLowerSet.has(lowerTaskName) || addedTaskNameSeen.has(lowerTaskName)) return 'A task with this name already exists in this job.';
+        addedTaskNameSeen.add(lowerTaskName);
+        if (task.assignedTo && !activeUserIds.has(task.assignedTo)) return 'New task assignment must reference an active employee account.';
         if (!incoming.activityLogs.some(log => log && log.action === 'Task Created' && log.projectNumber === old.projectNumber && log.taskName === task.name && log.userName === actor.name && log.userRole === actor.role)) return 'Adding a task requires a Task Created activity log.';
         task.updatedBy = actor.name;
         task.updatedAt = new Date().toISOString();
@@ -1109,11 +1186,11 @@ function validateIncomingState(db, incoming, actor) {
         if (task.archivedAt && !Number.isFinite(Date.parse(task.archivedAt))) return 'Task archive date is invalid.';
         const priorityChanged = (previous.priority || 'Normal') !== (task.priority || 'Normal');
         if (task.dueDate !== undefined && task.dueDate !== '' && !validIsoDateOnly(task.dueDate)) return 'Task due date must be a valid calendar date.';
-        if (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length > 48 || new Set(task.dependsOn).size !== task.dependsOn.length || task.dependsOn.some(id => typeof id !== 'string' || id === task.id || !old.tasks.some(candidate => candidate.id === id)))) return 'Task dependencies must reference other tasks in the same job.';
+        if (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length > 48 || new Set(task.dependsOn).size !== task.dependsOn.length || task.dependsOn.some(id => typeof id !== 'string' || id === task.id || !oldTasks.has(id)))) return 'Task dependencies must reference other tasks in the same job.';
         if (planningChanged && !manager) return 'Only Admin or Moderator can change task deadlines or dependencies.';
         if (statusChanged && task.status === 'Completed') {
           const dependencyIds = Array.isArray(task.dependsOn) ? task.dependsOn : (previous.dependsOn || []);
-          const incomplete = dependencyIds.filter(id => { const dependency = job.tasks.find(candidate => candidate.id === id); return dependency && dependency.status !== 'Completed'; });
+          const incomplete = dependencyIds.filter(id => { const dependency = newTasks.get(id); return dependency && dependency.status !== 'Completed'; });
           if (incomplete.length) return `Complete prerequisite task(s) before completing ${task.name}.`;
         }
         const taskArchiveChanged = (previous.archivedAt || null) !== (task.archivedAt || null);
@@ -1121,7 +1198,7 @@ function validateIncomingState(db, incoming, actor) {
         if (task.locked !== (task.status === 'Completed')) return 'Task lock must match its completion status.';
         const automaticSelfClaim = !previousAssignee && statusChanged && task.assignedTo === actor.id;
         if (!manager && task.assignedTo !== previousAssignee && !automaticSelfClaim) return 'Only Admin or Moderator can manually assign tasks.';
-        if (task.assignedTo && !db.users.some(u => u.id === task.assignedTo && u.enabled !== false)) return 'Task assignment must reference an active employee account.';
+        if (task.assignedTo && !activeUserIds.has(task.assignedTo)) return 'Task assignment must reference an active employee account.';
         if (!manager && task.assignedTo !== actor.id) return 'This task is assigned to another employee. Ask a manager if it needs reassignment.';
         if (!manager && (previous.status === 'Completed' || previous.locked)) return 'Completed tasks must be reopened by an Admin or Moderator.';
         if (['Have Doubt', 'Need Query Raise'].includes(previous.status) && !['Have Doubt', 'Need Query Raise'].includes(task.status)) {
@@ -1142,16 +1219,18 @@ function validateIncomingState(db, incoming, actor) {
         task.updatedAt = new Date().toISOString();
       }
     }
+    const jobTasksById = incomingTaskMapsByJobId.get(job.id) || new Map(job.tasks.map(t => [t.id, t]));
+    if (!incomingTaskMapsByJobId.has(job.id)) incomingTaskMapsByJobId.set(job.id, jobTasksById);
     for (const task of job.tasks) {
       if (!task || !Object.keys(task).every(k => taskFields.has(k)) || !safeString(task.id, 100) || !/^[A-Za-z0-9_-]+$/.test(task.id) ||
           !safeString(task.category || '', 120) || !safeString(task.subgroup || '', 160) || !safeString(task.name || '', 200) ||
           !TASK_STATUSES.has(task.status) || !safeString(task.filePath || '', 4000) || !safeString(task.note || '', 4000) ||
           !TASK_PRIORITIES.has(task.priority || 'Normal') || (task.archivedAt && !Number.isFinite(Date.parse(task.archivedAt))) ||
           (task.dueDate !== undefined && task.dueDate !== '' && !validIsoDateOnly(task.dueDate)) ||
-          (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length > 48 || new Set(task.dependsOn).size !== task.dependsOn.length || task.dependsOn.some(id => !job.tasks.some(candidate => candidate.id === id && candidate.id !== task.id)))) ||
+          (task.dependsOn !== undefined && (!Array.isArray(task.dependsOn) || task.dependsOn.length > 48 || new Set(task.dependsOn).size !== task.dependsOn.length || task.dependsOn.some(id => id === task.id || !jobTasksById.has(id)))) ||
           !safeString(task.updatedBy || '', 100) || !safeString(task.updatedAt || '', 60) ||
           task.locked !== (task.status === 'Completed') || !safeString(task.assignedTo || '', 100) ||
-          (task.assignedTo && !db.users.some(u => u.id === task.assignedTo && u.enabled !== false))) {
+          (task.assignedTo && !activeUserIds.has(task.assignedTo))) {
         return 'The job contains an invalid task record or an assignment to an unavailable account.';
       }
     }
@@ -1167,7 +1246,7 @@ function validateIncomingState(db, incoming, actor) {
     if ([...dependencyGraph.keys()].some(dependencyCycle)) return `Task dependencies for ${job.projectNumber} contain a cycle.`;
   }
 
-  const oldAttendanceIdExists = (id) => db.attendanceLogs.some(entry => entry.id === id);
+  const oldAttendance = new Map(db.attendanceLogs.map(a => [a.id, a]));
   const submittedLogIds = new Set(incoming.activityLogs.map(a => a && a.id));
   if (submittedLogIds.size !== incoming.activityLogs.length) return 'Duplicate activity record IDs are not allowed.';
   const existingLogs = new Map(db.activityLogs.map(a => [a.id, a]));
@@ -1196,7 +1275,7 @@ function validateIncomingState(db, incoming, actor) {
     if (managerActions.has(log.action) && !manager) return 'Only Admin or Moderator can record this management action.';
     if (log.action === 'Task Note Cleared' && !String(log.note || '').trim()) return 'Clearing a task note requires preserving the previous note in Activity Log.';
     if (log.action === 'Punch In') {
-      const hasPunch = incoming.attendanceLogs.some(entry => !oldAttendanceIdExists(entry.id) && entry.userId === actor.id && !entry.punchOut);
+      const hasPunch = incoming.attendanceLogs.some(entry => !oldAttendance.has(entry.id) && entry.userId === actor.id && !entry.punchOut);
       if (!hasPunch) return 'Punch In activity must correspond to a new open attendance record.';
     }
     if (log.action === 'Shift Extended for Overtime') {
@@ -1205,7 +1284,7 @@ function validateIncomingState(db, incoming, actor) {
     }
     if (log.action === 'Punch Out') {
       const hasPunch = incoming.attendanceLogs.some(entry => {
-        const previous = db.attendanceLogs.find(item => item.id === entry.id);
+        const previous = oldAttendance.get(entry.id);
         return previous && previous.userId === actor.id && !previous.punchOut && Boolean(entry.punchOut);
       });
       if (!hasPunch) return 'Punch Out activity must correspond to closing your open attendance record.';
@@ -1235,9 +1314,10 @@ function validateIncomingState(db, incoming, actor) {
     if (['Task Assigned', 'Task Completed', 'Task Status Updated', 'Task File Path Updated', 'Task Note Cleared', 'Task Reverted', 'Query Resolved', 'Task Priority Updated', 'Task Planning Updated', 'Task Archived', 'Task Restored'].includes(log.action)) {
       const matched = [...oldJobs.entries()].some(([id, previousJob]) => {
         const nextJob = newJobs.get(id);
+        const nextTaskMap = incomingTaskMapsByJobId.get(id);
         if (!nextJob || (nextJob.projectNumber !== log.projectNumber && previousJob.projectNumber !== log.projectNumber)) return false;
         return previousJob.tasks.some(previousTask => {
-          const nextTask = nextJob.tasks.find(task => task.id === previousTask.id);
+          const nextTask = nextTaskMap ? nextTaskMap.get(previousTask.id) : nextJob.tasks.find(task => task.id === previousTask.id);
           if (!nextTask || nextTask.name !== log.taskName) return false;
           if (log.action === 'Task Assigned') return previousTask.assignedTo !== nextTask.assignedTo;
           if (log.action === 'Task Priority Updated') return (previousTask.priority || 'Normal') !== (nextTask.priority || 'Normal');
@@ -1257,7 +1337,6 @@ function validateIncomingState(db, incoming, actor) {
     log.timestamp = new Date().toISOString();
   }
 
-  const oldAttendance = new Map(db.attendanceLogs.map(a => [a.id, a]));
   const newAttendance = new Map(incoming.attendanceLogs.map(a => [a.id, a]));
   if (newAttendance.size !== incoming.attendanceLogs.length) return 'Duplicate attendance record IDs are not allowed.';
   const shiftHours = SHIFT_SCHEDULED_HOURS;
@@ -1311,7 +1390,7 @@ function validateIncomingState(db, incoming, actor) {
     // always belong to an active account, and existing records cannot be reassigned to
     // a different deleted account.
     const previousAttendance = oldAttendance.get(entry.id);
-    const userReferenceValid = db.users.some(u => u.id === entry.userId && u.enabled !== false) ||
+    const userReferenceValid = activeUserIds.has(entry.userId) ||
       Boolean(previousAttendance && previousAttendance.userId === entry.userId);
     if (!safeString(entry.id, 100) || !/^[A-Za-z0-9_-]+$/.test(entry.id) || !userReferenceValid || !safeString(entry.userName, 100) || !SHIFTS.has(entry.shift) || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date || '') || !Number.isFinite(punchInMs) || (entry.punchOut && (!Number.isFinite(punchOutMs) || punchOutMs < punchInMs)) || (entry.overtimeStartedAt && !Number.isFinite(Date.parse(entry.overtimeStartedAt))) || (entry.overtimeExtensionAcknowledgedAt && !Number.isFinite(Date.parse(entry.overtimeExtensionAcknowledgedAt)))) return 'Attendance record contains invalid dates or employee details.';
   }
@@ -1320,6 +1399,27 @@ function validateIncomingState(db, incoming, actor) {
 
 app.disable('x-powered-by');
 app.set('trust proxy', process.env.TRUST_PROXY === '0' ? false : 1);
+app.use(createLatencyMiddleware(latencyMonitor, {
+  onFinish: ({ statusCode }) => {
+    if (statusCode >= 500) rollbackManager.recordOperationFailure();
+    else rollbackManager.recordOperationSuccess();
+    if (rollbackManager.enabled && storage && !rollbackManager.rolling) {
+      const health = rollbackManager.evaluateHealth(latencyMonitor.summary());
+      if (!health.healthy && statusCode >= 500) {
+        void rollbackManager.triggerStateRollback({
+          storage,
+          normalizeDB,
+          validateBackupData: d => validateBackupData(d),
+          reason: `slo-breach:${health.breaches.join(',')}`,
+          onApplied: restored => {
+            cache.invalidatePrefix('');
+            emitStateSync(restored);
+          }
+        });
+      }
+    }
+  }
+}));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -1329,8 +1429,8 @@ app.use((req, res, next) => {
   res.setHeader('Cache-Control', req.path.startsWith('/api/') ? 'no-store' : 'no-cache');
   next();
 });
-// Compress JSON, HTML, JavaScript and other text responses. This materially
-// reduces transfer size for the large workspace payload and app bundle.
+// Prefer Brotli (`br`) for modern browsers with clean fallback to gzip/deflate.
+app.use(createBrotliMiddleware({ threshold: 1024, quality: 4 }));
 app.use(compression({
   threshold: 1024,
   level: 5,
@@ -1340,7 +1440,11 @@ app.use(compression({
   }
 }));
 app.use(express.json({ limit: '25mb' }));
+app.use('/api', createApiTimeoutMiddleware({
+  timeoutMs: Number(process.env.API_TIMEOUT_MS) || 25000
+}));
 app.use('/api', checkSameOrigin);
+app.use('/api', rateLimit(Number(process.env.API_RATE_LIMIT_MAX) || 300, 60 * 1000));
 app.use('/api', asyncRoute(async (req, res, next) => {
   if (storage || req.path === '/push/config') return next();
   await waitForStorage(8000);
@@ -1360,10 +1464,166 @@ app.get('/healthz', asyncRoute(async (req, res) => {
   }
   try {
     const storageStatus = await storage.health();
-    res.json({ ok: true, service: 'fiberops', storage: storageStatus.backend, databaseLatencyMs: storageStatus.latencyMs ?? null, time: new Date().toISOString() });
+    const metrics = latencyMonitor.summary();
+    res.json({
+      ok: true,
+      service: 'fiberops',
+      workerPid: process.pid,
+      storage: storageStatus.backend,
+      databaseLatencyMs: storageStatus.latencyMs ?? null,
+      cacheBackend: cache.status().backend,
+      latency: { p50Ms: metrics.global.p50Ms, p95Ms: metrics.global.p95Ms, p99Ms: metrics.global.p99Ms },
+      time: new Date().toISOString()
+    });
   } catch (error) {
     res.status(503).json({ ok: false, service: 'fiberops', error: 'Database is temporarily unavailable.' });
   }
+}));
+
+app.get('/readyz', asyncRoute(async (req, res) => {
+  if (!storage) await waitForStorage(2500);
+  if (!storage) {
+    return res.status(503).json({ ok: false, ready: false, error: 'Storage is initializing.' });
+  }
+  try {
+    const storageStatus = await storage.health();
+    const metrics = latencyMonitor.summary();
+    const slo = rollbackManager.evaluateHealth(metrics);
+    res.status(slo.healthy ? 200 : 503).json({
+      ok: slo.healthy,
+      ready: slo.healthy,
+      breaches: slo.breaches,
+      workerPid: process.pid,
+      storage: storageStatus.backend,
+      databaseLatencyMs: storageStatus.latencyMs ?? null,
+      cache: cache.status(),
+      latency: metrics.global,
+      breakers: {
+        weather: weatherBreaker.snapshot(),
+        geocode: geoBreaker.snapshot(),
+        oauth: oauthBreaker.snapshot()
+      },
+      queue: jobQueue.summary(),
+      rollback: rollbackManager.status(),
+      time: new Date().toISOString()
+    });
+  } catch (error) {
+    res.status(503).json({ ok: false, ready: false, error: 'Database health check failed.' });
+  }
+}));
+
+app.get('/api/admin/metrics', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const storageStatus = storage ? await storage.health().catch(() => ({ backend: 'unknown' })) : { backend: 'uninitialized' };
+  const metrics = latencyMonitor.summary();
+  res.json({
+    ok: true,
+    workerPid: process.pid,
+    storage: storageStatus,
+    cache: cache.status(),
+    latency: metrics,
+    breakers: {
+      weather: weatherBreaker.snapshot(),
+      geocode: geoBreaker.snapshot(),
+      oauth: oauthBreaker.snapshot()
+    },
+    queue: jobQueue.summary(),
+    rollback: rollbackManager.status(),
+    time: new Date().toISOString()
+  });
+}));
+
+app.post('/api/admin/rollback', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const reason = cleanSingleLine((req.body && req.body.reason) || 'manual-admin-rollback', 160);
+  const result = await rollbackManager.triggerStateRollback({
+    storage,
+    normalizeDB,
+    validateBackupData: d => validateBackupData(d, req.auth.user.id),
+    reason,
+    onApplied: restored => {
+      cache.invalidatePrefix('');
+      emitStateSync(restored);
+    }
+  });
+  if (!result.ok) {
+    return res.status(409).json({ ok: false, error: result.error || 'Rollback could not be completed.' });
+  }
+  const activePid = sessionProjectIdFor(result.state, req.auth.session.tokenHash, req.auth.user);
+  res.json({
+    ok: true,
+    event: result.event,
+    state: publicState(result.state, req.auth.user, activePid),
+    message: `Workspace rolled back to checkpoint ${result.event.restoredBackupId}.`
+  });
+}));
+
+app.post('/api/admin/export-async', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const dbSnapshot = readDB();
+  const job = jobQueue.enqueue('export:xlsx', {
+    requestedBy: req.auth.user.id,
+    revision: dbSnapshot.revision
+  }, { maxAttempts: 2 });
+  res.status(202).json({ ok: true, job });
+}));
+
+app.get('/api/admin/jobs/:id', requireAuth, requireRole('Admin'), asyncRoute(async (req, res) => {
+  const jobId = cleanSingleLine(req.params.id, 120);
+  const job = jobQueue.getJobWithResult(jobId);
+  if (!job) return res.status(404).json({ ok: false, error: 'Background job not found.' });
+  if (req.query.download === '1' && job.status === 'completed' && job.type === 'export:xlsx' && job.result && Buffer.isBuffer(job.result.buffer)) {
+    res.setHeader('Content-Type', MIME_XLSX);
+    res.setHeader('Content-Disposition', `attachment; filename="${job.result.filename || 'FiberOps-Workspace.xlsx'}"`);
+    res.setHeader('Content-Length', String(job.result.buffer.length));
+    return res.send(job.result.buffer);
+  }
+  const summary = jobQueue.getJob(jobId);
+  return res.json({ ok: true, job: summary });
+}));
+
+app.get('/api/jobs', requireAuth, asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  const activePid = sessionProjectIdFor(db, req.auth.session.tokenHash, req.auth.user);
+  const scoped = (Array.isArray(db.jobs) ? db.jobs : []).filter(j => j && (j.projectId || DEFAULT_PROJECT_ID) === activePid);
+  const statusFilter = cleanSingleLine(req.query.status || '', 60);
+  const q = cleanSingleLine(req.query.q || '', 120).toLowerCase();
+  const filtered = scoped.filter(job => {
+    if (statusFilter && job.status !== statusFilter) return false;
+    if (q) {
+      const hay = `${job.projectNumber || ''} ${job.cityName || ''} ${job.state || ''} ${job.hubId || ''} ${job.clliCode || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const paged = paginateArray(filtered, req.query, { defaultLimit: 50, maxLimit: 200 });
+  applyPaginationHeaders(res, paged.pagination);
+  res.json({ ok: true, jobs: paged.items, pagination: paged.pagination, projectId: activePid });
+}));
+
+app.get('/api/activity', requireAuth, asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  const activePid = sessionProjectIdFor(db, req.auth.session.tokenHash, req.auth.user);
+  const visible = filterActivityLogsForProject(
+    activityLogsForViewer(db.activityLogs, req.auth.user),
+    db.jobs,
+    activePid,
+    DEFAULT_PROJECT_ID
+  );
+  const paged = paginateArray(visible, req.query, { defaultLimit: 50, maxLimit: 200 });
+  applyPaginationHeaders(res, paged.pagination);
+  res.json({ ok: true, activityLogs: paged.items, pagination: paged.pagination, projectId: activePid });
+}));
+
+app.get('/api/users', requireAuth, asyncRoute(async (req, res) => {
+  await syncDBIfStale();
+  const db = readDB();
+  const q = cleanSingleLine(req.query.q || '', 120).toLowerCase();
+  const list = (Array.isArray(db.users) ? db.users : [])
+    .map(u => publicUser(u))
+    .filter(u => !q || `${u.name || ''} ${u.employeeId || ''} ${u.role || ''} ${u.location || ''}`.toLowerCase().includes(q));
+  const paged = paginateArray(list, req.query, { defaultLimit: 50, maxLimit: 200 });
+  applyPaginationHeaders(res, paged.pagination);
+  res.json({ ok: true, users: paged.items, pagination: paged.pagination });
 }));
 
 app.get('/api/setup/status', (req, res) => {
@@ -1430,17 +1690,23 @@ app.get('/api/weather/local', asyncRoute(async (req, res) => {
     sourceType = 'default';
   }
 
-  const cacheKey = `${coords.lat.toFixed(2)},${coords.lon.toFixed(2)}`;
-  const cached = weatherCache.get(cacheKey);
-  if (cached && (Date.now() - cached.fetchedAt) < WEATHER_CACHE_TTL_MS) {
-    return res.json({ ...cached.payload, dayPhase: resolveDayPhase(clientHour), cached: true });
+  const cacheKey = `weather:local:${coords.lat.toFixed(2)},${coords.lon.toFixed(2)}`;
+  const cachedEntry = await cache.get(cacheKey);
+  if (cachedEntry) {
+    return res.json({ ...cachedEntry, dayPhase: resolveDayPhase(clientHour), cached: true });
+  }
+  const legacyCached = weatherCache.get(cacheKey);
+  if (legacyCached && (Date.now() - legacyCached.fetchedAt) < WEATHER_CACHE_TTL_MS) {
+    return res.json({ ...legacyCached.payload, dayPhase: resolveDayPhase(clientHour), cached: true });
   }
 
   try {
-    const apiUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(coords.lat)}&longitude=${encodeURIComponent(coords.lon)}&current=temperature_2m,weather_code,is_day,wind_speed_10m&timezone=auto`;
-    const upstream = await fetch(apiUrl, { signal: AbortSignal.timeout(3200), headers: { Accept: 'application/json' } });
-    if (!upstream.ok) throw new Error(`Open-Meteo HTTP ${upstream.status}`);
-    const data = await upstream.json();
+    const data = await weatherBreaker.exec(async () => {
+      const apiUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(coords.lat)}&longitude=${encodeURIComponent(coords.lon)}&current=temperature_2m,weather_code,is_day,wind_speed_10m&timezone=auto`;
+      const upstream = await fetch(apiUrl, { signal: AbortSignal.timeout(3200), headers: { Accept: 'application/json' } });
+      if (!upstream.ok) throw new Error(`Open-Meteo HTTP ${upstream.status}`);
+      return upstream.json();
+    });
     const current = data && data.current ? data.current : null;
     if (!current) throw new Error('Missing current weather payload');
 
@@ -1471,6 +1737,7 @@ app.get('/api/weather/local', asyncRoute(async (req, res) => {
       fetchedAt: new Date().toISOString()
     };
     weatherCache.set(cacheKey, { fetchedAt: Date.now(), payload });
+    await cache.set(cacheKey, payload, WEATHER_CACHE_TTL_MS);
     return res.json(payload);
   } catch (err) {
     const fallback = inferFallbackWeather({ hour: clientHour, timeZone: tz });
@@ -1497,6 +1764,10 @@ app.get('/api/weather/search', rateLimit(30, 60 * 1000), asyncRoute(async (req, 
     return res.json({ ok: true, results: [] });
   }
   const cacheKey = q.toLowerCase();
+  const distCached = await cache.get(`weather:search:${cacheKey}`);
+  if (distCached) {
+    return res.json({ ok: true, results: distCached, cached: true });
+  }
   const cached = weatherSearchCache.get(cacheKey);
   if (cached && (Date.now() - cached.fetchedAt) < WEATHER_SEARCH_CACHE_TTL_MS) {
     return res.json({ ok: true, results: cached.results, cached: true });
@@ -1515,10 +1786,12 @@ app.get('/api/weather/search', rateLimit(30, 60 * 1000), asyncRoute(async (req, 
     }));
 
   try {
-    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`;
-    const upstream = await fetch(geoUrl, { signal: AbortSignal.timeout(4000), headers: { Accept: 'application/json' } });
-    if (!upstream.ok) throw new Error(`Geocoding HTTP ${upstream.status}`);
-    const data = await upstream.json();
+    const data = await geoBreaker.exec(async () => {
+      const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`;
+      const upstream = await fetch(geoUrl, { signal: AbortSignal.timeout(4000), headers: { Accept: 'application/json' } });
+      if (!upstream.ok) throw new Error(`Geocoding HTTP ${upstream.status}`);
+      return upstream.json();
+    });
     const rawResults = Array.isArray(data && data.results) ? data.results : [];
     const seen = new Set(presetMatches.map(item => `${item.lat.toFixed(2)},${item.lon.toFixed(2)}`));
     const remoteResults = [];
@@ -1541,6 +1814,7 @@ app.get('/api/weather/search', rateLimit(30, 60 * 1000), asyncRoute(async (req, 
       if (oldestKey) weatherSearchCache.delete(oldestKey);
     }
     weatherSearchCache.set(cacheKey, { fetchedAt: Date.now(), results });
+    await cache.set(`weather:search:${cacheKey}`, results, WEATHER_SEARCH_CACHE_TTL_MS);
     return res.json({ ok: true, results });
   } catch (_) {
     return res.json({ ok: true, results: presetMatches.slice(0, 6), offlineFallback: true });
@@ -1789,11 +2063,12 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
       }
       return res.status(401).json({ ok: false, error: isStoreLogin ? 'Invalid Store ID or password.' : 'Invalid employee ID or password.' });
     }
-    const valid = await verifyPassword(String(password || ''), user);
-    if (!valid) {
+    const authCheck = await verifyPasswordDetailed(String(password || ''), user);
+    if (!authCheck.valid) {
       if (isMaintenanceMode(db)) return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
       return res.status(401).json({ ok: false, error: isStoreLogin ? 'Invalid Store ID or password.' : 'Invalid employee ID or password.' });
     }
+    const upgradedHashes = authCheck.needsRehash ? await makePasswordHash(String(password || '')) : null;
     if (isMaintenanceMode(db) && user.role !== 'Admin') {
       return res.status(409).json({ ok: false, error: MAINTENANCE_ERROR });
     }
@@ -1831,6 +2106,7 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
     const oldSession = getSession(req, db);
     const token = crypto.randomBytes(32).toString('base64url');
     const tokenHash = hashToken(token);
+    const mutateKeys = upgradedHashes ? ['users', 'sessions', 'pushSubscriptions'] : ['sessions', 'pushSubscriptions'];
     const { db: latestDb, outcome } = await mutateDB(async latest => {
       ensureProjectsState(latest);
       const currentUser = latest.users.find(u => u.id === user.id);
@@ -1838,6 +2114,7 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
       if (currentUser.passwordHash !== user.passwordHash && !await verifyPassword(String(password || ''), currentUser)) {
         return { skipWrite: true, status: 401, error: isStoreLogin ? 'Invalid Store ID or password.' : 'Invalid employee ID or password.' };
       }
+      if (upgradedHashes) Object.assign(currentUser, upgradedHashes);
       if (isMaintenanceMode(latest) && currentUser.role !== 'Admin') {
         return { skipWrite: true, status: 409, error: MAINTENANCE_ERROR };
       }
@@ -1873,7 +2150,7 @@ app.post('/api/auth/login', rateLimit(10, 15 * 60 * 1000), asyncRoute(async (req
         expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
       });
       return { currentUser, activeProjectId: targetProjId || '' };
-    }, { keys: ['sessions', 'pushSubscriptions'] });
+    }, { keys: mutateKeys });
     if (outcome.skipWrite) return res.status(outcome.status).json({ ok: false, error: outcome.error });
     setSessionCookie(res, token);
     return res.json({ ok: true, user: publicUser(outcome.currentUser), state: publicState(latestDb, outcome.currentUser, outcome.activeProjectId || null) });
@@ -2275,14 +2552,16 @@ app.post('/api/auth/qr/create', rateLimit(20, 10 * 60 * 1000), asyncRoute(async 
   const token = crypto.randomBytes(24).toString('base64url');
   const projectId = typeof (req.body && req.body.projectId) === 'string' ? req.body.projectId.trim().slice(0, 120) : '';
   const expiresAt = Date.now() + QR_LOGIN_TTL_MS;
-  qrLoginChallenges.set(token, {
+  const entry = {
     status: 'pending',
     projectId,
     approvedUserId: '',
     approvedProjectId: '',
     createdAt: Date.now(),
     expiresAt
-  });
+  };
+  qrLoginChallenges.set(token, entry);
+  await cache.set(`qr:${token}`, entry, QR_LOGIN_TTL_MS);
   const baseUrl = installBaseUrl(req);
   const approveUrl = `${baseUrl}/qr-login?token=${encodeURIComponent(token)}`;
   const qrSvg = await QRCode.toString(approveUrl, {
@@ -2295,15 +2574,19 @@ app.post('/api/auth/qr/create', rateLimit(20, 10 * 60 * 1000), asyncRoute(async 
 app.get('/api/auth/qr/status', rateLimit(120, 5 * 60 * 1000), asyncRoute(async (req, res) => {
   pruneQrChallenges();
   const token = String(req.query.token || '').trim();
-  const entry = token ? qrLoginChallenges.get(token) : null;
+  const entry = token ? ((await cache.get(`qr:${token}`)) || qrLoginChallenges.get(token)) : null;
   if (!entry || entry.expiresAt <= Date.now()) {
-    if (token) qrLoginChallenges.delete(token);
+    if (token) {
+      qrLoginChallenges.delete(token);
+      await cache.del(`qr:${token}`);
+    }
     return res.json({ ok: true, status: 'expired' });
   }
   if (entry.status !== 'approved' || !entry.approvedUserId) {
     return res.json({ ok: true, status: 'pending', expiresAt: entry.expiresAt });
   }
   qrLoginChallenges.delete(token); // Single-use
+  await cache.del(`qr:${token}`);
   await syncDBIfStale();
   const sessionToken = crypto.randomBytes(32).toString('base64url');
   const tokenHash = hashToken(sessionToken);
@@ -2334,9 +2617,12 @@ app.get('/api/auth/qr/status', rateLimit(120, 5 * 60 * 1000), asyncRoute(async (
 app.post('/api/auth/qr/approve', requireAuth, rateLimit(20, 10 * 60 * 1000), asyncRoute(async (req, res) => {
   pruneQrChallenges();
   const token = String((req.body && req.body.token) || '').trim();
-  const entry = token ? qrLoginChallenges.get(token) : null;
+  const entry = token ? ((await cache.get(`qr:${token}`)) || qrLoginChallenges.get(token)) : null;
   if (!entry || entry.expiresAt <= Date.now()) {
-    if (token) qrLoginChallenges.delete(token);
+    if (token) {
+      qrLoginChallenges.delete(token);
+      await cache.del(`qr:${token}`);
+    }
     return res.status(410).json({ ok: false, error: 'This QR login code has expired. Refresh the QR code on your computer and try again.' });
   }
   const db = req.auth.db;
@@ -2351,9 +2637,14 @@ app.post('/api/auth/qr/approve', requireAuth, rateLimit(20, 10 * 60 * 1000), asy
     targetProj = resolveSessionProject(db, req.auth.session, req.auth.user);
   }
   if (!targetProj) return res.status(403).json({ ok: false, error: 'You do not have access to an active project.' });
-  entry.status = 'approved';
-  entry.approvedUserId = req.auth.user.id;
-  entry.approvedProjectId = targetProj.id;
+  const updated = {
+    ...entry,
+    status: 'approved',
+    approvedUserId: req.auth.user.id,
+    approvedProjectId: targetProj.id
+  };
+  qrLoginChallenges.set(token, updated);
+  await cache.set(`qr:${token}`, updated, Math.max(5000, updated.expiresAt - Date.now()));
   return res.json({ ok: true, message: 'Sign-in approved! Your computer will open FiberOps automatically.' });
 }));
 
@@ -2361,19 +2652,19 @@ app.post('/api/auth/qr/approve', requireAuth, rateLimit(20, 10 * 60 * 1000), asy
 // LINKEDIN OAUTH 2.0 (Sign-In, Pending Signup, Account Linking)
 // =========================================================================
 function setOAuthStateCookie(res, nonce) {
-  const secure = isSecureRequest(res);
-  const sameSite = secure ? 'None' : 'Lax';
-  const cookie = `${OAUTH_STATE_COOKIE}=${encodeURIComponent(nonce)}; HttpOnly; SameSite=${sameSite}; Path=/auth/callback; Max-Age=600${secure ? '; Secure' : ''}`;
-  if (typeof res.append === 'function') res.append('Set-Cookie', cookie);
-  else res.setHeader('Set-Cookie', cookie);
+  setSecureHttpCookie(res, OAUTH_STATE_COOKIE, nonce, {
+    maxAgeSeconds: 600,
+    path: '/auth/callback',
+    nodeEnv: process.env.NODE_ENV
+  });
 }
 
 function clearOAuthStateCookie(res) {
-  const secure = isSecureRequest(res);
-  const sameSite = secure ? 'None' : 'Lax';
-  const cookie = `${OAUTH_STATE_COOKIE}=; HttpOnly; SameSite=${sameSite}; Path=/auth/callback; Max-Age=0${secure ? '; Secure' : ''}`;
-  if (typeof res.append === 'function') res.append('Set-Cookie', cookie);
-  else res.setHeader('Set-Cookie', cookie);
+  setSecureHttpCookie(res, OAUTH_STATE_COOKIE, '', {
+    maxAgeSeconds: 0,
+    path: '/auth/callback',
+    nodeEnv: process.env.NODE_ENV
+  });
 }
 
 function uniqueEmployeeIdFromOAuth(users, email, seed) {
@@ -2482,7 +2773,7 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
 
   const effectiveRedirectUri = stateEntry.redirectUri || fallbackRedirectUri || getOAuthRedirectUri(providerId);
   try {
-    const tokenResp = await fetch(provider.tokenUrl, {
+    const tokenResp = await oauthBreaker.exec(() => fetch(provider.tokenUrl, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -2496,7 +2787,7 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
         client_secret: clientSecret
       }),
       signal: AbortSignal.timeout(15000)
-    });
+    }));
     const tokenData = await tokenResp.json().catch(() => ({}));
     if (!tokenResp.ok || !tokenData.access_token) {
       const errCode = String(tokenData.error || `http_${tokenResp.status}`);
@@ -2507,13 +2798,13 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], asyncRoute(as
       throw friendly;
     }
 
-    const userInfoResp = await fetch(provider.userInfoUrl, {
+    const userInfoResp = await oauthBreaker.exec(() => fetch(provider.userInfoUrl, {
       headers: {
         Authorization: `Bearer ${tokenData.access_token}`,
         Accept: 'application/json'
       },
       signal: AbortSignal.timeout(15000)
-    });
+    }));
     const rawProfile = await userInfoResp.json().catch(() => ({}));
     if (!userInfoResp.ok) {
       console.error(`OAuth ${providerId} userinfo failed`, { status: userInfoResp.status, message: String(rawProfile.message || rawProfile.error || '').slice(0, 200) });
@@ -3000,6 +3291,7 @@ app.get('/api/auth/session', (req, res) => {
       ...meta
     });
   }
+  maybeRenewSession(req, res, auth);
   const activeProjectId = sessionProjectIdFor(db, auth.session.tokenHash, auth.user);
   res.json({ authenticated: true, user: publicUser(auth.user), state: publicState(db, auth.user, activeProjectId), ...meta });
 });
@@ -3167,10 +3459,16 @@ app.put('/api/me/preferences/workspace', requireAuth, asyncRoute(async (req, res
       }
       patch.profileBanner = { mode: 'preset', presetId: rawBanner.presetId };
     } else if (rawBanner.mode === 'image') {
-      const imageData = typeof rawBanner.imageData === 'string' ? rawBanner.imageData.trim() : '';
-      if (!SAFE_BANNER_IMAGE_REGEX.test(imageData) || imageData.length > 950000) {
+      const rawImageData = typeof rawBanner.imageData === 'string' ? rawBanner.imageData.trim() : '';
+      if (!SAFE_BANNER_IMAGE_REGEX.test(rawImageData) || rawImageData.length > 950000) {
         return res.status(400).json({ ok: false, error: 'Custom banner image must be a valid PNG, JPG, WebP, or GIF image under 700 KB.' });
       }
+      const imageData = await convertDataUrlToWebp(rawImageData, {
+        maxWidth: 1600,
+        maxHeight: 720,
+        quality: 82,
+        maxOutputBytes: 700 * 1024
+      });
       patch.profileBanner = { mode: 'image', imageData };
     } else {
       return res.status(400).json({ ok: false, error: 'Invalid profile banner mode.' });
@@ -3203,10 +3501,21 @@ app.put('/api/me/preferences/workspace', requireAuth, asyncRoute(async (req, res
   res.json({ ok: true, preferences: db.userPreferences[outcome.actor.id], revision: db.revision });
 }));
 
-app.get('/api/guidelines', requireAuth, (req, res) => {
+app.get('/api/guidelines', requireAuth, asyncRoute(async (req, res) => {
   const db = req.auth.db;
-  res.json({ ok: true, guidelines: Array.isArray(db.guidelines) ? db.guidelines : [] });
-});
+  const { value: allGuidelines } = await cache.getOrSet(
+    `api:guidelines:${db.revision || 0}`,
+    60000,
+    async () => (Array.isArray(db.guidelines) ? db.guidelines : [])
+  );
+  const paged = paginateArray(allGuidelines, req.query, { defaultLimit: 100, maxLimit: 500 });
+  applyPaginationHeaders(res, paged.pagination);
+  res.json({
+    ok: true,
+    guidelines: paged.isPaginatedRequest ? paged.items : allGuidelines,
+    pagination: paged.pagination
+  });
+}));
 app.post('/api/guidelines', requireAuth, requireRole('Admin','Moderator'), asyncRoute(async (req, res) => {
   let fields; try { fields = cleanGuideline(req.body || {}); } catch (error) { return res.status(400).json({ok:false,error:error.message}); }
   const { db, outcome } = await mutateDB(latest => {
@@ -3516,68 +3825,71 @@ app.get('/api/users/:id/profile', requireAuth, asyncRoute(async (req, res) => {
   if (target.role === 'Store' && !isAdmin && !isSelf) {
     return res.status(403).json({ ok: false, error: 'Store account profiles are restricted to administrators.' });
   }
-  const targetPrefs = (db.userPreferences && db.userPreferences[target.id]) || {};
-  const profileBanner = sanitizeProfileBanner(targetPrefs.profileBanner);
-  const accentTheme = typeof targetPrefs.accentTheme === 'string' && /^[a-z0-9-]{1,32}$/.test(targetPrefs.accentTheme)
-    ? targetPrefs.accentTheme
-    : '';
   const activeProject = resolveSessionProject(db, req.auth.session, viewer);
   const activeProjectId = activeProject ? activeProject.id : DEFAULT_PROJECT_ID;
-  const scopedJobs = Array.isArray(db.jobs)
-    ? db.jobs.filter(j => j && (j.projectId || DEFAULT_PROJECT_ID) === activeProjectId)
-    : [];
-  let assignedTasks = 0;
-  let completedTasks = 0;
-  let activeTasks = 0;
-  for (const job of scopedJobs) {
-    for (const task of Array.isArray(job.tasks) ? job.tasks : []) {
-      if (!task || task.assignedTo !== target.id) continue;
-      assignedTasks += 1;
-      if (task.status === 'Completed') completedTasks += 1;
-      else if (!task.archivedAt) activeTasks += 1;
-    }
-  }
-  const isPunchedIn = (Array.isArray(db.attendanceLogs) ? db.attendanceLogs : [])
-    .some(l => l && l.userId === target.id && !l.punchOut);
-  const completionPct = assignedTasks ? Math.round((completedTasks / assignedTasks) * 100) : 0;
-  const storeRec = (target.role === 'Store' && db.marketplace && db.marketplace.stores && db.marketplace.stores[target.id])
-    ? db.marketplace.stores[target.id]
-    : null;
-  const profile = {
-    id: target.id,
-    name: target.name || '',
-    employeeId: target.employeeId || '',
-    initials: target.initials || '',
-    role: target.role || 'User',
-    shift: target.shift || '',
-    location: target.location || '',
-    avatar: target.avatar || '',
-    enabled: target.enabled !== false,
-    createdAt: target.createdAt || '',
-    profileBanner,
-    accentTheme,
-    isSelf,
-    ...(isSelf || isAdmin ? { email: target.email || '' } : {}),
-    ...(storeRec ? {
-      storeProfile: {
-        openingTime: storeRec.openingTime || '',
-        closingTime: storeRec.closingTime || '',
-        timing: storeRec.timing || '',
-        openDays: Array.isArray(storeRec.openDays) ? storeRec.openDays : [],
-        phone: storeRec.phone || '',
-        address: storeRec.address || ''
+  const cacheKey = `api:user-profile:${db.revision || 0}:${activeProjectId}:${target.id}:${isSelf ? 'self' : isAdmin ? 'adm' : 'peer'}`;
+  const { value: profile } = await cache.getOrSet(cacheKey, 20000, async () => {
+    const targetPrefs = (db.userPreferences && db.userPreferences[target.id]) || {};
+    const profileBanner = sanitizeProfileBanner(targetPrefs.profileBanner);
+    const accentTheme = typeof targetPrefs.accentTheme === 'string' && /^[a-z0-9-]{1,32}$/.test(targetPrefs.accentTheme)
+      ? targetPrefs.accentTheme
+      : '';
+    const scopedJobs = Array.isArray(db.jobs)
+      ? db.jobs.filter(j => j && (j.projectId || DEFAULT_PROJECT_ID) === activeProjectId)
+      : [];
+    let assignedTasks = 0;
+    let completedTasks = 0;
+    let activeTasks = 0;
+    for (const job of scopedJobs) {
+      for (const task of Array.isArray(job.tasks) ? job.tasks : []) {
+        if (!task || task.assignedTo !== target.id) continue;
+        assignedTasks += 1;
+        if (task.status === 'Completed') completedTasks += 1;
+        else if (!task.archivedAt) activeTasks += 1;
       }
-    } : {}),
-    stats: {
-      projectName: activeProject ? activeProject.name : '',
-      projectCode: activeProject ? activeProject.code : '',
-      assignedTasks,
-      completedTasks,
-      activeTasks,
-      completionPct,
-      isPunchedIn
     }
-  };
+    const isPunchedIn = (Array.isArray(db.attendanceLogs) ? db.attendanceLogs : [])
+      .some(l => l && l.userId === target.id && !l.punchOut);
+    const completionPct = assignedTasks ? Math.round((completedTasks / assignedTasks) * 100) : 0;
+    const storeRec = (target.role === 'Store' && db.marketplace && db.marketplace.stores && db.marketplace.stores[target.id])
+      ? db.marketplace.stores[target.id]
+      : null;
+    return {
+      id: target.id,
+      name: target.name || '',
+      employeeId: target.employeeId || '',
+      initials: target.initials || '',
+      role: target.role || 'User',
+      shift: target.shift || '',
+      location: target.location || '',
+      avatar: target.avatar || '',
+      enabled: target.enabled !== false,
+      createdAt: target.createdAt || '',
+      profileBanner,
+      accentTheme,
+      isSelf,
+      ...(isSelf || isAdmin ? { email: target.email || '' } : {}),
+      ...(storeRec ? {
+        storeProfile: {
+          openingTime: storeRec.openingTime || '',
+          closingTime: storeRec.closingTime || '',
+          timing: storeRec.timing || '',
+          openDays: Array.isArray(storeRec.openDays) ? storeRec.openDays : [],
+          phone: storeRec.phone || '',
+          address: storeRec.address || ''
+        }
+      } : {}),
+      stats: {
+        projectName: activeProject ? activeProject.name : '',
+        projectCode: activeProject ? activeProject.code : '',
+        assignedTasks,
+        completedTasks,
+        activeTasks,
+        completionPct,
+        isPunchedIn
+      }
+    };
+  });
   return res.json({ ok: true, profile });
 }));
 
@@ -4758,10 +5070,13 @@ app.get('/api/chat/messages', requireAuth, asyncRoute(async (req, res) => {
     : {};
   const unread = computeUnreadSummary(visible, reads, viewer.id);
   const { peerReads, peerDelivered } = collectPeerReceiptMaps(db, viewer);
+  const paged = paginateArray(visible, req.query, { defaultLimit: 100, maxLimit: 500 });
+  applyPaginationHeaders(res, paged.pagination);
   res.json({
     ok: true,
     retentionDays: CHAT_RETENTION_DAYS,
-    messages: visible,
+    messages: paged.isPaginatedRequest ? paged.items : visible,
+    pagination: paged.pagination,
     reads,
     peerReads,
     peerDelivered,
@@ -4781,8 +5096,11 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
   if (!imgCheck.ok) {
     return res.status(400).json({ ok: false, error: imgCheck.error });
   }
-  const imageName = imgCheck.imageData ? validateChatImageName(body.imageName) : '';
-  if (!rawText && !imgCheck.imageData) {
+  const convertedImageData = imgCheck.imageData
+    ? await convertDataUrlToWebp(imgCheck.imageData, { maxWidth: 1280, maxHeight: 1280, quality: 80 })
+    : '';
+  const imageName = convertedImageData ? validateChatImageName(body.imageName) : '';
+  if (!rawText && !convertedImageData) {
     return res.status(400).json({ ok: false, error: 'Type a message or attach an image to send.' });
   }
   const requestedRecipientId = channelType === 'dm' ? String(body.recipientId || '').trim() : '';
@@ -4829,7 +5147,7 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
       recipientId: recipient ? recipient.id : '',
       recipientName: recipient ? recipient.name : '',
       text: rawText,
-      imageData: imgCheck.imageData,
+      imageData: convertedImageData,
       imageName,
       mentionEveryone: Boolean(mentionEveryone),
       mentions: mentionedUsers.map(u => ({ id: u.id, name: u.name })),
@@ -4880,9 +5198,7 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
       if (!Array.isArray(latest.notifications)) latest.notifications = [];
       const snippet = rawText
         ? (rawText.length > 120 ? `${rawText.slice(0, 117)}...` : rawText)
-        : attachedMeta
-          ? `Shared file: ${attachedMeta.name}`
-          : `Sent an image${imageName ? `: ${imageName}` : ''}`;
+        : `Sent an image${imageName ? `: ${imageName}` : ''}`;
       for (const { user: target, isMention } of notifyTargets.values()) {
         const isPriorityMention = Boolean(isMention && channelType === 'boardroom');
         const severity = isMention ? (mentionEveryone ? 'critical' : 'high') : 'info';
@@ -4931,7 +5247,7 @@ app.post('/api/chat/messages', requireAuth, rateLimit(45, 60 * 1000), asyncRoute
     }
     if (outcome.notificationsCreated) emitNotificationsSync(db);
     if (outcome.shouldPushNow) {
-      setImmediate(() => { void runPushDeliveryCycle(); });
+      jobQueue.enqueue('push:dispatch', { source: 'chat-mention' }, { maxAttempts: 2 });
     }
   }
   res.json({
@@ -5001,14 +5317,25 @@ app.delete('/api/chat/messages/:id', requireAuth, asyncRoute(async (req, res) =>
   res.json({ ok: true, id: outcome.deleted.id, channelId: outcome.deleted.channelId });
 }));
 
-app.get('/api/help/posts', requireAuth, asyncRoute(async (_req, res) => {
+app.get('/api/help/posts', requireAuth, asyncRoute(async (req, res) => {
   await syncDBIfStale();
   const db = readDB();
-  const posts = (Array.isArray(db.helpPosts) ? db.helpPosts : [])
-    .map(normalizeHelpPost)
-    .filter(Boolean)
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  res.json({ ok: true, categories: HELP_CATEGORIES, posts });
+  const { value: posts } = await cache.getOrSet(
+    `api:help:posts:${db.revision || 0}`,
+    30000,
+    async () => (Array.isArray(db.helpPosts) ? db.helpPosts : [])
+      .map(normalizeHelpPost)
+      .filter(Boolean)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+  );
+  const paged = paginateArray(posts, req.query, { defaultLimit: 50, maxLimit: 250 });
+  applyPaginationHeaders(res, paged.pagination);
+  res.json({
+    ok: true,
+    categories: HELP_CATEGORIES,
+    posts: paged.isPaginatedRequest ? paged.items : posts,
+    pagination: paged.pagination
+  });
 }));
 
 app.post('/api/help/posts', requireAuth, rateLimit(25, 60 * 1000), asyncRoute(async (req, res) => {
@@ -5025,7 +5352,10 @@ app.post('/api/help/posts', requireAuth, rateLimit(25, 60 * 1000), asyncRoute(as
   if (!imgCheck.ok) {
     return res.status(400).json({ ok: false, error: imgCheck.error });
   }
-  const imageName = imgCheck.imageData ? validateHelpImageName(body.imageName) : '';
+  const convertedImageData = imgCheck.imageData
+    ? await convertDataUrlToWebp(imgCheck.imageData, { maxWidth: 1280, maxHeight: 1280, quality: 80 })
+    : '';
+  const imageName = convertedImageData ? validateHelpImageName(body.imageName) : '';
   const category = normalizeHelpCategory(body.category);
 
   const { db, outcome, written } = await mutateDB(latest => {
@@ -5043,7 +5373,7 @@ app.post('/api/help/posts', requireAuth, rateLimit(25, 60 * 1000), asyncRoute(as
       authorName: actor.name,
       authorInitials: actor.initials || '',
       authorRole: actor.role || 'User',
-      imageData: imgCheck.imageData,
+      imageData: convertedImageData,
       imageName,
       upvoterIds: [actor.id],
       replies: [],
@@ -5074,8 +5404,11 @@ app.post('/api/help/posts/:id/replies', requireAuth, rateLimit(40, 60 * 1000), a
   if (!imgCheck.ok) {
     return res.status(400).json({ ok: false, error: imgCheck.error });
   }
-  const imageName = imgCheck.imageData ? validateHelpImageName(body.imageName) : '';
-  if (!replyText && !imgCheck.imageData) {
+  const convertedImageData = imgCheck.imageData
+    ? await convertDataUrlToWebp(imgCheck.imageData, { maxWidth: 1280, maxHeight: 1280, quality: 80 })
+    : '';
+  const imageName = convertedImageData ? validateHelpImageName(body.imageName) : '';
+  if (!replyText && !convertedImageData) {
     return res.status(400).json({ ok: false, error: 'Type a reply or attach a screenshot.' });
   }
   if (replyText.length > MAX_HELP_REPLY_LENGTH) {
@@ -5100,7 +5433,7 @@ app.post('/api/help/posts/:id/replies', requireAuth, rateLimit(40, 60 * 1000), a
       authorInitials: actor.initials || '',
       authorRole: actor.role || 'User',
       body: replyText,
-      imageData: imgCheck.imageData,
+      imageData: convertedImageData,
       imageName,
       createdAt: now
     };
@@ -5448,10 +5781,13 @@ app.get('/api/admin/project-summary', requireAuth, asyncRoute(async (req, res) =
   if (actor.role !== 'Admin') {
     return res.status(403).json({ ok: false, error: 'Only Administrators can view the cross-project summary.' });
   }
-  const month = cleanSingleLine(req.query && req.query.month ? String(req.query.month) : '', 10);
-  const summary = buildAdminProjectSummary(db, {
-    month: validMonth(month) ? month : undefined
-  });
+  const rawMonth = cleanSingleLine(req.query && req.query.month ? String(req.query.month) : '', 10);
+  const month = validMonth(rawMonth) ? rawMonth : undefined;
+  const { value: summary } = await cache.getOrSet(
+    `api:project-summary:${db.revision || 0}:${month || 'current'}`,
+    20000,
+    async () => buildAdminProjectSummary(db, { month })
+  );
   res.json({ ok: true, summary });
 }));
 
@@ -5952,7 +6288,19 @@ app.get('/api/marketplace/store', requireAuth, asyncRoute(async (req, res) => {
   if (actor.role !== 'Store') {
     return res.status(403).json({ ok: false, error: 'Only Store accounts can open the Store Operator portal.' });
   }
-  return res.json({ ok: true, ...buildStorePortalPayload(db, actor) });
+  const { value: payload } = await cache.getOrSet(
+    `api:marketplace:store:${db.revision || 0}:${actor.id}`,
+    20000,
+    async () => buildStorePortalPayload(db, actor)
+  );
+  const pagedProducts = paginateArray(payload.products || [], req.query, { defaultLimit: 40, maxLimit: 200 });
+  applyPaginationHeaders(res, pagedProducts.pagination);
+  return res.json({
+    ok: true,
+    ...payload,
+    products: pagedProducts.isPaginatedRequest ? pagedProducts.items : payload.products,
+    pagination: pagedProducts.pagination
+  });
 }));
 
 app.put('/api/marketplace/store/profile', requireAuth, asyncRoute(async (req, res) => {
@@ -5973,12 +6321,16 @@ app.put('/api/marketplace/store/profile', requireAuth, asyncRoute(async (req, re
 }));
 
 app.post('/api/marketplace/store/products', requireAuth, asyncRoute(async (req, res) => {
+  const incomingBody = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+  if (typeof incomingBody.imageData === 'string' && incomingBody.imageData.trim()) {
+    incomingBody.imageData = await convertDataUrlToWebp(incomingBody.imageData, { maxWidth: 1200, maxHeight: 1200, quality: 80 });
+  }
   const { db, outcome } = await mutateDB(latest => {
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
     if (actor.role !== 'Store') return { skipWrite: true, status: 403, error: 'Only Store accounts can add store products.' };
     try {
-      const product = createMarketplaceProduct(latest, actor, req.body || {});
+      const product = createMarketplaceProduct(latest, actor, incomingBody);
       return { actor, product };
     } catch (err) {
       return { skipWrite: true, status: err.status || 400, error: err.message };
@@ -5990,12 +6342,16 @@ app.post('/api/marketplace/store/products', requireAuth, asyncRoute(async (req, 
 }));
 
 app.patch('/api/marketplace/store/products/:id', requireAuth, asyncRoute(async (req, res) => {
+  const incomingBody = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+  if (typeof incomingBody.imageData === 'string' && incomingBody.imageData.trim()) {
+    incomingBody.imageData = await convertDataUrlToWebp(incomingBody.imageData, { maxWidth: 1200, maxHeight: 1200, quality: 80 });
+  }
   const { db, outcome } = await mutateDB(latest => {
     const actor = activeSessionUser(latest, req.auth.session.tokenHash);
     if (!actor) return { skipWrite: true, status: 401, error: 'Please sign in again.' };
     if (actor.role !== 'Store' && actor.role !== 'Admin') return { skipWrite: true, status: 403, error: 'Only Store managers can edit products.' };
     try {
-      const product = updateMarketplaceProduct(latest, actor, req.params.id, req.body || {});
+      const product = updateMarketplaceProduct(latest, actor, req.params.id, incomingBody);
       return { actor, product };
     } catch (err) {
       return { skipWrite: true, status: err.status || 400, error: err.message };
@@ -6082,7 +6438,19 @@ app.get('/api/marketplace/feed', requireAuth, asyncRoute(async (req, res) => {
   if (actor.role === 'Store') {
     return res.status(403).json({ ok: false, error: 'Store accounts use the Store Operator portal.' });
   }
-  return res.json({ ok: true, ...buildMarketplaceFeedPayload(db, actor) });
+  const { value: feed } = await cache.getOrSet(
+    `api:marketplace:feed:${db.revision || 0}:${actor.id}`,
+    20000,
+    async () => buildMarketplaceFeedPayload(db, actor)
+  );
+  const pagedProducts = paginateArray(feed.products || [], req.query, { defaultLimit: 40, maxLimit: 200 });
+  applyPaginationHeaders(res, pagedProducts.pagination);
+  return res.json({
+    ok: true,
+    ...feed,
+    products: pagedProducts.isPaginatedRequest ? pagedProducts.items : feed.products,
+    pagination: pagedProducts.pagination
+  });
 }));
 
 app.post('/api/marketplace/products/:id/like', requireAuth, asyncRoute(async (req, res) => {
@@ -6244,9 +6612,18 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
       id: `ntf-${crypto.randomUUID()}`, userId, type, title, message, jobId: job.id, taskId: task.id,
       projectNumber: job.projectNumber, taskName: task.name, createdAt: new Date().toISOString(), readAt: null
     });
+    const effectiveJobById = new Map();
+    const effectiveTaskMap = new Map();
+    for (const job of effectiveState.jobs) {
+      if (!job) continue;
+      effectiveJobById.set(job.id, job);
+      for (const task of job.tasks || []) {
+        if (task) effectiveTaskMap.set(`${job.id}:${task.id}`, task);
+      }
+    }
     for (const item of newAssignmentNotifications) {
-      const job = effectiveState.jobs.find(entry => entry.id === item.jobId);
-      const task = job && job.tasks.find(entry => entry.id === item.taskId);
+      const job = effectiveJobById.get(item.jobId);
+      const task = effectiveTaskMap.get(`${item.jobId}:${item.taskId}`);
       if (job && task) makeNotification(item.userId, 'assignment', 'Task assigned to you', `${item.assignedByName} assigned ${task.name} to you in ${job.projectNumber}.`, job, task);
     }
     const previousTaskMap = new Map(db.jobs.flatMap(job => (job.tasks || []).map(task => [`${job.id}:${task.id}`, task])));
@@ -6273,12 +6650,10 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     }
     // If ownership moves away from an employee, remove the old pending popup so
     // their personal queue does not contain a task they no longer own.
-    const nextTaskAssignments = new Map();
     const revokedAssignmentNotifications = [];
-    for (const job of effectiveState.jobs) for (const task of job.tasks || []) nextTaskAssignments.set(`${job.id}:${task.id}`, task);
     for (const previousJob of db.jobs) for (const previousTask of previousJob.tasks || []) {
       const oldAssignee = previousTask.assignedTo || '';
-      const nextTask = nextTaskAssignments.get(`${previousJob.id}:${previousTask.id}`);
+      const nextTask = effectiveTaskMap.get(`${previousJob.id}:${previousTask.id}`);
       const newAssignee = nextTask?.assignedTo || '';
       const noLongerNeedsAssignmentAlert = oldAssignee && (oldAssignee !== newAssignee || nextTask?.status === 'Completed');
       if (noLongerNeedsAssignmentAlert) {
@@ -6292,10 +6667,10 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     }
     const automaticClaims = [];
     for (const previousJob of db.jobs) {
-      const nextJob = effectiveState.jobs.find(item => item.id === previousJob.id);
+      const nextJob = effectiveJobById.get(previousJob.id);
       if (!nextJob) continue;
       for (const previousTask of previousJob.tasks) {
-        const nextTask = nextJob.tasks.find(item => item.id === previousTask.id);
+        const nextTask = effectiveTaskMap.get(`${previousJob.id}:${previousTask.id}`);
         if (nextTask && !(previousTask.assignedTo || '') && nextTask.assignedTo === req.auth.user.id && previousTask.status !== nextTask.status) {
           automaticClaims.push({ projectNumber: nextJob.projectNumber, taskName: nextTask.name, projectId: nextJob.projectId || activeProjectId });
         }
@@ -6324,9 +6699,10 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     }
     db.attendanceLogs = clone(effectiveState.attendanceLogs);
     const previousForecastPlans = db.forecastPlans || [];
+    const previousForecastByMonth = new Map(previousForecastPlans.filter(Boolean).map(item => [item.month, item]));
     db.forecastPlans = clone(effectiveState.forecastPlans || previousForecastPlans);
     for (const plan of db.forecastPlans) {
-      const previousPlan = previousForecastPlans.find(item => item.month === plan.month);
+      const previousPlan = previousForecastByMonth.get(plan.month);
       if (!previousPlan || !same(previousPlan, plan)) {
         plan.updatedAt = new Date().toISOString();
         plan.updatedBy = req.auth.user.name;
@@ -6334,6 +6710,7 @@ app.post('/api/state', requireAuth, asyncRoute(async (req, res) => {
     }
     db.revision += 1;
     await writeDB(db);
+    cache.invalidatePrefix('api:');
     const next = publicState(db, req.auth.user, activeProjectId);
     emitStateSync(db);
     emitAssignmentNotifications(newAssignmentNotifications);
@@ -6360,6 +6737,7 @@ io.use((socket, next) => {
     const auth = getSession(req);
     if (!auth || auth.user.mustChangePassword) return next(new Error('unauthorized'));
     if (isMaintenanceMode(auth.db) && auth.user.role !== 'Admin') return next(new Error('maintenance_mode'));
+    maybeRenewSession(req, null, auth);
     socket.data.user = publicUser(auth.user);
     socket.data.sessionTokenHash = auth.session.tokenHash;
     next();
@@ -6672,9 +7050,10 @@ async function initializeStorageWithRetry(attempt = 1) {
     if (process.env.NODE_ENV === 'production' && !process.env.SETUP_KEY && readDB().users.length === 0) {
       console.warn('WARNING: Set SETUP_KEY before exposing the first-run setup page publicly.');
     }
-    // Kick off initial notification, push, and 15-day chat disposal sweeps once storage is ready.
-    void runSmartNotificationCycle().then(() => runPushDeliveryCycle());
-    void runChatRetentionSweep();
+    // Capture a clean initial release safety checkpoint & enqueue background maintenance.
+    void rollbackManager.captureCheckpoint(storage, readDB(), 'boot-verified').catch(() => {});
+    jobQueue.enqueue('notifications:sweep', { reason: 'boot' }, { maxAttempts: 2 });
+    jobQueue.enqueue('chat:retention', { reason: 'boot' }, { maxAttempts: 2 });
   } catch (error) {
     if (shuttingDown) return;
     if (!process.env.DATABASE_URL) {
@@ -6717,14 +7096,38 @@ async function runChatRetentionSweep() {
   }
 }
 
+jobQueue.register('notifications:sweep', async () => {
+  await runSmartNotificationCycle();
+  await runPushDeliveryCycle();
+  return { ok: true };
+});
+jobQueue.register('push:dispatch', async () => {
+  await runPushDeliveryCycle();
+  return { ok: true };
+});
+jobQueue.register('chat:retention', async () => {
+  await runChatRetentionSweep();
+  return { ok: true };
+});
+jobQueue.register('export:xlsx', async () => {
+  const snapshot = readDB();
+  const buffer = createXlsxWorkbook(snapshot);
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  return { buffer, filename: `FiberOps-Workspace-${stamp}.xlsx`, bytes: buffer.length };
+});
+jobQueue.register('backup:safety', async payload => {
+  if (!storage) return { skipped: true };
+  return rollbackManager.captureCheckpoint(storage, readDB(), (payload && payload.reason) || 'scheduled');
+});
+
 async function startServer() {
   const socketSessionSweep = setInterval(revalidateConnectedSockets, 15000);
   socketSessionSweep.unref();
-  const smartNotificationSweep = setInterval(() => { runSmartNotificationCycle(); }, 60000);
+  const smartNotificationSweep = setInterval(() => { jobQueue.enqueue('notifications:sweep', { reason: 'interval' }); }, 60000);
   smartNotificationSweep.unref();
-  const pushDeliverySweep = setInterval(() => { runPushDeliveryCycle(); }, 20000);
+  const pushDeliverySweep = setInterval(() => { jobQueue.enqueue('push:dispatch', { reason: 'interval' }); }, 20000);
   pushDeliverySweep.unref();
-  const chatRetentionSweep = setInterval(() => { runChatRetentionSweep(); }, 60 * 60 * 1000);
+  const chatRetentionSweep = setInterval(() => { jobQueue.enqueue('chat:retention', { reason: 'interval' }); }, 60 * 60 * 1000);
   chatRetentionSweep.unref();
   server.on('error', error => {
     console.error('FiberOps server failed to listen:', error.message);
@@ -6746,6 +7149,7 @@ async function shutdown() {
   const forceExit = setTimeout(() => process.exit(1), 10000);
   forceExit.unref();
   const finalize = async () => {
+    try { await cache.close(); } catch (_) {}
     try { if (storage) await storage.close(); } catch (error) { console.error('Storage shutdown error:', error.message); }
     clearTimeout(forceExit);
     process.exit(0);
@@ -6757,10 +7161,23 @@ async function shutdown() {
   }
 }
 
-startServer().catch(error => {
-  console.error('FiberOps startup failed:', error.message);
-  process.exit(1);
-});
+if (require.main === module) {
+  startServer().catch(error => {
+    console.error('FiberOps startup failed:', error.message);
+    process.exit(1);
+  });
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+}
 
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+module.exports = {
+  app,
+  server,
+  io,
+  startServer,
+  shutdown,
+  cache,
+  latencyMonitor,
+  jobQueue,
+  rollbackManager
+};

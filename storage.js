@@ -6,6 +6,9 @@ const { postgresPoolOptions, elapsedMilliseconds } = require('./connectivity');
 const { emptyTeamEngagement, normalizeTeamEngagement } = require('./engagement');
 const { ensureProjectsState } = require('./projects');
 const { emptyMarketplace, normalizeMarketplace } = require('./marketplace');
+const { assertSafeSqlIdentifier } = require('./security-core');
+
+const ALLOWED_PATCH_KEYS = new Set(Object.keys(emptyDB()));
 
 const MAX_BACKUPS = 10;
 const POSTGRES_LOCK_KEY = '731948205114';
@@ -336,7 +339,14 @@ class PostgresStorage {
     if (!Array.isArray(keys) || !keys.length) return this.write(db);
     const uniqueKeys = [...new Set([...keys, 'revision', 'updatedAt'])];
     for (const key of uniqueKeys) {
-      if (typeof key !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+      try {
+        const safeKey = assertSafeSqlIdentifier(key);
+        if (!ALLOWED_PATCH_KEYS.has(safeKey)) {
+          this.logger.warn?.(`PostgresStorage.patchKeys fell back to full write because key "${key}" is unknown.`);
+          return this.write(db);
+        }
+      } catch {
+        this.logger.warn?.(`PostgresStorage.patchKeys fell back to full write because key "${key}" is not a safe identifier.`);
         return this.write(db);
       }
     }

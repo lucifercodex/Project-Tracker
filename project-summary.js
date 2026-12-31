@@ -2,7 +2,7 @@
 
 const { DEFAULT_PROJECT_ID, ensureProjectsState, countTemplateTasks } = require('./projects');
 const { currentDeliveredJobLogs } = require('./public/calendar-utils');
-const { filterActivityLogsForProject } = require('./state-security');
+const { groupActivityLogsByProject } = require('./state-security');
 const { normalizeTeamEngagement, dateKeyInZone, normalizeProjectId } = require('./engagement');
 const { validMonth, validDateOnly } = require('./forecast-planning');
 
@@ -126,6 +126,38 @@ function buildAdminProjectSummary(db, options = {}) {
     punchedInTotal: openPunchUserIds.size
   };
 
+  const jobsByProject = new Map();
+  for (const job of allJobs) {
+    if (!job) continue;
+    const pid = job.projectId || DEFAULT_PROJECT_ID;
+    let list = jobsByProject.get(pid);
+    if (!list) {
+      list = [];
+      jobsByProject.set(pid, list);
+    }
+    list.push(job);
+  }
+  const logsByProject = groupActivityLogsByProject(allLogs, allJobs, DEFAULT_PROJECT_ID);
+  const groupEngagementByProj = (items, extraFilter = null) => {
+    const map = new Map();
+    for (const item of items) {
+      if (!item || (extraFilter && !extraFilter(item))) continue;
+      const pid = normalizeProjectId(item.projectId);
+      let list = map.get(pid);
+      if (!list) {
+        list = [];
+        map.set(pid, list);
+      }
+      list.push(item);
+    }
+    return map;
+  };
+  const kudosByProj = groupEngagementByProj(engagementAll.kudos);
+  const checkinsTodayByProj = groupEngagementByProj(engagementAll.checkins, item => item.date === todayKey);
+  const handoffsByProj = groupEngagementByProj(engagementAll.handoffs);
+  const pollsByProj = groupEngagementByProj(engagementAll.polls);
+  const ideasByProj = groupEngagementByProj(engagementAll.ideas);
+
   const uniqueMemberIds = new Set();
   const uniqueActiveProjectMemberIds = new Set();
   const projectsSummary = [];
@@ -136,8 +168,8 @@ function buildAdminProjectSummary(db, options = {}) {
     if (isArchivedProject) portfolio.archivedProjects += 1;
     else portfolio.activeProjects += 1;
 
-    const projectJobs = allJobs.filter(j => j && (j.projectId || DEFAULT_PROJECT_ID) === pid);
-    const projectLogs = filterActivityLogsForProject(allLogs, allJobs, pid, DEFAULT_PROJECT_ID, { includeGlobal: false });
+    const projectJobs = jobsByProject.get(pid) || [];
+    const projectLogs = logsByProject.get(pid) || [];
     const deliveredLogs = currentDeliveredJobLogs(projectLogs, projectJobs);
 
     const deliveryByJobId = new Map();
@@ -397,20 +429,30 @@ function buildAdminProjectSummary(db, options = {}) {
       });
     }
 
-    // Activity & Team Pulse engagement for this project
-    const inProj = item => item && normalizeProjectId(item.projectId) === pid;
-    const projKudos = engagementAll.kudos.filter(inProj);
-    const projCheckinsToday = engagementAll.checkins.filter(item => inProj(item) && item.date === todayKey);
-    const projHandoffs = engagementAll.handoffs.filter(inProj);
-    const projPolls = engagementAll.polls.filter(inProj);
-    const projIdeas = engagementAll.ideas.filter(inProj);
+    // Activity & Team Pulse engagement for this project (pre-indexed O(1) lookup)
+    const projKudos = kudosByProj.get(pid) || [];
+    const projCheckinsToday = checkinsTodayByProj.get(pid) || [];
+    const projHandoffs = handoffsByProj.get(pid) || [];
+    const projPolls = pollsByProj.get(pid) || [];
+    const projIdeas = ideasByProj.get(pid) || [];
 
     for (const chk of projCheckinsToday) {
       const stat = employeeStats.get(chk.userId);
       if (stat) stat.todayCheckin = { status: chk.status, note: chk.note || '' };
     }
 
-    // Map latest project activity per employee + clean delivery streak
+    // Map latest project activity per employee + clean delivery streak (O(1) lookup by lowercase name)
+    const empStatsByNameLower = new Map();
+    for (const stat of employeeStats.values()) {
+      const key = stat.name.toLowerCase();
+      let list = empStatsByNameLower.get(key);
+      if (!list) {
+        list = [];
+        empStatsByNameLower.set(key, list);
+      }
+      list.push(stat);
+    }
+
     let activityCountLast7d = 0;
     let lastActivityAt = '';
     let lastActivitySummary = '';
@@ -431,9 +473,10 @@ function buildAdminProjectSummary(db, options = {}) {
         missedDates.add(dateKeyInZone(new Date(log.timestamp || now), timeZone));
       }
       if (log.userName) {
-        for (const stat of employeeStats.values()) {
-          if (!stat.lastActivityAt && stat.name.toLowerCase() === String(log.userName).toLowerCase()) {
-            stat.lastActivityAt = log.timestamp || '';
+        const matchedStats = empStatsByNameLower.get(String(log.userName).toLowerCase());
+        if (matchedStats) {
+          for (const stat of matchedStats) {
+            if (!stat.lastActivityAt) stat.lastActivityAt = log.timestamp || '';
           }
         }
       }

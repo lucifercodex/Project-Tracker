@@ -134,8 +134,9 @@ function validateBackupData(db, currentAdminId) {
     if (employeeIds.has(employeeId)) return 'Backup contains duplicate employee IDs.';
     employeeIds.add(employeeId);
     if (user.enabled !== undefined && typeof user.enabled !== 'boolean') return 'Backup contains an invalid account enabled flag.';
-    if (user.passwordHash !== undefined && !/^[a-f0-9]{128}$/i.test(user.passwordHash)) return 'Backup contains an invalid password hash.';
-    if (user.passwordSalt !== undefined && !/^[a-f0-9]{32}$/i.test(user.passwordSalt)) return 'Backup contains an invalid password salt.';
+    const isArgon2 = typeof user.passwordHash === 'string' && /^\$argon2id\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/=_-]+\$[A-Za-z0-9+/=_-]+$/.test(user.passwordHash);
+    if (user.passwordHash !== undefined && !isArgon2 && !/^[a-f0-9]{128}$/i.test(user.passwordHash)) return 'Backup contains an invalid password hash.';
+    if (user.passwordSalt !== undefined && !(isArgon2 && user.passwordSalt === '') && !/^[a-f0-9]{32}$/i.test(user.passwordSalt)) return 'Backup contains an invalid password salt.';
     if (typeof user.passwordHash !== 'string' || typeof user.passwordSalt !== 'string') return 'Backup contains an account without password credentials.';
     users.set(user.id, user);
   }

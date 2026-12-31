@@ -88,4 +88,59 @@ function filterActivityLogsForProject(activityLogs, jobs, activeProjectId, defau
   });
 }
 
-module.exports = { attendanceForViewer, leavesForViewer, activityLogsForViewer, mergeAttendanceForEmployee, filterActivityLogsForProject };
+function groupActivityLogsByProject(activityLogs, jobs, defaultProjectId = 'proj-ziply-permit') {
+  const logs = Array.isArray(activityLogs) ? activityLogs : [];
+  const allJobs = Array.isArray(jobs) ? jobs : [];
+  const jobProjectById = new Map();
+  const jobProjectsByNumber = new Map();
+  for (const job of allJobs) {
+    if (!job) continue;
+    const pid = typeof job.projectId === 'string' && job.projectId.trim() ? job.projectId.trim() : defaultProjectId;
+    if (job.id) jobProjectById.set(String(job.id), pid);
+    const pnKey = String(job.projectNumber || '').trim().toLocaleLowerCase();
+    if (pnKey) {
+      if (!jobProjectsByNumber.has(pnKey)) jobProjectsByNumber.set(pnKey, new Set());
+      jobProjectsByNumber.get(pnKey).add(pid);
+    }
+  }
+  const byProject = new Map();
+  const pushTo = (pid, log) => {
+    let bucket = byProject.get(pid);
+    if (!bucket) {
+      bucket = [];
+      byProject.set(pid, bucket);
+    }
+    bucket.push(log);
+  };
+  for (const log of logs) {
+    if (!log) continue;
+    const logPid = typeof log.projectId === 'string' ? log.projectId.trim() : '';
+    if (logPid) {
+      pushTo(logPid, log);
+      continue;
+    }
+    const action = String(log.action || '');
+    const pn = String(log.projectNumber || '').trim();
+    const isGlobal = GLOBAL_ACTIVITY_ACTIONS.has(action) || GLOBAL_ACTIVITY_PROJECT_LABELS.has(pn);
+    if (isGlobal) continue;
+    if (log.jobId && jobProjectById.has(String(log.jobId))) {
+      pushTo(jobProjectById.get(String(log.jobId)), log);
+      continue;
+    }
+    const pnKey = pn.toLocaleLowerCase();
+    if (pnKey && jobProjectsByNumber.has(pnKey)) {
+      const pids = jobProjectsByNumber.get(pnKey);
+      if (pids.size === 1) {
+        const [onlyPid] = pids;
+        pushTo(onlyPid, log);
+      } else {
+        pushTo(defaultProjectId, log);
+      }
+      continue;
+    }
+    pushTo(defaultProjectId, log);
+  }
+  return byProject;
+}
+
+module.exports = { attendanceForViewer, leavesForViewer, activityLogsForViewer, mergeAttendanceForEmployee, filterActivityLogsForProject, groupActivityLogsByProject };

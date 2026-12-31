@@ -89,6 +89,31 @@
     if (typeof render === 'function') render();
   }
 
+  function mpDebounce(fn, waitMs = 180) {
+    let timer = null;
+    return function (...args) {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        fn.apply(this, args);
+      }, waitMs);
+    };
+  }
+
+  function rerenderKeepingSearchFocus(inputId, sourceInput) {
+    const wasFocused = Boolean(sourceInput && document.activeElement === sourceInput);
+    const pos = wasFocused && typeof sourceInput.selectionStart === 'number' ? sourceInput.selectionStart : null;
+    rerender();
+    if (!wasFocused) return;
+    const next = document.getElementById(inputId);
+    if (!next) return;
+    next.focus({ preventScroll: true });
+    if (pos !== null && typeof next.setSelectionRange === 'function') {
+      const safePos = Math.min(pos, (next.value || '').length);
+      try { next.setSelectionRange(safePos, safePos); } catch (_) {}
+    }
+  }
+
   function refreshIcons(root) {
     if (window.lucide && root) {
       try { lucide.createIcons({ nodes: [root] }); } catch (_) {}
@@ -192,6 +217,9 @@
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, width, height);
           let out = canvas.toDataURL('image/webp', 0.82);
+          if (out.startsWith('data:image/webp') && out.length > 1.8 * 1024 * 1024) {
+            out = canvas.toDataURL('image/webp', 0.66);
+          }
           if (!out.startsWith('data:image/webp')) {
             out = canvas.toDataURL('image/jpeg', 0.82);
           }
@@ -215,6 +243,33 @@
     }
   }
 
+  function renderMarketplaceSkeletonCards(count = 6) {
+    return `
+      <div class="mp-kpi-grid" aria-hidden="true">
+        ${Array.from({ length: 4 }).map(() => `
+          <div class="mp-kpi-card space-y-2.5">
+            <span class="fiber-skeleton fiber-skeleton-line w-24"></span>
+            <span class="fiber-skeleton h-7 w-16"></span>
+            <span class="fiber-skeleton fiber-skeleton-line w-28 opacity-75"></span>
+          </div>
+        `).join('')}
+      </div>
+      <div class="mp-product-grid mt-4" aria-hidden="true">
+        ${Array.from({ length: count }).map(() => `
+          <div class="fiber-skeleton-card space-y-3">
+            <span class="fiber-skeleton h-36 w-full rounded-xl"></span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="fiber-skeleton fiber-skeleton-line w-32"></span>
+              <span class="fiber-skeleton fiber-skeleton-badge"></span>
+            </div>
+            <span class="fiber-skeleton fiber-skeleton-line w-3/4 opacity-80"></span>
+            <span class="fiber-skeleton fiber-skeleton-line w-1/2 opacity-70"></span>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
   function renderStoreLoadingShell(title) {
     return `
       <div class="mp-page">
@@ -224,10 +279,11 @@
             <h2 class="mp-title">${safeEsc(title)}</h2>
           </div>
         </div>
-        <div class="mp-empty">
-          <i data-lucide="loader-circle" class="w-6 h-6 animate-spin"></i>
-          <p>${mpState.lastError ? safeEsc(mpState.lastError) : 'Loading your store data…'}</p>
-        </div>
+        ${mpState.lastError ? `
+          <div class="mp-empty">
+            <p class="text-rose-500 font-semibold">${safeEsc(mpState.lastError)}</p>
+          </div>
+        ` : renderMarketplaceSkeletonCards(6)}
       </div>
     `;
   }
@@ -397,7 +453,7 @@
               return `
                 <article class="mp-card">
                   <div class="mp-card-media">
-                    ${img ? `<img src="${img}" alt="${safeEsc(p.name)}" loading="lazy" />` : `<div class="mp-card-media-empty"><i data-lucide="package" class="w-8 h-8"></i></div>`}
+                    ${img ? `<img src="${img}" alt="${safeEsc(p.name)}" loading="lazy" decoding="async" />` : `<div class="mp-card-media-empty"><i data-lucide="package" class="w-8 h-8"></i></div>`}
                     ${p.isNewArrival ? `<span class="mp-badge-new">New Arrival</span>` : ''}
                   </div>
                   <div class="mp-card-body">
@@ -705,10 +761,11 @@
               <h2 class="mp-title">Marketplace</h2>
             </div>
           </div>
-          <div class="mp-empty">
-            <i data-lucide="loader-circle" class="w-6 h-6 animate-spin"></i>
-            <p>${mpState.lastError ? safeEsc(mpState.lastError) : 'Loading stores, products, and quotations…'}</p>
-          </div>
+          ${mpState.lastError ? `
+            <div class="mp-empty">
+              <p class="text-rose-500 font-semibold">${safeEsc(mpState.lastError)}</p>
+            </div>
+          ` : renderMarketplaceSkeletonCards(6)}
         </div>
       `;
     }
@@ -851,7 +908,7 @@
                 return `
                   <article class="mp-card">
                     <div class="mp-card-media">
-                      ${img ? `<img src="${img}" alt="${safeEsc(p.name)}" loading="lazy" />` : `<div class="mp-card-media-empty"><i data-lucide="package" class="w-8 h-8"></i></div>`}
+                      ${img ? `<img src="${img}" alt="${safeEsc(p.name)}" loading="lazy" decoding="async" />` : `<div class="mp-card-media-empty"><i data-lucide="package" class="w-8 h-8"></i></div>`}
                       ${p.isNewArrival ? `<span class="mp-badge-new">New Arrival</span>` : ''}
                     </div>
                     <div class="mp-card-body">
@@ -949,7 +1006,7 @@
             </label>
           </div>
           <div id="mp-product-image-preview" class="${safeImgSrc(pendingImage) ? '' : 'hidden'} relative">
-            <img src="${safeImgSrc(pendingImage)}" alt="Preview" class="w-full max-h-44 object-cover rounded-xl border border-slate-500/20" />
+            <img src="${safeImgSrc(pendingImage)}" alt="Preview" loading="lazy" decoding="async" class="w-full max-h-44 object-cover rounded-xl border border-slate-500/20" />
             <button type="button" id="mp-clear-product-image" class="mp-btn mp-btn-sm mp-btn-secondary absolute top-2 right-2">Remove</button>
           </div>
           <div class="flex items-center justify-end gap-2 pt-2">
@@ -1195,16 +1252,22 @@
 
     const prodSearch = document.getElementById('mp-store-product-search');
     if (prodSearch) {
+      const debouncedProdSearch = mpDebounce(() => {
+        rerenderKeepingSearchFocus('mp-store-product-search', document.getElementById('mp-store-product-search'));
+      }, 180);
       prodSearch.oninput = () => {
         mpState.storeProductSearch = prodSearch.value;
-        rerender();
+        debouncedProdSearch();
       };
     }
     const feedSearch = document.getElementById('mp-feed-search');
     if (feedSearch) {
+      const debouncedFeedSearch = mpDebounce(() => {
+        rerenderKeepingSearchFocus('mp-feed-search', document.getElementById('mp-feed-search'));
+      }, 180);
       feedSearch.oninput = () => {
         mpState.feedSearch = feedSearch.value;
-        rerender();
+        debouncedFeedSearch();
       };
     }
     document.querySelectorAll('[data-store-prod-filter]').forEach(btn => {

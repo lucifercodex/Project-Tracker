@@ -57,11 +57,22 @@ test('Quick Links popover covers all active modules and asset cache versions are
   }
   assert.ok(indexHtml.includes('/projects.js?v=2.4.7.47'));
   assert.ok(indexHtml.includes('/drive.js?v=2.4.7.53'));
-  assert.ok(indexHtml.includes('/app.js?v=2.4.7.53'));
-  assert.ok(swJs.includes('fiberops-shell-v2.4.7.53'));
+  assert.ok(indexHtml.includes('/app.js?v=2.4.7.59'));
+  assert.ok(swJs.includes('fiberops-shell-v2.4.7.59'));
   assert.ok(swJs.includes('/drive.js?v=2.4.7.53'));
-  assert.ok(swJs.includes('/app.js?v=2.4.7.53'));
+  assert.ok(swJs.includes('/app.js?v=2.4.7.59'));
   assert.equal(/lucide\.createIcons\s*\(\s*\)/.test(appJs), false, 'All lucide.createIcons calls must remain scoped');
+  assert.ok(appJs.includes('function startSessionKeepalive()'));
+  assert.ok(appJs.includes('document.startViewTransition'));
+  assert.ok(indexHtml.includes('@keyframes fiber-morph-reveal'));
+  assert.ok(indexHtml.includes('view-transition-name: fiber-auth-card;'));
+  assert.ok(indexHtml.includes('@keyframes fiber-auth-card-morph-shell'));
+  assert.ok(indexHtml.includes('contain: strict;'));
+  assert.ok(appJs.includes('--vt-card-radius-to'));
+  assert.ok(appJs.includes('function applyWxPaletteVars('));
+  assert.ok(appJs.includes('function hitTestBgTree(u, v)'));
+  assert.ok(appJs.includes('reactFirefliesAround'));
+  assert.doesNotMatch(indexHtml, /animation-play-state:\s*paused/);
 });
 
 test('Manual weather location picker and Store socket guard are wired', () => {
